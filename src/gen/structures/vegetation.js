@@ -228,6 +228,51 @@ export function rollVegetation(wx, wz, biome, seed) {
     if (seededRandom(wx, wz, seed + 24) < 0.005) return { plant: 'dead_bush' };
     return {};
   }
+
+  // ---- native_ 四档（批次一，2026-11-29）----
+  //
+  // ⚠️ **必须放在 PLAINS 兜底之前**：新 biome 不加分支会落进兜底 ⇒ 长成平原
+  //   （用户明确否过「光秃秃的很奇怪」）。判据见 test-vegetation.js 的「分布与 PLAINS 不同」。
+  // ⚠️ **树叶复用既有 13 种**（用户裁定）：云杉用 giant_spruce_leaves、桦木用
+  //   giant_birch_leaves，**不新烘 native_leaves_***（cutout 内存余量只 6.17 MiB）。
+  // ⚠️ **salt 用新编号 900~91x**，不复用既有 1..24 / 800..805 ——
+  //   复用会静默改变既有档的抽签结果（vegetation.js:200 注释记的 seed+15 教训）。
+  if (biome === 'native_taiga') {
+    // 针叶林：密云杉（上游 4~6 棵/列 ≈ 0.028/格）+ 少量蘑菇
+    if (seededRandom(wx, wz, seed + 900) < 0.028) {
+      return { tree: { type: 'big', customLog: 'native_log_spruce', customLeaf: 'giant_spruce_leaves' } };
+    }
+    if (seededRandom(wx, wz, seed + 901) < 0.02) return { plant: 'native_brown_mushroom' };
+    if (seededRandom(wx, wz, seed + 902) < 0.04) return { plant: 'short_grass' };
+    return {};
+  }
+  if (biome === 'native_birch') {
+    // 桦木林：密桦木（用既有 giant_birch_leaves）+ 花草
+    if (seededRandom(wx, wz, seed + 903) < 0.026) {
+      return { tree: { type: 'big', customLog: 'birch_log', customLeaf: 'giant_birch_leaves' } };
+    }
+    if (seededRandom(wx, wz, seed + 904) < 0.05) return { plant: 'short_grass' };
+    if (seededRandom(wx, wz, seed + 905) < 0.02) return { plant: 'azure_bluet' };
+    return {};
+  }
+  if (biome === 'native_snowy') {
+    // 雪原：稀疏云杉（上游 0.3 棵/列 ≈ 0.002/格）+ 极少量枯丛
+    if (seededRandom(wx, wz, seed + 906) < 0.002) {
+      return { tree: { type: 'big', customLog: 'native_log_spruce', customLeaf: 'giant_spruce_leaves' } };
+    }
+    if (seededRandom(wx, wz, seed + 907) < 0.006) return { plant: 'dead_bush' };
+    return {};
+  }
+  if (biome === 'native_mountain') {
+    // 山地：高海拔裸岩，但**不是全空**（用户：不能光秃秃）——
+    // 点状耐寒植被 + 少量云杉与树苗
+    if (seededRandom(wx, wz, seed + 908) < 0.004) {
+      return { tree: { type: 'default', customLog: 'native_log_spruce', customLeaf: 'giant_spruce_leaves' } };
+    }
+    if (seededRandom(wx, wz, seed + 909) < 0.02) return { plant: 'short_grass' };
+    if (seededRandom(wx, wz, seed + 910) < 0.004) return { plant: 'native_sapling_spruce' };
+    return {};
+  }
   // PLAINS 等
   if (seededRandom(wx, wz, seed + 1) < 0.005) return { tree: { type: 'default', leafMix: 'sapling' } };
   const randPlant = seededRandom(wx, wz, seed + 2);
