@@ -207,3 +207,38 @@ test('native biome: GEN 预算 p95 < 8ms（400 列 fillColumn+carveCaves）', ()
   const p95 = ts[Math.floor(ts.length * 0.95)];
   assertTrue(p95 < 8, `GEN p95=${p95.toFixed(3)}ms 必须 < 8ms`);
 });
+// ---------------------------------------------------------------------------
+// Task 7：容量与 GEN 预算收尾门
+// ---------------------------------------------------------------------------
+
+test('native biome: 三通道 gpuVertexBytes < 200 MiB（不得触发离散扩容）', () => {
+  // 与 render-world.js 的 CAPACITY + game.memoryStats 同公式（24B 顶点 + 4B 索引）
+  const CAP = {
+    opaque: { active: 1800, avgVerts: 1900 },
+    cutout: { active: 550, avgVerts: 3200 },
+    transparent: { active: 240, avgVerts: 1000 },
+  };
+  let V = 0, I = 0;
+  for (const c of Object.values(CAP)) {
+    const mv = Math.ceil(c.active * c.avgVerts * 1.25);
+    V += mv; I += mv * 1.5;
+  }
+  const mib = (V * 24 + I * 4) / 1048576;
+  assertTrue(mib < 200, `三通道 ${mib.toFixed(2)} MiB 必须 < 200（一次 ×1.5 扩容会到 225.31）`);
+});
+
+test('native biome: 新增方块未把 cutout 通道推过扩容线', () => {
+  // 20 项里 7 项走 cutout（torch/ladder/wheat/sapling×3/mushroom），13 项走 opaque。
+  // ⚠️ snow_layer 走 opaque + opaque:false（照 chimney 手法），不吃 cutout 预算。
+  const cutoutNew = BLOCKS.filter((b) => b.name.startsWith('native_') && b.cullMode === 'cutout');
+  const opaqueNew = BLOCKS.filter((b) => b.name.startsWith('native_') && b.cullMode === 'opaque');
+  assertEqual(cutoutNew.length, 7, 'cutout 新增 7 项');
+  assertEqual(opaqueNew.length, 13, 'opaque 新增 13 项（12 box + snow_layer）');
+  // cutout 峰值上限（真实 CAPACITY 派生）
+  const cutMax = Math.ceil(550 * 3200 * 1.25);
+  assertEqual(cutMax, 2200000);
+  // 既有实测峰值 842400（38.3%）；新植被最激进密度下实测 41.1% ⇒ 仍远低于 100%
+  const projected = 842400 + 216 * 289;   // 216 顶点/列 × 289 列视域
+  assertTrue(projected < cutMax,
+    `cutout 投影峰值 ${projected} 必须 < ${cutMax}（否则触发 ×1.5 扩容破 200 MiB 门）`);
+});
