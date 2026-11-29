@@ -19,6 +19,21 @@ import crypto from 'node:crypto';
 // ⚠️ **import 而非另写一份**：medieval-ship 那份是逐值相同的副本，本模块不再增加第三份。
 export { FACING_TO_ORIENT } from './giant-pyramid-fingerprint.mjs';
 
+// 映射表与替换表的唯一权威在 camp-map-data.mjs（零 node: 依赖），
+// 本模块 re-export 供 node 侧一站式 import，并把它们进指纹。
+export {
+  CAMP_BLOCK_MAP, CAMP_STAIR_MAP, CAMP_SLAB_MAP, CAMP_DOUBLE_SLAB_FULL,
+  CAMP_DOMUM_MAP, CAMP_DROP_NAMESPACES, CAMP_DROP_NAMES,
+  CAMP_SUBSTITUTION, CAMP_FLOOR_MAX_Y, CAMP_RAIL_SUFFIXES, CAMP_RAIL_NAMES,
+} from './camp-map-data.mjs';
+import {
+  CAMP_BLOCK_MAP, CAMP_STAIR_MAP, CAMP_SLAB_MAP, CAMP_DOUBLE_SLAB_FULL,
+  CAMP_DOMUM_MAP, CAMP_DROP_NAMESPACES, CAMP_DROP_NAMES,
+  CAMP_SUBSTITUTION, CAMP_FLOOR_MAX_Y, CAMP_RAIL_SUFFIXES, CAMP_RAIL_NAMES,
+} from './camp-map-data.mjs';
+import { FACING_TO_ORIENT as ORIENT_COPY } from './camp-orient-data.mjs';
+import { FACING_TO_ORIENT as ORIENT_AUTH } from './giant-pyramid-fingerprint.mjs';
+
 const ROOT = path.resolve(import.meta.dirname, '..');
 
 /**
@@ -111,6 +126,13 @@ export function fileSha256(file) {
  * 那类回归靠格数 / 尺寸 / palette 三条内容级判据兜住。
  */
 export function campInputFingerprint() {
+  // ⚠️ **两份 orient 表必须逐值相等**：浏览器副本（camp-orient-data）与 node 权威
+  //    （giant-pyramid-fingerprint）漂移会让单测全绿而真实烘焙朝向错。
+  if (JSON.stringify(ORIENT_COPY) !== JSON.stringify(ORIENT_AUTH)) {
+    throw new Error('FACING_TO_ORIENT 两份不一致：'
+      + `camp-orient-data=${JSON.stringify(ORIENT_COPY)} vs `
+      + `giant-pyramid-fingerprint=${JSON.stringify(ORIENT_AUTH)}`);
+  }
   const parts = [`stride:${CAMP_STRIDE}`];
   const sources = {};
   for (const [key, def] of Object.entries(CAMP_BUILDINGS)) {
@@ -119,6 +141,20 @@ export function campInputFingerprint() {
     sources[key] = sha;
     parts.push(`${key}:${def.source}:${def.out}:${def.role}:${sha}`);
   }
+  // ⚠️ **全部映射参数进指纹**（照 town 的口径）：改替换表一个字就变指纹
+  //    ⇒ 门禁抓到「改了表忘重烘」。
+  parts.push(`orient:${JSON.stringify(ORIENT_AUTH)}`);
+  parts.push(`blockMap:${JSON.stringify(CAMP_BLOCK_MAP)}`);
+  parts.push(`stairMap:${JSON.stringify(CAMP_STAIR_MAP)}`);
+  parts.push(`slabMap:${JSON.stringify(CAMP_SLAB_MAP)}`);
+  parts.push(`doubleSlab:${JSON.stringify(CAMP_DOUBLE_SLAB_FULL)}`);
+  parts.push(`domumMap:${JSON.stringify(CAMP_DOMUM_MAP)}`);
+  parts.push(`dropNs:${JSON.stringify(CAMP_DROP_NAMESPACES)}`);
+  parts.push(`dropNames:${JSON.stringify(CAMP_DROP_NAMES)}`);
+  parts.push(`substitution:${JSON.stringify(CAMP_SUBSTITUTION)}`);
+  parts.push(`floorMaxY:${CAMP_FLOOR_MAX_Y}`);
+  parts.push(`railSuffixes:${JSON.stringify(CAMP_RAIL_SUFFIXES)}`);
+  parts.push(`railNames:${JSON.stringify(CAMP_RAIL_NAMES)}`);
   return {
     input: crypto.createHash('sha256').update(parts.join('|')).digest('hex'),
     sources,
