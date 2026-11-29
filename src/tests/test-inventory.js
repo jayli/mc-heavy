@@ -298,3 +298,22 @@ test('createCreativeInventory: 创造模式不消耗——模拟放块 200 次�
   assertEqual(inv.getSelected().count, before, 'count 是占位字段，不参与消耗');
   assertEqual(before, DEFAULT_INVENTORY_COUNT);
 });
+
+// ---------------------------------------------------------------------------
+// 批次一 Task 5：native_ 方块进背包的图标契约
+//
+// ⚠️ 派生集合（registry − 排除集合）自动包含新方块 ⇒ 计数断言已在 Task 4 改。
+// 本 Task 补的是**图标存在性**：注册了、进包了，但 icons.json 没条目 = 背包里一个空槽
+// （calcite 就是这个状态：无 faces-data → 烘不出图标）。计数断言对此零判别力。
+// ---------------------------------------------------------------------------
+
+test('native 方块: 20 项在 icons.json 的 inventory 档里都有条目（否则背包空槽）', async () => {
+  const res = await fetch(new URL('../../assets/icons.json', import.meta.url));
+  const icons = await res.json();
+  const inv = icons.inventory || {};
+  const names = buildItemNames(makeRegistry());
+  const native = names.filter((n) => n.startsWith('native_'));
+  assertEqual(native.length, 20, '20 个 native_ 项都在物品集合里');
+  const missing = native.filter((n) => !inv[n]);
+  assertEqual(missing.join(','), '', '缺图标的 native_ 项（跑 npm run icons）');
+});
