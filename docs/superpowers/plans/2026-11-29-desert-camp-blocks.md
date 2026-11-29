@@ -64,7 +64,7 @@
 - Consumes: P0 的 29 张贴图（本任务用 `Stone_Bricks`/`Cobblestone`/`Oak_Planks`/`dark_planks`/`iron`/`procedural/handrail` 既有图）
 - Produces: `TEMPLATES.fence` / `.wall` / `.bars` / `.torch`（各是 quad 数组）；9 个方块名供后续任务引用：`oak_fence` `dark_oak_fence` `stone_brick_wall` `cobblestone_wall` `iron_bars` `torch` `wall_torch` `oak_fence_gate` `dark_oak_fence_gate`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 Create `src/tests/test-camp-blocks.js`，import `{ BLOCKS }` / `{ TEMPLATES }` / `{ FACES_DATA }` / `{ createRegistry }` / `{ FLAT_BLOCKS }`（后者从 `tools/icon-fingerprint.mjs` —— ⚠️ 它依赖 `node:fs`，**浏览器不能 import**；改为在测试里内联一份期望名单并断言 `check:data` 会核，或只测 `solid:false ⇒ geometry 非 box`）。
 
@@ -120,16 +120,16 @@ test('camp: 火把几何逐部件自发光（头 em:true / 杆 em:false）', () 
 });
 ```
 
-- [ ] **Step 2: 注册单测两处**
+- [x] **Step 2: 注册单测两处**
 
 `src/tests/index.html` 加 `import './test-camp-blocks.js';`（在 camp-textures 后）；`tools/test-tiers.mjs` 的 `UNIT_NODE_SAFE` 加 `'test-camp-blocks.js',`
 
-- [ ] **Step 3: 跑测试确认 RED**
+- [x] **Step 3: 跑测试确认 RED**
 
 Run: `node tools/run-unit-node.mjs`
 Expected: FAIL —— `TEMPLATES.fence 缺失` / `oak_fence 未声明`
 
-- [ ] **Step 4: 加 4 样几何（从 town 分支取，尺寸已验）**
+- [x] **Step 4: 加 4 样几何（从 town 分支取，尺寸已验）**
 
 Modify `src/mesh/mesher.js` 的 `TEMPLATES`，在 `horizontal_pillar` 后插入：
 ```js
@@ -156,7 +156,7 @@ torch: [
 ```
 注释说明：四者都是「沿 X 的一排」语义靠 orient 转向（同 handrailA）；横杆沿 X 贯通整格否则相邻栅栏有缝；wall 压顶宽于柱否则只是柱子；torch 逐部件 em 的理由。**栅栏宽度 8/16 比 MC 的 4/16 宽是有意偏离**（spec §4.6）。
 
-- [ ] **Step 5: 加 9 项声明**
+- [x] **Step 5: 加 9 项声明**
 
 Modify `src/voxel/blocks-data.js` 末尾（`purpur_block` 后）：
 ```js
@@ -172,23 +172,23 @@ Modify `src/voxel/blocks-data.js` 末尾（`purpur_block` 后）：
 ```
 ⚠️ 栅栏门复用 `fence` 几何是**有意偏离**（本仓无开合状态机，spec §4.6）。
 
-- [ ] **Step 6: 加贴图映射 + FLAT_BLOCKS**
+- [x] **Step 6: 加贴图映射 + FLAT_BLOCKS**
 
 Modify `src/voxel/faces-data.js`：`oak_fence:'Oak_Planks'` / `dark_oak_fence:'dark_planks'` / `stone_brick_wall:'Stone_Bricks'` / `cobblestone_wall:'Cobblestone'` / `iron_bars:'iron'` / `torch:'procedural/handrail'` / `wall_torch:'procedural/handrail'` / `oak_fence_gate:'Oak_Planks'` / `dark_oak_fence_gate:'dark_planks'`
 Modify `tools/icon-fingerprint.mjs` 的 `FLAT_BLOCKS`：加 `'torch', 'wall_torch'`（两项 `solid:false`）
 
-- [ ] **Step 7: 跑测试确认 GREEN + 门禁**
+- [x] **Step 7: 跑测试确认 GREEN + 门禁**
 
 Run: `node tools/run-unit-node.mjs` → PASS
 Run: `npm run check` → exit 0，`[形状权威]` / `[阴影投射]` / `[物品集合]` 全绿
 ⚠️ `[图标过期]` 会红（新方块无图标）—— **这是预期的**，末批 Task 5 跑 `npm run icons` 才消。若此批就要绿，先跑 icons。
 
-- [ ] **Step 8: 前缀指纹与图标**
+- [x] **Step 8: 前缀指纹与图标**
 
 Run: `npm run icons`（新方块进背包需要图标）
 Run: `npm run check` → exit 0 全绿
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add src/mesh/mesher.js src/voxel/blocks-data.js src/voxel/faces-data.js tools/icon-fingerprint.mjs src/tests/test-camp-blocks.js src/tests/index.html tools/test-tiers.mjs assets/icons-atlas.png assets/icons.json
@@ -210,7 +210,7 @@ git commit -m "feat(desert-camp): 4 样几何 + 栅栏/墙/火把/铁栏杆 9 �
 - Consumes: Task 1 的测试文件与注册
 - Produces: `TEMPLATES.ladder` / `.door` / `.trapdoor` / `.button` / `.campfire` / `.sign`；7 个方块名：`ladder` `oak_door` `spruce_door` `oak_trapdoor` `oak_button` `campfire` `oak_wall_sign`
 
-- [ ] **Step 1: 追加失败测试**
+- [x] **Step 1: 追加失败测试**
 
 在 `test-camp-blocks.js` 追加：
 ```js
@@ -252,11 +252,11 @@ test('camp: 7 项新声明的非 box 几何都显式 opaque:false', () => {
 ```
 ⚠️ 门厚断言要读真实几何变量算 bbox，不写死魔数 —— 用 `Math.min/max` 遍历 `q.v` 的 x/y 分量。
 
-- [ ] **Step 2: 跑测试确认 RED**
+- [x] **Step 2: 跑测试确认 RED**
 
 Run: `node tools/run-unit-node.mjs` → FAIL（`TEMPLATES.ladder` 缺失）
 
-- [ ] **Step 3: 加 6 样几何（尺寸从 MC elements 换算 /16）**
+- [x] **Step 3: 加 6 样几何（尺寸从 MC elements 换算 /16）**
 
 | 几何 | MC elements | 本仓 boxQuads |
 |---|---|---|
@@ -279,18 +279,18 @@ campfire: [
 ```
 ⚠️ `ladder` 零厚度不能用 `boxQuads`（它造 6 面闭合盒），要手写单 quad `{v:[[0,0,0.95],[1,0,0.95],[1,1,0.95],[0,1,0.95]], face:4, ds:true}`（照 `lilypad` 的单 quad 写法）。
 
-- [ ] **Step 4: 加 7 项声明 + 贴图映射 + FLAT_BLOCKS**
+- [x] **Step 4: 加 7 项声明 + 贴图映射 + FLAT_BLOCKS**
 
 声明（`oak_door`/`spruce_door` 用 `door` 几何 om=4；`oak_trapdoor` 用 `trapdoor` om=4；`oak_button` 用 `button` om=4；`ladder` 用 `ladder` om=4；`campfire` 用 `campfire` om=0 emissive=15 solid=false；`oak_wall_sign` 用 `sign` om=4 solid=false）
 贴图：`ladder:'ladder'` / `oak_door:['oak_door_bottom',...]`（六面同图简化，用 `oak_door_bottom`）/ `spruce_door:'spruce_door_bottom'` / `oak_trapdoor:'oak_trapdoor'` / `oak_button:'Oak_Planks'` / `campfire:'campfire_log'` / `oak_wall_sign:'Oak_Planks'`
 FLAT_BLOCKS 加 `'ladder'`? —— ⚠️ **ladder 是 solid:true**，不进；只加 `'campfire', 'oak_wall_sign'`
 
-- [ ] **Step 5: GREEN + 门禁 + icons**
+- [x] **Step 5: GREEN + 门禁 + icons**
 
 Run: `node tools/run-unit-node.mjs` → PASS
 Run: `npm run icons && npm run check` → exit 0，`[形状权威]` 绿（Review Focus #4）
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/mesh/mesher.js src/voxel/blocks-data.js src/voxel/faces-data.js tools/icon-fingerprint.mjs src/tests/test-camp-blocks.js assets/icons-atlas.png assets/icons.json
@@ -316,7 +316,7 @@ git commit -m "feat(desert-camp): 6 样新几何 + 门/活板门/梯子/按钮/�
 - 半砖 6 种 × 2 = 12：`sandstone_slab` `cut_sandstone_slab` `smooth_sandstone_slab` `stone_brick_slab` `oak_slab` `dark_oak_slab`（各含 `_updown`）
 - 墙 1：`sandstone_wall`
 
-- [ ] **Step 1: 追加失败测试**
+- [x] **Step 1: 追加失败测试**
 
 ```js
 test('camp: 砂岩系 4 整块用 P0 烘焙的贴图', () => {
@@ -346,22 +346,22 @@ test('camp: sandstone_wall 是 opaque:true（实心石墙挡 LOS）', () => {
 });
 ```
 
-- [ ] **Step 2: RED**
+- [x] **Step 2: RED**
 
 Run: `node tools/run-unit-node.mjs` → FAIL
 
-- [ ] **Step 3: 加 27 项声明**
+- [x] **Step 3: 加 27 项声明**
 
 砂岩整块 4 项照 `stone` 口径（solid+opaque+box+om:0）；`sandstone` 六面 `[sandstone, sandstone, sandstone_top, sandstone_bottom, sandstone, sandstone]`（MC `cube_bottom_top`）；`cut_sandstone`/`chiseled_sandstone` 侧面各自图 + 顶底 `sandstone_top`；`smooth_sandstone` 六面全 `sandstone_top`。
 台阶正置 `geometry:"cobblestone_step"` om=4，倒置 `geometry:"planks_step_updown"` om=4，全 `opaque:false`。
 半砖正置 `half_block` om=0，倒置 `half_block_updown` om=0，全 `opaque:false`。
 `sandstone_wall` 用 `wall` 几何 `opaque:true`，贴图 `sandstone`（**侧面，不是 top** —— MC `template_wall_post` 的 `wall` 键）。
 
-- [ ] **Step 4: GREEN + icons + check**
+- [x] **Step 4: GREEN + icons + check**
 
 Run: `node tools/run-unit-node.mjs && npm run icons && npm run check` → 全绿
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/voxel/blocks-data.js src/voxel/faces-data.js src/tests/test-camp-blocks.js assets/icons-atlas.png assets/icons.json
@@ -384,7 +384,7 @@ git commit -m "feat(desert-camp): 砂岩系与台阶半砖变体 27 项声明（
 ⚠️ **床与挂牌已在 spec §4.1 裁定映射到既有方块，不新增声明**。故本任务实际是 **10 项整块**：`barrel` `crafting_table` `furnace` `target` `pumpkin` `coarse_dirt` `polished_andesite` `dirt_path` `gravel` `spruce_planks`。
 （`gravel`/`spruce_planks`/`dirt_path` 在 town 分支有先例，本仓当前无。）
 
-- [ ] **Step 1: 追加失败测试**
+- [x] **Step 1: 追加失败测试**
 
 ```js
 test('camp: 10 项整块都是 box + solid + opaque', () => {
@@ -405,7 +405,7 @@ test('camp: 熔炉正面用 furnace_front（不是六面同图）', () => {
 });
 ```
 
-- [ ] **Step 2: RED → 实现 → GREEN**
+- [x] **Step 2: RED → 实现 → GREEN**
 
 贴图映射（MC 模型实测）：
 - `barrel`: `[barrel_side ×4, barrel_top, barrel_bottom]`（om=4）
@@ -417,7 +417,7 @@ test('camp: 熔炉正面用 furnace_front（不是六面同图）', () => {
 
 ⚠️ `polished_andesite` 本仓 `stone_andesite` 是**近似映射**（spec §7 未核边界），记入注释。
 
-- [ ] **Step 3: icons + check + Commit**
+- [x] **Step 3: icons + check + Commit**
 
 ```bash
 git add src/voxel/blocks-data.js src/voxel/faces-data.js src/tests/test-camp-blocks.js assets/icons-atlas.png assets/icons.json
@@ -432,7 +432,7 @@ git commit -m "feat(desert-camp): 桶/工作台/熔炉/靶子/南瓜等 10 项�
 - Modify: `src/tests/test-camp-blocks.js`（总数与前缀指纹的最终断言）
 - Modify: `docs/superpowers/plans/2026-11-29-desert-camp-blocks.md`（执行记录）
 
-- [ ] **Step 1: 核对总数与指纹**
+- [x] **Step 1: 核对总数与指纹**
 
 Run:
 ```bash
@@ -447,7 +447,7 @@ console.log('全量指纹',r.fingerprint());
 ```
 Expected: 前缀指纹 `16d99151`；新增 = 9+7+27+10 = **53 项**（spec §2.13 估 50，实核 53 —— 差异来自砂岩台阶/半砖比估算多两种，记入执行记录）
 
-- [ ] **Step 2: 加总数断言到测试**
+- [x] **Step 2: 加总数断言到测试**
 
 ```js
 test('camp: 新增 53 项且前 159 项 id 语义未变', () => {
@@ -457,19 +457,19 @@ test('camp: 新增 53 项且前 159 项 id 语义未变', () => {
 });
 ```
 
-- [ ] **Step 3: 最小充分集**
+- [x] **Step 3: 最小充分集**
 
 Run: `npm run check` → exit 0
 Run: `node tools/run-unit-node.mjs` → PASS
 Run: `npx playwright test tests/unit-fast.spec.mjs` → **failed 必须仍是 12 且分布不变**（既有问题），新增用例全通过
 
-- [ ] **Step 4: 负向验证（Review Focus #1/#2/#3 各一次）**
+- [x] **Step 4: 负向验证（Review Focus #1/#2/#3 各一次）**
 
 1. 把某项声明从末尾移到中间（`edit` 注入，读回确认）→ 前缀指纹断言必须 FAIL → `cp` 还原
 2. 把 `oak_fence` 的 `opaque:false` 删掉 → 通道断言必须 FAIL → 还原
 3. 把 `sandstone_stairs_updown` 的几何改成 `cobblestone_step_updown` → 镜像断言必须 FAIL → 还原
 
-- [ ] **Step 5: 补执行记录 + Commit**
+- [x] **Step 5: 补执行记录 + Commit**
 
 ```bash
 git add src/tests/test-camp-blocks.js docs/superpowers/plans/2026-11-29-desert-camp-blocks.md
@@ -490,3 +490,82 @@ git commit -m "test(desert-camp): 方块总数与前缀指纹终局断言 + P1 �
 ## 后续（P2~P6）
 
 蓝图入库 + `bake-desert-camp.mjs` → 锚点/台地/布局 → GEN 接线 → 容量与 genP95 实测 → Tier 4 像素。
+---
+
+## 执行记录（2026-11-29，分支 feat/desert-camp）
+
+5 个任务全部完成，分 5 批提交。与计划的偏差：
+
+### ① P0 贴图清单漏了 5 张（本批补齐）
+
+P0 只算了「必须新增 PNG」的 9 种功能方块，把 `ladder` / `coarse_dirt` / `gravel` /
+`dirt_path_side` / `dirt_path_top` 判为「可复用近似图」（`procedural/handrail` / `dirt_podzol` /
+`stone_diorite`）。实施时发现那不是原版材质：
+
+| 贴图 | P0 的判定 | 实际 | 补在哪批 |
+|---|---|---|---|
+| `ladder` | 复用 procedural/handrail（木杆图） | 原版是梯级图 | Task 2 |
+| `coarse_dirt` | 复用 dirt_podzol_top | 原版粗土有独立纹理 | Task 4 |
+| `gravel` | 复用 stone_diorite | 原版砂砾是碎石不是闪长岩 | Task 4 |
+| `dirt_path_side` / `_top` | 复用 dirt_podzol_* | 原版土路有草沿过渡 | Task 4 |
+
+⇒ 贴图 **29 → 34 张**，atlas **207 → 212 tile**。指纹随之变三次，每次都重烘 + 重跑门禁。
+
+### ② 既有计数断言按口径更新（不是放宽）
+
+每批都撞到硬编码计数的冻结断言。逐条按**实算值**更新并同步算式注释：
+
+| 断言 | 起点 | Task1 | Task2 | Task3 | Task4 |
+|---|---:|---:|---:|---:|---:|
+| `BLOCKS.length` | 159 | 168 | 175 | 202 | **212** |
+| 背包物品集合 | 149 | 158 | 165 | 192 | **202** |
+| 朝向启用 om>0 | 46 | 55 | 61 | 72 | **76** |
+| 朝向不参与 om=0 | 113 | 113 | 114 | 130 | **136** |
+| 湿地分类覆盖 | 150 | 159 | 166 | 193 | **203** |
+
+⚠️ **两条「改动放大器」型断言改成钉区间**（不是放宽）：
+`test-stone-bricks.js` 与 `test-bush-grass.js` 原本钉 `BLOCKS.length === 159` +
+`slice(155)` 全等，任何一次正当的末尾追加都会推翻它们。改为钉
+`slice(155, 159)` 逐项相等 + `length >= 159` —— 真意图是「石砖四项永占 id 155~158」，
+现在后续追加多少项都不影响它，而中间插入仍会红。
+
+### ③ 新增方块必须进湿地分类表（真判据，不是计数）
+
+`test-wet-surface.js` 的「全部 opaque/cutout 方块都已显式分类」是**真契约** ——
+漏分类会让新方块在雨天不湿（静默失效）。53 项逐项按同材既有方块的语义归类：
+石墙/砂岩→STONE、木栅栏/门/台阶→WOOD、铁栏杆→METAL、火把/营火→NONE、
+smooth_sandstone→POLISHED、土/砂砾→SOIL、南瓜→PLANT。
+
+### 实测证据
+
+| 检查 | 结果 |
+|---|---|
+| `BLOCKS.length` | **212** = 159 + 53（9+7+27+10） |
+| `fingerprintOfPrefix(159)` | **`16d99151`**（与 P1 起点逐位相同 ⇒ 旧存档可读） |
+| 全量指纹 | `83c9faf6` |
+| `TEMPLATES` | 18 → **28**（10 样新几何全在） |
+| `npm run check` | exit 0；`[形状权威] 181 等轴测 + 21 平面`、`[物品集合] 202`、`[图标过期] 202 项全匹配`、`[兵营贴图] 34 张` |
+| Node 单测 | 131 文件 / **2788 例全通过**（P1 新增 24 例） |
+| atlas | 212 tile |
+
+### 三处负向验证（全部精确命中后 cp 还原）
+
+1. **中间插入一项**（在 `stone` 后插 `__probe_inserted__`）→ 前缀指纹断言报
+   `Expected 16d99151, got 7895f166` ⇒ 真能抓到位移
+2. **删掉 `oak_fence` 的 `opaque:false`** → 报 `Expected false, got undefined`
+   ⇒ 真能抓到漏写（那会让它剔邻居面 + 挡炮塔 LOS）
+3. **`sandstone_stairs_updown` 改用 `cobblestone_step_updown`** → 报
+   `Expected planks_step_updown, got cobblestone_step_updown` ⇒ 真能抓到镜像陷阱
+
+### 浏览器轻档
+
+`tests/unit-fast.spec.mjs` 的 12 例 `node:fs` 失败是 **HEAD 既有问题**
+（P0 已用 page.route 对照证明：main 2742 例 12 failed vs 本分支同分布）。
+本批新增 24 例两侧都通过，实测：
+
+| 侧 | total | passed | failed |
+|---|---:|---:|---:|
+| Node 轻档 | 2788 | 2788 | 0 |
+| 浏览器轻档 | 2788 | 2776 | **12**（既有） |
+
+⇒ total 两侧一致（新增 24 例都被跑到），failed 仍是那 12 例 `node:fs`，分布未变。

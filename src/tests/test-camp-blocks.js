@@ -318,3 +318,29 @@ test('camp: 前 159 项前缀指纹仍为 16d99151（末尾追加不清档）', 
   assertEqual(reg.fingerprintOfPrefix(159), '16d99151',
     '前 159 项 id 语义必须未变 —— 中间插入/删除/换序会清掉玩家手工建造');
 });
+
+// ==================== Task 5：终局总数 ====================
+
+test('camp: P1 共新增 53 项（BLOCKS 212）且无重名', () => {
+  assertEqual(BLOCKS.length, 212, '159 既有 + 53 新增（9+7+27+10）');
+  const all = [...BATCH1, ...BATCH2, ...BATCH3, ...BATCH4];
+  assertEqual(all.length, 53, '四批清单合计 53');
+  assertEqual(new Set(all).size, 53, '四批之间无重名');
+  // 新增项必须恰好是 BLOCKS 的 159 之后部分（逐项按序）
+  assertEqual(BLOCKS.slice(159).map((b) => b.name).join(','), all.join(','),
+    '新增 53 项必须按批次顺序追加在末尾');
+});
+
+test('camp: 53 项的 geometry 全部有对应模板（无静默 fallback 立方体）', () => {
+  for (const n of [...BATCH1, ...BATCH2, ...BATCH3, ...BATCH4]) {
+    const g = defOf(n).geometry;
+    if (g === 'box' || g === undefined) continue;
+    assertNotNull(TEMPLATES[g], `${n} 的 geometry "${g}" 无 TEMPLATES 条目`);
+  }
+});
+
+test('camp: 10 样新几何全在 TEMPLATES（4 cherry-pick + 6 新建）', () => {
+  for (const g of ['fence', 'wall', 'bars', 'torch', 'ladder', 'door', 'trapdoor', 'button', 'campfire', 'sign']) {
+    assertNotNull(TEMPLATES[g], `TEMPLATES.${g} 缺失`);
+  }
+});
