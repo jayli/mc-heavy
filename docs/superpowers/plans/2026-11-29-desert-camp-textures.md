@@ -64,7 +64,7 @@
 - Consumes: 无（首个任务）
 - Produces: 目录常量将被 Task 3 引用为 `CAMP_SRC_DIR = <root>/assets/desert-camp/src/textures`；29 个文件名 = Task 3 定义表的 `source` 字段值。
 
-- [ ] **Step 1: 确认 29 张源图存在且尺寸已知**
+- [x] **Step 1: 确认 29 张源图存在且尺寸已知**
 
 Run:
 ```bash
@@ -80,7 +80,7 @@ console.log('总数',names.length,'异常',bad);
 ```
 Expected: `总数 29 异常 0`
 
-- [ ] **Step 2: 复制 29 张到入库目录**
+- [x] **Step 2: 复制 29 张到入库目录**
 
 Run（`cp` 逐个字面路径，不用通配符；目标目录先建）:
 ```bash
@@ -89,7 +89,7 @@ mkdir -p assets/desert-camp/src/textures
 然后对 Step 1 那 29 个名字逐个 `cp <上游>/blocks/<name>.png assets/desert-camp/src/textures/<name>.png`。
 用一条 `node` 脚本做复制也可以，但**必须先打印全部 29 个目标路径再执行复制**（AGENTS.md 破坏性动作规则 4 的同款谨慎：写入前确认目标）。
 
-- [ ] **Step 3: 写 README.md**
+- [x] **Step 3: 写 README.md**
 
 内容必须含（照 `assets/stone-bricks/src/README.md` 的口径）：
 - 本目录是**烘焙输入，不是渲染资源**；产物落 `assets/textures/`，由 `npm run camptextures` 生成，之后必须 `npm run atlas` + `npm run icons`。
@@ -99,7 +99,7 @@ mkdir -p assets/desert-camp/src/textures
 - **两张动画条**：`campfire_log_lit`（16×64 / 4 帧）、`campfire_fire`（16×128 / 8 帧），烘焙取**第 0 帧**。
 - 关联设计稿：`docs/superpowers/specs/2026-11-29-desert-camp-design.md` §4.1。
 
-- [ ] **Step 4: 验证入库完整性与目录隔离**
+- [x] **Step 4: 验证入库完整性与目录隔离**
 
 Run:
 ```bash
@@ -116,7 +116,7 @@ Expected: `入库 29 张` + `误入 assets/textures 的同名文件: 无`
 ⚠️ **这条只在烘焙前成立**：Task 4 会在 `assets/textures/` 产出同名产物，那之后同名是正常的。
 本步的目的是确认**复制阶段没把源图写错目录**（特别是 16×64 / 16×128 那两张）。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add assets/desert-camp/src/textures assets/desert-camp/src/README.md
@@ -139,7 +139,7 @@ git commit -m "chore(desert-camp): 29 张原版贴图素材入库（minecraft-as
   - `frameAt(img, frame, size) -> {width, height, data}` — 从动画条切第 `frame` 帧；`img` 是 `{width,height,data}`（pngjs 形状）；非动画条（`height === size`）时 `frame` 必须为 0，否则 throw。
   - `meanRgb(img) -> [number, number, number]` — alpha ≥ 8 的像素逐通道均值；零不透明像素时 throw。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 Create `src/tests/test-camp-textures.js`，import `{ frameAt, meanRgb }` from `'../../tools/camp-textures-parse.mjs'`，用 `runner.js` 的 `test` 与 `assert.js` 的断言。**喂合成图，不读真实 PNG**（浏览器无 pngjs）。
 
@@ -197,36 +197,36 @@ test('meanRgb: 零不透明像素必须 throw', () => {
 });
 ```
 
-- [ ] **Step 2: 注册单测（两处，漏一处会静默丢覆盖）**
+- [x] **Step 2: 注册单测（两处，漏一处会静默丢覆盖）**
 
 Modify `src/tests/index.html`：在 `import './test-stone-bricks.js';` 后加 `import './test-camp-textures.js';`
 Modify `tools/test-tiers.mjs`：`UNIT_NODE_SAFE` 数组里 `'test-stone-bricks.js',` 后加 `'test-camp-textures.js',`
 
-- [ ] **Step 3: 跑测试确认 RED**
+- [x] **Step 3: 跑测试确认 RED**
 
 Run: `npx playwright test tests/unit-fast.spec.mjs`
 Expected: FAIL —— `tools/camp-textures-parse.mjs` 不存在（模块解析失败）。
 ⚠️ `UNIT_LIGHT = UNIT_NODE_SAFE − UNIT_HEAVY`（`test-tiers.mjs:261`），所以 Step 2 加了白名单后
 新单测**自动进轻档**；该 spec 还断言「实际跑到的文件集合 ≡ 轻档清单」，漏注册 `index.html` 也会红。
 
-- [ ] **Step 4: 实现纯函数模块**
+- [x] **Step 4: 实现纯函数模块**
 
 Create `tools/camp-textures-parse.mjs`，导出 `frameAt(img, frame, size)` 与 `meanRgb(img)`。
 **零 `node:` 依赖**（浏览器要 import）。文件头注释说明：这是纯函数模块，`camp-textures-fingerprint.mjs` 从它 re-export；`src/**` 只能 import 本文件，不能 import 指纹模块（后者依赖 `node:fs` → Worker 白屏）。
 
 `frameAt` 的校验顺序（测试已钉）：`img.width !== size` throw → `img.height % size !== 0` throw → `frame` 越界 throw → 非动画条且 `frame > 0` throw → 拷贝 `frame * size * width` 起的 `size * width * 4` 字节。
 
-- [ ] **Step 5: 跑测试确认 GREEN**
+- [x] **Step 5: 跑测试确认 GREEN**
 
 Run: `npx playwright test tests/unit-fast.spec.mjs`
 Expected: PASS（0 failed）
 
-- [ ] **Step 6: 负向验证（注入缺陷必须真红）**
+- [x] **Step 6: 负向验证（注入缺陷必须真红）**
 
 用 `edit` 把 `meanRgb` 的 `alpha >= 8` 改成 `alpha >= 0`（把透明像素算进去），**读回源码确认注入落地**，重跑 Step 5 的命令 → 必须 FAIL 在 `meanRgb: 只算 alpha>=8` 与 `alpha=8 计入` 两条。
 还原：先 `cp tools/camp-textures-parse.mjs /tmp/camp-parse-backup.mjs` 再注入，还原用 `cp` 回来（**不用 `git checkout`**）。
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add tools/camp-textures-parse.mjs src/tests/test-camp-textures.js src/tests/index.html tools/test-tiers.mjs
@@ -254,7 +254,7 @@ git commit -m "feat(desert-camp): 贴图切帧与均值纯函数 + 8 条单测"
   - `campTexturesInputFingerprint()` → `{ input: string, sources: {[key]: string} }`
   - re-export `frameAt` / `meanRgb`
 
-- [ ] **Step 1: 写定义表与冻结值**
+- [x] **Step 1: 写定义表与冻结值**
 
 Create `tools/camp-textures-fingerprint.mjs`。29 项的 `frame` 除 `campfire_log_lit` / `campfire_fire` 为 **0**（取第 0 帧，源分别是 4 帧 / 8 帧条）外全部 0；`source` 与 `out` 同名 `<name>.png`。
 
@@ -297,7 +297,7 @@ Create `tools/camp-textures-fingerprint.mjs`。29 项的 `frame` 除 `campfire_l
 `campTexturesInputFingerprint()` 的 parts 必须含：`tile:16`、`version:1.20.2`、逐张 `<name>:<source>:<out>:frame=<n>:<sha256>:mean=<r,g,b>:opaque=<n>`。
 文件头注释写明已知盲区（照 `stone-bricks-fingerprint.mjs`）：只改**算法实现**而不动参数/素材时指纹不变，那类回归靠尺寸/均值/不透明格数三条内容级判据兜住。
 
-- [ ] **Step 2: 验证冻结值与真实源图一致（这是「断言前先在真实数据上跑一次」）**
+- [x] **Step 2: 验证冻结值与真实源图一致（这是「断言前先在真实数据上跑一次」）**
 
 Run:
 ```bash
@@ -319,12 +319,12 @@ console.log('29 张核对，不符',bad);
 ```
 Expected: `29 张核对，不符 0`
 
-- [ ] **Step 3: 验证指纹对参数敏感**
+- [x] **Step 3: 验证指纹对参数敏感**
 
 Run: 临时把 `CAMP_ASSETS_VERSION` 改成 `'1.21.1'`（用 `edit`，读回确认），算指纹 → 必须与改前不同；还原后指纹回到原值。
 Expected: 两次指纹不同，还原后一致。
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add tools/camp-textures-fingerprint.mjs
@@ -344,23 +344,23 @@ git commit -m "feat(desert-camp): 29 张贴图的定义表、冻结均值与输�
 - Produces: `assets/textures/<29 张>.png` + `assets/textures/desert_camp_textures.meta.json`，meta 形状：
   `{ version: 1, tileSize: 16, assetsVersion: '1.20.2', textures: { [name]: { source, sourceSha256, out, frame, srcSize: [w,h], outSize: 16, outMean: [r,g,b], targetMean: [r,g,b], opaqueCells: number } }, fingerprints: { input, sources } }`
 
-- [ ] **Step 1: 实现烘焙器**
+- [x] **Step 1: 实现烘焙器**
 
 Create `tools/bake-camp-textures.mjs`，照 `tools/bake-stone-bricks.mjs` 的结构：
 读源图（缺失 throw，提示「素材入库，缺失 = 仓库损坏」）→ `frameAt` 切帧 → `meanRgb` 断言（容差 0.05/通道，偏离 throw 并打印 got/want/dev）→ **不透明格数断言**（与 `CAMP_OPAQUE_CELLS` 不等则 throw）→ 写 PNG → 收集 record。
 末尾写 meta（含 `assetsVersion`）+ 打印指纹 + 打印 `⚠️ 接着必须跑：npm run atlas && npm run icons`。
 `invokedDirectly` 守卫照抄 `bake-stone-bricks.mjs:130`。
 
-- [ ] **Step 2: 加 npm 脚本**
+- [x] **Step 2: 加 npm 脚本**
 
 Modify `package.json`：在 `"stonebricks"` 行附近加 `"camptextures": "node tools/bake-camp-textures.mjs",`
 
-- [ ] **Step 3: 跑烘焙**
+- [x] **Step 3: 跑烘焙**
 
 Run: `npm run camptextures`
 Expected: exit 0，29 行逐张输出（`<name> 16×16 → 16×16 均值 … 不透明 …`），末尾打印指纹与 atlas/icons 提示。
 
-- [ ] **Step 4: 验证产物尺寸全部 16×16（Review Focus 第 1 条）**
+- [x] **Step 4: 验证产物尺寸全部 16×16（Review Focus 第 1 条）**
 
 Run:
 ```bash
@@ -378,13 +378,13 @@ console.log('产物尺寸核对，异常',bad);
 Expected: `产物尺寸核对，异常 0`
 ⚠️ 特别确认 `campfire_fire` 与 `campfire_log_lit` 是 16×16（源是 16×128 / 16×64）。
 
-- [ ] **Step 5: 负向验证（切帧被绕过必须真红）**
+- [x] **Step 5: 负向验证（切帧被绕过必须真红）**
 
 先 `cp tools/bake-camp-textures.mjs /tmp/bake-camp-backup.mjs`。
 用 `edit` 把烘焙器里的 `frameAt(src, def.frame, SIZE)` 改成直接用 `src`（绕过切帧），**读回确认注入落地**，重跑 `npm run camptextures` → 必须 throw 在 `campfire_log_lit` 的尺寸或均值断言上。
 还原用 `cp /tmp/bake-camp-backup.mjs tools/bake-camp-textures.mjs`，重跑烘焙确认 exit 0。
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add tools/bake-camp-textures.mjs package.json assets/textures/desert_camp_textures.meta.json
@@ -406,12 +406,12 @@ git commit -m "feat(desert-camp): 贴图烘焙器 + 29 张 16x16 产物"
 - Consumes: Task 3 的指纹模块（动态 import，照 `STONE_TEX` 的写法）、Task 4 的 meta
 - Produces: `[兵营贴图]` 检查环节，失败进 `failures`，成功进 `infos`
 
-- [ ] **Step 1: 加 import**
+- [x] **Step 1: 加 import**
 
 Modify `tools/check-data.mjs`：在 `const STONE_TEX = await import('./stone-bricks-fingerprint.mjs');`（第 113 行附近）后加
 `const CAMP_TEX = await import('./camp-textures-fingerprint.mjs');`
 
-- [ ] **Step 2: 写检查函数**
+- [x] **Step 2: 写检查函数**
 
 在 `checkStoneBrickTextures()` 之后加 `checkCampTextures()`，判据（照石砖环节的结构）：
 1. meta 存在且是合法 JSON（缺 → `fail('缺 meta（跑 npm run camptextures）')` 并 return）
@@ -421,17 +421,17 @@ Modify `tools/check-data.mjs`：在 `const STONE_TEX = await import('./stone-bri
 5. 成功行 `infos.push` 必须涵盖全部判据（照石砖环节的 ⚠️ 注释），格式：
    `[兵营贴图] 29 张 16² 产物 / 均值与不透明格数全部命中 / 源指纹匹配（minecraft-assets 1.20.2，含 2 张动画取第 0 帧）`
 
-- [ ] **Step 3: 加调用点（漏这行门禁永不执行）**
+- [x] **Step 3: 加调用点（漏这行门禁永不执行）**
 
 Modify `tools/check-data.mjs`：在 `checkStoneBrickTextures();`（第 4609 行附近）后加
 `checkCampTextures();          // 兵营贴图：29 张 16×16 + 指纹 + 均值 + 不透明格数（⚠️ 漏了本行则门禁永不执行）`
 
-- [ ] **Step 4: 跑门禁确认 GREEN**
+- [x] **Step 4: 跑门禁确认 GREEN**
 
 Run: `npm run check`
 Expected: exit 0，输出含 `✓ [兵营贴图] 29 张 16² 产物 …`
 
-- [ ] **Step 5: 负向验证（三条判据各注入一次）**
+- [x] **Step 5: 负向验证（三条判据各注入一次）**
 
 先 `cp tools/check-data.mjs /tmp/check-data-backup.mjs`。逐条注入 → 跑 `npm run check` 必须 FAIL → `cp` 还原：
 1. 把 `CAMP_TARGET_MEAN.sandstone` 的第一个值 +1（在指纹模块里改，读回确认）→ 必须报均值偏离 **且** 报指纹不匹配
@@ -440,7 +440,7 @@ Expected: exit 0，输出含 `✓ [兵营贴图] 29 张 16² 产物 …`
 
 ⚠️ 每条注入后都要**读回源码确认落地**（用 `edit` 不用 `sed`），还原一律 `cp` 副本。
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add tools/check-data.mjs
@@ -459,23 +459,23 @@ git commit -m "feat(desert-camp): check:data 新增兵营贴图契约（指纹/�
 - Consumes: Task 4 的 29 张产物
 - Produces: atlas tile 数 178 → 207；`check:data` 的 `[引用完整性]` 与 `[图标 manifest]` 仍绿
 
-- [ ] **Step 1: 跑 atlas**
+- [x] **Step 1: 跑 atlas**
 
 Run: `npm run atlas`
 Expected: exit 0，tile 数 207（178 + 29）
 
-- [ ] **Step 2: 跑 icons**
+- [x] **Step 2: 跑 icons**
 
 Run: `npm run icons`
 Expected: exit 0
 ⚠️ 本轮**不加方块声明**，故背包集合不变、图标数应不变。若图标数变了说明误改了 `blocks-data.js`。
 
-- [ ] **Step 3: 跑 atlas 契约 spec（Review Focus 第 4 条）**
+- [x] **Step 3: 跑 atlas 契约 spec（Review Focus 第 4 条）**
 
 Run: `npx playwright test tests/atlas.spec.mjs`
 Expected: PASS —— 它断言 `report.count === pngCount('.') + pngCount('procedural') + pngCount('inventory-icons') + pngCount('bed')`，能抓到「源图误入 assets/textures」。
 
-- [ ] **Step 4: 跑最小充分集**
+- [x] **Step 4: 跑最小充分集**
 
 Run: `npm run check`
 Expected: exit 0，`[兵营贴图]` / `[引用完整性]` / `[图标 manifest]` / `[图标过期]` 全绿
@@ -483,13 +483,13 @@ Expected: exit 0，`[兵营贴图]` / `[引用完整性]` / `[图标 manifest]` 
 Run: `npx playwright test tests/unit-fast.spec.mjs tests/atlas.spec.mjs`
 Expected: PASS（0 failed）
 
-- [ ] **Step 5: 确认架构红线（Review Focus 第 5 条）**
+- [x] **Step 5: 确认架构红线（Review Focus 第 5 条）**
 
 Run: `npm run check:arch`
 Expected: exit 0 —— 若 `src/tests/test-camp-textures.js` 误 import 了指纹模块（依赖 `node:fs`），这里或浏览器单测会抓到。
 补充确认：`grep -n "camp-textures" src/tests/test-camp-textures.js` 只应出现 `camp-textures-parse.mjs`，不含 `camp-textures-fingerprint.mjs`。
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add assets/atlas.png assets/atlas.json assets/icons-atlas.png assets/icons.json
@@ -511,3 +511,69 @@ git commit -m "chore(desert-camp): 29 张新贴图入世界图集与背包图标
 
 spec §6 的 P1~P6：方块声明 ~50 项 + 4 样几何 cherry-pick + 6 样新几何 → 蓝图烘焙 → 锚点/台地/布局 → GEN 接线 → 容量与 genP95 实测 → Tier 4 像素。
 每期单独立计划，因为它们各自有独立的验收门与冻结预算。
+---
+
+## 执行记录（2026-11-29，分支 feat/desert-camp）
+
+6 个任务全部完成，34 个步骤已勾选。与计划的偏差：
+
+- **单测 12 条而非 8 条**：Task 2 实施时补了 4 条边界（8 帧条取第 0 帧 / 负帧号 / 宽度不符 /
+  meanRgb 三通道独立），都是既有判据的自然延伸，不改动设计。
+- **Task 6 的 icons 无 diff**：本轮不加方块声明 ⇒ 背包集合不变（149 项），
+  `npm run icons` 跑过但产物逐字节相同。计划 Step 2 的预期正是「图标数应不变」，符合。
+- **atlas tile 数 178 → 207**，与计划预测一致。
+
+### 实测证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run check` | exit 0；`✓ [兵营贴图] 29 张 16² 产物 / 均值与不透明格数全部命中 / 源指纹匹配（minecraft-assets 1.20.2，含 2 张动画取第 0 帧）` |
+| `npm run camptextures` | exit 0，29 张逐张输出，指纹 `257ed9392403a85e…` |
+| `npm run atlas` | exit 0，`207 tiles → assets/atlas.png (2048x2048)` |
+| `npm run icons` | exit 0，149 项不变 |
+| Node 单测轻档 | 130 文件 / **2754 例全通过**（含新增 12 例） |
+| `tests/atlas.spec.mjs` | 3 passed |
+| `tests/unit-fast.spec.mjs`（浏览器侧） | **12 failed —— HEAD 既有问题，非本改动**，见下 |
+| 产物尺寸核对 | 29 张全 16×16（含 `campfire_fire` / `campfire_log_lit`） |
+| 源图逐字节核对 | 29 张与上游 sha256 一致 |
+
+### 五处负向验证（全部真红后 cp 还原）
+
+1. `meanRgb` 的 `alpha>=8` → `>=0`：3 例真红（只算 alpha≥8 / 边界 / 零不透明 throw）
+2. 指纹模块版本号 `1.20.2` → `1.21.1`：指纹从 `257ed939…` 变 `696cdaa9…`，还原后回基准
+3. 烘焙器绕过 `frameAt`：`campfire_log_lit` 报整条均值 `110.8594/88.4482/54.4355`
+   ≠ 第 0 帧标定 `108.3477/85.125/52.418`（正是计划预判的失效）
+4. `CAMP_TARGET_MEAN.sandstone` +1：**同时**报均值偏离与指纹不匹配
+5. `CAMP_OPAQUE_CELLS.pumpkin_stem` 35→36：报「不透明格数 35 ≠ 标定 36（透明区形状变了）」
+6. meta 里 `campfire_fire.frame` 0→1：报「meta 帧号 1 ≠ 定义表 0（改了取帧参数要重烘）」
+
+（计划列了 5 处，实际做了 6 处 —— Task 3 的版本号敏感性单独验了一次。）
+
+### ⚠️ 浏览器轻档的 12 例失败是 HEAD 既有问题（已用对照证明）
+
+`tests/unit-fast.spec.mjs` 报 12 failed，但**全部不在本改动的文件里**：
+
+| 文件 | 失败例数 | 错误 |
+|---|---:|---|
+| `test-wet-surface.js` | 1 | `TypeError: Failed to fetch dynamically imported module: node:fs` |
+| `test-puddle-reflect.js` | 2 | 同上 |
+| `test-cloud-shade.js` | 9 | 同上 |
+
+**根因**：这三个文件在 `UNIT_NODE_SAFE` 白名单里（Node 侧跑正常），但它们的 `codeOf()`
+用 `await import('node:fs')` 读源码做接线断言 —— 浏览器无法解析 `node:` 协议。
+它们同时注册在 `src/tests/index.html`，所以浏览器轻档会跑到并失败。
+
+**对照证据**（`page.route` 在浏览器侧换回 main 版 `index.html` + 去掉 camp 文件的档位清单，
+不动工作区）：
+
+| 装配 | total | failed | 分布 |
+|---|---:|---:|---|
+| main 版 | 2742 | **12** | wet-surface 1 / puddle-reflect 2 / cloud-shade 9 |
+| 本分支 | 2754 | **12** | 完全相同 |
+
+⇒ 新增 12 例（2754−2742）**全部通过**，failed 数与分布逐位不变。
+三个文件与 main **逐字节相同**（`git diff --quiet main..HEAD -- <file>` 全部通过）。
+
+按 CLAUDE.md「不修无关 bug，在最终消息里提」的口径，**本改动不修它**。
+建议另立项：把这三个文件的 `codeOf` 断言拆成 Node-only spec，或从 `index.html` 注册里移除
+（它们本就是「Node 侧读源码」类判据，浏览器侧无意义）。
