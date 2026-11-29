@@ -238,6 +238,42 @@ export const FACES_DATA = {
   oak_button: 'Oak_Planks',
   campfire: 'campfire_log',
   oak_wall_sign: 'Oak_Planks',
+  // ---- P1 Task 3：砂岩系与台阶半砖（27 项）----
+  // 六面顺序 [+X,-X,+Y,-Y,+Z,-Z]，MC 模型实测：
+  //   sandstone = cube_bottom_top（顶 top / 底 bottom / 侧 sandstone）
+  //   cut/chiseled = cube_column（顶底 sandstone_top / 侧面各自图）
+  //   smooth_sandstone = cube_all(sandstone_top)（**无独立 PNG**，MC 里它就是 top）
+  sandstone: ['sandstone', 'sandstone', 'sandstone_top', 'sandstone_bottom', 'sandstone', 'sandstone'],
+  cut_sandstone: ['cut_sandstone', 'cut_sandstone', 'sandstone_top', 'sandstone_top', 'cut_sandstone', 'cut_sandstone'],
+  chiseled_sandstone: ['chiseled_sandstone', 'chiseled_sandstone', 'sandstone_top', 'sandstone_top', 'chiseled_sandstone', 'chiseled_sandstone'],
+  smooth_sandstone: 'sandstone_top',
+  // 台阶/半砖：六面同一张（照既有 cobblestone_step / end_stone_brick_slab 的写法）。
+  // ⚠️ MC 的 sandstone_stairs 是 bottom=bottom/side=sandstone/top=top 三面异图，
+  //    本仓台阶几何统一单图（既有口径，不为 5 种台阶破例）—— 有意偏离。
+  sandstone_stairs: 'sandstone',
+  sandstone_stairs_updown: 'sandstone',
+  smooth_sandstone_stairs: 'sandstone_top',
+  smooth_sandstone_stairs_updown: 'sandstone_top',
+  stone_brick_stairs: 'Stone_Bricks',
+  stone_brick_stairs_updown: 'Stone_Bricks',
+  diorite_stairs: 'stone_diorite',
+  diorite_stairs_updown: 'stone_diorite',
+  dark_oak_stairs: 'dark_planks',
+  dark_oak_stairs_updown: 'dark_planks',
+  sandstone_slab: 'sandstone',
+  sandstone_slab_updown: 'sandstone',
+  cut_sandstone_slab: 'cut_sandstone',
+  cut_sandstone_slab_updown: 'cut_sandstone',
+  smooth_sandstone_slab: 'sandstone_top',
+  smooth_sandstone_slab_updown: 'sandstone_top',
+  stone_brick_slab: 'Stone_Bricks',
+  stone_brick_slab_updown: 'Stone_Bricks',
+  oak_slab: 'Oak_Planks',
+  oak_slab_updown: 'Oak_Planks',
+  dark_oak_slab: 'dark_planks',
+  dark_oak_slab_updown: 'dark_planks',
+  // MC template_wall_post 的 wall 键 = block/sandstone（**侧面**，不是 top）
+  sandstone_wall: 'sandstone',
 };
 
 /**

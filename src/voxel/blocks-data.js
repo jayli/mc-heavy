@@ -330,4 +330,47 @@ export const BLOCKS = [
   // 营火 emissive=15（照 glowstone/hanging_lamp）；solid:false 无碰撞箱。
   {"name":"campfire","solid":false,"cullMode":"cutout","opaque":false,"emissive":15,"orientationModes":0,"geometry":"campfire"},
   {"name":"oak_wall_sign","solid":false,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"sign"},
+  // ---- P1 Task 3：砂岩系与台阶半砖变体（27 项）----
+  // 砂岩整块 4 + 台阶 5 种×2 + 半砖 6 种×2 + 砂岩墙 1。
+  //
+  // ⚠️ **台阶复用既有几何**（红线 1：不新建 *_step 模板，只换贴图）：
+  //    正置 → `cobblestone_step`（下半全幅 + 上半 -X 半幅）
+  //    倒置 → `planks_step_updown`（**只上下颠倒**）
+  // ⚠️ **倒置绝不能用 `cobblestone_step_updown`**：它是「上下颠倒 **+ 水平镜像**」
+  //    （下半在 +X），与正置共用 facing→orient 表时会差一个镜像 ⇒ 朝向全错。
+  //    （mesher.js 的 STEP_BOXES 注释已记这条，town 分支也踩过。）
+  // ⚠️ **半砖 om=0 / 台阶 om=4**：照既有 sand_slab(0) / sand_step(4) 口径 ——
+  //    半砖上下翻由**两个方块**表达（*_updown），不靠 orient。
+  // ⚠️ 砂岩保留原版配色（用户裁定「沙岩不要改色」），与 desert sand 色距仅 4~11，
+  //    营地边界靠**雕花图案 + 台地高差**而不是色差（设计稿 §2.11）。
+  {"name":"sandstone","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"cut_sandstone","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"chiseled_sandstone","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"smooth_sandstone","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  // 台阶 5 种 × 2
+  {"name":"sandstone_stairs","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step"},
+  {"name":"sandstone_stairs_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"planks_step_updown"},
+  {"name":"smooth_sandstone_stairs","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step"},
+  {"name":"smooth_sandstone_stairs_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"planks_step_updown"},
+  {"name":"stone_brick_stairs","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step"},
+  {"name":"stone_brick_stairs_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"planks_step_updown"},
+  {"name":"diorite_stairs","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step"},
+  {"name":"diorite_stairs_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"planks_step_updown"},
+  {"name":"dark_oak_stairs","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step"},
+  {"name":"dark_oak_stairs_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"planks_step_updown"},
+  // 半砖 6 种 × 2
+  {"name":"sandstone_slab","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block"},
+  {"name":"sandstone_slab_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block_updown"},
+  {"name":"cut_sandstone_slab","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block"},
+  {"name":"cut_sandstone_slab_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block_updown"},
+  {"name":"smooth_sandstone_slab","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block"},
+  {"name":"smooth_sandstone_slab_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block_updown"},
+  {"name":"stone_brick_slab","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block"},
+  {"name":"stone_brick_slab_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block_updown"},
+  {"name":"oak_slab","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block"},
+  {"name":"oak_slab_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block_updown"},
+  {"name":"dark_oak_slab","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block"},
+  {"name":"dark_oak_slab_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block_updown"},
+  // 砂岩墙（实心，挡视线与弹丸 ⇒ opaque:true，同 stone_brick_wall）
+  {"name":"sandstone_wall","solid":true,"cullMode":"opaque","opaque":true,"orientationModes":4,"geometry":"wall"},
 ];

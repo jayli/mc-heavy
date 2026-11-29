@@ -40,6 +40,16 @@ const BATCH1 = ['oak_fence', 'dark_oak_fence', 'stone_brick_wall', 'cobblestone_
   'iron_bars', 'torch', 'wall_torch', 'oak_fence_gate', 'dark_oak_fence_gate'];
 const BATCH2 = ['ladder', 'oak_door', 'spruce_door', 'oak_trapdoor', 'oak_button',
   'campfire', 'oak_wall_sign'];
+// Task 3：砂岩整块 4 + 台阶 5 种×2 + 半砖 6 种×2 + 砂岩墙 1 = 27
+const SANDSTONE_FULL = ['sandstone', 'cut_sandstone', 'chiseled_sandstone', 'smooth_sandstone'];
+const STAIR_BASES = ['sandstone_stairs', 'smooth_sandstone_stairs', 'stone_brick_stairs',
+  'diorite_stairs', 'dark_oak_stairs'];
+const SLAB_BASES = ['sandstone_slab', 'cut_sandstone_slab', 'smooth_sandstone_slab',
+  'stone_brick_slab', 'oak_slab', 'dark_oak_slab'];
+const BATCH3 = [...SANDSTONE_FULL,
+  ...STAIR_BASES.flatMap((n) => [n, `${n}_updown`]),
+  ...SLAB_BASES.flatMap((n) => [n, `${n}_updown`]),
+  'sandstone_wall'];
 
 // ==================== Task 1：4 样 cherry-pick 几何 + 9 项 ====================
 
@@ -161,6 +171,90 @@ test('camp: 7 项新声明的非 box 几何都显式 opaque:false', () => {
 
 test('camp: 7 项都有贴图映射且不标 shadowCast:false', () => {
   for (const n of BATCH2) {
+    assertNotNull(FACES_DATA[n], `${n} 缺 FACES_DATA 映射`);
+    assertTrue(defOf(n).shadowCast !== false, `${n} 多标了 shadowCast:false`);
+  }
+});
+
+// ==================== Task 3：砂岩系与台阶半砖 27 项 ====================
+
+test('camp: 砂岩整块 4 项用 P0 烘焙的砂岩贴图（不是 sand）', () => {
+  // MC 模型实测：sandstone=cube_bottom_top、cut/chiseled=cube_column、smooth=cube_all(sandstone_top)
+  const wantTop = {
+    sandstone: 'sandstone_top',
+    cut_sandstone: 'sandstone_top',
+    chiseled_sandstone: 'sandstone_top',
+    smooth_sandstone: 'sandstone_top',
+  };
+  for (const [n, top] of Object.entries(wantTop)) {
+    const d = defOf(n);
+    assertEqual(d.geometry, 'box');
+    assertEqual(d.cullMode, 'opaque');
+    const f = FACES_DATA[n];
+    assertNotNull(f, `${n} 缺贴图映射`);
+    const topTile = Array.isArray(f) ? f[2] : f;
+    assertEqual(topTile, top, `${n} 顶面必须是 ${top}（不是松散沙粒 sand）`);
+  }
+});
+
+test('camp: sandstone 底面用 sandstone_bottom、侧面用 sandstone（MC cube_bottom_top）', () => {
+  const f = FACES_DATA.sandstone;
+  assertTrue(Array.isArray(f), 'sandstone 必须是六面数组');
+  assertEqual(f[2], 'sandstone_top', '顶面');
+  assertEqual(f[3], 'sandstone_bottom', '底面');
+  assertEqual(f[0], 'sandstone', '侧面');
+});
+
+test('camp: 倒置台阶用 planks_step_updown 而非 cobblestone_step_updown（镜像陷阱）', () => {
+  // cobblestone_step_updown 是「上下颠倒 + 水平镜像」，planks_step_updown 只上下颠倒。
+  // 用前者会让 top/bottom 两种台阶的 orient 表差一个镜像 ⇒ 朝向全错。
+  for (const base of STAIR_BASES) {
+    assertEqual(defOf(base).geometry, 'cobblestone_step', `${base} 正置用 cobblestone_step`);
+    assertEqual(defOf(`${base}_updown`).geometry, 'planks_step_updown',
+      `${base}_updown 用了镜像几何会让 orient 表错`);
+  }
+});
+
+test('camp: 半砖 om=0，台阶 om=4（照既有 sand_slab / sand_step 口径）', () => {
+  for (const base of SLAB_BASES) {
+    for (const n of [base, `${base}_updown`]) {
+      assertEqual(defOf(n).orientationModes, 0, `${n} 半砖不参与旋转`);
+    }
+  }
+  for (const base of STAIR_BASES) {
+    for (const n of [base, `${base}_updown`]) {
+      assertEqual(defOf(n).orientationModes, 4, `${n} 台阶靠 orient 转向`);
+    }
+  }
+});
+
+test('camp: 半砖正置 half_block / 倒置 half_block_updown', () => {
+  for (const base of SLAB_BASES) {
+    assertEqual(defOf(base).geometry, 'half_block');
+    assertEqual(defOf(`${base}_updown`).geometry, 'half_block_updown');
+  }
+});
+
+test('camp: 台阶与半砖全部显式 opaque:false（非 box 几何）', () => {
+  for (const base of [...STAIR_BASES, ...SLAB_BASES]) {
+    for (const n of [base, `${base}_updown`]) {
+      assertEqual(defOf(n).opaque, false, `${n} 漏写 opaque:false 会剔邻居面 + 挡 LOS`);
+      assertEqual(defOf(n).cullMode, 'cutout', `${n} 必须走 cutout 通道`);
+    }
+  }
+});
+
+test('camp: sandstone_wall 是 opaque:true 且用侧面贴图（不是 top）', () => {
+  const d = defOf('sandstone_wall');
+  assertEqual(d.opaque, true, '实心砂岩墙要挡视线与弹丸');
+  assertEqual(d.geometry, 'wall');
+  // MC template_wall_post 的 wall 键 = minecraft:block/sandstone（侧面）
+  assertEqual(FACES_DATA.sandstone_wall, 'sandstone', '墙用侧面图，不是 sandstone_top');
+});
+
+test('camp: 27 项都有贴图映射且不标 shadowCast:false', () => {
+  assertEqual(BATCH3.length, 27);
+  for (const n of BATCH3) {
     assertNotNull(FACES_DATA[n], `${n} 缺 FACES_DATA 映射`);
     assertTrue(defOf(n).shadowCast !== false, `${n} 多标了 shadowCast:false`);
   }
