@@ -67,7 +67,7 @@
   - `campInputFingerprint()` → `{ input, sources }`
   - re-export `FACING_TO_ORIENT`（从 `giant-pyramid-fingerprint.mjs`）
 
-- [ ] **Step 1: 确认 8 件源文件与体积**
+- [x] **Step 1: 确认 8 件源文件与体积**
 
 Run:
 ```bash
@@ -76,7 +76,7 @@ for p in ancientathens/military/lighthouse1 medievaloak/military/guardtower2 cav
 ```
 Expected: 8 行，全部存在（1053~1991 bytes）
 
-- [ ] **Step 2: 复制入库（先打印目标路径再执行）**
+- [x] **Step 2: 复制入库（先打印目标路径再执行）**
 
 8 件按 `<key>.blueprint` 平铺入库（key 见下表），避免深目录：
 
@@ -91,12 +91,12 @@ Expected: 8 行，全部存在（1053~1991 bytes）
 | `campGatehouse` | `ancientathens/military/gatehouse1` | ring |
 | `campStable` | `fortress/military/stable2` | ring |
 
-- [ ] **Step 3: 写指纹模块骨架**
+- [x] **Step 3: 写指纹模块骨架**
 
 Create `tools/camp-fingerprint.mjs`：`CAMP_BUILDINGS` 8 项（含 `source` 原路径供 README 溯源）+ 路径函数 + `campInputFingerprint()`（此批只含源 sha + stride + 8 件定义；Task 2 补映射参数）。
 文件头注明：依赖 `node:fs`/`node:crypto`，**`src/**` 与浏览器单测不得 import**；纯函数在 `camp-classify.mjs`。
 
-- [ ] **Step 4: 验证入库完整性与格式自证**
+- [x] **Step 4: 验证入库完整性与格式自证**
 
 Run:
 ```bash
@@ -115,7 +115,7 @@ for(const [k,def] of Object.entries(F.CAMP_BUILDINGS)){
 ```
 Expected: 8 行全部 `✓`（这是「格式已正确解析」的第一道自证）
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add assets/desert-camp/src/blueprints tools/camp-fingerprint.mjs
@@ -142,7 +142,7 @@ git commit -m "chore(desert-camp): 8 件 military 蓝图入库 + 指纹模块骨
 
 ⚠️ **`camp-classify.mjs` 必须零 `node:` 依赖**，但它要读映射表 —— 故映射表放**独立的纯数据模块** `tools/camp-map-data.mjs`（零依赖），指纹模块与 classify 都从它 import（红线 1：一份权威）。
 
-- [ ] **Step 1: 写失败测试（喂合成蓝图，不读真实文件）**
+- [x] **Step 1: 写失败测试（喂合成蓝图，不读真实文件）**
 
 Create `src/tests/test-camp-bake.js`。合成蓝图助手：
 ```js
@@ -181,11 +181,11 @@ test('camp classify: 门按 half 分流（本仓单方块整门 ⇒ 直接 oak_d
 ⚠️ **每条断言的期望值必须先在真实数据上跑一次打印实际值**（CLAUDE.md 最高频坑第 1 条）。
 `railOrient` 的具体取值由 Step 3 的实测决定，测试里写实测值。
 
-- [ ] **Step 2: 注册单测两处 + 跑 RED**
+- [x] **Step 2: 注册单测两处 + 跑 RED**
 
 Run: `node tools/run-unit-node.mjs` → FAIL（模块不存在）
 
-- [ ] **Step 3: 实测栏杆连接的 orient 语义**
+- [x] **Step 3: 实测栏杆连接的 orient 语义**
 
 ⚠️ **不能从 `orientation.js` 或 MC 定义推**（用户裁定：只能用真实 mesher 实测定）。
 本仓 `fence`/`wall`/`bars` 都是「沿 X 的一排」语义（`handrailA` 同款）：
@@ -213,7 +213,7 @@ for(const g of ['fence','wall','bars']){
 Expected: orient 0/2 的 x 跨度 = 1（沿 X），orient 1/3 的 z 跨度 = 1（沿 Z）。
 **按实测结果**定 `railOrient`：南北连接（north/south）→ 沿 Z → orient 1；东西 → orient 0。
 
-- [ ] **Step 4: 写映射表（纯数据模块）**
+- [x] **Step 4: 写映射表（纯数据模块）**
 
 Create `tools/camp-map-data.mjs`（零 `node:` 依赖），含：
 
@@ -245,22 +245,22 @@ cavern 是石构风格 ⇒ 墙板用石砖半砖而不是 town 的 oak_slab）`b
 ⚠️ **`vanilla_stairs_compat` 的 Properties 已实测**（见上方 `CAMP_DOMUM_MAP`）：只有 half 与 facing，
 无材质信息 ⇒ 按宿主建筑主材还原。`CAMP_STAIR_MAP` 需为它登一条。
 
-- [ ] **Step 5: 实现 classify + 跑 GREEN**
+- [x] **Step 5: 实现 classify + 跑 GREEN**
 
 Create `tools/camp-classify.mjs`，分支顺序照 `bake-town.mjs:122`：
 空气 → 丢弃命名空间/名字 → structurize 占位（角色分流）→ domum（台阶分支 or 近似表）→ 非 minecraft throw → 台阶 → 半砖 → 门 → 床 → 栏杆/墙（邻居派生）→ 直查表 → **throw**。
 
 Run: `node tools/run-unit-node.mjs` → PASS
 
-- [ ] **Step 6: 映射参数进指纹**
+- [x] **Step 6: 映射参数进指纹**
 
 Modify `tools/camp-fingerprint.mjs`：`campInputFingerprint()` 的 parts 加入全部映射表与替换表的 `JSON.stringify`（照 town 的「参数进指纹」口径）。
 
-- [ ] **Step 7: 负向验证（未知方块必须真 throw）**
+- [x] **Step 7: 负向验证（未知方块必须真 throw）**
 
 用 `edit` 把 classify 末尾的 `throw` 改成 `return null`（读回确认），跑单测 → 「未知源方块必须 throw」必须 FAIL → `cp` 还原。
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add tools/camp-map-data.mjs tools/camp-classify.mjs tools/camp-fingerprint.mjs src/tests/test-camp-bake.js src/tests/index.html tools/test-tiers.mjs
@@ -279,7 +279,7 @@ git commit -m "feat(desert-camp): 蓝图分类映射（60 种源方块全覆盖 
 - Consumes: Task 2 的 `classify`
 - Produces: `assets/structures/camp_*.json` ×8 + `camp.meta.json`；`CAMP_METRICS`（逐件格数/尺寸/palette 大小的冻结表）
 
-- [ ] **Step 1: 实现烘焙器**
+- [x] **Step 1: 实现烘焙器**
 
 Create `tools/bake-desert-camp.mjs`，照 `bake-town.mjs` 的 `bakeBase`：
 读蓝图 → 扫非空气 bbox → 逐格 `classify` → 居中（x/z 减半宽中点，y 归一化到 1）→ palette 按首次出现顺序 → stride 5 写出。
@@ -287,17 +287,17 @@ Create `tools/bake-desert-camp.mjs`，照 `bake-town.mjs` 的 `bakeBase`：
 `--census` 只打印普查不写文件。
 自检：`sourceNonAir === cells + dropped`（对账，Review Focus #1）。
 
-- [ ] **Step 2: 加 npm 脚本 + 跑烘焙**
+- [x] **Step 2: 加 npm 脚本 + 跑烘焙**
 
 Run: `npm run camp`
 Expected: exit 0，8 件逐件输出（格数 / 尺寸 / palette 大小 / 丢弃数）
 
-- [ ] **Step 3: 冻结指标进指纹**
+- [x] **Step 3: 冻结指标进指纹**
 
 Modify `tools/camp-fingerprint.mjs`：加 `CAMP_METRICS`（逐件 `cells / width / height / depth / paletteSize / dropped`，值取 Step 2 实测），进指纹。
 烘焙器断言产物与 `CAMP_METRICS` 逐项相等（不等 throw）。
 
-- [ ] **Step 4: 验证产物可被真实管线解析**
+- [x] **Step 4: 验证产物可被真实管线解析**
 
 Run:
 ```bash
@@ -315,11 +315,11 @@ for(const k of Object.keys(F.CAMP_BUILDINGS)){
 ```
 Expected: 8 行，全部「未注册 无」，格数与 `CAMP_METRICS` 一致
 
-- [ ] **Step 5: 负向验证（格数对账必须真红）**
+- [x] **Step 5: 负向验证（格数对账必须真红）**
 
 `cp` 备份烘焙器 → `edit` 让某件的 `classify` 结果被无条件丢弃一格 → 重跑必须 throw 在指标断言 → `cp` 还原。
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add tools/bake-desert-camp.mjs package.json tools/camp-fingerprint.mjs assets/structures/camp_*.json assets/structures/camp.meta.json
@@ -333,30 +333,30 @@ git commit -m "feat(desert-camp): 蓝图烘焙器 + 8 件结构产物"
 **Files:**
 - Modify: `tools/check-data.mjs`
 
-- [ ] **Step 1: 加 import 与检查函数**
+- [x] **Step 1: 加 import 与检查函数**
 
 `const CAMP_BP = await import('./camp-fingerprint.mjs');`
 `checkCampBlueprints()` 判据：meta 存在且合法 → 指纹匹配 → 逐件产物存在 → `stride===5` → 格数/尺寸/palette 与 `CAMP_METRICS` 相等 → palette 全在 registry → `blocks.length % 5 === 0` → 逐格 meta ∈ [0,3]。
 成功行涵盖全部判据。
 
-- [ ] **Step 2: 加调用点 + 跑 GREEN**
+- [x] **Step 2: 加调用点 + 跑 GREEN**
 
 Run: `npm run check` → exit 0，含 `✓ [兵营蓝图] 8 件 …`
 
-- [ ] **Step 3: 负向验证（三条）**
+- [x] **Step 3: 负向验证（三条）**
 
 1. 改 `CAMP_SUBSTITUTION.wall` 一个字 → 指纹不匹配必须报
 2. 改 `CAMP_METRICS` 某件格数 +1 → 格数不符必须报
 3. 手改产物 palette 塞一个未注册名 → 「palette 全在 registry」必须报
 每条 `edit` 注入 + 读回确认 + `cp` 还原。
 
-- [ ] **Step 4: 最小充分集**
+- [x] **Step 4: 最小充分集**
 
 Run: `npm run check` → exit 0
 Run: `node tools/run-unit-node.mjs` → PASS
 Run: `npx playwright test tests/unit-fast.spec.mjs` → failed 仍 12（既有），新增用例全通过
 
-- [ ] **Step 5: 补执行记录 + Commit**
+- [x] **Step 5: 补执行记录 + Commit**
 
 ```bash
 git add tools/check-data.mjs docs/superpowers/plans/2026-11-29-desert-camp-bake.md
@@ -376,3 +376,87 @@ git commit -m "feat(desert-camp): check:data 兵营蓝图契约 + P2 执行记�
 ## 后续（P3~P6）
 
 锚点搜索 + 台地整形 + 11 座布局 → GEN 接线 → 容量与 genP95 实测 → Tier 4 像素。
+---
+
+## 执行记录（2026-11-29，分支 feat/desert-camp）
+
+4 个任务全部完成，分 4 批提交。
+
+### 两个缺陷靠真实蓝图抓到（合成单测拓不到）
+
+计划里我写了「每条断言的期望值必须先在真实数据上跑一次」，实施时正是这条救了两次：
+
+| 缺陷 | 我的假设 | 真实数据 | 后果 |
+|---|---|---|---|
+| **domum panel 的分流字段** | 按半砖的 `type`（bottom/top/double） | props 是 `{half:'top', type:'vertically_striped'}` —— **`type` 是花纹样式** | 照 type 分流会恒 throw（48 格全炸） |
+| **`_wall` 后缀漏映射** | 实测 wall 几何四向对称 ⇒ 不需要 orient 派生 | 判「不需要 orient」时**连映射本身也漏了** | 171 格城墙全变空气 |
+
+两条都已补回归单测（`test-camp-bake.js` 末尾「真实蓝图跑出来的两条回归」段）。
+第二条特别值得记：**「这个字段不需要处理」不等于「这个方块不需要映射」**。
+
+### 栏杆 orient 的实测标定
+
+用真实 mesher 的 `rotateOffset` 量四个 orient 的延展轴：
+
+| 几何 | orient 0/2 | orient 1/3 |
+|---|---|---|
+| `fence` | x 跨度 1.000（沿 X） | z 跨度 1.000（沿 Z） |
+| `bars` | x 跨度 1.000 | z 跨度 1.000 |
+| **`wall`** | **x/z 都 0.500** | **x/z 都 0.500** |
+
+⇒ `fence`/`bars` 按邻居连接派生（南北→1，东西→0，多轴取连接数多的轴）；
+**`wall` 四向对称，orient 对它零判别力，恒 0**。这与「栏杆必须按邻居派生」的用户裁定不冲突——
+那条裁定的目的是「转角件 vs 直段件要区分」，而本仓 wall 几何本身就没有朝向差异。
+
+### 实测证据
+
+| 检查 | 结果 |
+|---|---|
+| 蓝图体积校验 | **8/8 ✓**（`ceil(vol/2) === blocks.length`，格式解析自证） |
+| 入库逐字节核对 | 8/8 与上游 sha256 一致 |
+| 真实蓝图分类 | 源 **10251** 格 → 产出 **10238** + 丢弃 **13**，对账 ✓，**零错误** |
+| 丢弃的 13 格 | 全是 `minecolonies:blockhut*` / `blockminecoloniesrack` 逻辑桩 |
+| 目标方块种类 | **52 种**，全部在 registry（212 项）内 |
+| 产物校验 | 8 件 stride=5、格数/palette 与冻结值逐项相等、meta 全在 [0,3]、下标无越界 |
+| `npm run check` | exit 0；`✓ [兵营蓝图] 8 件产物 / 10238 格（丢弃 13 格 hut 逻辑桩）…` |
+| `[结构 JSON]` | 85 → **93** 个结构，8 件新产物无孤立悬空块 |
+| Node 单测 | 132 文件 / **2822 例全通过**（P2 新增 34 例） |
+
+### 逐件产物
+
+| key | 尺寸 | 格数 | 丢弃 | palette | role |
+|---|---|---:|---:|---:|---|
+| campLighthouse | 13×28×18 | 1547 | 1 | 23 | center |
+| campGuardTower | 7×27×7 | 553 | 1 | 15 | corner |
+| campBarracks | 26×14×12 | 2234 | 3 | 13 | ring |
+| campArchery | 26×14×12 | 2034 | 1 | 21 | ring |
+| campCombatAcademy | 26×14×12 | 2046 | 1 | 19 | ring |
+| campBarracksTower | 11×19×11 | 637 | 2 | 16 | ring |
+| campGatehouse | 18×19×6 | 675 | 1 | 19 | ring |
+| campStable | 16×20×16 | 512 | 3 | 15 | ring |
+
+⚠️ **bbox 不对称是正常的**：偶数跳度居中后必然偏一格（width=26 ⇒ loX=-12, hiX=13）。
+P3 的布局要用精确 bbox，不能只存半宽。
+
+### 五处负向验证（全部精确命中后 cp 还原）
+
+1. classify 末尾 `throw` → `return null`：单测「未知源方块必须 throw」真红
+2. 烘焙器少产一格：`campStable.cells: 0 ≠ 冻结 512`
+3. 对账断言 `+1`：`campLighthouse: 对账失败 源 1548 ≠ 产出 1547 + 丢弃 1`
+4. 改 `CAMP_SUBSTITUTION.wall` 一个字：指纹 `e185d5f1…` → `6031f425…`，门禁报过期
+5. 改 `CAMP_METRICS.campStable.cells` 512→513：**同时**报格数不符与 meta 指标不符
+6. 产物 palette 塞 `__not_registered__`：报「palette 含未注册方块」
+
+（计划列 4 处，实际做了 6 处 —— Task 3 的指标与对账分别验了一次。）
+
+### 两份 FACING_TO_ORIENT 的一致性自检
+
+浏览器单测不能 import 依赖 `node:fs` 的指纹模块，故建了零依赖副本 `camp-orient-data.mjs`。
+`campInputFingerprint()` 开头断言两份 `JSON.stringify` 相等，不等则 throw ——
+防止「单测全绿而真实烘焙朝向错」的漂移。
+
+### 浏览器轻档
+
+`tests/unit-fast.spec.mjs`：**total 2822 / passed 2810 / failed 12**。
+failed 仍是那 12 例 HEAD 既有的 `node:fs` 问题（P0 已用 page.route 对照证明），
+分布未变 ⇒ P2 新增 34 例两侧都通过（Node 侧 2822 全绿）。

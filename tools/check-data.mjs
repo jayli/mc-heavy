@@ -112,6 +112,7 @@ const GRASS_TEX = await import('./grass-textures-fingerprint.mjs');
 // 原版石砖三变体 + 紫珀方块的贴图烘焙参数与指纹（v3.19，同上）
 const STONE_TEX = await import('./stone-bricks-fingerprint.mjs');
 const CAMP_TEX = await import('./camp-textures-fingerprint.mjs');
+const CAMP_BP = await import('./camp-fingerprint.mjs');
 // 跨湖拱桥的材质契约（v2.24）：六种必须都是已注册的 opaque 方块
 const BRIDGE = await import('../src/gen/structures/shallow-water-bridge.js');
 const atlasMeta = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'atlas.json'), 'utf8'));
@@ -3956,6 +3957,92 @@ function checkCampTextures() {
   }
 }
 
+// ---------------------------------------------------------------- [兵营蓝图] 契约（沙漠兵营 P2）
+
+/**
+ * [兵营蓝图] 契约：8 件产物 / 指纹 / 逐件冻结指标 / palette 全在 registry / meta 范围。
+ *
+ * 钉的失效路径（均为静默失败）：
+ *   ① 蓝图换了或**改了映射表/替换表**但没重烘 → 指纹（参数已全进指纹）；
+ *   ② 算法变了而格数「看着合理」→ 逐件冻结指标（cells/dropped/尺寸/paletteSize/bbox）；
+ *   ③ 映射目标未注册 → 那格在运行期被 `makeColumnSetter` 静默吐掉（建筑出洞）；
+ *   ④ meta 越界 → mesher 按 `meta & 3` 取，越界值会静默绕回（朝向错但不报错）。
+ *
+ * ⚠️ 成功行的条件必须涵盖本函数全部判据。
+ */
+function checkCampBlueprints() {
+  const before = failures.length;
+  const fail = (m) => failures.push(`[兵营蓝图] ${m}`);
+  const C = CAMP_BP;
+
+  if (!fs.existsSync(C.CAMP_META)) { fail('缺 meta（跑 npm run camp）'); return; }
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(C.CAMP_META, 'utf8')); }
+  catch { fail('meta 不是合法 JSON（重跑 npm run camp）'); return; }
+  const fp = C.campInputFingerprint();
+  if (meta.fingerprints?.input !== fp.input) {
+    fail(`产物已过期：指纹不匹配（烘焙时 "${meta.fingerprints?.input?.slice(0, 12)}…" vs 当前 "${fp.input.slice(0, 12)}…"）→ 跑 npm run camp`);
+  }
+
+  let totalCells = 0, totalDropped = 0;
+  for (const [key, def] of Object.entries(C.CAMP_BUILDINGS)) {
+    const outFile = C.campOutputPath(key);
+    if (!fs.existsSync(outFile)) { fail(`缺产物 ${def.out}（跑 npm run camp）`); continue; }
+    let json;
+    try { json = JSON.parse(fs.readFileSync(outFile, 'utf8')); }
+    catch { fail(`${key}: 产物不是合法 JSON`); continue; }
+    if (json.stride !== C.CAMP_STRIDE) {
+      fail(`${key}: stride ${json.stride} ≠ ${C.CAMP_STRIDE}`);
+      continue;
+    }
+    if (!Array.isArray(json.blocks) || json.blocks.length % C.CAMP_STRIDE !== 0) {
+      fail(`${key}: blocks 长度 ${json.blocks?.length} 不是 stride ${C.CAMP_STRIDE} 的整数倍`);
+      continue;
+    }
+    const rec = meta.buildings?.[key];
+    if (!rec) { fail(`${key}: meta 里没有该件的记录`); continue; }
+    // 源蓝图字节未改
+    if (rec.sourceSha256 !== C.fileSha256(C.campSourcePath(key))) {
+      fail(`${key}: 源蓝图字节变了但未重烘（跑 npm run camp）`);
+    }
+    // 逐件冻结指标（产物与 meta 两侧都比）
+    const cells = json.blocks.length / C.CAMP_STRIDE;
+    const want = C.CAMP_METRICS[key];
+    if (!want) { fail(`${key}: CAMP_METRICS 里没有该件`); continue; }
+    if (cells !== want.cells) fail(`${key}: 格数 ${cells} ≠ 冻结 ${want.cells}`);
+    if (json.palette.length !== want.paletteSize) {
+      fail(`${key}: palette ${json.palette.length} ≠ 冻结 ${want.paletteSize}`);
+    }
+    if (rec.cells !== want.cells || rec.dropped !== want.dropped) {
+      fail(`${key}: meta 指标（cells ${rec.cells} / dropped ${rec.dropped}）≠ 冻结（${want.cells} / ${want.dropped}）`);
+    }
+    // palette 全在 registry（未注册名在运行期被静默吐掉 ⇒ 建筑出洞）
+    const unreg = json.palette.filter((n) => !REGISTRY.idOf(n));
+    if (unreg.length) fail(`${key}: palette 含未注册方块 ${unreg.slice(0, 5).join(', ')}`);
+    // 逐格 meta 范围 + palette 下标范围 + y 下界
+    let metaBad = 0, idxBad = 0, yBad = 0;
+    for (let i = 0; i < json.blocks.length; i += C.CAMP_STRIDE) {
+      const y = json.blocks[i + 1];
+      const pi = json.blocks[i + 3];
+      const m = json.blocks[i + 4];
+      if (!(m >= 0 && m <= 3)) metaBad++;
+      if (!(pi >= 0 && pi < json.palette.length)) idxBad++;
+      if (y < 1) yBad++;
+    }
+    if (metaBad) fail(`${key}: ${metaBad} 格 meta 越界（mesher 按 meta&3 取，越界会静默绕回）`);
+    if (idxBad) fail(`${key}: ${idxBad} 格 palette 下标越界`);
+    if (yBad) fail(`${key}: ${yBad} 格 y < 1（rasterizeStructure 按 y+b.y-1 落位，y=1 是贴地层）`);
+    totalCells += cells;
+    totalDropped += want.dropped;
+  }
+
+  if (failures.length === before) {
+    const n = Object.keys(C.CAMP_BUILDINGS).length;
+    infos.push(`[兵营蓝图] ${n} 件产物 / ${totalCells} 格（丢弃 ${totalDropped} 格 hut 逻辑桩）`
+      + ` / 逐件冻结指标与源指纹匹配 / palette 全在 registry / meta 与下标无越界`);
+  }
+}
+
 // ---------------------------------------------------------------- [树叶剔除] 契约（v1.70）
 
 /**
@@ -4684,6 +4771,7 @@ await checkMedievalShip();   // 中世纪船：4 旋转变体/朝向自洽/新�
 checkGrassTextures();        // 草贴图：两个 16×16 产物 + 均值偏差 + 源图未改
 checkStoneBrickTextures();   // 石砖贴图（v3.19）：4 张 16×16 + 指纹 + 图案分区/众数一致性（⚠️ 漏了本行则门禁永不执行）
 checkCampTextures();         // 兵营贴图：29 张 16×16 + 指纹 + 均值 + 不透明格数 + 帧号（⚠️ 漏了本行则门禁永不执行）
+checkCampBlueprints();       // 兵营蓝图：8 件产物 + 指纹 + 逐件冻结指标 + palette 注册性（⚠️ 漏了本行则门禁永不执行）
 checkLeafCullingContract();  // v1.70：镂空遮挡体派生表与树叶族声明的一致性（⚠️ 漏了本行则门禁永不执行）
 
 console.log('[check:data] 数据契约检查');
