@@ -1,0 +1,126 @@
+// tools/camp-fingerprint.mjs — 沙漠兵营蓝图烘焙的参数、冻结指标与输入指纹
+//
+// 唯一权威（红线 1）：烘焙器 `bake-desert-camp.mjs` 与数据契约门 `check-data.mjs`
+// 都从这里 import，不得各写一份。手法照 `ruined-citadel-fingerprint.mjs` / `town-fingerprint.mjs`。
+//
+// 映射表在 `camp-map-data.mjs`（零 node: 依赖），分类纯函数在 `camp-classify.mjs`；
+// 本模块 re-export 供 node 侧一站式 import。
+//
+// ⚠️ 本文件依赖 `node:fs` / `node:crypto` ⇒ **只在 node 侧使用**。
+// `src/**` 与浏览器单测**绝不能** import 它（会解析失败 → 模块不加载 → 白屏）。
+//
+// 素材来源：MineColonies (ldtteam/minecolonies, GPL-3.0)，MC 1.20.1 Forge。
+// 用户 2026-11-28 裁定可任意使用；产物与脚本注明来源。
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+// FACING_TO_ORIENT 的唯一权威在 giant-pyramid-fingerprint.mjs（实测标定）。
+// ⚠️ **import 而非另写一份**：medieval-ship 那份是逐值相同的副本，本模块不再增加第三份。
+export { FACING_TO_ORIENT } from './giant-pyramid-fingerprint.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+/**
+ * 烘焙输入目录。
+ *
+ * ⚠️ **必须在 `assets/desert-camp/src/` 而不是 `assets/structures/`**：
+ * 后者是产物目录，`check:data` 的 `[结构 JSON]` 环节会把里面每个 `.json` 当结构解析；
+ * `.blueprint` 是 gzip+NBT，混进去会让门禁报错或静默跳过。
+ */
+export const CAMP_SRC_DIR = path.join(ROOT, 'assets', 'desert-camp', 'src', 'blueprints');
+/** 产物目录（GEN Worker 从这里 fetch） */
+export const CAMP_OUT_DIR = path.join(ROOT, 'assets', 'structures');
+/** 伴生 meta（格数 / 尺寸 / 指纹），`check:data` 读它判过期 */
+export const CAMP_META = path.join(CAMP_OUT_DIR, 'camp.meta.json');
+
+/** 产物扁平数组步长：[x, y, z, paletteIdx, meta] */
+export const CAMP_STRIDE = 5;
+
+/**
+ * 8 件建筑的定义 —— **唯一权威**。
+ *
+ * 选型依据见设计稿 §2.2/§2.3（方案 A 混合最省：已知材质 62.2%，缺口 8.4%）。
+ * `role` 供 P3 的布局用：center 灯塔居中 / corner 四角守卫塔 / ring 环上六件。
+ * `source` 是上游原路径（溯源用，入库后按 key 平铺）。
+ *
+ * ⚠️ **灯塔只有 ancientathens 一个风格有**（全 23 风格实测）⇒ 中心件无选型自由度。
+ * ⚠️ **等级取 1 不是「最差」**：实测 cavern/default/barracks1 缺口 4.7%，
+ *    而 barracks5 是 12.4% —— 等级高只是加装饰件，缺口反而涨。
+ */
+export const CAMP_BUILDINGS = Object.freeze({
+  campLighthouse: Object.freeze({
+    source: 'ancientathens/military/lighthouse1.blueprint',
+    style: 'ancientathens', out: 'camp_lighthouse.json', role: 'center',
+  }),
+  campGuardTower: Object.freeze({
+    source: 'medievaloak/military/guardtower2.blueprint',
+    style: 'medievaloak', out: 'camp_guard_tower.json', role: 'corner',
+  }),
+  campBarracks: Object.freeze({
+    source: 'cavern/military/default/barracks1.blueprint',
+    style: 'cavern', out: 'camp_barracks.json', role: 'ring',
+  }),
+  campArchery: Object.freeze({
+    source: 'cavern/military/default/archery1.blueprint',
+    style: 'cavern', out: 'camp_archery.json', role: 'ring',
+  }),
+  campCombatAcademy: Object.freeze({
+    source: 'cavern/military/default/combatacademy1.blueprint',
+    style: 'cavern', out: 'camp_combat_academy.json', role: 'ring',
+  }),
+  campBarracksTower: Object.freeze({
+    source: 'pagoda/military/barrackstower1.blueprint',
+    style: 'pagoda', out: 'camp_barracks_tower.json', role: 'ring',
+  }),
+  campGatehouse: Object.freeze({
+    source: 'ancientathens/military/gatehouse1.blueprint',
+    style: 'ancientathens', out: 'camp_gatehouse.json', role: 'ring',
+  }),
+  campStable: Object.freeze({
+    source: 'fortress/military/stable2.blueprint',
+    style: 'fortress', out: 'camp_stable.json', role: 'ring',
+  }),
+});
+
+/** 源蓝图完整路径 */
+export function campSourcePath(key) {
+  return path.join(CAMP_SRC_DIR, `${key}.blueprint`);
+}
+/** 产物完整路径 */
+export function campOutputPath(key) {
+  return path.join(CAMP_OUT_DIR, CAMP_BUILDINGS[key].out);
+}
+/** 产物的 placement 类型名（= key，供 structure-json.js 的 STRUCTURE_FILES 映射） */
+export function campTileName(key) {
+  return key;
+}
+
+/** 文件 sha256 */
+export function fileSha256(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+/**
+ * 输入指纹：源蓝图字节 + stride + 8 件定义。
+ *
+ * ⚠️ Task 2 会把**全部映射表与替换表**加进来（照 town 的「参数进指纹」口径）：
+ * 改 `CAMP_SUBSTITUTION` 一个字就变指纹 ⇒ 门禁抓到「改了替换表忘重烘」。
+ *
+ * 已知盲区（与既有烘焙产物同口径）：只改**算法实现**而不动参数/素材时指纹不变 ——
+ * 那类回归靠格数 / 尺寸 / palette 三条内容级判据兜住。
+ */
+export function campInputFingerprint() {
+  const parts = [`stride:${CAMP_STRIDE}`];
+  const sources = {};
+  for (const [key, def] of Object.entries(CAMP_BUILDINGS)) {
+    const src = campSourcePath(key);
+    const sha = fs.existsSync(src) ? fileSha256(src) : 'missing';
+    sources[key] = sha;
+    parts.push(`${key}:${def.source}:${def.out}:${def.role}:${sha}`);
+  }
+  return {
+    input: crypto.createHash('sha256').update(parts.join('|')).digest('hex'),
+    sources,
+  };
+}
