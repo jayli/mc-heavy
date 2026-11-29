@@ -87,7 +87,9 @@ test('被动生物: 四条伤害路径都能打到（枪/剑/炮塔清单/TNT）
     if (three) {
       const [x, y, z] = three.pos;
       const before = g.passives.get(three.id).state.health;
-      g._damageEntitiesInRadius(x, y + 0.45, z, 4, 50, performance.now());
+      // ⚠️ 签名是 (center数组, radius, damage, nowMs) —— 不是三个标量坐标。
+      // ⚠️ 时刻要跳过无敌帧（与① 的 damage 隔开 500ms），否则第二次不扣血。
+      g._damageEntitiesInRadius([x, y, z], 4, 50, performance.now() + 500);
       const after = g.passives.get(three.id);
       out.tntWorks = !after || after.state.health < before || after.state.dead;
     }

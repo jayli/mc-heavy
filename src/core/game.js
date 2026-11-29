@@ -87,6 +87,9 @@ import { PassiveService, passiveDefinition } from '../entities/passive/passive-s
 import { PASSIVE_SPECIES_NAMES, PASSIVE_SPECIES, PASSIVE_TYPE } from '../entities/passive/passive-config.js';
 import { PassiveRenderer } from '../render/passive-renderer.js';
 import { PASSIVE_MODEL } from '../render/passive-geometry.js';
+import { CreeperService, creeperDefinition } from '../entities/creeper/creeper-system.js';
+import { CREEPER_TYPE, CREEPER } from '../entities/creeper/creeper-config.js';
+import { CreeperRenderer, CREEPER_COLOR } from '../render/creeper-renderer.js';
 import { PASSIVE_SPAWN, findPassiveSpawnPosition, isPassiveSpawnHour } from '../entities/passive/passive-spawner.js';
 import { SOLDIER, SOLDIER_TYPE, SOLDIER_SHOT, SOLDIER_TRACER } from '../entities/soldiers/soldier-config.js';
 import { soldierHitChance, soldierMissPoint, judgeSoldierShot } from '../entities/soldiers/soldier-shooting.js';
@@ -913,6 +916,20 @@ export class Game {
     this._passiveSpawnAt = 0;
     this._passiveSpawnAttempt = 0;
 
+    // ---- 苦力怕装配（批次二 Task 5）----
+    // ⚠️ **自爆走 computeExplosion + _applyExplosion，不走 explodeTnt**：
+    //   后者的去重集合以「格坐标」为键、语义是「这个 TNT 格已引爆过」。
+    //   苦力怕的格**不是 TNT** ⇒ 走它会把那个格的键永久留在集合里，
+    //   之后玩家在同一格放 TNT 会**静默不爆**（火球 Epic 已踩过这个坑，
+    //   见 _applyExplosion 的 ⚠️ 注释）。故与火球同口径。
+    this.entities.registerType(CREEPER_TYPE, creeperDefinition);
+    this.creepers = new CreeperService({
+      entities: this.entities, world: this.world,
+      onExplode: (pos) => this._creeperExplode(pos),
+      onKnockback: () => {},
+    });
+    this.creeperRenderer = new CreeperRenderer({ scene: this.scene });
+
     // ---- 祭坛飞龙装配（v2.41）----
     // 龙是**景观实体**：全世界恰好一条，在带祭坛的高台地带上空盘旋。
     // ⚠️ **装配位置必须在 `persistence`(:447) / `seed`(:451) 之后**（否则拿到 null persistence
@@ -1736,6 +1753,9 @@ export class Game {
       this._updatePassives(dt, nowMs, [pp.x, pp.y, pp.z]);
       // 渲染同步（差集驱动 slot）—— 必须在编排之后，否则本帧回收的实体仍被画一帧。
       this.passiveRenderer?.sync(this.passives.activeEntities(), nowMs, dt);
+      // 苦力怕：编排（消费 exploded ⇒ 爆炸 + 回收）+ 渲染同步
+      this.creepers?.update(dt, { playerPosition: [pp.x, pp.y, pp.z], nowMs });
+      this.creeperRenderer?.sync(this.creepers?.activeEntities() ?? [], nowMs, dt);
       // 跨车写入统一生效 + 位置索引同步（设计文档 §3.4：必须在 entities.update 之后）
       this.minecarts.applyDeferred();
       this.minecarts.syncIndex();
@@ -3662,6 +3682,11 @@ export class Game {
     if (!entity) return null;
     let result = null;
     if (entity.type === 'zombie') result = this.zombies.damage(id, amount, nowMs);
+    else if (entity.type === CREEPER_TYPE) {
+      // 批次二：苦力怕。同形状契约（红闪 + 致死立即 despawn，不留尸）。
+      if (!this.creepers) return null;
+      result = this.creepers.damage(id, amount, nowMs);
+    }
     else if (entity.type === PASSIVE_TYPE) {
       // 批次二：被动生物（猪/牛/羊）。同形状契约：红闪 + 致死置 dead 留尸。
       // ⚠️ 无受击音（本轮无猪牛羊叫声音效素材，按用户「音效不烘焙」裁定不新增）。
@@ -3766,6 +3791,7 @@ export class Game {
     const dz = ((ez - p.z) / d) * amount;
     if (entity.type === 'zombie') return this.zombies.knockback(id, dx, dz);
     if (entity.type === PASSIVE_TYPE) return this.passives ? this.passives.knockback(id, dx, dz) : false;
+    if (entity.type === CREEPER_TYPE) return this.creepers ? this.creepers.knockback(id, dx, dz) : false;
     if (entity.type === SOLDIER_TYPE) return this.soldiers ? this.soldiers.knockback(id, dx, dz) : false;
     if (entity.type === IGNIS_TYPE) return this.ignises ? this.ignises.knockback(id, dx, dz) : false;
     if (entity.type === DRAGON_TYPE) return this.dragons ? this.dragons.knockback(id, dx, dz) : false;
@@ -3816,7 +3842,13 @@ export class Game {
   _onEntityDeath(entity, nowMs, { silent = false } = {}) {
     const type = entity.type;
     const state = entity.state;
-    if (type === PASSIVE_TYPE) {
+    if (type === CREEPER_TYPE) {
+      // 苦力怕被武器打死（不是自爆）：绿色碎块爆散。自爆路径已由爆炸特效覆盖。
+      const hex = CREEPER_COLOR;
+      const color = [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
+      const [x, y, z] = state.position;
+      this.blockHitFx.spawnDeathBurst([x, y + CREEPER.height / 2, z], color, nowMs);
+    } else if (type === PASSIVE_TYPE) {
       // 批次二：被动生物死亡 —— 碎块爆散（色取该 species 主色）。
       // ⚠️ **无死亡音**（本轮无猪牛羊音效素材，按用户「音效不烘焙」裁定不新增）。
       // ⚠️ 锚点同丧尸/士兵：**身体中心**（脚底 + height/2），用脚底会读作「地面炸了」。
@@ -3901,6 +3933,8 @@ export class Game {
         // 批次二：被动生物脚底语义，身高逐 species（猪 0.9 / 牛 1.4 / 羊 1.3）。
         // ⚠️ 漏这一支会落到飞龙口径（身体中心 +1.875）⇒ 数字飘在天上。
         ? baseY + (PASSIVE_SPECIES[state.species]?.height ?? 0.9)
+        : t === CREEPER_TYPE
+          ? baseY + CREEPER.height
       : t === SOLDIER_TYPE
         ? baseY + SOLDIER.height
       : t === IGNIS_TYPE
@@ -4405,6 +4439,11 @@ export class Game {
         list: this.soldiers.activeEntities().filter((e) => !e.state.dead),
         svc: this.soldiers, half: SOLDIER.height / 2,
       }] : []),
+      // 苦力怕（批次二）：TNT 半径杀伤也能炸死它。half 从 config 派生。
+      ...(this.creepers ? [{
+        list: this.creepers.activeEntities().filter((e) => !e.state.dead && !e.state.exploded),
+        svc: this.creepers, half: CREEPER.height / 2,
+      }] : []),
       // 批次二：被动生物。**第三份清单** —— 漏了它就是「枪打得到而 TNT 炸不到」。
       // half 逐 species 取（猪 0.9 / 牛 1.4 / 羊 1.3），故逐实体算而不是组级常量。
       ...(this.passives ? [{
@@ -4884,6 +4923,11 @@ export class Game {
     for (const pa of this.passives?.activeEntities() ?? []) {
       if (pa.state.dead) continue;
       targets.push({ id: pa.id, position: [...pa.state.position] });
+    }
+    // 苦力怕：炮塔也打它（已自爆的不索敌）。
+    for (const cr of this.creepers?.activeEntities() ?? []) {
+      if (cr.state.dead || cr.state.exploded) continue;
+      targets.push({ id: cr.id, position: [...cr.state.position] });
     }
     const { updates } = computeTurretUpdates({
       turrets, targets, world: this.world, registry: this.registry,
@@ -5432,6 +5476,24 @@ export class Game {
         return;
       }
     }
+  }
+
+  /**
+   * 苦力怕自爆（批次二 Task 5）。
+   *
+   * ⚠️ **走 computeExplosion + _applyExplosion，不走 explodeTnt**（同火球口径）：
+   * explodeTnt 的 `_ignitingTnt` 以格坐标为键、语义是「该 TNT 格已引爆」，
+   * 苦力怕的格不是 TNT ⇒ 走它会把键永久留下，之后同格放 TNT 静默不爆。
+   *
+   * ⚠️ 爆炸口径**复用既有 TNT**（3×3×3 破坏 + 5×5×5 连锁），不单独标定 power=3。
+   * 这是我的决定（最省且与既有去重/伤害分发一致）；若实玩觉得太大再单独标定。
+   *
+   * @param {number[]} pos 苦力怕脚底位置
+   */
+  _creeperExplode(pos) {
+    const center = [Math.floor(pos[0]), Math.floor(pos[1]), Math.floor(pos[2])];
+    const result = computeExplosion({ world: this.world, registry: this.registry, center });
+    this._applyExplosion(result);
   }
 
   _updateProjectiles(nowMs, dt) {
