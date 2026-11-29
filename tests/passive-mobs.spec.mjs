@@ -199,3 +199,38 @@ test('被动生物: 空载时全部池 visible=false（draw call 回到基线）
   });
   expect(r.every((v) => v === false), '空载必须全部 visible=false').toBe(true);
 });
+test('被动生物: 三 species 的体色可区分，且羊不是纯白骨架（用户实玩报告）', async ({ page }) => {
+  // ☠️ 用户 2026-11-29 实玩截图：动物「只有骨架，没有贴图」。
+  // 实测根因**不是染色管线坏了**（猪粉/牛棕都正确上屏），而是我给羊选的
+  // 单一基色 0xe8e8e8 本身近白，且六部件同色 ⇒ 没有头/腿对比，读作白色骨架。
+  // 上游羊是「白毛身体 + 棕褐头 #d8c0b0 + 蹄 #c0a896」，我漏掉了逐部件配色。
+  //
+  // 判据：**逐部件色必须有对比**（头与身体色差 > 阈值），且三 species 互不相同。
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    const g = window.__MC_GAME__;
+    const { PASSIVE_MODEL } = await import('/src/render/passive-geometry.js');
+    const out = {};
+    for (const sp of ['pig', 'cow', 'sheep']) {
+      const m = PASSIVE_MODEL[sp];
+      // partColor 若不存在则回落到 species.color（旧行为）
+      const headHex = m.partColor?.head ?? m.color;
+      const bodyHex = m.partColor?.body ?? m.color;
+      const legHex = m.partColor?.leg0 ?? m.color;
+      const rgb = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
+      const d = (a, b) => {
+        const x = rgb(a), y = rgb(b);
+        return Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) + Math.abs(x[2] - y[2]);
+      };
+      out[sp] = { headHex, bodyHex, legHex, headBodyDiff: d(headHex, bodyHex), bodyLegDiff: d(bodyHex, legHex) };
+    }
+    return out;
+  });
+  // 羊必须有头/身对比（否则就是白骨架）
+  expect(r.sheep.headBodyDiff, '羊头与身体必须有色差（否则读作纯白骨架）').toBeGreaterThan(40);
+  // 三 species 身体色互不相同
+  const bodies = [r.pig.bodyHex, r.cow.bodyHex, r.sheep.bodyHex];
+  expect(new Set(bodies).size, '三 species 身体色必须互不相同').toBe(3);
+  // 羊身体不能是纯白（0xffffff）——那在任何光照下都读作骨架
+  expect(r.sheep.bodyHex, '羊身体不得为纯白').not.toBe(0xffffff);
+});

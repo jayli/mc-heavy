@@ -32,7 +32,6 @@ const _part = new THREE.Object3D();
 const _m = new THREE.Matrix4();
 const _scaleVec = new THREE.Vector3();
 const _color = new THREE.Color();
-const _flash = new THREE.Color(PASSIVE_FLASH_COLOR);
 
 /** 步态：每格相位（照 view-bob 的步频口径，被动生物走得慢 ⇒ 取 2.4） */
 const GAIT_PHASE_PER_BLOCK = 2.4;
@@ -135,8 +134,6 @@ export class PassiveRenderer {
     }
 
     const flash = !state.dead && nowMs < state.flashedUntil;
-    _color.setHex(flash ? PASSIVE_FLASH_COLOR : model.color);
-    if (flash) _color.copy(_flash);
 
     _root.position.set(state.position[0], state.position[1] + drop, state.position[2]);
     _root.rotation.set(tilt, state.yaw, 0);
@@ -159,6 +156,9 @@ export class PassiveRenderer {
       _m.premultiply(_part.matrix);
       _m.premultiply(_root.matrix);
       this.meshes[part].setMatrixAt(slot, _m);
+      // 逐部件色（头/身/腿不同）—— 红闪时全部件纯红。
+      // ⚠️ 单一 species 色会让羊读作白骨架（用户实玩报告，见 PASSIVE_MODEL.partColor）。
+      _color.setHex(flash ? PASSIVE_FLASH_COLOR : (model.partColor?.[part] ?? model.color));
       this.meshes[part].setColorAt(slot, _color);
       this.meshes[part].instanceMatrix.needsUpdate = true;
       if (this.meshes[part].instanceColor) this.meshes[part].instanceColor.needsUpdate = true;

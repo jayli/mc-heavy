@@ -20,6 +20,16 @@ export const PASSIVE_PARTS = Object.freeze(['head', 'body', 'leg0', 'leg1', 'leg
 export const PASSIVE_MODEL = Object.freeze({
   pig: Object.freeze({
     color: 0xeea4a4,
+    /**
+     * 逐部件色（上游 paintRegions 的实测取值）。
+     * ☠️ **单一 species 色不够**（用户 2026-11-29 实玩报告「只有骨架」）：
+     * 羊的身体是白毛但**头是棕褐 #d8c0b0**、蹄是 #c0a896 —— 六部件同色时
+     * 没有头/腿对比，整只读作白色骨架。猪/牛同理需腿色略深。
+     */
+    partColor: Object.freeze({
+      head: 0xeea4a4, body: 0xeea4a4,
+      leg0: 0xe29393, leg1: 0xe29393, leg2: 0xe29393, leg3: 0xe29393,
+    }),
     parts: Object.freeze({
       head: { size: [8 / 32, 8 / 32, 8 / 32], pivot: [0, 9 / 16, -7 / 16], off: [0, 1 / 16, -2 / 16] },
       body: { size: [10 / 32, 8 / 32, 14 / 32], pivot: [0, 9 / 16, 0], off: [0, 0, 0] },
@@ -31,6 +41,10 @@ export const PASSIVE_MODEL = Object.freeze({
   }),
   cow: Object.freeze({
     color: 0x5d4232,
+    partColor: Object.freeze({
+      head: 0x5d4232, body: 0x5d4232,
+      leg0: 0x4a3526, leg1: 0x4a3526, leg2: 0x4a3526, leg3: 0x4a3526,
+    }),
     parts: Object.freeze({
       head: { size: [8 / 32, 8 / 32, 6 / 32], pivot: [0, 20 / 16, -8 / 16], off: [0, 1 / 16, -2 / 16] },
       body: { size: [12 / 32, 10 / 32, 18 / 32], pivot: [0, 17 / 16, 0], off: [0, 0, 0] },
@@ -42,6 +56,12 @@ export const PASSIVE_MODEL = Object.freeze({
   }),
   sheep: Object.freeze({
     color: 0xe8e8e8,
+    // 上游：头 #d8c0b0（棕褐）/ 身体 #e8e8e8（白毛）/ 腿 #e0e0e0 + 蹄 #c0a896。
+    // ⚠️ 头必须与身体拉开色差，否则整只羊读作白骨架（本轮缺陷根因）。
+    partColor: Object.freeze({
+      head: 0xd8c0b0, body: 0xe8e8e8,
+      leg0: 0xc0a896, leg1: 0xc0a896, leg2: 0xc0a896, leg3: 0xc0a896,
+    }),
     parts: Object.freeze({
       head: { size: [6 / 32, 6 / 32, 8 / 32], pivot: [0, 18 / 16, -7 / 16], off: [0, 1 / 16, -2 / 16] },
       body: { size: [10 / 32, 8 / 32, 16 / 32], pivot: [0, 15 / 16, 0], off: [0, 0, 0] },
