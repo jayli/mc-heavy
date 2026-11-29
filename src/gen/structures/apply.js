@@ -40,6 +40,10 @@ import {
   fillJungleFortressSkirt, noteJungleFortressData, jungleFortressVegIndex,
   JUNGLE_FORTRESS_SLOPE_BAND,
 } from './jungle-fortress-terrain.js';
+import { inDesertCampFootprint } from './desert-camp.js';
+import { fillDesertCampPlateau, inDesertCampPlateau } from './desert-camp-terrain.js';
+import { computeDesertCampPlacements } from './desert-camp-layout.js';
+import { DESERT_CAMP_KEYS } from './desert-camp-data.js';
 import { TARN_ZONE_RADIUS, snowLandSuppressedByTarn, TARN_CLOUD_MIN_Y } from './tarn-zone.js';
 import { fillTarnPlateau, tarnSnowCap, tarnPlantAt } from './tarn-terrain.js';
 import { rasterizeAltar, ALTAR_ARM_LENGTH } from './tarn-altar.js';
@@ -662,6 +666,23 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     rasterizeMedievalShip(column, st, seed, registry, setBlock);
   }
 
+  // ---- 阶段 2.46：沙漠兵营台地（Desert Camp，2026-11-29）----
+  //
+  // 层序理由：
+  //   · 在 2.45 浅水高台**之后** —— 三者都是地基级内容且锚点层已互不重叠；
+  //     浅水高台整形半径 133 更大，先让它定型。
+  //   · 在 2.4 高台地带**之前** —— 同上，顺序不影响结果（互斥）。
+  //   · ⚠️ **必须在阶段 2.96 建筑光栅化之前**：建筑要落在整平后的地面上。
+  //     反序会把刚写好的建筑底部削掉（台地的①削平会把 targetY 以上全清）。
+  //
+  // 整形三步（照 fillShallowTarnBasin）：削平 + 铺地表 + 向下填实。
+  // ⚠️ 向下填实是必需的：carveCaves 在 fillColumn 之后挖洞，不填实玩家挖开地面会掉进洞里。
+  for (const layout of layouts) {
+    const dc = layout.desertCamp;
+    if (!dc) continue;
+    fillDesertCampPlateau(column, dc, seed, registry);
+  }
+
   // ---- 阶段 2.4：高台地带（Cloudland Tarn Zone）----
   //
   // 层序理由：台地整形必须在阶段 1 的 `fillColumn` 之后（它覆盖原始地层），
@@ -1133,6 +1154,32 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     fillJungleFortressPiers(column, jf, seed, registry, jfData);
     // ③ 接壤阶梯过渡裙边（DR-10）—— 必须在墩之后（它读墩顶作为包络源）
     fillJungleFortressSkirt(column, jf, seed, registry, jfData);
+  }
+
+  // ---- 阶段 2.96：沙漠兵营 11 座建筑（Desert Camp，2026-11-29）----
+  //
+  // 层序：在丛林要塞（2.95）之后、空中结构（2.5）之前
+  // —— 保持「地面级内容先于空中级」的既有层序；与前面几个地基级结构已在锚点层互斥。
+  //
+  // ⚠️ **台地已在阶段 2.46 整平** ⇒ 这里只光栅化，不再削平。
+  //    反序（先建筑后台地）会把建筑底部削掉 —— 单测「11 座贴地层」钉住这条。
+  // ⚠️ **不补 groundSupport**（第 9 参 false）：台地已向下填实到 WORLD_MIN_Y+1，
+  //    补柱是重复写（同废弃堡垒的理由）。
+  // ⚠️ **朝向全在烘焙期做完**：11 个槽位的 orient 恒 0，城门楼用 campGatehouseO1 变体
+  //    ⇒ 运行期零旋转逻辑（红线 3：重计算离开主线程）。
+  const dcAnchors = layouts.map((l) => l.desertCamp).filter(Boolean);
+  if (dcAnchors.length) await preloadStructures(DESERT_CAMP_KEYS);
+  for (const dc of dcAnchors) {
+    for (const p of computeDesertCampPlacements(dc)) {
+      // 件级 AABB 裁剪：用**精确 bbox**（loX/hiX/loZ/hiZ）而不是半宽
+      // —— 偶数跳度居中后必然不对称，用半宽会漏判 1 格。
+      const colMinX = column.cx * 16, colMinZ = column.cz * 16;
+      if (p.hiX < colMinX || p.loX > colMinX + 15
+        || p.hiZ < colMinZ || p.loZ > colMinZ + 15) continue;
+      const fr = floorRowOf(p.type);
+      rasterizeStructure(p.type, p.wx, p.floorY - (fr - 1), p.wz,
+        setBlock, column, registry, seed, false);
+    }
   }
 
   // ---- 阶段 2.5：空中结构（M2-7：Y=55 单云 + 空岛，层序先云后岛；mc-lite 空中内容后写）----

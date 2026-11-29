@@ -234,6 +234,7 @@ export const UNIT_NODE_SAFE = [
   'test-desert-camp-terrain.js',
   'test-desert-camp-layout.js',
   'test-desert-camp-gen.js',
+  'test-desert-camp-world.js',
   'test-structure-json.js', 'test-structure-layout.js', 'test-sun-shade.js', 'test-tarn-altar.js',
   'test-tarn-terrain.js', 'test-tarn-zone-gen.js', 'test-tarn-zone.js', 'test-terrain.js',
   'test-tnt-chain.js', 'test-turret-top-bake.js', 'test-vegetation-leaves.js', 'test-vegetation.js',
@@ -262,6 +263,8 @@ export const UNIT_HEAVY = [
   'test-shallow-tarn-gen.js',
   'test-burning-arena-gen.js',
   'test-scatter.js',
+  // 沙漠兵营真实 GEN（P4）：跑营地跨的全部 column，同其他大结构 GEN 归重档。
+  'test-desert-camp-world.js',
 ];
 
 /** 浏览器内单测的轻档 = 白名单 − 重 GEN（派生，不写第二份清单） */
