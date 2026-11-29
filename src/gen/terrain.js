@@ -31,13 +31,12 @@ const SURFACE_BY_BIOME = {
   DESERT: ['sand', 'sand'],
   AZALEA: ['moss', 'dirt'],
   SWAMP: ['swamp_grass', 'dirt'],
-  // ---- native_ 四档（批次一）----
+  // ---- native_ 三档（批次一；山地已于 2026-11-29 按用户裁定整档删除）----
   // 判定与高度在 gen/native-biome.js（后置细分，既有 5 档逐位不变）。
   // native_birch / native_taiga 沿用 grass 地表 —— 它们的差异在植被与高度，不在地表方块。
   native_snowy: ['snow_grass', 'dirt'],
   native_taiga: ['grass', 'dirt'],
   native_birch: ['grass', 'dirt'],
-  native_mountain: ['stone', 'stone'],
 };
 
 /**

@@ -157,6 +157,7 @@ import { createHotbar } from '../ui/hotbar.js';
 import { InventoryPanel } from '../ui/inventory.js';
 import { loadIconManifest } from '../ui/icons.js';
 import { getBiome, seededRandom } from '../gen/noise.js';
+import { nativeBiomeOf } from '../gen/native-biome.js';
 import { loadStoredSettings, resolveSettings } from '../ui/settings.js';
 import { Toast } from '../ui/toast.js';
 import { pixelRatioFor, normPixelRatioMode } from '../render/pixel-ratio.js';
@@ -3106,11 +3107,19 @@ export class Game {
     return this.scheduler?.structureIndex?._layouts?.get('0,0')?.city ?? null;
   }
 
-  /** 玩家位置的 biome 名（M3-4 坐标 HUD；CITY 布局边界优先，否则 getBiome 纯函数） */
+  /**
+   * 玩家位置的 biome 名（M3-4 坐标 HUD；CITY 布局边界优先）。
+   *
+   * ⚠️ **必须走 `nativeBiomeOf` 而不是裸 `getBiome`**：后者是既有 5 档的基底判定，
+   * 拿不到 native_snowy / native_taiga / native_birch。旧写法会让 HUD 在针叶林里
+   * 显示「biome PLAINS」—— 本轮实测碰到：探针说 native_taiga、HUD 说 PLAINS，
+   * 两边不一致时先怀疑测量口径（而不是先信其中一个）。
+   * 地形与植被早已走 nativeBiomeOf，只有 HUD 这一处漏接。
+   */
   biomeAt(x, z) {
     const city = this.cityLayout();
     if (city && getCityInfo(Math.floor(x), Math.floor(z), city)) return 'CITY';
-    return getBiome(Math.floor(x), Math.floor(z), this.seed);
+    return nativeBiomeOf(Math.floor(x), Math.floor(z), this.seed);
   }
 
   /**

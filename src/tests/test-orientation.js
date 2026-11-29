@@ -42,10 +42,10 @@ test('orientation: nextOrientation 非法输入回落 EAST（mc-lite `(current||
 
 // --- 门控集合：复用 orientationModesTable，不新增字段 ---
 
-test('orientation: 门控集合 = mc-heavy 51 项启用 / 128 项不参与旋转', () => {
+test('orientation: 门控集合 = mc-heavy 51 项启用 / 131 项不参与旋转', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 179);
+  assertEqual(all.length, 182);   // 179 + 3 档云杉变体叶（2026-11-29）
   const enabled = all.filter((b) => reg.orientationModesTable[b.id] > 0);
   const disabled = all.filter((b) => reg.orientationModesTable[b.id] === 0);
   // ⚠️ 2026-11-04：realistic_oak_leaves（orientationModes=4）已删除 → 42 → 41。
@@ -61,7 +61,7 @@ test('orientation: 门控集合 = mc-heavy 51 项启用 / 128 项不参与旋转
   //    火把/梯子虽然也有朝向，但走 **meta 手写**（由命中面法线定）而不是 orientationModes，
   //    故它们 orientationModes=0（语义见 blocks-data.js 的 native_ 注释）。
   assertEqual(enabled.length, 51, '启用朝向的方块数（既有 46 + native_ 5 个有正面的方块）');
-  assertEqual(disabled.length, 128, '恒 EAST 的方块数（既有 113 + native_ 15）');
+  assertEqual(disabled.length, 131, '恒 EAST 的方块数（既有 113 + native_ 18：15 + 3 云杉变体叶）');
   // 抽查：chest 启用、stone 不参与旋转、M2-7 新增的两个 sky 方块不参与旋转
   assertTrue(reg.orientationModesTable[reg.idOf('chest')] > 0, 'chest 启用朝向');
   assertEqual(reg.orientationModesTable[reg.idOf('stone')], 0, 'stone 不参与旋转');

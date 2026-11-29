@@ -273,6 +273,11 @@ export const WET_CLASS_DATA = Object.freeze({
   native_log_spruce: WET_CLASS.WOOD,
   native_planks_spruce: WET_CLASS.WOOD,
   native_planks_birch: WET_CLASS.WOOD,
+  // 云杉变体叶色 3 档（2026-11-29）—— 与既有 giant_spruce_leaves 同档 PLANT。
+  // 漏登记会让「全部 opaque/cutout 方块已显式分类」门禁红（本轮实测）。
+  native_leaves_spruce_deep: WET_CLASS.PLANT,
+  native_leaves_spruce_warm: WET_CLASS.PLANT,
+  native_leaves_spruce_pale: WET_CLASS.PLANT,
 });
 
 /**

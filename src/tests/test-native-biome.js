@@ -19,14 +19,16 @@ import {
 } from '../gen/native-biome.js';
 
 const SEED = 12345;
-const NATIVE_NAMES = ['native_snowy', 'native_taiga', 'native_birch', 'native_mountain'];
+// ⚠️ **三档，不是四档**：用户 2026-11-29 裁定删掉 native_mountain
+// （原话「山地悬崖过于多了……我决定不保留山地地形了」）。
+const NATIVE_NAMES = ['native_snowy', 'native_taiga', 'native_birch'];
 
 test('native biome: 未被借地的格高度逐位不变（既有存档不得漂移）', () => {
   let checked = 0;
   for (let x = -400; x < 400; x += 3) {
     for (let z = -400; z < 400; z += 3) {
       // ⚠️ 筛「nativeBiomeOf 仍返回既有档」而不是光筛 getBiome：
-      // Task 2 接入高度后，PLAINS 里被借为 native_mountain 的格本就应该不等。
+      // 被借为 native_snowy / native_taiga 的格高度本就应该不等（它们有系数）。
       if (nativeBiomeOf(x, z, SEED) !== getBiome(x, z, SEED)) continue;
       assertEqual(nativeHeightOf(x, z, SEED), generateHeight(x, z, SEED),
         `未借地格 (${x},${z}) 高度必须逐位不变`);
@@ -66,7 +68,7 @@ test('native biome: DESERT / SWAMP 完全不让地（保留 100%）', () => {
   }
 });
 
-test('native biome: 四档都出现且占比命中标定区间', () => {
+test('native biome: 三档都出现且占比命中标定区间', () => {
   const hist = {};
   let total = 0;
   for (let x = -800; x < 800; x += 4) {
@@ -75,14 +77,31 @@ test('native biome: 四档都出现且占比命中标定区间', () => {
       hist[b] = (hist[b] || 0) + 1; total++;
     }
   }
-  // 区间 = 实测值 ±20%（实测 mountain 9.2 / taiga 5.5 / birch 4.1 / snowy 2.4）
+  // 区间 = 实测值 ±20%（实测 taiga 5.5 / birch 4.1 / snowy 2.4）
   const bands = {
-    native_mountain: [7, 11], native_taiga: [4, 7], native_birch: [3, 5], native_snowy: [1.5, 3.5],
+    native_taiga: [4, 7], native_birch: [3, 5], native_snowy: [1.5, 3.5],
   };
   for (const [name, [lo, hi]] of Object.entries(bands)) {
     const pct = (hist[name] || 0) / total * 100;
     assertTrue(pct >= lo && pct <= hi, `${name} 占比 ${pct.toFixed(1)}% 须在 [${lo},${hi}]`);
   }
+});
+
+test('native biome: 山地已整档删除（用户 2026-11-29 裁定）', () => {
+  // ☠️ 判据必须是「一个格都不剩」而不是「占比变小」——
+  // 调小 MTN_GAIN 只会把台地变矮，边缘悬崖仍在（实测山地内相邻高差>1 仅 1.8%，
+  // 说明观感上的悬崖来自 +16 整体抬升与周边平原的台地边缘，不是山地内部碎坡）。
+  assertTrue(!isNativeBiome('native_mountain'), 'native_mountain 不得再被判为 native biome');
+  let found = 0;
+  for (let x = -800; x < 800; x += 4) {
+    for (let z = -800; z < 800; z += 4) {
+      if (nativeBiomeOf(x, z, SEED) === 'native_mountain') found++;
+    }
+  }
+  assertEqual(found, 0, `160000 取样里不得有任何山地格（实际 ${found}）`);
+  // 山地删除后那些格必须回落到 getBiome 基底（PLAINS/FOREST），不是变成别的 native 档
+  assertTrue(NATIVE_BIOME_PARAMS.MTN_GAIN === undefined, 'MTN_GAIN 死常量必须一并删除');
+  assertTrue(NATIVE_BIOME_PARAMS.PATCH_LO === undefined, 'PATCH_LO 死常量必须一并删除');
 });
 
 test('native biome: isNativeBiome 与命名前缀一致', () => {
@@ -101,9 +120,8 @@ test('native biome: 确定性（同 seed 同坐标逐位相同，红线 2）', (
   }
 });
 
-test('native biome: 山地抬升常量是 +16（用户裁决，不是 +30）', () => {
-  assertEqual(NATIVE_BIOME_PARAMS.MTN_GAIN, 16);
-});
+// 原「山地抬升常量是 +16」用例已删 —— 山地整档取消（用户 2026-11-29），
+// 常量本身也已删除，由上面「山地已整档删除」用例钉住。
 
 // ---------------------------------------------------------------------------
 // Task 2：高度分布 / 可走性 / 选址平整度门 / GEN 预算 / 地表映射
@@ -127,7 +145,8 @@ test('native biome: 高度分布命中标定（max=29、越界 0）', () => {
       if (h < WORLD_MIN_Y + 2) under++;
     }
   }
-  assertEqual(mx, 29, '山地 +16 后高度上限');
+  // 重标基线（不是放宽容差）：山地删除后实测上限 **15**（原 29 = 山地 +16）。
+  assertEqual(mx, 15, '山地删除后高度上限');
   assertEqual(mn, -15, '深度下限不变');
   assertEqual(over, 0, '不得超顶部可用带');
   assertEqual(under, 0, '不得穿底部');
@@ -142,8 +161,9 @@ test('native biome: 可走性（逐格落差 >1 占比在标定区间）', () =>
     }
   }
   const pct = cliff / pairs * 100;
-  // 实测 0.46%（现状 0.19%）；区间 ±25%
-  assertTrue(pct >= 0.35 && pct <= 0.60, `落差 >1 占比 ${pct.toFixed(2)}% 须在 [0.35,0.60]`);
+  // 重标基线：山地删除后实测 **0.294%**（原 0.46% 含山地台地边缘）；区间 ±25%。
+  // ⇒ 删山地确实让全局悬崖变少，与用户「悬崖过于多」的观感一致。
+  assertTrue(pct >= 0.22 && pct <= 0.37, `落差 >1 占比 ${pct.toFixed(2)}% 须在 [0.22,0.37]`);
 });
 
 test('native biome: 选址平整度门不退化（house 12² span<=3）', () => {
@@ -164,15 +184,14 @@ test('native biome: 选址平整度门不退化（house 12² span<=3）', () => 
     if (!wet && max - min <= 3) hit++;
   }
   const pct = hit / SAMPLES * 100;
-  // 实测 45.8%（现状 47.2%）
-  assertTrue(pct >= 44 && pct <= 49, `house 命中率 ${pct.toFixed(1)}% 须在 [44,49]`);
+  // 重标基线：山地删除后实测 **46.83%**（原 45.8%）—— 台地消失后可建地变多。
+  assertTrue(pct >= 45 && pct <= 49, `house 命中率 ${pct.toFixed(1)}% 须在 [45,49]`);
 });
 
-test('native biome: 四档地表映射均已登记', () => {
+test('native biome: 三档地表映射均已登记', () => {
   assertEqual(surfaceTypeOfBiome('native_snowy'), 'snow_grass');
   assertEqual(surfaceTypeOfBiome('native_taiga'), 'grass');
   assertEqual(surfaceTypeOfBiome('native_birch'), 'grass');
-  assertEqual(surfaceTypeOfBiome('native_mountain'), 'stone');
 });
 
 test('native biome: fillColumn 已接入 native 判定（雪原地表真的出现）', () => {
@@ -228,11 +247,14 @@ test('native biome: 三通道 gpuVertexBytes < 200 MiB（不得触发离散扩�
 });
 
 test('native biome: 新增方块未把 cutout 通道推过扩容线', () => {
-  // 20 项里 7 项走 cutout（torch/ladder/wheat/sapling×3/mushroom），13 项走 opaque。
+  // 批次一的 20 项里 7 项走 cutout（torch/ladder/wheat/sapling×3/mushroom），13 项走 opaque。
   // ⚠️ snow_layer 走 opaque + opaque:false（照 chimney 手法），不吃 cutout 预算。
+  // **2026-11-29 重标：+3 档云杉变体叶色（用户要求针叶颜色有变化）⇒ cutout 7→10**。
+  // 这不是放宽：新叶方块确实必须走 cutout（否则 alphaTest=0 ⇒ 叶面变不透光实心块）。
+  // 叶量不涨由 test-vegetation 的「新造型叶量不涨」钉住（均值 67.8 < 现状 81）。
   const cutoutNew = BLOCKS.filter((b) => b.name.startsWith('native_') && b.cullMode === 'cutout');
   const opaqueNew = BLOCKS.filter((b) => b.name.startsWith('native_') && b.cullMode === 'opaque');
-  assertEqual(cutoutNew.length, 7, 'cutout 新增 7 项');
+  assertEqual(cutoutNew.length, 10, 'cutout 新增 10 项（7 + 3 档云杉变体叶）');
   assertEqual(opaqueNew.length, 13, 'opaque 新增 13 项（12 box + snow_layer）');
   // cutout 峰值上限（真实 CAPACITY 派生）
   const cutMax = Math.ceil(550 * 3200 * 1.25);

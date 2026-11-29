@@ -335,4 +335,18 @@ export const BLOCKS = [
   {"name":"native_log_spruce","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
   {"name":"native_planks_spruce","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
   {"name":"native_planks_birch","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  // ---- 针叶林云杉变体叶色 3 档（2026-11-29，末尾追加）----
+  //
+  // 用户：「针叶林里的树叶的颜色也稍微有个变化，别颜色千篇一律，
+  //   只要不是粉红色和杜鹃花树叶即可」。
+  // ⚠️ 这**推翻了同日早前的「树叶全复用既有 13 种」裁定**（那条只对桦木仍生效）。
+  // ⚠️ 三张图由 `npm run gianttextures` 从既有 `leaves_original.png` 重着色，
+  //   **alpha 与既有云杉叶逐字节相同**（同 holeRatio 0.15）⇒ 镂空形状不变、不新增美术资源。
+  // ⚠️ 口径照既有树叶：**cutout 通道 + opaque:true 两者必须同时写**
+  //   （cullMode 选渲染通道决定 alphaTest；opaque 决定 opaqueTable 的面剔除/AO/blocklight/炮塔 LOS）。
+  //   只写 cutout 而漏 opaque:true 会让面数 ×7.78 撞破容量（见上方 leaves 行实测）。
+  // ⚠️ 不写 shadowCast:false：与既有树叶同口径，cutout 通道仍投影。
+  {"name":"native_leaves_spruce_deep","solid":true,"cullMode":"cutout","opaque":true,"orientationModes":0,"geometry":"box"},
+  {"name":"native_leaves_spruce_warm","solid":true,"cullMode":"cutout","opaque":true,"orientationModes":0,"geometry":"box"},
+  {"name":"native_leaves_spruce_pale","solid":true,"cullMode":"cutout","opaque":true,"orientationModes":0,"geometry":"box"},
 ];

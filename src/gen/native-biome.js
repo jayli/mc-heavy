@@ -49,16 +49,15 @@ export const NATIVE_BIOME_PARAMS = Object.freeze({
   KIND_SCALE: 0.0031,
   /** 高于此值 → 升级为 snowy/taiga/birch（实测命中 19.5%） */
   PATCH_HI: 0.16,
-  /** 低于此值 → 升级为 mountain（实测命中 15.1%） */
-  PATCH_LO: -0.20,
   /** kind 低于此值 → snowy */
   KIND_SNOW: -0.14,
   /** kind 低于此值（且不低于 KIND_SNOW）→ taiga，否则 birch */
   KIND_TAIGA: 0.06,
-  /** 山地抬升上限（格）。**用户 2026-11-29 裁决 +16**，不是 +30 */
-  MTN_GAIN: 16,
-  /** 山地抬升的斜坡宽度（patch 值域），让山脚渐变而非断崖 */
-  MTN_RAMP: 0.18,
+  // ⚠️ **山地已整档删除**（用户 2026-11-29：「山地悬崖过于多了……我决定不保留山地地形了」）。
+  // 原 `PATCH_LO: -0.20` / `MTN_GAIN: 16` / `MTN_RAMP: 0.18` 三个常量**一并删掉**——
+  // 留着就是无人消费的死常量，且会让后人误以为「调小 gain 就能修悬崖」。
+  // 实测：山地内相邻高差>1 仅 **1.8%**，观感上的悬崖来自 +16 整体抬升与周边平原
+  // 形成的**台地边缘**，调小 gain 只会把台地变矮、边缘仍在 ⇒ 必须整档删。
   /** 雪原高度系数（略压平） */
   SNOW_FACTOR: 0.94,
   /** 针叶林高度系数与偏移（略抬） */
@@ -70,7 +69,7 @@ export const NATIVE_BIOME_PARAMS = Object.freeze({
   KIND_SALT: 0x2c93,
 });
 
-const NATIVE_SET = new Set(['native_snowy', 'native_taiga', 'native_birch', 'native_mountain']);
+const NATIVE_SET = new Set(['native_snowy', 'native_taiga', 'native_birch']);
 
 /** 是否 native_ biome（消费方判前缀的唯一出口） */
 export function isNativeBiome(biome) {
@@ -162,7 +161,7 @@ function kindAt(x, z, seed) {
 
 /**
  * native_ biome 判定 —— **既有 getBiome 之上借地**，既有判定本体一行不改。
- * @returns {'PLAINS'|'FOREST'|'DESERT'|'AZALEA'|'SWAMP'|'native_snowy'|'native_taiga'|'native_birch'|'native_mountain'}
+ * @returns {'PLAINS'|'FOREST'|'DESERT'|'AZALEA'|'SWAMP'|'native_snowy'|'native_taiga'|'native_birch'}
  */
 export function nativeBiomeOf(x, z, seed) {
   const base = getBiome(x, z, seed);
@@ -175,7 +174,8 @@ export function nativeBiomeOf(x, z, seed) {
       if (k < P.KIND_TAIGA) return 'native_taiga';
       return 'native_birch';
     }
-    if (p < P.PATCH_LO) return 'native_mountain';
+    // 低值区不再借地（原 native_mountain 已删）⇒ 直接回落 PLAINS/FOREST 基底。
+    // 实测山地删除后这些格回落 PLAINS 53.7% / FOREST 46.3%，DESERT/SWAMP 零影响。
     return base;
   }
   if (base === 'AZALEA') {
@@ -203,10 +203,6 @@ export function nativeHeightOf(x, z, seed) {
   if (base === 'CITY') h = Math.floor(h * T.CITY_FACTOR + T.CITY_OFFSET);
   if (!isNativeBiome(biome)) return h;
   const P = NATIVE_BIOME_PARAMS;
-  if (biome === 'native_mountain') {
-    const ramp = Math.min(1, Math.max(0, (P.PATCH_LO - nativePatchAt(x, z, seed)) / P.MTN_RAMP));
-    return Math.floor(h + ramp * P.MTN_GAIN);
-  }
   if (biome === 'native_snowy') return Math.floor(h * P.SNOW_FACTOR);
   if (biome === 'native_taiga') return Math.floor(h * P.TAIGA_FACTOR + P.TAIGA_OFFSET);
   return h;   // native_birch：高度沿用既有档

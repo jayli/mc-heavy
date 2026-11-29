@@ -240,6 +240,12 @@ export const FACES_DATA = {
   native_log_spruce: ['native_log_spruce', 'native_log_spruce', 'native_log_spruce_top', 'native_log_spruce_top', 'native_log_spruce', 'native_log_spruce'],
   native_planks_spruce: 'native_planks_spruce',
   native_planks_birch: 'native_planks_birch',
+  // 针叶云杉变体叶色（3 档，2026-11-29）—— 产物在 procedural/，由 `npm run gianttextures` 烘。
+  // 与既有巨树叶同口径：指向重着色 + 孔洞压缩后的图，**不指源图**
+  // （源图孔洞率 31%，直用会让叶面稀疏度与既有云杉叶不一致）。
+  native_leaves_spruce_deep: 'procedural/native_leaves_spruce_deep',
+  native_leaves_spruce_warm: 'procedural/native_leaves_spruce_warm',
+  native_leaves_spruce_pale: 'procedural/native_leaves_spruce_pale',
 };
 
 /**

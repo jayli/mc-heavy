@@ -11,7 +11,7 @@ import { BLOCKS } from '../voxel/blocks-data.js';
 import { buildSectionMesh, TEMPLATES } from '../mesh/mesher.js';
 import { computeSkylightColumn } from '../mesh/lighting.js';
 import { blockIndex, SEA_Y } from '../voxel/constants.js';
-import { rollVegetation } from '../gen/structures/vegetation.js';
+import { rollVegetation, generateTree, SPRUCE_LEAF_VARIANTS } from '../gen/structures/vegetation.js';
 
 const SEED = 12345;
 
@@ -244,9 +244,10 @@ test('植被确定性：两次生成逐格一致', async () => {
 // （用户明确否过「光秃秃的很奇怪」，也否过「新地形和旧的一样」）。
 // ---------------------------------------------------------------------------
 
-const NATIVE_FOUR = ['native_snowy', 'native_taiga', 'native_birch', 'native_mountain'];
+// ⚠️ **三档**：native_mountain 已整档删除（用户 2026-11-29）。
+const NATIVE_THREE = ['native_snowy', 'native_taiga', 'native_birch'];
 
-test('native 植被: 四档都非空，且分布与 PLAINS 兜底不同', () => {
+test('native 植被: 三档都非空，且分布与 PLAINS 兜底不同', () => {
   const dist = (biome) => {
     let tree = 0, plant = 0, empty = 0;
     const kinds = {};
@@ -260,27 +261,85 @@ test('native 植被: 四档都非空，且分布与 PLAINS 兜底不同', () => 
     return { tree, plant, empty, sig: JSON.stringify(Object.entries(kinds).sort()) };
   };
   const plains = dist('PLAINS');
-  for (const b of NATIVE_FOUR) {
+  for (const b of NATIVE_THREE) {
     const d = dist(b);
     assertTrue(d.tree + d.plant > 0, `${b} 不得光秃秃（tree=${d.tree} plant=${d.plant}）`);
     assertTrue(d.sig !== plains.sig, `${b} 的植被分布必须与 PLAINS 兜底不同（否则分支未生效）`);
   }
 });
 
-test('native 植被: 云杉/桦木用既有树叶，不出现 native_leaves_*（用户裁定复用）', () => {
+test('native 植被: 针叶叶色 4 档都出现，且不含粉/杜鹃（用户 2026-11-29 新裁定）', () => {
+  // ⚠️ **本用例取代了旧的「不出现 native_leaves_*」断言**。
+  // 旧裁定（复用既有 13 种树叶）已被用户本轮推翻：「针叶林里的树叶的颜色也稍微有个变化，
+  // 别颜色千篇一律，只要不是粉红色和杜鹃花树叶即可」⇒ 现在就是要新烘变体色。
+  // 桦木仍复用既有 giant_birch_leaves（用户只要求针叶变色）。
   const seen = new Set();
-  for (const b of ['native_taiga', 'native_birch', 'native_snowy']) {
-    for (let i = 0; i < 2000; i++) {
-      const wx = (i * 37) % 800 - 400, wz = (i * 53) % 800 - 400;
-      const r = rollVegetation(wx, wz, b, SEED);
-      if (r.tree?.customLeaf) seen.add(r.tree.customLeaf);
-      if (r.tree?.leafMix) seen.add(`mix:${r.tree.leafMix}`);
-    }
+  for (let i = 0; i < 4000; i++) {
+    const wx = (i * 37) % 800 - 400, wz = (i * 53) % 800 - 400;
+    const r = rollVegetation(wx, wz, 'native_taiga', SEED);
+    if (r.tree?.customLeaf) seen.add(r.tree.customLeaf);
   }
-  for (const s of seen) assertTrue(!s.startsWith('native_leaves'), `不得使用新烘树叶：${s}`);
-  // 必须真的用到既有云杉/桦木叶（否则「复用」只是没用新叶，也没用对的旧叶）
-  assertTrue([...seen].some((s) => s.includes('spruce') || s.includes('birch')),
-    `云杉/桦木档必须用到既有 giant_spruce_leaves / giant_birch_leaves（实际 ${[...seen].join(',')}）`);
+  for (const v of SPRUCE_LEAF_VARIANTS) {
+    assertTrue(seen.has(v), `针叶林必须真的用到 ${v}（实际 ${[...seen].join(',')}）`);
+  }
+  // 排除项：粉红（cherry / sky）与杜鹃（azalea）—— 用户明确点名
+  for (const s of seen) {
+    assertTrue(!/cherry|sky_|azalea|pink/.test(s), `针叶叶色不得含粉/杜鹃：${s}`);
+  }
+  const birchSeen = new Set();
+  for (let i = 0; i < 2000; i++) {
+    const wx = (i * 37) % 800 - 400, wz = (i * 53) % 800 - 400;
+    const r = rollVegetation(wx, wz, 'native_birch', SEED);
+    if (r.tree?.customLeaf) birchSeen.add(r.tree.customLeaf);
+  }
+  assertTrue(birchSeen.has('giant_birch_leaves'), '桦木林仍用既有桦木叶');
+});
+
+test('native 植被: 树冠形态高度多样（不再是千篇一律的大方块）', () => {
+  // ☠️ 用户 2026-11-29：「树叶都是组成了大方块的模样，千篇一律」。
+  // 实测根因：`big` 是实心 5×5×4 盒、**零随机** ⇒ 10 个 seed 完全同一形状（81 格叶）。
+  // 判据选「每层格数序列的去重数」而不是「叶量方差」：后者在「总量相同但形状不同」时零判别力。
+  const sigOf = (type, leaf, seed) => {
+    const cells = [];
+    generateTree(0, 10, 0, (x, y, z, t) => cells.push([x, y, z, t]), seed, type, null, leaf, null);
+    const lv = cells.filter((c) => c[3] === leaf);
+    const ys = [...new Set(lv.map((c) => c[1]))].sort((a, b) => a - b);
+    return ys.map((y) => lv.filter((c) => c[1] === y).length).join(',');
+  };
+  for (const [type, leaf] of [['birchCrown', 'giant_birch_leaves'], ['spruceCrown', 'giant_spruce_leaves']]) {
+    const sigs = new Set();
+    for (let s = 1; s <= 200; s++) sigs.add(sigOf(type, leaf, s * 37));
+    assertTrue(sigs.size >= 150, `${type} 200 seed 需 ≥150 种形态（实际 ${sigs.size}；现状 big = 1）`);
+  }
+  // 对照组：现状 big 必须仍是 1 种（证明判据真能区分「有随机」与「无随机」）
+  const bigSigs = new Set();
+  for (let s = 1; s <= 200; s++) bigSigs.add(sigOf('big', 'giant_spruce_leaves', s * 37));
+  assertEqual(bigSigs.size, 1, 'big 本体未被改动（仍服务 FOREST/城市树/雪原）');
+  const b = new Set(), s2 = new Set();
+  for (let s = 1; s <= 200; s++) {
+    b.add(sigOf('birchCrown', 'giant_birch_leaves', s * 37));
+    s2.add(sigOf('spruceCrown', 'giant_spruce_leaves', s * 37));
+  }
+  let overlap = 0;
+  for (const v of b) if (s2.has(v)) overlap++;
+  assertTrue(overlap < b.size * 0.2, `桦木圆冠与针叶塔冠形态重叠 ${overlap}/${b.size} 须 <20%`);
+});
+
+test('native 植被: 新造型叶量不涨（cutout 容量余量仅 6.17 MiB）', () => {
+  // 容量门是硬约束：gpuVertexBytes < 200 MiB，上轮实测 193.83 MiB，
+  // 且 cutout 扩容是离散 ×1.5 跳增（一跳直接破门）⇒ 新造型叶量必须不涨。
+  const count = (type, leaf, seed) => {
+    let n = 0;
+    generateTree(0, 10, 0, (x, y, z, t) => { if (t === leaf) n++; }, seed, type, null, leaf, null);
+    return n;
+  };
+  for (const [type, leaf, cap] of [['birchCrown', 'giant_birch_leaves', 60], ['spruceCrown', 'giant_spruce_leaves', 70]]) {
+    let sum = 0;
+    const N = 400;
+    for (let s = 1; s <= N; s++) sum += count(type, leaf, s * 37);
+    const mean = sum / N;
+    assertTrue(mean < cap, `${type} 叶量均值 ${mean.toFixed(1)} 须 < ${cap}（现状 big = 81）`);
+  }
 });
 
 test('native 植被: 既有 5 档的 rollVegetation 返回值逐位不变（单变量对照）', () => {

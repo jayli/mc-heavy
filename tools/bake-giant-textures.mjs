@@ -126,6 +126,34 @@ export const TEXTURES = Object.freeze([
   { name: 'giant_banyan_leaves', src: 'leaves_original.png', base: [90, 195, 79], contrast: 1, holeRatio: DEFAULT_HOLE_RATIO },   // 榕树：中绿
   // 红树干：沿用 bark 明暗结构（不动；contrast 与基色都保持旧值）。树干没有镂空概念 → 不传 holeRatio
   { name: 'giant_mangrove_log', src: 'log_big_oak.png', base: [135, 65, 65], contrast: 0.6 },
+
+  // ---- 针叶林云杉变体色（3 档，2026-11-29）----
+  //
+  // 用户：「针叶林里的树叶的颜色也稍微有个变化，别颜色千篇一律，
+  //   只要不是粉红色和杜鹃花树叶即可」。
+  //
+  // ⚠️ **为什么加在本表而不是另写一个脚本**：重着色公式与孔洞压缩已经是本文件的
+  //   唯一权威（红线 1）。另写一份 recolor 就是第二份公式，日后改其一必漂。
+  // ⚠️ **烘焙 = 数据格式转换，不产生新美术资源**：三张均由既有 `leaves_original.png`
+  //   重着色而来，**alpha（镂空形状）与既有云杉叶逐字节相同**（同一个 holeRatio）。
+  // ⚠️ 基色按「输出可见像素均值 ≒ 目标色」折算（meanK ≈ 0.878，同上方口径①），
+  //   四档色相均落在 135~158° 绿区，与樱花粉（H≈320）/ 杜鹃黄绿（H≈80）明确分离。
+  // ⚠️ deep 档基色不得再低：本脚本自带「任一像素亮度 ≥ 40」自检（防黑点）。
+  // 实测 base=[32,88,46] 在像素 164 上亮度 <40 直接 throw ⇒ 抬到 [36,96,52]。
+  // 这正是「 darkest 档不是想多深就多深」的硬下界，不得为了色差去放宽那条自检。
+  // ⚠️ **三档基色是「三约束联合求解」的结果，不是逐个手调**：
+  //   ① 色相 ∈ [130,165]（针叶绿区，排除粉 H≈327 / 杜鹃 H≈81）
+  //   ② 与既有云杉及彼此的两两欧氏色差 ≥ 15（否则玩家分不出来）
+  //   ③ 本脚本自带的「任一像素亮度 ≥ 40」自检（防 opaque 黑点）
+  //   手调走过 4 轮全失败：11.4 色差 → 拉开后 H=120 越界 → 抬 B 后色差掉到 13.4。
+  //   三条互相拉扯（③ 卡住 deep 能有多暗，而 ② 又要求 deep 离既有云杉够远）。
+  //   最终用线性关系 mean = base × 0.8831、minY = luma(base) × 0.5321 解析筛选求解。
+  //   **实测：色差 17.3 / 色相 133°·152°·132° / minY 41.9·47.6·56.8**。不得放宽任一判据。
+  // ⚠️ deep 档的 B 不能等于 R：实测 base=[40,92,40] 得到 H=**120°**（纯绿），
+  //   跌出针叶绿区 [130,165] 且向杜鹃的黄绿（H≈81）靠。抬 B 到 52 拉回 H≈133（48 只到 129，仍差 1°）。
+  { name: 'native_leaves_spruce_deep', src: 'leaves_original.png', base: [32, 95, 46], contrast: 1, holeRatio: DEFAULT_HOLE_RATIO },   // 深绿（偏冷）
+  { name: 'native_leaves_spruce_warm', src: 'leaves_original.png', base: [52, 100, 78], contrast: 1, holeRatio: DEFAULT_HOLE_RATIO },   // 暖绿
+  { name: 'native_leaves_spruce_pale', src: 'leaves_original.png', base: [44, 128, 61], contrast: 1, holeRatio: DEFAULT_HOLE_RATIO },   // 浅绿（受光）
 ]);
 
 const luma = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
