@@ -1,0 +1,679 @@
+{
+  "version": 1,
+  "tileSize": 16,
+  "assetsVersion": "1.20.2",
+  "textures": {
+    "sandstone": {
+      "source": "sandstone.png",
+      "sourceSha256": "532e1da119576e3ca8a0983c173040fb3e932a935aba29aff79deb4c8a26fb1c",
+      "out": "sandstone.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        216.4336,
+        203.2578,
+        155.8359
+      ],
+      "targetMean": [
+        216.4336,
+        203.2578,
+        155.8359
+      ],
+      "opaqueCells": 256
+    },
+    "sandstone_top": {
+      "source": "sandstone_top.png",
+      "sourceSha256": "321c39b772533abf1b6441d484d05e8e7bf1fa017c97acafcaec9e63781cb40c",
+      "out": "sandstone_top.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        223.8398,
+        214.1992,
+        170.3359
+      ],
+      "targetMean": [
+        223.8398,
+        214.1992,
+        170.3359
+      ],
+      "opaqueCells": 256
+    },
+    "sandstone_bottom": {
+      "source": "sandstone_bottom.png",
+      "sourceSha256": "40dc238417a2a36c791589da33a1c1bb37d3c63cbc39c95ad66956cadb6e5ec7",
+      "out": "sandstone_bottom.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        215.6836,
+        202.0508,
+        154.1914
+      ],
+      "targetMean": [
+        215.6836,
+        202.0508,
+        154.1914
+      ],
+      "opaqueCells": 256
+    },
+    "cut_sandstone": {
+      "source": "cut_sandstone.png",
+      "sourceSha256": "3deb1313da4ee31db72e5f29ebaa352d8f6ad77fbd5567bf539a35cc4d6f366e",
+      "out": "cut_sandstone.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        217.8086,
+        206.4453,
+        159.8125
+      ],
+      "targetMean": [
+        217.8086,
+        206.4453,
+        159.8125
+      ],
+      "opaqueCells": 256
+    },
+    "chiseled_sandstone": {
+      "source": "chiseled_sandstone.png",
+      "sourceSha256": "a599bcd6db806f930ba3f8661111ae34eed1eca4b958a0aa9ce640e1cb59f497",
+      "out": "chiseled_sandstone.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        216.2227,
+        202.9844,
+        155.418
+      ],
+      "targetMean": [
+        216.2227,
+        202.9844,
+        155.418
+      ],
+      "opaqueCells": 256
+    },
+    "oak_door_top": {
+      "source": "oak_door_top.png",
+      "sourceSha256": "06db4c9c6c0b8e19e0cd26f37421964557fb42ac2fe0459a395473f05ca3781d",
+      "out": "oak_door_top.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        140.6442,
+        110.8173,
+        66.0625
+      ],
+      "targetMean": [
+        140.6442,
+        110.8173,
+        66.0625
+      ],
+      "opaqueCells": 208
+    },
+    "oak_door_bottom": {
+      "source": "oak_door_bottom.png",
+      "sourceSha256": "2798f124c14eba14e1aa98459e5ba4575279bdd8b0656c42dffbe660d0d619f6",
+      "out": "oak_door_bottom.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        138.7266,
+        108.1406,
+        62.3828
+      ],
+      "targetMean": [
+        138.7266,
+        108.1406,
+        62.3828
+      ],
+      "opaqueCells": 256
+    },
+    "spruce_door_top": {
+      "source": "spruce_door_top.png",
+      "sourceSha256": "19ad965433bbc5b5654856770b0d4a1c9b2670a7d57e23b4df09339ffa013c36",
+      "out": "spruce_door_top.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        106.4766,
+        80.4531,
+        48.6563
+      ],
+      "targetMean": [
+        106.4766,
+        80.4531,
+        48.6563
+      ],
+      "opaqueCells": 256
+    },
+    "spruce_door_bottom": {
+      "source": "spruce_door_bottom.png",
+      "sourceSha256": "5684f6fa01b213babc2ee0a07d8a5b1803fc652fe1bfbf461ff973cb07dffd89",
+      "out": "spruce_door_bottom.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        105.8672,
+        80.3828,
+        48.8633
+      ],
+      "targetMean": [
+        105.8672,
+        80.3828,
+        48.8633
+      ],
+      "opaqueCells": 256
+    },
+    "oak_trapdoor": {
+      "source": "oak_trapdoor.png",
+      "sourceSha256": "9d9bcc9384d838118faa92d487125b7db883e953aa6b77b9bca5780fc8593697",
+      "out": "oak_trapdoor.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        124.9045,
+        99.4455,
+        56.7182
+      ],
+      "targetMean": [
+        124.9045,
+        99.4455,
+        56.7182
+      ],
+      "opaqueCells": 220
+    },
+    "barrel_top": {
+      "source": "barrel_top.png",
+      "sourceSha256": "f128c7d5dd1efe6c858789ea35d617663f925b20a0d5104c66e36cd859adb7e1",
+      "out": "barrel_top.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        134.5156,
+        100.5391,
+        58.4961
+      ],
+      "targetMean": [
+        134.5156,
+        100.5391,
+        58.4961
+      ],
+      "opaqueCells": 256
+    },
+    "barrel_bottom": {
+      "source": "barrel_bottom.png",
+      "sourceSha256": "4391b6198ce8a8195d72eed294dcc037c1a99590de3ea3f4ee3501a3bb961fb4",
+      "out": "barrel_bottom.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        115.5781,
+        85.4219,
+        48.8477
+      ],
+      "targetMean": [
+        115.5781,
+        85.4219,
+        48.8477
+      ],
+      "opaqueCells": 256
+    },
+    "barrel_side": {
+      "source": "barrel_side.png",
+      "sourceSha256": "a805eaf42d3bfff3fdd04b7e29ae1a8b10c8ac0aead2b171da505b17a22c66c1",
+      "out": "barrel_side.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        107.875,
+        81.3125,
+        50.1641
+      ],
+      "targetMean": [
+        107.875,
+        81.3125,
+        50.1641
+      ],
+      "opaqueCells": 256
+    },
+    "barrel_top_open": {
+      "source": "barrel_top_open.png",
+      "sourceSha256": "31e414576c0aac370e248edcc96f401a1aba1d506c4693adc47c2824d48012aa",
+      "out": "barrel_top_open.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        92.5156,
+        67.5625,
+        34.2344
+      ],
+      "targetMean": [
+        92.5156,
+        67.5625,
+        34.2344
+      ],
+      "opaqueCells": 256
+    },
+    "crafting_table_top": {
+      "source": "crafting_table_top.png",
+      "sourceSha256": "8046b35b6ed5696ec21a0135b8a897f35acd7f2500b6b2e4b5b28ae4d25ac76c",
+      "out": "crafting_table_top.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        119.7813,
+        73.2422,
+        42.4453
+      ],
+      "targetMean": [
+        119.7813,
+        73.2422,
+        42.4453
+      ],
+      "opaqueCells": 256
+    },
+    "crafting_table_side": {
+      "source": "crafting_table_side.png",
+      "sourceSha256": "c962364f8165a2702ceb42eed59f1983194e4b7fd0a08de8790617f6c06bbaab",
+      "out": "crafting_table_side.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        128.5781,
+        102.6172,
+        63.1992
+      ],
+      "targetMean": [
+        128.5781,
+        102.6172,
+        63.1992
+      ],
+      "opaqueCells": 256
+    },
+    "crafting_table_front": {
+      "source": "crafting_table_front.png",
+      "sourceSha256": "16c23b5802c71aa439b9d5a5707d304f1cf84d45a08c146aa4078cd5073067f2",
+      "out": "crafting_table_front.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        129.2344,
+        105.5586,
+        70.3359
+      ],
+      "targetMean": [
+        129.2344,
+        105.5586,
+        70.3359
+      ],
+      "opaqueCells": 256
+    },
+    "furnace_top": {
+      "source": "furnace_top.png",
+      "sourceSha256": "d92e36ac9025e4cb46e450ac3bd21692f50c54ebc9373c512530247fc1c2b65c",
+      "out": "furnace_top.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        110.3711,
+        109.7305,
+        109.7305
+      ],
+      "targetMean": [
+        110.3711,
+        109.7305,
+        109.7305
+      ],
+      "opaqueCells": 256
+    },
+    "furnace_side": {
+      "source": "furnace_side.png",
+      "sourceSha256": "3e3673a0c87a636b51e6ceb33081dda1fd3c89fe0c013d69c0244487e3b65d52",
+      "out": "furnace_side.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        120.6172,
+        120.0781,
+        120.0781
+      ],
+      "targetMean": [
+        120.6172,
+        120.0781,
+        120.0781
+      ],
+      "opaqueCells": 256
+    },
+    "furnace_front": {
+      "source": "furnace_front.png",
+      "sourceSha256": "809df7f59ef95a65da1dc2c7c86b5c6288a93dea2fde8ee506ee1e2b753397cb",
+      "out": "furnace_front.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        91.7305,
+        91.2461,
+        91.2461
+      ],
+      "targetMean": [
+        91.7305,
+        91.2461,
+        91.2461
+      ],
+      "opaqueCells": 256
+    },
+    "furnace_front_on": {
+      "source": "furnace_front_on.png",
+      "sourceSha256": "a4ff7cbdc6502673e9a2d61472a15673f608e70cbfc7b325a9473819906c73b9",
+      "out": "furnace_front_on.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        121.0664,
+        112.8555,
+        93.6758
+      ],
+      "targetMean": [
+        121.0664,
+        112.8555,
+        93.6758
+      ],
+      "opaqueCells": 256
+    },
+    "campfire_log": {
+      "source": "campfire_log.png",
+      "sourceSha256": "f17e54bca739ad5e7b4bdf2f44f4e2f454658aae2a385acfaa0c5949e1693f42",
+      "out": "campfire_log.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        79.4471,
+        74.5433,
+        67.6538
+      ],
+      "targetMean": [
+        79.4471,
+        74.5433,
+        67.6538
+      ],
+      "opaqueCells": 208
+    },
+    "campfire_log_lit": {
+      "source": "campfire_log_lit.png",
+      "sourceSha256": "dcb53ea93adf74b78df5c5b0a225f08e9e1419e7eb8f79c15db3cd1d35761c94",
+      "out": "campfire_log_lit.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        64
+      ],
+      "outSize": 16,
+      "outMean": [
+        108.3477,
+        85.125,
+        52.418
+      ],
+      "targetMean": [
+        108.3477,
+        85.125,
+        52.418
+      ],
+      "opaqueCells": 256
+    },
+    "campfire_fire": {
+      "source": "campfire_fire.png",
+      "sourceSha256": "35d5e013ec297d0ff2e09cac67a35d5228d6c36a8e9b70209f89e86db0a06542",
+      "out": "campfire_fire.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        128
+      ],
+      "outSize": 16,
+      "outMean": [
+        222.6115,
+        166.1655,
+        65.964
+      ],
+      "targetMean": [
+        222.6115,
+        166.1655,
+        65.964
+      ],
+      "opaqueCells": 139
+    },
+    "target_top": {
+      "source": "target_top.png",
+      "sourceSha256": "98e323a7dc5b52d56bc2c015dea9058c5c2c39324527d262534c539faead43a6",
+      "out": "target_top.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        226.3828,
+        170.3164,
+        157.8047
+      ],
+      "targetMean": [
+        226.3828,
+        170.3164,
+        157.8047
+      ],
+      "opaqueCells": 256
+    },
+    "target_side": {
+      "source": "target_side.png",
+      "sourceSha256": "4afeeb8e132c19b03515b2b600df17fd8f6997acf19bd7dd464e7b16c34bc50a",
+      "out": "target_side.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        229.2109,
+        176.2266,
+        168.0625
+      ],
+      "targetMean": [
+        229.2109,
+        176.2266,
+        168.0625
+      ],
+      "opaqueCells": 256
+    },
+    "pumpkin_top": {
+      "source": "pumpkin_top.png",
+      "sourceSha256": "aa23338fd28b9c6d7c00a1be45946a31ae36663efa83371ea4f897639104d12f",
+      "out": "pumpkin_top.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        198.1016,
+        118.7344,
+        24.4609
+      ],
+      "targetMean": [
+        198.1016,
+        118.7344,
+        24.4609
+      ],
+      "opaqueCells": 256
+    },
+    "pumpkin_side": {
+      "source": "pumpkin_side.png",
+      "sourceSha256": "616ef8db5a90e1f02843f4c3fe5ecb57e681a7cbad695bc7c1b1e34f7c7dc3e9",
+      "out": "pumpkin_side.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        195.5391,
+        114.8242,
+        24.1758
+      ],
+      "targetMean": [
+        195.5391,
+        114.8242,
+        24.1758
+      ],
+      "opaqueCells": 256
+    },
+    "pumpkin_stem": {
+      "source": "pumpkin_stem.png",
+      "sourceSha256": "f1dc96a2213f5d333cc5b92e584316b74f44b60a3c496b91d91ac6535b18e3d2",
+      "out": "pumpkin_stem.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        154.1143,
+        154.1714,
+        154.1143
+      ],
+      "targetMean": [
+        154.1143,
+        154.1714,
+        154.1143
+      ],
+      "opaqueCells": 35
+    }
+  },
+  "fingerprints": {
+    "input": "257ed9392403a85e566ac74436e721af15baa8b614edbb69b2be98ae298973ce",
+    "sources": {
+      "sandstone": "532e1da119576e3ca8a0983c173040fb3e932a935aba29aff79deb4c8a26fb1c",
+      "sandstone_top": "321c39b772533abf1b6441d484d05e8e7bf1fa017c97acafcaec9e63781cb40c",
+      "sandstone_bottom": "40dc238417a2a36c791589da33a1c1bb37d3c63cbc39c95ad66956cadb6e5ec7",
+      "cut_sandstone": "3deb1313da4ee31db72e5f29ebaa352d8f6ad77fbd5567bf539a35cc4d6f366e",
+      "chiseled_sandstone": "a599bcd6db806f930ba3f8661111ae34eed1eca4b958a0aa9ce640e1cb59f497",
+      "oak_door_top": "06db4c9c6c0b8e19e0cd26f37421964557fb42ac2fe0459a395473f05ca3781d",
+      "oak_door_bottom": "2798f124c14eba14e1aa98459e5ba4575279bdd8b0656c42dffbe660d0d619f6",
+      "spruce_door_top": "19ad965433bbc5b5654856770b0d4a1c9b2670a7d57e23b4df09339ffa013c36",
+      "spruce_door_bottom": "5684f6fa01b213babc2ee0a07d8a5b1803fc652fe1bfbf461ff973cb07dffd89",
+      "oak_trapdoor": "9d9bcc9384d838118faa92d487125b7db883e953aa6b77b9bca5780fc8593697",
+      "barrel_top": "f128c7d5dd1efe6c858789ea35d617663f925b20a0d5104c66e36cd859adb7e1",
+      "barrel_bottom": "4391b6198ce8a8195d72eed294dcc037c1a99590de3ea3f4ee3501a3bb961fb4",
+      "barrel_side": "a805eaf42d3bfff3fdd04b7e29ae1a8b10c8ac0aead2b171da505b17a22c66c1",
+      "barrel_top_open": "31e414576c0aac370e248edcc96f401a1aba1d506c4693adc47c2824d48012aa",
+      "crafting_table_top": "8046b35b6ed5696ec21a0135b8a897f35acd7f2500b6b2e4b5b28ae4d25ac76c",
+      "crafting_table_side": "c962364f8165a2702ceb42eed59f1983194e4b7fd0a08de8790617f6c06bbaab",
+      "crafting_table_front": "16c23b5802c71aa439b9d5a5707d304f1cf84d45a08c146aa4078cd5073067f2",
+      "furnace_top": "d92e36ac9025e4cb46e450ac3bd21692f50c54ebc9373c512530247fc1c2b65c",
+      "furnace_side": "3e3673a0c87a636b51e6ceb33081dda1fd3c89fe0c013d69c0244487e3b65d52",
+      "furnace_front": "809df7f59ef95a65da1dc2c7c86b5c6288a93dea2fde8ee506ee1e2b753397cb",
+      "furnace_front_on": "a4ff7cbdc6502673e9a2d61472a15673f608e70cbfc7b325a9473819906c73b9",
+      "campfire_log": "f17e54bca739ad5e7b4bdf2f44f4e2f454658aae2a385acfaa0c5949e1693f42",
+      "campfire_log_lit": "dcb53ea93adf74b78df5c5b0a225f08e9e1419e7eb8f79c15db3cd1d35761c94",
+      "campfire_fire": "35d5e013ec297d0ff2e09cac67a35d5228d6c36a8e9b70209f89e86db0a06542",
+      "target_top": "98e323a7dc5b52d56bc2c015dea9058c5c2c39324527d262534c539faead43a6",
+      "target_side": "4afeeb8e132c19b03515b2b600df17fd8f6997acf19bd7dd464e7b16c34bc50a",
+      "pumpkin_top": "aa23338fd28b9c6d7c00a1be45946a31ae36663efa83371ea4f897639104d12f",
+      "pumpkin_side": "616ef8db5a90e1f02843f4c3fe5ecb57e681a7cbad695bc7c1b1e34f7c7dc3e9",
+      "pumpkin_stem": "f1dc96a2213f5d333cc5b92e584316b74f44b60a3c496b91d91ac6535b18e3d2"
+    }
+  }
+}
