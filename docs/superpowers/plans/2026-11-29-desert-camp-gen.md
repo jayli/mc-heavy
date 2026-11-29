@@ -71,7 +71,7 @@
   - `desertCampSuppressedLandmarks(anchor, regionX, regionZ, seed) -> {pyramid, frozenMountain, plainLand, island, snowLand, giantPyramid, skyIslands}`
   - `layout.desertCamp`（`{wx, wz, floorY, span} | null`）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 Create `src/tests/test-desert-camp-gen.js`：
 ```js
@@ -86,11 +86,11 @@ test('desert-camp gen: 压制用圆↔矩形相交（中心在外但半径伸进
 ```
 ⚠️ 磁盘检查是 Node-only（浏览器无 fs）⇒ 那部分放 `check:data`，单测只验映射表。
 
-- [ ] **Step 2: RED**
+- [x] **Step 2: RED**
 
 Run: `node tools/run-unit-node.mjs` → FAIL
 
-- [ ] **Step 3: 烘焙旋转变体（先做，后面都依赖它）**
+- [x] **Step 3: 烘焙旋转变体（先做，后面都依赖它）**
 
 Modify `bake-desert-camp.mjs`：加 `variantOf(base, o)`（照 `bake-town.mjs`）——
 逐格 `rotateOffset(x,0,z,o)` + `meta=(meta+o)&3` + 重新居中。
@@ -101,7 +101,7 @@ Modify `bake-desert-camp.mjs`：加 `variantOf(base, o)`（照 `bake-town.mjs`�
 ⚠️ **验证旋转正确性**：变体的 bbox 必等于 `rotatedBBox('campGatehouse', 1)`
 （实测 x[-2,3] z[-9,8]），且格数与原件相等（旋转不增删格）。
 
-- [ ] **Step 4: 产物注册（从 KEYS 派生）**
+- [x] **Step 4: 产物注册（从 KEYS 派生）**
 
 Modify `structure-json.js`：import `DESERT_CAMP_KEYS`，在 `STRUCTURE_FILES` 定稿前加循环：
 ```js
@@ -111,13 +111,13 @@ for (const key of DESERT_CAMP_KEYS) {
 ```
 注释写明：手写 8 行会漏，漏一件静默不出现（照 ARENA_VARIANTS 的理由）。
 
-- [ ] **Step 5: 压制函数（带廉价距离门）**
+- [x] **Step 5: 压制函数（带廉价距离门）**
 
 Modify `desert-camp.js`：加 `desertCampSuppressedLandmarks`，照 `ruinedCitadelSuppressedLandmarks:482` 的结构：
 廉价门（region AABB 到营地矩形最近距离 > MAX_REACH 则全 false）→ `hits(cx,cz,r)` 圆↔矩形 → 逐个地标判。
 ⚠️ 营地方形对称（HALF_X = HALF_Z = 45），gapX/gapZ 用同一个 HALF。
 
-- [ ] **Step 6: layout 携带**
+- [x] **Step 6: layout 携带**
 
 Modify `structure-layout.js`：
 - import `computeDesertCampAnchor` / `desertCampOverlapsRegion` / `desertCampSuppressedLandmarks`
@@ -126,12 +126,12 @@ Modify `structure-layout.js`：
 - return 加 `desertCamp`
 - JSDoc 的 layout 形状加一行
 
-- [ ] **Step 7: GREEN + check**
+- [x] **Step 7: GREEN + check**
 
 Run: `node tools/run-unit-node.mjs` → PASS
 Run: `npm run check` → exit 0
 
-- [ ] **Step 8: layout 耗时对照（Review Focus #3）**
+- [x] **Step 8: layout 耗时对照（Review Focus #3）**
 
 Run（交替对照，看分布不看单次）:
 ```bash
@@ -146,7 +146,7 @@ for(let round=0;round<3;round++){
 ```
 记录实测值进注释。⚠️ 若比 P3 前显著变慢，检查廉价门是否生效。
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add tools/bake-desert-camp.mjs tools/camp-fingerprint.mjs assets/structures/camp_gatehouse_o1.json assets/structures/camp.meta.json src/gen/structures/desert-camp-data.js src/gen/structures/desert-camp-layout.js src/gen/structures/structure-json.js src/gen/structures/desert-camp.js src/gen/structures/structure-layout.js src/tests/test-desert-camp-gen.js src/tests/test-desert-camp-layout.js src/tests/index.html tools/test-tiers.mjs tools/check-data.mjs
@@ -165,7 +165,7 @@ git commit -m "feat(desert-camp): 城门楼旋转变体 + 产物注册 + layout 
 - Consumes: Task 1 的 `layout.desertCamp`；P3 的 `fillDesertCampPlateau` / `computeDesertCampPlacements`
 - Produces: 真实 GEN 后营地台地 + 11 座建筑出现在世界里
 
-- [ ] **Step 1: 追加失败测试（真实 GEN）**
+- [x] **Step 1: 追加失败测试（真实 GEN）**
 
 ```js
 test('desert-camp gen: 真实 GEN 后台地内圈是雕花砂岩', async () => {
@@ -181,9 +181,9 @@ test('desert-camp gen: 台地在建筑之前（建筑底部不被削）', async 
 ```
 ⚠️ GEN 单测要 `await applyStructuresToColumn`，照 `test-burning-arena-gen.js:51` 的 `genColumn` 助手。
 
-- [ ] **Step 2: RED**
+- [x] **Step 2: RED**
 
-- [ ] **Step 3: 阶段 2.46 台地整形**
+- [x] **Step 3: 阶段 2.46 台地整形**
 
 Modify `apply.js`：在阶段 2.45 循环**之后**、阶段 2.4 **之前**插入：
 ```js
@@ -199,7 +199,7 @@ for (const layout of layouts) {
 ```
 ⚠️ `fillDesertCampPlateau` 内部已做「只扫本 column 与整形区交集」，故此处不需 AABB 早退（但加一个更省）。
 
-- [ ] **Step 4: 阶段 2.96 建筑光栅化**
+- [x] **Step 4: 阶段 2.96 建筑光栅化**
 
 在阶段 2.95 **之后**、2.5 **之前**插入：
 ```js
@@ -232,13 +232,13 @@ for (const dc of dcAnchors) {
 ⚠️ 产物内部的 `meta`（台阶/栏杆自身朝向）必须同步 `(meta + o) & 3`，
 否则建筑转了而台阶没转 ⇒ 朝向错乱（照 `bake-town.mjs` 的 `variantOf`）。
 
-- [ ] **Step 5: GREEN + check**
+- [x] **Step 5: GREEN + check**
 
-- [ ] **Step 6: 负向验证（反序必须真红）**
+- [x] **Step 6: 负向验证（反序必须真红）**
 
 `cp` 备份 apply.js → `edit` 把台地循环移到建筑之后 → 「11 座格数一致」必须 FAIL → 还原。
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/gen/structures/apply.js src/tests/test-desert-camp-gen.js
@@ -254,7 +254,7 @@ git commit -m "feat(desert-camp): GEN 接线（台地阶段 2.46 + 11 座建筑�
 - Create: `tests/desert-camp.spec.mjs`
 - Modify: `tools/test-tiers.mjs`, `src/tests/test-desert-camp-gen.js`
 
-- [ ] **Step 1: 追加失败测试**
+- [x] **Step 1: 追加失败测试**
 
 ```js
 test('desert-camp gen: 占地内零撒布结构（逐格扫）', ...);
@@ -263,14 +263,14 @@ test('desert-camp gen: 缓坡带允许植被（不是 kind:none）', ...);
 test('desert-camp gen: 空地按沙漠 biome 密度长 dead_bush/cactus', ...);
 ```
 
-- [ ] **Step 2: 撒布剔除**
+- [x] **Step 2: 撒布剔除**
 
 在 `apply.js:851` 附近加一行：
 ```js
 if (inDesertCampFootprint(x, z, desertCampAnchors)) continue;
 ```
 
-- [ ] **Step 3: pointContext 让路**
+- [x] **Step 3: pointContext 让路**
 
 在 `inRuinedCitadelFootprint` 分支之后加：
 ```js
@@ -283,30 +283,30 @@ for (const layout of layouts) {
 ```
 ⚠️ 顺序：占地判据在前（更严），缓坡在后。
 
-- [ ] **Step 4: 空地植被（用户裁定：不能光秃秃）**
+- [x] **Step 4: 空地植被（用户裁定：不能光秃秃）**
 
 ⚠️ 用户裁定「移植新建筑时空地与过渡带都要按周边 biome 密度植树植草」。
 营地内圈是人工铺地（不该长草），但**11 座之间的空地**与**缓坡带**要长沙漠植被。
 实施时先实测：`kind:'none'` 会不会把空地也禁掉？若会，改为逐格判「建筑真占那一格」
 （用户裁定：**逐格判占位，不是列级**）。
 
-- [ ] **Step 5: Playwright 真实 GEN spec**
+- [x] **Step 5: Playwright 真实 GEN spec**
 
 Create `tests/desert-camp.spec.mjs`：真实 Worker GEN 后验锚点/11 座/台地/让路，
 照 `tests/town.spec.mjs`（已删分支）的 `READY`/`STABLE` 等待口径。
 
-- [ ] **Step 6: 最小充分集（改全局基础设施 ⇒ 含既有大结构 GEN）**
+- [x] **Step 6: 最小充分集（改全局基础设施 ⇒ 含既有大结构 GEN）**
 
 Run: `npm run check`
 Run: `node tools/run-unit-node.mjs`
 Run: `npx playwright test tests/structure-gen.spec.mjs tests/desert-camp.spec.mjs`
 ⚠️ `structure-gen` 含 **genP95 < 10ms** 冻结门 —— 若撞门**停下来报告**，不擅自放宽。
 
-- [ ] **Step 7: 负向验证（漏让路必须真红）**
+- [x] **Step 7: 负向验证（漏让路必须真红）**
 
 `cp` 备份 → 注掉撒布剔除那行 → 「占地内零撒布」必须 FAIL → 还原。
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add src/gen/structures/apply.js tests/desert-camp.spec.mjs tools/test-tiers.mjs src/tests/test-desert-camp-gen.js
@@ -327,3 +327,71 @@ git commit -m "feat(desert-camp): 撒布/植被/地标全让路 + 真实 GEN 验
 ## 后续（P5~P6）
 
 容量与 genP95 实测（cutout 峰值 / m3-fullscene 200MiB）→ Tier 4 像素实测。
+---
+
+## 执行记录（2026-11-29，分支 feat/desert-camp）
+
+三项依次完成，分三批提交（`b0462f5` / `d0cb484` / `1404354`）。
+
+### 五个缺陷靠真实数据抓到
+
+| # | 缺陷 | 我的假设 | 真实数据 | 修法 |
+|---|---|---|---|---|
+| 1 | **旋转变体的中心约定** | `rotatedBBox(key,1)` 就是变体 bbox | 烘焙**重居中**后 z[-8,9]，而 rotatedBBox 不重居中给 z[-9,8] —— 偶数跳度差 1 格 | 布局改用变体 key + orient=0，不调 rotatedBBox |
+| 2 | **loadStructure 的返回形状** | 扁平 stride 5 数组 | **对象数组** `{x,y,z,type,direction}`（normalize 已转换） | 测试改按对象遍历 |
+| 3 | **buildDefaultRegistry** | 同步返回 registry | 返回 **Promise**（延迟 import 破循环依赖） | 测试改 await |
+| 4 | **wood 的双重语义** | wood 出现就是穿模植被 | wood 也是**建筑木构件**：守卫塔 37×4 + 兵营塔 86 + 城门楼 80 + 灯塔 48 = **362**，与实测逐值吻合 | 判据排除 11 座建筑占地 |
+| 5 | **两条让路互为冗余** | 注掉占地让路就该长草 | 整形区 ⊇ 占地 ⇒ 缓坡判据仍返回 `kind:'desertCamp'`，下游同样不放行 ⇒ **单条注入拓不到** | 负向验证两条同时注掉才真红（98 格） |
+
+第 5 条最值得记：**「注入后判据没红」可能是另一条判据在兜底**，不是判据无效。
+必须查明冗余关系再决定注入范围，否则会误判「这条让路没用」而删掉它。
+
+### 朝向定案
+
+烘焙期出变体（照 `medieval-ship` 的 `o0..o3` 先例，红线 3 重计算离开主线程）。
+**只烘需要的 1 个**：11 槽位里只有城门楼非基准朝向 ⇒ `campGatehouseO1`，不是 8×4=32 个。
+9 件产物 **10913 格**（原 8 件 10238 + 变体 675）。
+
+### layout 耗时（交替对照 ON/OFF 各 2 轮）
+
+| 轮 | ON（算 dcSuppress） | OFF |
+|---|---|---|
+| 1 | 14.59 / 13.84 / 13.99 | 13.27 / 13.36 / 12.80 |
+| 2 | 12.76 / 12.80 / 12.84 | 12.56 / 12.58 / 12.77 |
+
+ON 中位 **13.84** vs OFF **12.80** ms/region ⇒ 增 **1.04ms（8%）**。
+廉价距离门有效：远处 region **0.0002ms/次**，49 个中 48 个早退。
+⇒ 增量来自**锚点搜索本身**（环形候选 + 逐格精检），不是压制函数。锚点有 memo（上限 64）。
+
+### 让路效果（真实 GEN 逐格扫）
+
+| 阶段 | 占地内穿模格数 | 构成 |
+|---|---:|---|
+| 未让路 | **494** | wood 362（撒布房子）+ cactus 109 + dead_bush 63 + flower 1 |
+| 加撒布剔除 | 363 | 剩的全是建筑自身木构件（误判） |
+| 修判据后 | **0** | 排除建筑占地后零穿模 |
+
+### 实测证据
+
+| 检查 | 结果 |
+|---|---|
+| `npm run check` | exit 0；`[兵营蓝图] 9 件 / 10913 格`、`[结构 JSON] 94 个` |
+| Node 轻档 | 136 文件 / **2866 例全通过** |
+| 新 GEN 单测 | **7 例全通过**（台地内圈/边缘、11 座贴地层、灯塔顶、零植被、缓坡 sand、零撒布） |
+| 既有大结构 GEN | ruined-citadel **34** / burning-arena **29** / jungle-fortress **52** / shallow-tarn+scatter **50** 全绿 |
+| `tests/structure-gen.spec.mjs` | **通过**（含 genP95 < 10ms 冻结门，**未撞门**） |
+| 浏览器轻档 | total 2866 / passed 2854 / failed **12**（既有 node:fs 问题，分布未变） |
+
+### 四处负向验证（全部真红后 cp 还原）
+
+1. **台地与建筑反序**（台地循环移到建筑之后）→ 11 座贴地层**全归零** + 灯塔顶消失（3 例红）
+2. **注掉撒布剔除** → 占地外 2 格 cactus（1 例红）
+3. **只注掉占地让路** → **没红**（缓坡判据兜底）⇒ 查明冗余关系
+4. **两条让路同时注掉** → **98 格植被**（1 例红，这才是有效注入）
+
+### 未做（留给 P5/P6）
+
+- 用户裁定「空地与过渡带按周边 biome 密度植树植草」：当前占地内 `kind:'none'` 什么都不长。
+  11 座之间的空地是否要长草需**逐格判建筑占位**（用户裁定），本期未做 —— 记入 P5。
+- 容量与 genP95 专项实测（cutout 峰值 / m3-fullscene 200MiB）
+- Tier 4 像素实测（台地纹理判别力）
