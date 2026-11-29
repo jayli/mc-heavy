@@ -339,3 +339,33 @@ test('性能: 22 只生物（10 被动 + 12 敌对当量）物理 p95 < 0.5ms/�
   const p95 = ts[Math.floor(ts.length * 0.95)];
   assertTrue(p95 < 0.5, `22 只生物物理 p95=${p95.toFixed(3)}ms 必须 < 0.5ms（实测调研值 0.083ms）`);
 });
+
+test('终审修复: despawnColumn 必须归还 slot（否则该列再加载后刷不出）', () => {
+  const { svc, floorY } = makeService();
+  // ☠️ **必须占满整个 slot 池（20 = 2×maxAlive），不是只占存活上限 10**。
+  // 第一版只占 10 ⇒ 池里还剩 10 个空闲 slot ⇒ 注入删 _releaseSlot 后仍能 spawn
+  // ⇒ 断言仍绿（本轮实测：判据零判别力）。占满 20 才让「漏归还」无处可躲。
+  // 手法：spawn 10 只 → 全部打死（留尸仍占 slot）→ 再 spawn 10 只 ⇒ 池满 20。
+  const first = [];
+  for (let i = 0; i < 10; i++) {
+    first.push(svc.spawn([8.5 + (i % 4), floorY, 8.5 + Math.floor(i / 4)], { species: 'pig' }));
+  }
+  for (const id of first) svc.damage(id, 999, 1000);   // 全留尸，slot 不归还
+  for (let i = 0; i < 10; i++) {
+    svc.spawn([12.5 + (i % 4), floorY, 12.5 + Math.floor(i / 4)], { species: 'cow' });
+  }
+  assertEqual(svc._freeSlots.length, 0, '前置：slot 池必须真的占满（否则本用例无判别力）');
+  // 卸载 (0,0) 列 ⇒ 该列内实体全回收，slot 必须归还
+  const n = svc.despawnColumn('0,0');
+  assertTrue(n > 0, '必须真的回收了实体');
+  // 关键：slot 归还后必须还能再 spawn 满额（漏归还会在此处返回 null）。
+  // ⚠️ **不得先调 svc.update()**：update 里有「实体不存在 ⇒ _releaseSlot」的兜底，
+  //    先跑它会把漏归还的 slot 补回来 ⇒ 注入删 _releaseSlot 时断言仍绿（本轮实测）。
+  //    故这里**直接 spawn**，只验 despawnColumn 自身是否归还。
+  let again = 0;
+  for (let i = 0; i < 10; i++) {
+    if (svc.spawn([8.5 + (i % 4), floorY, 8.5 + Math.floor(i / 4)], { species: 'cow' })) again++;
+  }
+  assertEqual(again, 10, 'slot 必须已归还 ⇒ 能再刷满 10 只');
+  void first;
+});

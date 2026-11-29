@@ -762,7 +762,13 @@ export class Game {
         commit: () => {
           const zombies = this.zombies?.despawnColumn(key) ?? 0;
           const soldiers = this.soldiers?.despawnColumn(key) ?? 0;
-          const n = zombies + soldiers + unload.commit();
+          // 批次二：被动生物/苦力怕同口径 —— **必须先走 service 的 despawnColumn**
+          // （它回收实体并**归还 slot**），再让 commit 收尾。漏了它：commit 会 despawn
+          // 实体但 service 的 _slots 不释放 ⇒ slot 池被占死，该列再加载后刷不出新生物。
+          // 由本轮终审自审抓到（与上方丧尸/士兵的 ⚠️ 同一根因）。
+          const passives = this.passives?.despawnColumn(key) ?? 0;
+          const creepers = this.creepers?.despawnColumn(key) ?? 0;
+          const n = zombies + soldiers + passives + creepers + unload.commit();
           // 矿车：commit 回收了该 column 的持久矿车 → 重建位置索引（清掉已回收车的条目）
           if (this.minecarts) this.minecarts.syncIndex();
           return n;
@@ -5658,6 +5664,13 @@ export class Game {
     this.soldiers?.dispose();
     this.soldierRenderer?.dispose();
     this.soldierMuzzleFx?.dispose();
+    // 批次二：被动生物与苦力怕（同口径 —— service 回收实体后释放渲染器）。
+    // ⚠️ **漏了就是 GPU 缓冲泄漏**：重载世界时旧 InstancedMesh 池不从 scene 移除，
+    //   每次重载多 12 个 mesh（6 部件 × 2 类型）。由本轮终审自审抓到。
+    this.passives?.dispose();
+    this.passiveRenderer?.dispose();
+    this.creepers?.dispose();
+    this.creeperRenderer?.dispose();
     // 祭坛飞龙（v2.41）：service 回收实体后释放渲染器（与启动顺序相反）
     this.dragons?.dispose();
     this.dragonRenderer?.dispose();
