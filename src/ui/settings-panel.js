@@ -7,12 +7,14 @@
 // **布局**：沿用 mc-lite 的两列盒（`.settings-columns` + `.setting-combined-item`），
 // 但行列分配按 mc-heavy 当前档位需要重排（面板是后续功能的配置入口，须留扩展余量）：
 // 左列 = **TNT 破坏 | 枪械破坏**合盒（v3.55 定稿）/ 环境风格 /
-// 萤火虫+背景音乐合盒 / 瞬移 / 雨天光影；
-// 右列 = **视距 | 进度管理**合盒（v3.55）/ **分辨率 | 画质**合盒（v3.55）/ 帧预算 / 创造台 /
-// 世界（新世界 + 删除缓存）。
+// 萤火虫+背景音乐合盒 / 瞬移；
+// 右列 = **视距 | 进度管理**合盒（v3.55）/ **分辨率 | 画质 | 雨天光影**三列合盒（v3.57） /
+// 帧预算 / 创造台 / 世界（新世界 + 删除缓存）。
 // ⚠️ v3.55 三盒归属（用户 2026-11-28）：「枪械破坏和 TNT 破坏作为在一个大方块里的两列」、
 //   「另个大方块里的两列是视距和进度管理」、「分辨率和画质也是在一个大方块里」。
 //   每块都是一道竖线隔开的两列、各自一共 4/5/4 个按钮。
+// ⚠️ v3.57（用户 2026-11-29）：盒③ 变**三列**（分辨率 | 画质 | 雨天光影，六按钮），
+//   雨天光影因此从左列末尾搬到右列；「画质（远处纹理）」文案按用户裁定缩为「画质」。
 // ⚠️「合并盒落在列首位」时有专属 CSS（`.mc-combined:not(:first-child)` 加分隔线、
 //   `:first-child` 不加）—— v3.55 起左列首位 = 盒①，右列首位 = 盒②。
 // 档位：视距（持久化+重载生效，面板 3 档）/ 画质 blur（重载生效）/ 视觉风格（运行时即时）
@@ -389,16 +391,31 @@ const PANEL_CSS = `
   background: #559944; /* 绿色表示选中（mc-lite 同款） */
   border: 2px solid #373737; border-right-color: #fff; border-bottom-color: #fff;
 }
-/* 合并盒：两组档位横向共用一行（mc-lite .setting-combined-item 同款） */
+/* 合并盒：两组档位横向共用一行（mc-lite .setting-combined-item 同款）
+   v3.57：三列版（mc-combined-triple 类）只换 grid 轨道数与竖线落位，其余逐字不动 ——
+   **不新开一套盒子样式**，否则两组盒与三组盒的方框/配色会漂开。 */
 #settings-modal .mc-combined {
   border: 1px solid #888; padding: 8px; background: rgba(255,255,255,0.15);
 }
 #settings-modal .mc-combined-box { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#settings-modal .mc-combined-triple .mc-combined-box {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 #settings-modal .mc-combined-col {
   display: flex; flex-direction: column; gap: 6px; padding: 0 8px;
 }
 #settings-modal .mc-combined-col:first-child { border-right: 1px solid #888; padding-left: 0; }
 #settings-modal .mc-combined-col:last-child { padding-right: 0; }
+/* 三列盒的**中间列**也要一道右竖线（两列盒里中间列就是 first-child，这个选择器不会命中它）
+   ⇒ 每条列间边界一道线，与两列盒的观感一致。 */
+#settings-modal .mc-combined-triple .mc-combined-col:not(:last-child) {
+  border-right: 1px solid #888;
+}
+/* 三列盒每列只有 119px（面板 770 内容盒 / 右列 375 再三等分）⇒ 默认 8px 间距下
+   「像素风」3 字（36px）会被压到 2 行（实测按钮高 33→50px、盒高 75.8→109.6px，
+   直接把面板撑出纵向滚动条）。收到 4px 后每只按钮 53px（文字可用 45px）⇒ 全部单行，
+   盒高回到 75.8px。手法照「瞬移」行先例，不缩文案。 */
+#settings-modal .mc-combined-triple .mc-btn-group { gap: 4px; }
 /* 合并盒出现在**列中间**时（v1.98：左列的萤火虫+背景音乐、右列的分辨率+画质），要跟它上方的
    普通行一样有一条分隔线，否则那一块与上一行之间只剩 10px 空白、视觉节奏断掉。
    ⚠️ **只覆写 border-top-color 与 padding-top，不用 border 简写** —— 简写会连带改掉
@@ -589,10 +606,10 @@ export class SettingsPanel {
     // 「氛围」，合并后左列少一行。v3.26：左半由「雾色」换成「萤火虫和落叶」（高度不变）。
     left.appendChild(this._combinedAmbientMusic());
     left.appendChild(this._rowTeleport());           // v1.92：瞬移（用户要求在背景音乐下面）
-    // v3.30：雨天光影开关（用户 2026-11-22：「在瞬移区域的下面增加一个雨天光影的
-    // 开关设置按钮」）—— 落位 = 左列、瞬移行**下方**。
-    left.appendChild(this._rowStormLighting());
-    // 盒② 视距 | 进度管理 → 盒③ 分辨率 | 画质（右列，各占一行）。
+    // v3.57（用户 2026-11-29）：「雨天光影」从本列搬到右列盒③ 作第三列
+    // （与分辨率、画质并列）⇒ 左列少一行，左右列高差被拉平（搬运前左列 470 / 右列 448）。
+    // 落位断言随之改写 —— 旧口径是「左列、瞬移行下方」。
+    // 盒② 视距 | 进度管理 → 盒③ 分辨率 | 画质 | 雨天光影（右列，各占一行）。
     right.appendChild(this._combinedViewDistanceProgress());
     right.appendChild(this._combinedResolutionBlur());
     right.appendChild(this._rowBudget());
@@ -889,10 +906,14 @@ export class SettingsPanel {
     return this._makeGroup(title, values, labels, current, onPick, 'mc-item');
   }
 
-  /** 合并盒：把两组档位塞进同一行（mc-lite `.setting-combined-item` 同款） */
-  _makeCombined(groups) {
+  /** 合并盒：把各组档位塞进同一行（mc-lite `.setting-combined-item` 同款）
+   *
+   * @param {Element[]} groups 已构好的列（每组自带 `.mc-combined-col` 类）
+   * @param {string} [extra=''] 追加到盒上的类（三列盒用 `mc-combined-triple`）
+   */
+  _makeCombined(groups, extra = '') {
     const box = document.createElement('div');
-    box.className = 'mc-combined';
+    box.className = extra ? `mc-combined ${extra}` : 'mc-combined';
     const grid = document.createElement('div');
     grid.className = 'mc-combined-box';
     box.appendChild(grid);
@@ -941,7 +962,13 @@ export class SettingsPanel {
    * v3.55：「分辨率 | 画质」两列合盒（用户 2026-11-28 定稿：「分辨率和画质也是在一个大方块
    * 里，中间有一个竖线隔开，这个大方块里也是一共四个按钮」）。
    *
-   * 两组各两按钮（清晰/性能 + 像素风/平滑），形态与其它合并盒完全同构。
+   * v3.57（用户 2026-11-29）：「设置面板中，雨天光影的两个按钮放入『分辨率|画质』这一部分，
+   * 和分辨率、画质并列」⇒ 本盒变成**三列**（分辨率 | 画质 | 雨天光影），六按钮。
+   * ⚠️ 三列后每列只有 119px（面板 770 内容盒 / 右列 375 的一半再三等分），实测
+   * 「画质（远处纹理）」会折成两行并把面板撑出纵向滚动条（470 > 448）⇒ 标题按用户同日
+   * 裁定去掉括号，只留「画质」；本盒的按钮 `gap` 也收到 4px（照 `.mc-teleport` 先例，
+   * 否则「像素风」折行）。两条合起来实测三列全单行、盒高 75.8px（与改前逐位相同）、
+   * 面板无滚动条 —— 见 `settings-resolution.spec` 的布局契约。
    * ⚠️ 取代 v2.27 的「视距+分辨率」盒与 v1.98 的「画质+枪械破坏」盒——两者按用户新归属
    * 拆开：视距去盒②（与进度管理同行），枪械破坏去盒①（与 TNT 破坏同行）。
    */
@@ -949,11 +976,12 @@ export class SettingsPanel {
     return this._makeCombined([
       this._groupResolution(),
       this._groupBlur(),
-    ]);
+      this._rowStormLighting('mc-combined-col'),
+    ], 'mc-combined-triple');
   }
 
   _groupBlur() {
-    return this._makeGroup('画质（远处纹理）', [false, true], ['像素风', '平滑'],
+    return this._makeGroup('画质', [false, true], ['像素风', '平滑'],
       this.settings.blur,
       (v) => {
         this.settings.blur = v;
@@ -1037,10 +1065,10 @@ export class SettingsPanel {
    * **按材质分类的湿表面反光**（v3.31 从零重做）+ 上游雨声床。
    * ⚠️ v3.31：整条后处理链（体积雾/Bloom/色差/暗角/冷调/颗粒）已按用户裁定删除。
    *
-   * ⚠️ **落位 = 左列、瞬移行下方**（用户明确指定）。它会给左列增一行高，
-   * 而面板有「不得出现纵向滚动条」的冻结断言（teleport.spec / settings-resolution.spec
-   * 两处；v3.51 前还有 about-tab.spec，已按用户 2026-11-27 裁定删除）⇒ **必须实测面板高度**，
-   * 超了就停下报告，不擅自改面板高度或删其他行。
+   * ⚠️ v3.57（用户 2026-11-29）：落位改为**右列盒③ 的第三列**（与分辨率、画质并列），
+   * 不再是「左列、瞬移行下方」。三列后每列仅 119px，盒内按钮 `gap` 收到 4px、画质标题
+   * 缩为「画质」—— 实测盒高仍 75.8px、面板无纵向滚动条（冻结断言见 teleport.spec /
+   * settings-resolution.spec）。
    * ⚠️ **不置灰**：无异步前置条件（同 _rowAmbientFx 的口径）。
    * ⚠️ **业务逻辑在 Game**（`setStormLighting`）：面板只做 DOM 与文案。
    */

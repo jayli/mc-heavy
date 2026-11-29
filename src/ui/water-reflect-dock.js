@@ -407,7 +407,7 @@ export class WaterReflectDock {
     const presets = [
       { strength: 0.42, tint: 0.72, blur: 0, distort: 0.004, graze: 0.20, heightFull: 24, heightZero: 72, scale: 1.00, every: 1 },  // 静镜
       { strength: REFLECT_STRENGTH, tint: REFLECT_TINT, blur: REFLECT_MIP_LEVEL, distort: REFLECT_DISTORT, graze: REFLECT_GRAZE, heightFull: REFLECT_HEIGHT_FULL, heightZero: REFLECT_HEIGHT_ZERO, scale: REFLECT_RESOLUTION_SCALE, every: REFLECT_REFRESH_EVERY },  // 微漾（= 设计默认，不写第二份字面量）
-      { strength: 0.68, tint: 0.40, blur: 3, distort: 0.044, graze: 0.70, heightFull: 10, heightZero: 28, scale: 0.45, every: 3 },  // 涌浪
+      { strength: 0.68, tint: 0.40, blur: 3, distort: 0.044, graze: 0.70, heightFull: 10, heightZero: 28, scale: 0.45, every: 3 },  // 涌浪（此档的 tint 是独立手调的：它配 strength 0.68，不与默认值同步）
     ];
     this._presetIndex = (this._presetIndex + 1) % presets.length;
     const p = presets[this._presetIndex];

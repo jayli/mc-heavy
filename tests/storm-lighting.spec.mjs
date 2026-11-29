@@ -40,7 +40,7 @@ function diffPixels(a, b) {
   return n;
 }
 
-test('雨天光影：面板开关在瞬移行下方，点击后生效并持久化', async ({ page }) => {
+test('雨天光影：面板开关在「分辨率|画质」盒里作第三列，点击后生效并持久化', async ({ page }) => {
   test.setTimeout(200_000);
   await BOOT(page);
   const r = await page.evaluate(() => {
@@ -52,13 +52,22 @@ test('雨天光影：面板开关在瞬移行下方，点击后生效并持久�
     hud.style.display = '';
     const panel = g.settingsPanel;
     panel.open();
-    const teleport = document.querySelector('.mc-teleport');
-    const stormRow = [...document.querySelectorAll('#settings-panel-main .mc-item')]
-      .find((el) => el.querySelector('.mc-title')?.textContent === '雨天光影');
+    // v3.57（用户 2026-11-29）：落位 = 右列「分辨率 | 画质」盒的**第三列**
+    // （旧口径「左列、瞬移行下方」已作废）。
+    const titleOf = (t) => [...document.querySelectorAll('#settings-panel-main .mc-title')]
+      .find((x) => x.textContent === t);
+    const stormRow = titleOf('雨天光影')?.closest('.mc-combined-col');
+    const resCol = titleOf('分辨率')?.closest('.mc-combined-col');
+    const blurCol = titleOf('画质')?.closest('.mc-combined-col');
+    const box = stormRow?.closest('.mc-combined');
+    const grid = box?.querySelector('.mc-combined-box');
     const btns = stormRow ? [...stormRow.querySelectorAll('button')].map((b) => b.textContent) : [];
-    // 落位：同一列内、雨天王行的 offsetTop 必须大于瞬移行
-    const sameColumn = stormRow && teleport ? stormRow.parentElement === teleport.parentElement : null;
-    const order = stormRow && teleport ? stormRow.offsetTop > teleport.offsetTop : null;
+    // 落位：与分辨率、画质同盒同一行（三个列的 top 相同、left 递增）
+    const geomOf = (el) => (el ? el.getBoundingClientRect() : null);
+    const gs = geomOf(stormRow), gr = geomOf(resCol), gb = geomOf(blurCol);
+    const sameRow = !!(gs && gr && gb)
+      && Math.round(gs.top) === Math.round(gr.top) && Math.round(gr.top) === Math.round(gb.top);
+    const leftOrder = !!(gs && gr && gb) && gr.left < gb.left && gb.left < gs.left;
     // 面板不得出现纵向滚动条（三处冻结断言之一）
     const content = document.querySelector('#settings-modal .mc-content');
     const scroll = { h: content.scrollHeight, c: content.clientHeight };
@@ -70,13 +79,21 @@ test('雨天光影：面板开关在瞬移行下方，点击后生效并持久�
     const stored = JSON.parse(localStorage.getItem('mc_heavy_settings_v1') || '{}');
     panel.close();
     hud.style.display = prevDisplay;
-    return { btns, order, sameColumn, scroll, before, after, storedStorm: stored.stormLighting, hasRow: !!stormRow };
+    return {
+      btns, sameRow, leftOrder, scroll, before, after,
+      storedStorm: stored.stormLighting,
+      hasRow: !!stormRow,
+      sameBox: resCol?.parentElement === grid && blurCol?.parentElement === grid,
+      groupCount: grid ? grid.querySelectorAll('.mc-combined-col').length : 0,
+    };
   });
   console.log('STORM PANEL:', JSON.stringify(r));
   expect(r.hasRow).toBe(true);
   expect(r.btns).toEqual(['关闭', '开启']);
-  expect(r.sameColumn).toBe(true);
-  expect(r.order).toBe(true);
+  expect(r.sameBox, '雨天光影必须与分辨率、画质同盒（用户 2026-11-29）').toBe(true);
+  expect(r.groupCount, '该盒必须恰好三列').toBe(3);
+  expect(r.sameRow, '三列必须在同一行（同一 top）').toBe(true);
+  expect(r.leftOrder, '列序必须是 分辨率 | 画质 | 雨天光影').toBe(true);
   expect(r.scroll.h, '面板内容不得溢出（出现纵向滚动条 = 高度涨了一档）')
     .toBeLessThanOrEqual(r.scroll.c + 1);
   expect(r.before).toBe(false);

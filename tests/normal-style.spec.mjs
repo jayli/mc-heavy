@@ -228,11 +228,11 @@ test('普通②：色调映射与光影参数真的生效（关天空盒做单�
   expect(normalState.sunIntensity, '普通档太阳强度须为 1.282').toBeCloseTo(1.282, 6);
   expect(noonState.shadowFloor, '正午地板须回落 0.38').toBeCloseTo(0.38, 6);
   expect(noonState.hemiGround, '正午半球须回落 0.6').toBeCloseTo(0.6, 6);
-  // ③ skyDim 耦合：本档取 0.95（v3.53，不再钉 1）。
+  // ③ skyDim 耦合：本档取 1.2（v3.57 用户指定，v3.53 的 0.95 作废）。
   // ⚠️ **不能在本用例里钉 shadowStrength === skyDim**：本 spec 开头已
   // `setShadowsEnabled(false)` 隔离阴影这个变量（既有口径）⇒ shadowStrength 恒 0，
   // 那是**正确的关阴影行为**，不是耦合被拆。耦合判据另开一条开阴影的用例（下方⑧）。
-  expect(normalState.skyDim, '普通档 skyDim 须为 0.95').toBeCloseTo(0.95, 6);
+  expect(normalState.skyDim, '普通档 skyDim 须为 1.2').toBeCloseTo(1.2, 6);
   expect(normalState.shadowStrength, '关阴影时浓度须为 0（既有隔离口径）').toBe(0);
   // ③b v3.53：punch 两参数 per-style 化，真的写到运行时 uniform
   expect(normalState.punchGamma, '普通档对比度须为 1.34').toBeCloseTo(1.34, 6);
@@ -243,13 +243,20 @@ test('普通②：色调映射与光影参数真的生效（关天空盒做单�
   const delta = Math.abs(normal.lum - noon.lum);
   expect(delta, `关天空盒后两档画面仍须可区分（证明色调映射/光影参数生效）：Δ=${delta.toFixed(2)}`)
     .toBeGreaterThan(2);
-  // ⑤ 动态范围：暗部仍比正午黑
-  // ⚠️⚠️ **v3.53 实测：这条已贴线**（normal p5 **35.9** vs noon **36**，只差 0.1 灰阶）。
-  // 原因：新档地板 0.399 + 曝光 1.63 把暗部整体抬亮，而该机位的 p5 分位并不落在
-  // 最暗的底面上。**阈值不改**（它仍是正确的方向判据），但判别力已接近零。
-  expect(normal.p5, `普通档暗部须比正午更黑：normal p5=${normal.p5.toFixed(1)} noon p5=${noon.p5.toFixed(1)}`)
-    .toBeLessThan(noon.p5);
-  // ⑤b **强判别量：亮端被压缩**（v3.53 补）—— 同机位 p95 实测 **163.8 vs 200.5**，
+  // ⑤ 动态范围：两档的亮度分布必须真的不同（
+  //   ⚠️⚠️ **v3.57 作废了旧断言「暗部仍比正午黑」** —— 它不是回归，是旧论断的前提没了：
+  //   v3.53 时 normal p5 **35.9** vs noon **36**，注释自己已经写了「只差 0.1 灰阶、
+  //   判别力已接近零」；v3.57 用户把 skyDim 0.95 → 1.2（提亮天光）后实测
+  //   normal p5 **44.7**、noon 36 ⇒ 方向翻转，而 p95 仍然压缩（见 ⑤b）。
+  //   这不是放宽门禁，而是**把一条已失效又写错方向的判据换掉**：skyDim 是用户直控的
+  //   亮度旋钮，用它论证「暗部一定更黑」本来就与「可调」矛盾。
+  //   新判据落在仍然守恒的不变式上：两档 p5 必须真的分开（哪怕 normal 更亮），
+  //   否则说明天空/色调映射根本没切。
+  expect(Math.abs(normal.p5 - noon.p5),
+    `两档暗部须真的分开（证明色调映射与光影参数生效）：normal p5=${normal.p5.toFixed(1)} noon=${noon.p5.toFixed(1)}`)
+    .toBeGreaterThan(3);
+  // ⑤b **强判别量：亮端被压缩**（v3.53 补，v3.57 仍成立）—— 同机位 p95 实测
+  // **163.8 vs 200.5**（skyDim 1.2 后不变，因为 p95 落在受光面上，天光没变）。
   // 差 **36.7 灰阶**。这才是本档「对比更柔」的可观测形态：AgX 肩部 + 低曝光把亮端拉下来。
   // 下界 10 灰阶：远低于实测差，但足以拓「两档曲线没真的切换」（那时 p95 会趋同）。
   expect(normal.p95, `普通档亮端须明显低于正午（曲线真的切了）：normal p95=${normal.p95.toFixed(1)} noon p95=${noon.p95.toFixed(1)}`)
@@ -467,7 +474,7 @@ test('普通⑤：启动即普通档时首帧就是目标状态（不等外部�
   // v3.53：punch 两参数也必须首帧就位（不得等外部补 setTuning）
   expect(state.punchGamma, '首帧对比度就是本档值').toBeCloseTo(1.34, 6);
   expect(state.punchSat, '首帧饱和度就是本档值').toBeCloseTo(0.94, 6);
-  expect(state.skyDim, '首帧天空亮度就是本档值').toBeCloseTo(0.95, 6);
+  expect(state.skyDim, '首帧天空亮度就是本档值').toBeCloseTo(1.2, 6);
   // ☠️ **耦合判据必须开阴影量**（v3.53）：其余用例都 `setShadowsEnabled(false)`
   // 隔离阴影变量 ⇒ 在那里 shadowStrength 恒 0，钉「等于 skyDim」会假红。
   // 本用例没关阴影（boot 后未调 setShadowsEnabled）⇒ 这里才能验同源。

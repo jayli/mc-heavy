@@ -419,7 +419,7 @@ test('设置面板：TNT 破坏开关落在左列大方块首位、生效且持�
       progressWithTnt: titlesOf(tntBox).includes('进度管理'),
       progressWithVd: titlesOf(vdBox).includes('进度管理'),
       // ③ 画质与分辨率同盒
-      blurWithRes: titlesOf(resBox).includes('画质（远处纹理）'),
+      blurWithRes: titlesOf(resBox).includes('画质'),
     };
   });
   expect(placement.cols).toBe(2);

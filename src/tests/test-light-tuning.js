@@ -83,12 +83,12 @@ test('光影微调：readTuningValues 缺 per-style 字段时回落全局常量'
 
 test('光影微调：readTuningValues 读 normal 档的实测标定值', () => {
   const v = readTuningValues(VISUAL_STYLES.normal);
-  // v3.53 用户实调值（v3.44 的 0.14 / 0.956 / 2.2 已作废）
+  // v3.57 用户指定值（v3.44 的 0.14 / 0.956 / 2.2、v3.53 的 0.95 已作废；前两项不变）
   assertEqual(v.shadowFloor, 0.399, 'normal 影区地板');
   assertEqual(v.hemiGround, 0.12, 'normal 半球');
   assertEqual(v.sunIntensity, 1.282, 'normal 太阳强度');
   assertEqual(v.toneMappingExposure, 1.63, 'normal 曝光');
-  assertEqual(v.skyDim, 0.95, 'normal 天空亮度');
+  assertEqual(v.skyDim, 1.2, 'normal 天空亮度（v3.57 用户指定）');
   // v3.53：punch 两项现在是**本档显式值**，不再等于全局常量
   assertEqual(v.punchGamma, 1.34, 'punch gamma 取本档实调值');
   assertEqual(v.punchSat, 0.94, 'punch sat 取本档实调值');

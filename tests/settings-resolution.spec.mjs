@@ -199,12 +199,12 @@ test('分辨率：并存档里的性能档在重进游戏后仍生效', async ({
   expect(after.rain, 'reload 后的雨滴数也必须按存档档位初始化').toBe(120);
 });
 
-test('分辨率：行布局 —— 「分辨率 | 画质」两列同一大方块、中间竖线、四个按钮不折行、面板不出现滚动条', async ({ page }) => {
+test('分辨率：行布局 —— 「分辨率 | 画质 | 雨天光影」三列同一大方块、两道竖线、六个按钮不折行、面板不出现滚动条', async ({ page }) => {
   // 用户 2026-11-03 指定：「把原本视距这一排改为两列，类似『雾色』与『背景音乐』两列占据一行」
   // —— 因此本行不只是「加两个按钮」，还背着一个**布局契约**（与 v1.98/v2.10 同一个约束家族）。
-  // ⚠️ v3.55（用户 2026-11-28 定稿）：「分辨率和画质也是在一个大方块里，中间有一个竖线隔开，
-  // 这个大方块里也是一共四个按钮」⇒ 本盒 = 分辨率 | 画质（各两按钮，中间一道竖线）。
-  // 契约：① 两组同盒、左右两列、同 top；② 两组之间的竖线在；③ 两组标题与四个按钮都不折行/不溢出。
+  // ⚠️ v3.57（用户 2026-11-29）：「分辘率|画质」盒变**三列**（加雨天光影），
+  // 画质标题按用户同日裁定去掉括号说明（三列每列仅 119px，原文案会折行）。
+  // 契约：① 三组同盒、三列、同 top；② 两道列间竖线；③ 三个标题与六个按钮不折行/不溢出。
   await boot(page);
   await openPanel(page);
   const layout = await page.evaluate(() => {
@@ -213,7 +213,8 @@ test('分辨率：行布局 —— 「分辨率 | 画质」两列同一大方块
       .find((r) => r.querySelector('.mc-title')?.textContent === title);
     const vd = boxOf('视距');
     const res = boxOf('分辨率');
-    const blur = boxOf('画质（远处纹理）');
+    const blur = boxOf('画质');
+    const storm = boxOf('雨天光影');
     const progress = boxOf('进度管理');
     const btns = (el) => [...el.querySelectorAll('button')];
     const lines = (b) => {
@@ -228,31 +229,35 @@ test('分辨率：行布局 —— 「分辨率 | 画质」两列同一大方块
       return [...modal.querySelectorAll('.mc-columns > .mc-column')].indexOf(col);
     };
     const boxEl = res?.closest('.mc-combined');
-    const firstCol = boxEl?.querySelector('.mc-combined-col');
+    const gcols = boxEl ? [...boxEl.querySelectorAll('.mc-combined-col')] : [];
+    const topOf = (el) => (el ? Math.round(el.getBoundingClientRect().top) : null);
     return {
       resExists: !!res,
       blurExists: !!blur,
-      sameBox: !!res && !!blur && res.parentElement === blur.parentElement,
-      groupCount: boxEl ? boxEl.querySelectorAll('.mc-combined-col').length : 0,
-      // 两组之间的那道竖线（左列 border-right），与其它合并盒同一手法
-      divider: firstCol ? getComputedStyle(firstCol).borderRightWidth : null,
-      resLeftOfBlur: !!res && !!blur
-        && res.getBoundingClientRect().left < blur.getBoundingClientRect().left,
-      sameRow: !!res && !!blur
-        && Math.round(res.getBoundingClientRect().top) === Math.round(blur.getBoundingClientRect().top),
-      titlesOneLine: [res, blur].filter(Boolean)
+      stormExists: !!storm,
+      sameBox: !!res && !!blur && !!storm
+        && res.parentElement === blur.parentElement && blur.parentElement === storm.parentElement,
+      groupCount: gcols.length,
+      // 每组之间的竖线（非末列都有 border-right），与其它合并盒同一手法
+      dividers: gcols.slice(0, -1).map((c) => getComputedStyle(c).borderRightWidth),
+      lastDivider: gcols.length ? getComputedStyle(gcols[gcols.length - 1]).borderRightWidth : null,
+      order: gcols.map((c) => c.querySelector('.mc-title')?.textContent),
+      sameRow: !!res && !!blur && !!storm
+        && topOf(res) === topOf(blur) && topOf(blur) === topOf(storm),
+      titlesOneLine: [res, blur, storm].filter(Boolean)
         .every((g) => lines(g.querySelector('.mc-title')) === 1),
-      titlesFit: [res, blur].filter(Boolean).every((g) => {
+      titlesFit: [res, blur, storm].filter(Boolean).every((g) => {
         const t = g.querySelector('.mc-title');
         return t.scrollWidth <= t.clientWidth + 1;
       }),
-      btnCount: (res ? btns(res).length : 0) + (blur ? btns(blur).length : 0),
+      btnCount: [res, blur, storm].filter(Boolean).reduce((n, g) => n + btns(g).length, 0),
       // ⚠️ `scrollWidth <= clientWidth` 对「折行」没有判别力（中文可任意字间断行），
       // 实测 v2.19 就是这么被咬的 —— 真正的信号是行盒数。
-      noWrap: [res, blur].filter(Boolean)
+      noWrap: [res, blur, storm].filter(Boolean)
         .every((g) => btns(g).every((b) => b.scrollWidth <= b.clientWidth && lines(b) === 1)),
       boxCol: colOf(res),
       resLabels: res ? btns(res).map((b) => b.textContent) : [],
+      stormLabels: storm ? btns(storm).map((b) => b.textContent) : [],
       // 视距已搬去「视距 | 进度管理」盒（右列首位），不再与分辨率同盒
       vdWithRes: !!vd && !!res && vd.parentElement === res.parentElement,
       vdWithProgress: !!vd && !!progress && vd.parentElement === progress.parentElement,
@@ -262,21 +267,24 @@ test('分辨率：行布局 —— 「分辨率 | 画质」两列同一大方块
   });
   expect(layout.resExists, '必须有分辨率组').toBe(true);
   expect(layout.blurExists, '画质组必须与分辨率同盒（用户 2026-11-28：「分辨率和画质也是在一个大方块里」）').toBe(true);
-  expect(layout.sameBox, '分辨率与画质必须共用同一个合并盒').toBe(true);
-  expect(layout.groupCount, '盒内必须恰好两组（两列）').toBe(2);
-  expect(layout.divider, '两列之间必须有竖线（与既有合并盒同一样式）').toBe('1px');
-  expect(layout.resLeftOfBlur, '分辨率在左列、画质在右列').toBe(true);
-  expect(layout.sameRow, '两组必须在同一行（同一 top）').toBe(true);
-  expect(layout.titlesOneLine, '两组标题均不得折行').toBe(true);
-  expect(layout.titlesFit, '两组标题均不得溢出列宽').toBe(true);
-  expect(layout.btnCount, '该大方块里一共四个按钮').toBe(4);
+  expect(layout.stormExists, '雨天光影必须在同一盒内（用户 2026-11-29）').toBe(true);
+  expect(layout.sameBox, '分辨率 / 画质 / 雨天光影 必须共用同一个合并盒').toBe(true);
+  expect(layout.groupCount, '盒内必须恰好三组（三列）').toBe(3);
+  expect(layout.dividers, '每道列间距都必须有竖线（与既有合并盒同一样式）').toEqual(['1px', '1px']);
+  expect(layout.lastDivider, '末列不得有右竖线（会画到方框外）').toBe('0px');
+  expect(layout.order, '列序必须是 分辨率 | 画质 | 雨天光影').toEqual(['分辨率', '画质', '雨天光影']);
+  expect(layout.sameRow, '三组必须在同一行（同一 top）').toBe(true);
+  expect(layout.titlesOneLine, '三组标题均不得折行').toBe(true);
+  expect(layout.titlesFit, '三组标题均不得溢出列宽').toBe(true);
+  expect(layout.btnCount, '该大方块里一共六个按钮').toBe(6);
   expect(layout.resLabels).toEqual(['清晰', '性能']);
-  expect(layout.noWrap, '四个按钮文案均不得折行/溢出').toBe(true);
+  expect(layout.stormLabels).toEqual(['关闭', '开启']);
+  expect(layout.noWrap, '六个按钮文案均不得折行/溢出').toBe(true);
   // 视距已按用户新归属搬去「视距 | 进度管理」盒
   expect(layout.vdWithRes, '视距不得再与分辨率同盒').toBe(false);
   expect(layout.vdWithProgress, '视距必须与进度管理同盒（用户 2026-11-28）').toBe(true);
   // 面板不得因换盒出现纵向滚动条（v1.63/v1.98 的既定判据：面板高度不涨）
   expect(layout.scroll.h, '面板内容不得溢出（出现纵向滚动条 = 高度涨了一档）')
     .toBeLessThanOrEqual(layout.scroll.c + 1);
-  expect(layout.panelW, '面板宽度仍应为 770 + 边框/内边距（实测量级）').toBeGreaterThan(700);
+  expect(layout.panelW, '面板宽度仍应为 770 + 边框/内边距（v3.57 未改面板尺寸）').toBeGreaterThan(700);
 });

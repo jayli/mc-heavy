@@ -9,11 +9,12 @@
 //   ④ `nightBlend` 漏写显式 0 ⇒ 从 skyDim 倒算，天空混入星空（dusk 那轮踩过）；
 //   ⑤ `skyDim` 与 `uShadowStrength` 不同源 ⇒ 阴影浓度与 skylight 亮度撕裂（两者共用同一个值）。
 //
-// ⚠️ 判据选型：④ 不能只钉「混合结果为 0」—— v3.53 起 skyDim=0.95 倒算得 0.0667（非 0），
-//    故先钉「倒算值非 0」作前提，再钉「显式字段存在且为 0」。
-// ⚠️ v3.53（用户 2026-11-27 实调）重标了三条旧不变式：skyDim 1→0.95、
-//    shadowFloor 「低于正午」→ 0.399（高于正午 0.38）、直射/环境比「>正午×1.5」→ >正午。
-//    重标理由与新实测值见 `docs/roadmap.md` v3.53 行。
+// ⚠️ 判据选型：④ 不能只钉「混合结果为 0」—— v3.57 起本档 skyDim=1.2 > 1，倒算值被**钳到 0**
+//    （v3.53 的 0.95 倒算 0.0667 那个非 0 前提已不成立）⇒ 显式字段在本档不再是唯一防线。
+//    故改成直接钉钳制机制 + 另用一个非 0 显式值证明「显式值赢过倒算」。
+// ⚠️ v3.53（用户 2026-11-27 实调）重标了三条旧不变式：shadowFloor 「低于正午」→ 0.399
+//    （高于正午 0.38）、直射/环境比「>正午×1.5」→ >正午；同时 skyDim 1→0.95。
+//    v3.57 再按用户指定把 skyDim 改成 **1.2**。重标理由见 `docs/roadmap.md` 对应版本行。
 import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import {
@@ -101,16 +102,16 @@ test('normal：只有 normal 档的 normalBlend 为 1，其余四档为 0', () =
 
 // ==================== ③ skyDim 与阴影浓度的耦合（builder check 发现） ====================
 //
-// ⚠️ v3.53 重标：用户 2026-11-27 实调取 skyDim **0.95**（v3.44 的「必须为 1」作废）。
-// 判据语义不变 —— 仍钉「两个 uniform 同源」，只是期望值从 1 改成 0.95。
+// ⚠️ v3.57 重标：用户 2026-11-29 指定天空亮度 **1.2**（v3.53 的 0.95 作废）。
+// 判据语义不变 —— 仍钉「两个 uniform 同源」，只是期望值从 0.95 改成 1.2。
 
-test('normal：skyDim 取用户实调值 0.95，且 blockBoost 仍为户外基准 1', () => {
+test('normal：skyDim 取用户指定值 1.2，且 blockBoost 仍为户外基准 1', () => {
   const s = VISUAL_STYLES.normal;
-  assertEqual(s.skyDim, 0.95, 'normal.skyDim 须为 0.95（v3.53 用户实调）');
+  assertEqual(s.skyDim, 1.2, 'normal.skyDim 须为 1.2（v3.57 用户指定）');
   assertEqual(s.blockBoost, 1, 'normal.blockBoost 须为 1（户外基准）');
 });
 
-test('normal：apply 后 uShadowStrength 与 uSkyDim 同源（都读回 0.95）', () => {
+test('normal：apply 后 uShadowStrength 与 uSkyDim 同源（都读回 1.2）', () => {
   const { dayNight, voxelUniforms } = makeStub();
   dayNight.setStyle('normal');
   // 耦合本身是判据：两个 uniform 必须等于同一个 skyDim，不得只改其一。
@@ -123,18 +124,23 @@ test('normal：apply 后 uShadowStrength 与 uSkyDim 同源（都读回 0.95）'
 
 // ==================== ④ nightBlend 必须显式给 0 ====================
 
-test('normal：nightBlend 显式为 0（不能靠 skyDim 倒算）', () => {
+test('normal：nightBlend 显式为 0（不靠 skyDim 倒算）', () => {
   const s = VISUAL_STYLES.normal;
-  // ☠️ v3.53 起这条**不再是恒真判据**：skyDim=0.95 时倒算得 0.0667（非 0），
-  // 所以显式字段现在真的在拦住「天空混入 6.7% 星空」。下面先钉住这个前提。
-  const derived = nightBlendOf({ skyDim: s.skyDim });
-  assertTrue(derived > 0.05,
-    `前提：本档 skyDim 倒算必须非 0（否则本用例恒真）：实测 ${derived}`);
+  // ⚠️☠️ **v3.57：本档 skyDim = 1.2 > 1，倒算值 `(1−1.2)/0.75` 是负数 → 被钳到 0**
+  // ⇒ 「倒算值 ≠ 0」那个前提现在**已经不成立**，它再也证明不了显式字段的判别力
+  // （v3.53 时 skyDim=0.95 ⇒ 0.0667 能证，那时确实有效）。
+  // 判据换成直接钉**钳制机制**：skyDim > 1 时倒算恒 0（与 test-daynight 的钳制用例同源），
+  // 而显式字段在等价条件下仍能反过来抬到非 0 —— 这才是有判别力的那一半。
+  assertEqual(nightBlendOf({ skyDim: s.skyDim }), 0,
+    '前提：本档 skyDim > 1 ⇒ 倒算被钳到 0（显式字段在此档不再是唯一防线）');
   assertTrue(Object.prototype.hasOwnProperty.call(s, 'nightBlend'),
     'normal 必须显式写 nightBlend 字段（缺省会从 skyDim 倒算）');
   assertEqual(typeof s.nightBlend, 'number', 'nightBlend 须是数值（0 是合法显式值）');
   assertEqual(s.nightBlend, 0, 'normal 不叠星空');
-  assertEqual(nightBlendOf(s), 0, '混合结果为 0（显式值赢过倒算）');
+  assertEqual(nightBlendOf(s), 0, '混合结果为 0');
+  // 显式字段的判别力另在同一个函数上用非 0 值验一次（否则本档永远测不到它「赢过倒算」）
+  assertEqual(nightBlendOf({ skyDim: s.skyDim, nightBlend: 0.4 }), 0.4,
+    '显式 nightBlend 必须赢过 skyDim 倒算（哪怕倒算被钳制）');
 });
 
 test('normal：duskBlend 为 0（不叠黄昏天空盒）', () => {
