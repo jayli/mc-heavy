@@ -1,0 +1,553 @@
+{
+  "generator": "tools/bake-native-blocks.mjs",
+  "upstream": "MineJS (RobinVico, MIT) js/textures.js 的程序化绘制语义",
+  "fingerprints": {
+    "input": "6b8c0e06d433952d2ce11390593a79fc2cc424fc7a3c5cfa3e532fb0ac848d1e"
+  },
+  "blocks": [
+    {
+      "name": "native_torch",
+      "kind": "torch",
+      "tiles": [
+        "native_torch"
+      ]
+    },
+    {
+      "name": "native_ladder",
+      "kind": "cross",
+      "tiles": [
+        "native_ladder"
+      ]
+    },
+    {
+      "name": "native_furnace",
+      "kind": "box",
+      "tiles": [
+        "native_furnace_top",
+        "native_furnace_side",
+        "native_furnace_front"
+      ]
+    },
+    {
+      "name": "native_furnace_lit",
+      "kind": "box",
+      "tiles": [
+        "native_furnace_top",
+        "native_furnace_side",
+        "native_furnace_lit"
+      ]
+    },
+    {
+      "name": "native_crafting_table",
+      "kind": "box",
+      "tiles": [
+        "native_table_top",
+        "native_planks_oak_base",
+        "native_table_side",
+        "native_table_front"
+      ]
+    },
+    {
+      "name": "native_farmland",
+      "kind": "box",
+      "tiles": [
+        "native_farmland",
+        "native_dirt_base"
+      ]
+    },
+    {
+      "name": "native_wheat",
+      "kind": "cross",
+      "tiles": [
+        "native_wheat_0",
+        "native_wheat_1",
+        "native_wheat_2",
+        "native_wheat_3",
+        "native_wheat_4",
+        "native_wheat_5",
+        "native_wheat_6",
+        "native_wheat_7"
+      ]
+    },
+    {
+      "name": "native_sapling_oak",
+      "kind": "cross",
+      "tiles": [
+        "native_sapling_oak"
+      ]
+    },
+    {
+      "name": "native_sapling_birch",
+      "kind": "cross",
+      "tiles": [
+        "native_sapling_birch"
+      ]
+    },
+    {
+      "name": "native_sapling_spruce",
+      "kind": "cross",
+      "tiles": [
+        "native_sapling_spruce"
+      ]
+    },
+    {
+      "name": "native_gravel",
+      "kind": "box",
+      "tiles": [
+        "native_gravel"
+      ]
+    },
+    {
+      "name": "native_sandstone",
+      "kind": "box",
+      "tiles": [
+        "native_sandstone_top",
+        "native_sandstone_bottom",
+        "native_sandstone"
+      ]
+    },
+    {
+      "name": "native_pumpkin",
+      "kind": "box",
+      "tiles": [
+        "native_pumpkin_top",
+        "native_pumpkin_side",
+        "native_pumpkin_face"
+      ]
+    },
+    {
+      "name": "native_jack_o_lantern",
+      "kind": "box",
+      "tiles": [
+        "native_pumpkin_top",
+        "native_pumpkin_side",
+        "native_pumpkin_lit"
+      ]
+    },
+    {
+      "name": "native_coal_ore",
+      "kind": "box",
+      "tiles": [
+        "native_coal_ore"
+      ]
+    },
+    {
+      "name": "native_snow_layer",
+      "kind": "layer",
+      "tiles": [
+        "native_snow"
+      ]
+    },
+    {
+      "name": "native_brown_mushroom",
+      "kind": "cross",
+      "tiles": [
+        "native_brown_mushroom"
+      ]
+    },
+    {
+      "name": "native_log_spruce",
+      "kind": "box",
+      "tiles": [
+        "native_log_spruce_top",
+        "native_log_spruce"
+      ]
+    },
+    {
+      "name": "native_planks_spruce",
+      "kind": "box",
+      "tiles": [
+        "native_planks_spruce"
+      ]
+    },
+    {
+      "name": "native_planks_birch",
+      "kind": "box",
+      "tiles": [
+        "native_planks_birch"
+      ]
+    }
+  ],
+  "tiles": [
+    {
+      "name": "native_brown_mushroom",
+      "size": 16,
+      "meanRgb": [
+        164.76,
+        137.68,
+        107.82
+      ],
+      "sha256": "3df479a1dbaed829178e7b58ac48c54e1963f9d4051a5c9293ef93ebd638fb0f"
+    },
+    {
+      "name": "native_coal_ore",
+      "size": 16,
+      "meanRgb": [
+        130.25,
+        130.25,
+        130.25
+      ],
+      "sha256": "6d9d620ddb0f1ea225f34fddf2e80861c0ac1c2185807e52dd848b4143d60bde"
+    },
+    {
+      "name": "native_dirt_base",
+      "size": 16,
+      "meanRgb": [
+        110.55,
+        77.61,
+        48.86
+      ],
+      "sha256": "190f197f977356cdb7253096021bd4d7ef15a5109812e7aa447ad029b7b84ea0"
+    },
+    {
+      "name": "native_farmland",
+      "size": 16,
+      "meanRgb": [
+        77.38,
+        47.72,
+        24.77
+      ],
+      "sha256": "436d86f5c2877ae46957df21f4e7a908f1027367a8a90e38b4e03c7971ce425f"
+    },
+    {
+      "name": "native_furnace_front",
+      "size": 16,
+      "meanRgb": [
+        96.47,
+        96.47,
+        96.47
+      ],
+      "sha256": "cdac14e419a20c75ed1c6d229ba035415f2df27f1bb05111b2ef41fb0abda32e"
+    },
+    {
+      "name": "native_furnace_lit",
+      "size": 16,
+      "meanRgb": [
+        109.84,
+        104.39,
+        96.13
+      ],
+      "sha256": "227193309911502f76a5aed4b4c628e3b1b35cd315e0d4137eaf5580d880a2ed"
+    },
+    {
+      "name": "native_furnace_side",
+      "size": 16,
+      "meanRgb": [
+        111.79,
+        111.79,
+        111.79
+      ],
+      "sha256": "02c28148e8a0d0cbce14957f9084190b91b50b20f7dd9376f3f84ce4a38e839d"
+    },
+    {
+      "name": "native_furnace_top",
+      "size": 16,
+      "meanRgb": [
+        112.63,
+        112.63,
+        112.63
+      ],
+      "sha256": "e3a5a2f0813562362306091cc10190c2f4c286b59134c9d2be123d589dc5233a"
+    },
+    {
+      "name": "native_gravel",
+      "size": 16,
+      "meanRgb": [
+        119.88,
+        111.56,
+        103.25
+      ],
+      "sha256": "de8895ba060cb829337152946a6e364f8bf3203852ed50b5ed38c81d6994eeb0"
+    },
+    {
+      "name": "native_ladder",
+      "size": 16,
+      "meanRgb": [
+        162,
+        130.13,
+        76.38
+      ],
+      "sha256": "8275ff2e72b8fef99bf4760d0a17b3ac8a37d2e7a2e011a7f8e2206bf8d2ff55"
+    },
+    {
+      "name": "native_log_spruce",
+      "size": 16,
+      "meanRgb": [
+        62.48,
+        46.43,
+        28.2
+      ],
+      "sha256": "4b587703b8891a43030686dd8ed6dff2c744141212c38cb6702fd58c503b34e0"
+    },
+    {
+      "name": "native_log_spruce_top",
+      "size": 16,
+      "meanRgb": [
+        117.86,
+        91.67,
+        55.52
+      ],
+      "sha256": "4dd312534a2f48e19cdc0bdeb9a063444c6e70c7a219caff150d5ee80c016808"
+    },
+    {
+      "name": "native_planks_birch",
+      "size": 16,
+      "meanRgb": [
+        184.64,
+        170.68,
+        116.61
+      ],
+      "sha256": "6d0ee62e11cdf42845ce588d2157f8da0c33e649f6793c5bf9c58378825015b6"
+    },
+    {
+      "name": "native_planks_oak_base",
+      "size": 16,
+      "meanRgb": [
+        140.67,
+        114.41,
+        69.94
+      ],
+      "sha256": "2afa6c5be8b61a16498fdb5f2cfc331fcd768b1f175cd4e77689ebea7100b71e"
+    },
+    {
+      "name": "native_planks_spruce",
+      "size": 16,
+      "meanRgb": [
+        99.43,
+        74.47,
+        44.43
+      ],
+      "sha256": "08b235709ca12a24fbe7fb36d5a0a17d3c9cf4e58b6e76fa61c831c6a017d5f3"
+    },
+    {
+      "name": "native_pumpkin_face",
+      "size": 16,
+      "meanRgb": [
+        187.77,
+        110.14,
+        24.45
+      ],
+      "sha256": "fb80b1245723df7bee70614b72c065437aab1c2857a0f9ff42c3257ee4d8ba28"
+    },
+    {
+      "name": "native_pumpkin_lit",
+      "size": 16,
+      "meanRgb": [
+        214.75,
+        136.41,
+        34.43
+      ],
+      "sha256": "8882bc4c4ac93ab19ad13593e1829ca09114f5586c8a296e669e89407e0a6f38"
+    },
+    {
+      "name": "native_pumpkin_side",
+      "size": 16,
+      "meanRgb": [
+        208.2,
+        122.44,
+        27.73
+      ],
+      "sha256": "009e487ee62fd65ba5e56a5f2a3d2da565924c13e235dc5496730f9157e9c5ab"
+    },
+    {
+      "name": "native_pumpkin_top",
+      "size": 16,
+      "meanRgb": [
+        202.45,
+        122.5,
+        29.08
+      ],
+      "sha256": "fdc9eea6c144995bdec6c18a14d00286b013b5ca095f02afd5f86c0d94eea990"
+    },
+    {
+      "name": "native_sandstone",
+      "size": 16,
+      "meanRgb": [
+        210.68,
+        200.69,
+        152.9
+      ],
+      "sha256": "9c5af4f7d33e28226b511062d39f28d728a9b90105e652a0fbf1a393e2396cc0"
+    },
+    {
+      "name": "native_sandstone_bottom",
+      "size": 16,
+      "meanRgb": [
+        203.98,
+        194.09,
+        142.99
+      ],
+      "sha256": "bfb2d574b27de964475dc25667d23d4dd0b81ccdc4ff10f44e4bb6258e83233d"
+    },
+    {
+      "name": "native_sandstone_top",
+      "size": 16,
+      "meanRgb": [
+        220.1,
+        212.3,
+        164.3
+      ],
+      "sha256": "d07f7c78c312fa5272ea1d0b53014b42feb6c64a2cd0020d3ee0afed4d158286"
+    },
+    {
+      "name": "native_sapling_birch",
+      "size": 16,
+      "meanRgb": [
+        104.94,
+        138.79,
+        51.71
+      ],
+      "sha256": "c31ddfa38a8f4fbaac8558722b1fde5749bc74714378ba335290e231366f1d22"
+    },
+    {
+      "name": "native_sapling_oak",
+      "size": 16,
+      "meanRgb": [
+        78.3,
+        120.7,
+        38.52
+      ],
+      "sha256": "f357a5ed32eeb2a10b0b1d88bc8a1f9e721140cc03795bee88b7e13e055444ef"
+    },
+    {
+      "name": "native_sapling_spruce",
+      "size": 16,
+      "meanRgb": [
+        56.63,
+        83.72,
+        45.63
+      ],
+      "sha256": "e0bc08499a2dc7a815f1a2eb01ce56da6ddadc352ce2ce806fc2a6d257da18b1"
+    },
+    {
+      "name": "native_snow",
+      "size": 16,
+      "meanRgb": [
+        245.69,
+        250.59,
+        250.59
+      ],
+      "sha256": "80020fb61aa2a30ce4721d5c62c706b107485fc15d5edd11b787c1a3f07f8b4a"
+    },
+    {
+      "name": "native_table_front",
+      "size": 16,
+      "meanRgb": [
+        134.18,
+        109.71,
+        68.3
+      ],
+      "sha256": "a16f6b6f92e9d3130024974abdca67bd1a574159cf055bcd0853c964a41e4204"
+    },
+    {
+      "name": "native_table_side",
+      "size": 16,
+      "meanRgb": [
+        138.68,
+        114.72,
+        74.96
+      ],
+      "sha256": "d7bf300bc6f95cfc876010bb749aad3acc65681836bded6ee2c166c2efebc12e"
+    },
+    {
+      "name": "native_table_top",
+      "size": 16,
+      "meanRgb": [
+        141.17,
+        110.97,
+        64.55
+      ],
+      "sha256": "467c02b369b020525762ba65fe4b43800db9a7634f2f26e868ab151c8e6cf7bf"
+    },
+    {
+      "name": "native_torch",
+      "size": 16,
+      "meanRgb": [
+        142.42,
+        105.58,
+        57.38
+      ],
+      "sha256": "dc72ff22521b8eae018dc7f85dd1c60c7995e2e1078a298c1991f66373a4928e"
+    },
+    {
+      "name": "native_wheat_0",
+      "size": 16,
+      "meanRgb": [
+        55.42,
+        161.68,
+        35.68
+      ],
+      "sha256": "493c5684f5763d4c6889575cbed562b0042fa12587a7fad227367a3530a7687a"
+    },
+    {
+      "name": "native_wheat_1",
+      "size": 16,
+      "meanRgb": [
+        76.82,
+        165.55,
+        38.09
+      ],
+      "sha256": "bf084d0f81c551c23be02dc7c97d4de7b8a1edd4119e9acad564633d5248df2d"
+    },
+    {
+      "name": "native_wheat_2",
+      "size": 16,
+      "meanRgb": [
+        97.05,
+        165.95,
+        39.52
+      ],
+      "sha256": "8c5276f39be4df7e0cef7328a5d72277cfd550369dac54b4c744d14f7209dffe"
+    },
+    {
+      "name": "native_wheat_3",
+      "size": 16,
+      "meanRgb": [
+        117.16,
+        167.64,
+        41.76
+      ],
+      "sha256": "83cea72554ca88bac701c196f200381ff43052a5fdd287bc428cd875d01390b2"
+    },
+    {
+      "name": "native_wheat_4",
+      "size": 16,
+      "meanRgb": [
+        137.67,
+        168.47,
+        43.97
+      ],
+      "sha256": "acfeeab6b64d4483de1319064ebd82114d0e2b8ef82f6b06867c7ca758c23a0f"
+    },
+    {
+      "name": "native_wheat_5",
+      "size": 16,
+      "meanRgb": [
+        165.95,
+        171.97,
+        49.13
+      ],
+      "sha256": "142a49f1032903528d0cf00ef71be6f2cb4e23a1d139bf1ed4145f2100a121f6"
+    },
+    {
+      "name": "native_wheat_6",
+      "size": 16,
+      "meanRgb": [
+        183.43,
+        173.4,
+        50.83
+      ],
+      "sha256": "0c1880782534405d0becf817fb1b2ae248333b50e4a1581c0bbeea92dc1f9f17"
+    },
+    {
+      "name": "native_wheat_7",
+      "size": 16,
+      "meanRgb": [
+        201.18,
+        174.84,
+        53.22
+      ],
+      "sha256": "1856832eea76f22471ddda474591f064d74d5ea230a5876995383e4859e2ae9b"
+    }
+  ]
+}
