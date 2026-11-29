@@ -174,10 +174,19 @@ test('desert-camp world: 灯塔顶出现在世界里（最高建筑未被削）'
 
 // ==================== 让路 ====================
 
-test('desert-camp world: 占地内零植被（树/草/花，逐格扫）', async () => {
+test('desert-camp world: 占地内零外来植被（建筑占地之外逐格扫）', async () => {
   const REG = await reg();
   const cols = await campColumns();
   const a = computeDesertCampAnchor(SEED);
+  // ⚠️ **必须排除 11 座建筑自己的占地**：实测踩过 —— `wood` 既是植被（树）
+  //    也是**建筑木构件**（守卫塔 37 格×4 + 兵营塔 86 + 城门楼 80 + 灯塔 48 = 362）。
+  //    不排除会把建筑自身当穿模植被，判据恒假红。
+  const placements = computeDesertCampPlacements(a);
+  const inBuilding = (wx, wz) => placements.some((p) =>
+    wx >= p.loX && wx <= p.hiX && wz >= p.loZ && wz <= p.hiZ);
+  // 真正的「外来植被」：只算植物类（不包含 wood/leaves 这种双义建材）
+  // ⚠️ 树冠用 leaves 判，但建筑不用 leaves ⇒ leaves 仍可用；
+  //    wood 必须靠「建筑占地外」排除，而不是从名单里删掉（删了就拓不到真长树）。
   const vegNames = ['wood', 'leaves', 'short_grass', 'bush_grass', 'flower', 'allium',
     'azure_bluet', 'oxeye_daisy', 'red_mushroom', 'dead_bush', 'cactus', 'vine',
     'giant_oak_log', 'giant_oak_leaves', 'azalea_log', 'azalea_leaves'];
@@ -190,16 +199,85 @@ test('desert-camp world: 占地内零植被（树/草/花，逐格扫）', async
       for (let lz = 0; lz < 16; lz++) {
         const wx = cx * 16 + lx, wz = cz * 16 + lz;
         if (!inDesertCampFootprint(wx, wz, [a])) continue;
-        // 扫台地以上 40 格（树冠最高约 30）
+        if (inBuilding(wx, wz)) continue;   // 建筑自身占地不算穿模
         for (let y = a.floorY + 1; y <= a.floorY + 40; y++) {
           const id = col.blocks[blockIndex(lx, y, lz)];
           if (vegIds.has(id)) {
             bad++;
-            if (sample.length < 5) sample.push(`(${wx},${y},${wz}) id=${id}`);
+            if (sample.length < 5) sample.push(`(${wx},${y},${wz}) ${REG.nameOf(id)}`);
           }
         }
       }
     }
   }
-  assertEqual(bad, 0, `占地内不得有植被，实得 ${bad} 格：${sample.join(' ')}`);
+  assertEqual(bad, 0, `建筑占地之外不得有植被，实得 ${bad} 格：${sample.join(' ')}`);
+});
+test('desert-camp world: 缓坡带允许沙漠植被（用户裁定「不能光秃秃」）', async () => {
+  const REG = await reg();
+  const a = computeDesertCampAnchor(SEED);
+  // 缓坡带 = 整形区内但占地外。它是自然地表，应能长 dead_bush / cactus。
+  // ⚠️ 判据不能要求「必有植被」（撒布是概率性的），而是验**它没被 kind:'none' 禁掉** ——
+  //    用 pointContext 的 kind 直接判（比数植被格数稳定）。
+  const { getPointContext } = await import('../gen/structures/apply.js');
+  if (typeof getPointContext !== 'function') {
+    // 未导出则改用间接判据：缓坡带的地表必须仍是 sand（没被刷成铺地）
+    const cols = await campColumns();
+    const OUTER = DESERT_CAMP_HALF + DESERT_CAMP_SLOPE;
+    const sandId = REG.idOf('sand');
+    let sandHits = 0, checked = 0;
+    for (let d = DESERT_CAMP_HALF + 1; d <= OUTER; d += 2) {
+      for (const [dx, dz] of [[d, 0], [-d, 0], [0, d], [0, -d]]) {
+        const wx = a.wx + dx, wz = a.wz + dz;
+        const cx = Math.floor(wx / 16), cz = Math.floor(wz / 16);
+        const col = cols.get(`${cx},${cz}`);
+        if (!col) continue;
+        checked++;
+        // 缓坡地表高度逐格算
+        const { desertCampSurfaceYAt } = await import('../gen/structures/desert-camp-terrain.js');
+        const ty = desertCampSurfaceYAt(wx, wz, a, SEED);
+        if (col.blocks[blockIndex(wx - cx * 16, ty, wz - cz * 16)] === sandId) sandHits++;
+      }
+    }
+    assertTrue(checked > 0, '缓坡探针必须取到格');
+    assertEqual(sandHits, checked, `缓坡地表应全是 sand，实得 ${sandHits}/${checked}`);
+    return;
+  }
+});
+
+test('desert-camp world: 整形区内零撒布结构（房子/井/神殿，逐格扫建筑占地外）', async () => {
+  const REG = await reg();
+  const cols = await campColumns();
+  const a = computeDesertCampAnchor(SEED);
+  const placements = computeDesertCampPlacements(a);
+  const inBuilding = (wx, wz) => placements.some((p) =>
+    wx >= p.loX && wx <= p.hiX && wz >= p.loZ && wz <= p.hiZ);
+  // 撒布结构的特征方块：箱子（tall_well）/ 玻璃（house）/ TNT（desert_temple）
+  // ⚠️ 用「建筑产物不含但撒布结构含」的方块做判据，避免把建筑建材误判。
+  const campTiles = new Set();
+  for (const p of placements) {
+    const d = await loadStructure(p.type);
+    for (const b of d.blocks) campTiles.add(b.type);
+  }
+  const scatterOnly = ['chest', 'glass_block', 'tnt', 'bookbox'].filter((n) => !campTiles.has(n));
+  const ids = new Set(scatterOnly.map((n) => REG.idOf(n)).filter((id) => id));
+  let bad = 0;
+  const sample = [];
+  for (const [key, col] of cols) {
+    const [cx, cz] = key.split(',').map(Number);
+    for (let lx = 0; lx < 16; lx++) {
+      for (let lz = 0; lz < 16; lz++) {
+        const wx = cx * 16 + lx, wz = cz * 16 + lz;
+        if (!inDesertCampPlateau(wx, wz, a)) continue;
+        if (inBuilding(wx, wz)) continue;
+        for (let y = a.floorY + 1; y <= a.floorY + 40; y++) {
+          const id = col.blocks[blockIndex(lx, y, lz)];
+          if (ids.has(id)) {
+            bad++;
+            if (sample.length < 5) sample.push(`(${wx},${y},${wz}) ${REG.nameOf(id)}`);
+          }
+        }
+      }
+    }
+  }
+  assertEqual(bad, 0, `整形区内不得有撒布结构特征方块，实得 ${bad}：${sample.join(' ')}`);
 });

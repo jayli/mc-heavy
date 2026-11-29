@@ -343,6 +343,25 @@ function pointContext(wx, wz, layouts, cityLayout, seed) {
   if (inRuinedCitadelFootprint(wx, wz, layouts.map((l) => l.ruinedCitadel))) {
     return { kind: 'none' };
   }
+  // 沙漠兵营（城西，2026-11-29）：
+  //   · **占地**（±45）整片让路（`kind:'none'`）—— 11 座建筑 + 人工铺地，长树就是穿模；
+  //   · **缓坡带**用专属 kind（同 jungleFortress）—— 它是自然地表，保留「将来长沙」的扩展位。
+  // ⚠️ 顺序载荷性：占地判据在前（更严），缓坡在后。反序会让占地也拿到专属 kind
+  //    而被下游当成「可长植被」放行。
+  // ⚠️ **两条判据互为冗余**（实测发现）：整形区 ⊇ 占地，故只注掉占地那一条时
+  //    缓坡判据仍返回 `kind:'desertCamp'`，下游同样不放行 ⇒ 单条注入**拓不到**。
+  //    负向验证必须**两条同时注掉**才真红（实测 98 格植被）。
+  //    保留两条而不是合并：占地用 'none'（什么都不长）、缓坡用专属 kind（保留长沙扩展位），
+  //    语义不同 —— 将来缓坡要长沙时只改后者。
+  // ⚠️ 判据转调唯一权威（inDesertCampFootprint / inDesertCampPlateau），
+  //    不在此重写 `Math.abs(dx) <= 45`（红线 1）。
+  if (inDesertCampFootprint(wx, wz, layouts.map((l) => l.desertCamp))) {
+    return { kind: 'none' };
+  }
+  for (const layout of layouts) {
+    const dc = layout.desertCamp;
+    if (dc && inDesertCampPlateau(wx, wz, dc)) return { kind: 'desertCamp', dc };
+  }
   // 丛林要塞**整形区**（城西，v3.13）：整片让路，用**专属 kind**。
   //
   // ⚠️ 判据用「整形区」而不是「占地」：缓坡带的地表也被改写过，
@@ -831,6 +850,7 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   const ruinedCitadelAnchors = layouts.map((l) => l.ruinedCitadel);
   // 丛林要塞锚点列表（同上手法，同一判据函数消费）
   const jungleFortressAnchors = layouts.map((l) => l.jungleFortress);
+  const desertCampAnchors = layouts.map((l) => l.desertCamp);
   for (const arr of scatterCandidates) {
     for (let i = 0; i < arr.length; i += SCATTER_STRIDE) {
       const x = arr[i], y = arr[i + 1], z = arr[i + 2];
@@ -873,6 +893,12 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       // 丛林要塞**整形区**内的撒布候选一律不落地（同废弃堡垒：后写胜盖不住，
       // 被埋的神殿/村落会有一半露在外面）。判据用整形区（含缓坡带）而不是占地。
       if (inJungleFortressTerraform(x, z, jungleFortressAnchors)) continue;
+      // 沙漠兵营**整形区**内的撒布候选一律不落地（同丛林要塞：后写胜盖不住）。
+      // ⚠️ 判据用**整形区**（含缓坡）而不是占地：缓坡地表也被改写过，
+      //    撒布的房子/仙人掌长在那里会穿模。实测未让路时占地内有 362 格 wood
+      //    （撒布房子的木构）+ 109 仙人掌 + 63 枯木 = 494 格穿模。
+      // 判据函数 `inDesertCampPlateau` 是唯一权威（与 `pointContext` 共用同一份）。
+      if (desertCampAnchors.some((dc) => dc && inDesertCampPlateau(x, z, dc))) continue;
       const fp = SCATTER_FOOTPRINT[type];
       if (!fp) continue;
       if (!placementIntersects({ x, z }, fp.halfX, fp.halfZ, column.cx, column.cz)) continue;
