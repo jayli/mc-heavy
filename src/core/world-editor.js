@@ -4,6 +4,16 @@
 // 它是玩家挖放、MAG7 批量破坏与未来 TNT/爆炸的共享入口：世界写入没有第二条路径。
 // Worker 同构无关：本模块只在主线程运行（依赖 Scheduler），不得被 Worker import。
 import { WORLD_MIN_Y, WORLD_MAX_Y, columnKey } from '../voxel/constants.js';
+import { unsupportedNeighbors } from '../voxel/block-support.js';
+
+/**
+ * 支撑传播的递归上限。
+ *
+ * 火把掉落后可能让另一个火把失支撑（竖直堆叠），故需递归。
+ * 上限 8 层：实测支撑链最长是「墙 → 火把」（1 层），8 层给足余量；
+ * 超出记 warn 并停（防环）。**不得无界** —— 病态地形下会把主线程卡死。
+ */
+const SUPPORT_MAX_DEPTH = 8;
 
 /**
  * @typedef {{x: number, y: number, z: number, id: number, meta?: number, blockEntity?: Object}} BlockChangeRequest
@@ -69,9 +79,42 @@ export class WorldEditor {
     if (blockEntity !== undefined) record.newBlockEntity = blockEntity;
     const changes = [record];
     const report = { changes, affected: write.affected, changedColumns: [columnKey(cx, cz)], skipped: [] };
+    // 支撑传播（批次二）：挖掉支撑后邻居的火把/梯子/植物必须掉落。
+    // ⚠️ **必须在 remesh 之前**：否则掉落的格不进本次 affected ⇒ 画面上火把悬空到下一次重网格。
+    this._propagateSupport(x, y, z, report, 0);
     this.scheduler.remeshSections(report.affected, { fastPath });
     this._emit(changes);
     return report;
+  }
+
+  /**
+   * 支撑传播：把失去支撑的邻居清成空气，并递归（有界）。
+   *
+   * ⚠️ **唯一写入口仍是本类**：掉落走 `world.setBlock` + 并入同一份 report，
+   * 不另开一条编辑路径（红线 1）。也不得在 `Player.digBlock` 里另挂一份 ——
+   * 那会让「玩家挖墙」与「MAG7 炸墙」两条路径语义撕裂。
+   *
+   * @param {number} x @param {number} y @param {number} z 刚变更的格
+   * @param {EditReport} report 累积进同一份报告
+   * @param {number} depth 当前递归层
+   */
+  _propagateSupport(x, y, z, report, depth) {
+    if (depth >= SUPPORT_MAX_DEPTH) {
+      console.warn('[world-editor] 支撑传播达递归上限，停止（防病态地形）');
+      return;
+    }
+    const lost = unsupportedNeighbors(this.world, this.world.registry, x, y, z);
+    for (const cell of lost) {
+      const write = this.world.setBlock(cell.x, cell.y, cell.z, 0, 0, undefined);
+      report.changes.push({
+        x: cell.x, y: cell.y, z: cell.z,
+        oldId: cell.id, oldMeta: cell.meta, newId: 0, newMeta: 0,
+      });
+      report.affected.push(...write.affected);
+      const key = columnKey(Math.floor(cell.x / 16), Math.floor(cell.z / 16));
+      if (!report.changedColumns.includes(key)) report.changedColumns.push(key);
+      this._propagateSupport(cell.x, cell.y, cell.z, report, depth + 1);
+    }
   }
 
   /**
@@ -107,6 +150,9 @@ export class WorldEditor {
   setBlocks(changes) {
     const report = this.world.setBlocks(changes);
     if (report.changes.length === 0) return report;
+    // 支撑传播（批次二）：批量破坏（MAG7 / TNT）与单块挖放**同口径**。
+    // 逐变更格传播；递归有界，且 unsupportedNeighbors 对已清空的格返回空 ⇒ 不会重复删。
+    for (const c of report.changes) this._propagateSupport(c.x, c.y, c.z, report, 0);
     for (const key of new Set(report.affected.map(({ cx, cz }) => columnKey(cx, cz)))) {
       const [cx, cz] = key.split(',').map(Number);
       this.scheduler.enqueueLight(cx, cz);

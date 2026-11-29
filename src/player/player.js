@@ -8,6 +8,7 @@ import { ViewBob, BOB } from './view-bob.js';
 import { HOTBAR_ITEMS as HOTBAR } from './hotbar-items.js';
 import { createCreativeInventory } from './inventory.js';
 import { getPlacementOrientation, recordRemovedBlock } from './orientation.js';
+import { attachmentMeta } from '../voxel/block-support.js';
 import { PLAYER_MAX_HEALTH } from './health.js';
 import { WeaponController } from './weapons/weapon-controller.js';
 import { WEAPON_IDS, WEAPONS } from './weapons/weapon-catalog.js';
@@ -1329,8 +1330,15 @@ export class Player {
     // 「合法地放行」的情形。
     if (this.registry.solidTable[id] === 1 && this.physics.overlapsBlock(x, y, z)) return false;
     // M3.2：算放置朝向（三分支，不看玩家 yaw）。与 M3.1 的取物品逻辑正交叠加。
-    const meta = getPlacementOrientation(x, y, z, id, this.registry.orientationModesTable,
-      this.lastRemovedBlock, this.placementOrientationMemory);
+    // 批次二：附着类（火把/梯子）**优先走命中面法线**而不是 orientation 记忆 ——
+    // 它们的朝向由「贴在哪面墙」定，与玩家朝向/上次挖块记忆无关。
+    // ⚠️ null = 拒放（火把倒挂 / 梯子贴顶底面），必须在写世界之前早退。
+    const attach = this.target?.normal
+      ? attachmentMeta(id, this.registry, this.target.normal) : undefined;
+    if (attach === null) return false;
+    const meta = attach !== undefined ? attach
+      : getPlacementOrientation(x, y, z, id, this.registry.orientationModesTable,
+        this.lastRemovedBlock, this.placementOrientationMemory);
     // M4-0：改走唯一编辑路径。朝向作为 meta 传入——不得退化为只传 id（M3.2 语义）。
     const report = this.editor.setBlock({ x, y, z, id, meta });
     if (report.changes.length === 0) return false;
