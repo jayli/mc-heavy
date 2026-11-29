@@ -232,6 +232,7 @@ test('stone-bricks: 新方块追加在 BLOCKS 末尾，既有 155 个 id 逐位�
   for (const [name, id] of Object.entries(FROZEN_IDS)) {
     assertEqual(BLOCKS.findIndex((b) => b.name === name), id, `${name} 的 id 必须恒为 ${id}`);
   }
-  assertEqual(BLOCKS.length, 159, '155 既有 + 4 新增');
-  assertDeepEqual(BLOCKS.slice(155).map((b) => b.name), NEW_BLOCKS, '新增 4 项按序追加在末尾');
+  // 批次一（2026-11-29）：native_ 20 项再追加在石砖之后 ⇒ 159 → 179
+  assertEqual(BLOCKS.length, 179, '155 既有 + 4 石砖 + 20 native_');
+  assertDeepEqual(BLOCKS.slice(155, 159).map((b) => b.name), NEW_BLOCKS, '石砖 4 项按序在 155..158');
 });

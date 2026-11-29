@@ -86,6 +86,11 @@ export const FLAT_BLOCKS = [
   'water', 'swamp_water', 'cloud', 'flower', 'short_grass', 'bush_grass', 'allium', 'azure_bluet',
   'dead_bush', 'oxeye_daisy', 'red_mushroom', 'vine', 'lilypad', 'mine_cart', 'hanging_lamp',
   'zombie_nest_alias_block', 'turret_alias_block',
+  // native_ 非立方体项（批次一）：solid=false 的装饰方块必须走平面图，
+  // 否则图标渲成一个坐方体（火把/梯子/小麦/树苗/蘑菇看不出是什么）。
+  // ⚠️ native_snow_layer 不在此：它 solid=true，薄层仍走等轴测（与 sand_slab 同口径）。
+  'native_torch', 'native_ladder', 'native_wheat',
+  'native_sapling_oak', 'native_sapling_birch', 'native_sapling_spruce', 'native_brown_mushroom',
 ];
 
 /** 平面路径方块名 → 手工图标 tile（其余走 faces-data 的 face 0） */

@@ -243,6 +243,36 @@ export const WET_CLASS_DATA = Object.freeze({
   vine: WET_CLASS.PLANT,
   lilypad: WET_CLASS.PLANT,
   cactus: WET_CLASS.PLANT,
+
+  // ---- native_ 20 项（批次一，2026-11-29）----
+  // 分类按**表面物理**，与既有同类方块逐位一致（不是新调一套参数）。
+  // ⚠️ 火把/熔炉点燃/南瓜灯 = NONE：自发光体以发射为主，湿反光会护不住火色
+  //   （与 glowstone / ochre_froglight / hanging_lamp 同口径）。
+  native_torch: WET_CLASS.NONE,
+  native_furnace_lit: WET_CLASS.NONE,
+  native_jack_o_lantern: WET_CLASS.NONE,
+  // 梯子/树苗/小麦/蘑菇 = PLANT（木质细柄与植被在雨里保持哑光，同 vine/flower）
+  native_ladder: WET_CLASS.PLANT,
+  native_wheat: WET_CLASS.PLANT,
+  native_sapling_oak: WET_CLASS.PLANT,
+  native_sapling_birch: WET_CLASS.PLANT,
+  native_sapling_spruce: WET_CLASS.PLANT,
+  native_brown_mushroom: WET_CLASS.PLANT,
+  // 石材类（同 stone / cobblestone / 各矿石）
+  native_furnace: WET_CLASS.STONE,
+  native_gravel: WET_CLASS.STONE,
+  native_sandstone: WET_CLASS.STONE,
+  native_coal_ore: WET_CLASS.STONE,
+  // 土/沙/雪类（同 dirt / sand / snow）
+  native_farmland: WET_CLASS.SOIL,
+  native_snow_layer: WET_CLASS.SOIL,
+  // 南瓜是果肉：强吸水、无镜面 ⇒ SOIL（不是 STONE —— 它不是矿物）
+  native_pumpkin: WET_CLASS.SOIL,
+  // 木材类（同 wood / planks / oak_planks）
+  native_crafting_table: WET_CLASS.WOOD,
+  native_log_spruce: WET_CLASS.WOOD,
+  native_planks_spruce: WET_CLASS.WOOD,
+  native_planks_birch: WET_CLASS.WOOD,
 });
 
 /**

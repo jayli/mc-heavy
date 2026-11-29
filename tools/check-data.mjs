@@ -111,6 +111,8 @@ const SHALLOW = await import('./shallow-tarns-fingerprint.mjs');
 const GRASS_TEX = await import('./grass-textures-fingerprint.mjs');
 // 原版石砖三变体 + 紫珀方块的贴图烘焙参数与指纹（v3.19，同上）
 const STONE_TEX = await import('./stone-bricks-fingerprint.mjs');
+// native_ 20 方块的贴图烘焙参数与指纹（批次一，2026-11-29）
+const NATIVE_TEX = await import('./native-blocks-fingerprint.mjs');
 // 跨湖拱桥的材质契约（v2.24）：六种必须都是已注册的 opaque 方块
 const BRIDGE = await import('../src/gen/structures/shallow-water-bridge.js');
 const atlasMeta = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'atlas.json'), 'utf8'));
@@ -1516,6 +1518,11 @@ function checkShadowCastContract() {
     'cloud', 'flower', 'short_grass', 'bush_grass', 'allium', 'azure_bluet', 'dead_bush',
     'oxeye_daisy', 'red_mushroom', 'vine', 'lilypad',
     'playground_block', 'playground_center_block', 'hanging_lamp',
+    // native_ 7 项（批次一）：都是细柄/贴面/十字装饰几何，不占满整格。
+    // 判据与既有 flower/vine 同口径：它们投影会在地面留下「整格方块影」而不是细柄影。
+    // ⚠️ native_snow_layer **不在此**：它是实心薄层（solid=true），应该投影。
+    'native_torch', 'native_ladder', 'native_wheat',
+    'native_sapling_oak', 'native_sapling_birch', 'native_sapling_spruce', 'native_brown_mushroom',
   ]);
 
   // ① 声明侧：shadowCast:false 的集合必须恰好等于期望清单
@@ -3880,6 +3887,59 @@ function checkStoneBrickTextures() {
   }
 }
 
+// ---------------------------------------------------------------- [native 方块] 契约（批次一）
+
+/**
+ * [native 方块] 契约：20 方块 / 38 张 16×16 产物 / 指纹 / 非空 / tile 已入 atlas。
+ *
+ * ⚠️ **四条判据缺一不可**：
+ *   ① 指纹—— 拓「改了绘制参数却未重烘」（已知盲区：只改算法不改参数时指纹不变）
+ *   ② 尺寸—— 拓「烘错分辨率」（atlas 会把非 16² 拉伸，胉看只觉模糊）
+ *   ③ **非空**—— 拓「全透明空图」：图标与面都渲不出来，但尺寸/指纹全绿
+ *   ④ **tile 已入 atlas** —— 拓「烘了 PNG 但未跑 npm run atlas」：mesher 拿不到 uv ⇒ 面消失
+ */
+function checkNativeBlockTextures() {
+  const before = failures.length;
+  const fail = (m) => failures.push(`[native 方块] ${m}`);
+  const N = NATIVE_TEX;
+
+  if (!fs.existsSync(N.NATIVE_BLOCKS_META)) { fail('缺 meta（跑 npm run nativeblocks）'); return; }
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(N.NATIVE_BLOCKS_META, 'utf8')); }
+  catch { fail('meta 不是合法 JSON（重跑 npm run nativeblocks）'); return; }
+
+  const fp = N.nativeBlocksInputFingerprint();
+  if (meta.fingerprints?.input !== fp.input) {
+    fail(`产物已过期：指纹不匹配（烘焙时 "${meta.fingerprints?.input?.slice(0, 12)}…" vs 当前 "${fp.input.slice(0, 12)}…"）→ 跑 npm run nativeblocks`);
+  }
+  if (meta.blocks?.length !== N.NATIVE_BLOCK_TEXTURES.length) {
+    fail(`meta 方块数 ${meta.blocks?.length} ≠ ${N.NATIVE_BLOCK_TEXTURES.length}`);
+  }
+
+  const atlasTiles = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/atlas.json'), 'utf8')).tiles;
+  let cutout = 0, opaque = 0;
+  for (const tile of N.ALL_TILES) {
+    const file = N.tileOutputPath(tile);
+    if (!fs.existsSync(file)) { fail(`缺产物 ${tile}.png（跑 npm run nativeblocks）`); continue; }
+    const png = PNG.sync.read(fs.readFileSync(file));
+    if (png.width !== N.TILE_SIZE || png.height !== N.TILE_SIZE) {
+      fail(`${tile}: 尺寸 ${png.width}×${png.height} ≠ ${N.TILE_SIZE}²`); continue;
+    }
+    let solid = 0, clear = 0;
+    for (let i = 3; i < png.data.length; i += 4) {
+      if (png.data[i] === 255) solid++;
+      else if (png.data[i] === 0) clear++;
+    }
+    if (solid === 0) { fail(`${tile}: 全透明空图（画法未生效）`); continue; }
+    if (clear > 0) cutout++; else opaque++;
+    if (!atlasTiles[tile]) fail(`${tile}: 未入 atlas（跑 npm run atlas）`);
+  }
+
+  if (failures.length === before) {
+    infos.push(`[native 方块] ${N.NATIVE_BLOCK_TEXTURES.length} 方块 / ${N.ALL_TILES.length} 张 ${N.TILE_SIZE}²（${cutout} 镞空 + ${opaque} 不透明），指纹与 atlas 入图均已核`);
+  }
+}
+
 // ---------------------------------------------------------------- [树叶剔除] 契约（v1.70）
 
 /**
@@ -4607,6 +4667,7 @@ await checkShallowTarns();   // 浅水高台：5 产物/palette 白名单/源方
 await checkMedievalShip();   // 中世纪船：4 旋转变体/朝向自洽/新方块声明/朝向表同源（⚠️ 漏了本行则门禁永不执行）
 checkGrassTextures();        // 草贴图：两个 16×16 产物 + 均值偏差 + 源图未改
 checkStoneBrickTextures();   // 石砖贴图（v3.19）：4 张 16×16 + 指纹 + 图案分区/众数一致性（⚠️ 漏了本行则门禁永不执行）
+checkNativeBlockTextures();  // native 方块（批次一）：20 方块 / 38 张 16×16 + 指纹 + 非空 + atlas 入图
 checkLeafCullingContract();  // v1.70：镂空遮挡体派生表与树叶族声明的一致性（⚠️ 漏了本行则门禁永不执行）
 
 console.log('[check:data] 数据契约检查');

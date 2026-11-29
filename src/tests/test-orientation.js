@@ -42,10 +42,10 @@ test('orientation: nextOrientation 非法输入回落 EAST（mc-lite `(current||
 
 // --- 门控集合：复用 orientationModesTable，不新增字段 ---
 
-test('orientation: 门控集合 = mc-heavy 46 项启用 / 113 项不参与旋转', () => {
+test('orientation: 门控集合 = mc-heavy 51 项启用 / 128 项不参与旋转', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 159);
+  assertEqual(all.length, 179);
   const enabled = all.filter((b) => reg.orientationModesTable[b.id] > 0);
   const disabled = all.filter((b) => reg.orientationModesTable[b.id] === 0);
   // ⚠️ 2026-11-04：realistic_oak_leaves（orientationModes=4）已删除 → 42 → 41。
@@ -55,8 +55,13 @@ test('orientation: 门控集合 = mc-heavy 46 项启用 / 113 项不参与旋转
   //    （不参与旋转的 109 不变：新方块是可旋转的 cross 植被）。
   // ⚠️ 2026-11-19（v3.19）：石砖三变体 + 紫珀 4 个都是 orientationModes=0 的整块
   //    ⇒ 启用 46 不变，不参与 109 → 113。
-  assertEqual(enabled.length, 46, '启用朝向的方块数（mc-lite 40 + 巨型金字塔 sand_step 1 + 中世纪船 planks_step_updown 1 − 已删 realistic_oak_leaves + 废弃堡垒 4 个台阶 + 矮草丛 1）');
-  assertEqual(disabled.length, 113, '恒 EAST 的方块数（124 方块的 mc-lite 是 84，此处多 sky_stone/sky_grass、巨树 8 个 giant_*、sand_slab、浅水高台 2 个草、中世纪船 half_block_updown、废弃堡垒 9 整块/柱 + 2 半砖、v3.19 石砖三变体 + 紫珀 4）');
+  // ⚠️ 批次一（2026-11-29）：native_ 20 项中 **5 项启用**（熔炉/熔炉点燃/工作台/
+  //    南瓜/南瓜灯 —— 它们有「正面」，必须面向玩家），其余 15 项 orientationModes=0。
+  //    ⇒ 启用 46 → 51，不参与 113 → 128。
+  //    火把/梯子虽然也有朝向，但走 **meta 手写**（由命中面法线定）而不是 orientationModes，
+  //    故它们 orientationModes=0（语义见 blocks-data.js 的 native_ 注释）。
+  assertEqual(enabled.length, 51, '启用朝向的方块数（既有 46 + native_ 5 个有正面的方块）');
+  assertEqual(disabled.length, 128, '恒 EAST 的方块数（既有 113 + native_ 15）');
   // 抽查：chest 启用、stone 不参与旋转、M2-7 新增的两个 sky 方块不参与旋转
   assertTrue(reg.orientationModesTable[reg.idOf('chest')] > 0, 'chest 启用朝向');
   assertEqual(reg.orientationModesTable[reg.idOf('stone')], 0, 'stone 不参与旋转');

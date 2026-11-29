@@ -214,6 +214,32 @@ export const FACES_DATA = {
   cracked_stone_bricks: 'cracked_stone_bricks',
   chiseled_stone_bricks: 'chiseled_stone_bricks',
   purpur_block: 'purpur_block',
+
+  // ---- native_ 原版方块 20 项（批次一，2026-11-29）----
+  // tile 由 `npm run nativeblocks` 烘出（上游 MineJS 的程序化绘制语义，MIT）。
+  // 面索引：0:+X 1:-X 2:+Y(top) 3:-Y(bottom) 4:+Z 5:-Z
+  native_torch: 'native_torch',
+  native_ladder: 'native_ladder',
+  native_furnace: ['native_furnace_side', 'native_furnace_side', 'native_furnace_top', 'native_furnace_top', 'native_furnace_front', 'native_furnace_side'],
+  native_furnace_lit: ['native_furnace_side', 'native_furnace_side', 'native_furnace_top', 'native_furnace_top', 'native_furnace_lit', 'native_furnace_side'],
+  native_crafting_table: ['native_table_side', 'native_table_side', 'native_table_top', 'native_planks_oak_base', 'native_table_front', 'native_table_side'],
+  native_farmland: ['native_dirt_base', 'native_dirt_base', 'native_farmland', 'native_dirt_base', 'native_dirt_base', 'native_dirt_base'],
+  // 小麦：本轮只做本体（不生长）⇒ 固定用成熟档 wheat_7（用户裁定：只做方块本体）。
+  // 8 阶段贴图已全部烘出，将来接随机 tick 时按 meta 选图即可。
+  native_wheat: 'native_wheat_7',
+  native_sapling_oak: 'native_sapling_oak',
+  native_sapling_birch: 'native_sapling_birch',
+  native_sapling_spruce: 'native_sapling_spruce',
+  native_gravel: 'native_gravel',
+  native_sandstone: ['native_sandstone', 'native_sandstone', 'native_sandstone_top', 'native_sandstone_bottom', 'native_sandstone', 'native_sandstone'],
+  native_pumpkin: ['native_pumpkin_side', 'native_pumpkin_side', 'native_pumpkin_top', 'native_pumpkin_top', 'native_pumpkin_face', 'native_pumpkin_side'],
+  native_jack_o_lantern: ['native_pumpkin_side', 'native_pumpkin_side', 'native_pumpkin_top', 'native_pumpkin_top', 'native_pumpkin_lit', 'native_pumpkin_side'],
+  native_coal_ore: 'native_coal_ore',
+  native_snow_layer: 'native_snow',
+  native_brown_mushroom: 'native_brown_mushroom',
+  native_log_spruce: ['native_log_spruce', 'native_log_spruce', 'native_log_spruce_top', 'native_log_spruce_top', 'native_log_spruce', 'native_log_spruce'],
+  native_planks_spruce: 'native_planks_spruce',
+  native_planks_birch: 'native_planks_birch',
 };
 
 /**

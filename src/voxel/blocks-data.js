@@ -295,4 +295,44 @@ export const BLOCKS = [
   {"name":"cracked_stone_bricks","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
   {"name":"chiseled_stone_bricks","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
   {"name":"purpur_block","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+
+  // ==========================================================================
+  // native_ 原版方块 20 项（批次一，2026-11-29）—— **末尾追加，不得插中间**
+  //
+  // 上游：~/ttt/mc/Minecraft-by-fable-5（MineJS，MIT）。贴图由 `npm run nativeblocks`
+  // 从上游的程序化绘制语义烘成 PNG（38 张 16×16）。
+  //
+  // ⚠️ **用户裁定：只做方块本体 + 进背包**。熔炉/工作台/耕地是**装饰方块**：
+  //   小麦不生长、熔炉不能熔炼、工作台不能合成。不要凭直觉「补齐」这些玩法。
+  // ⚠️ **树叶复用既有 13 种**（用户 2026-11-29 明确例外）：原 22 项去掉
+  //   leaves_birch / leaves_spruce，只新增树干与木板。理由：cutout 内存余量只 6.17 MiB，
+  //   一次离散 ×1.5 扩容会跳到 225.31 MiB 直接破 200 MiB 门。
+  // ⚠️ **非 box 几何必须显式 `opaque:false`**（否则被误判占满整格去剔邻居面 ——
+  //   chimney 踩过这个坑，见本文件上方 chimney 行的长注释）。
+  // ⚠️ **火把/梯子的 meta 语义**（批次二的支撑检查与放置接线消费它）：
+  //   torch：meta 0 = 立在地上，1..4 = 贴墙，方向表 [[1,0],[-1,0],[0,1],[0,-1]]
+  //   ladder：meta &3 索引同一张表（0..3，无「地上」档）
+  //   两者 `orientationModes:0` —— 不由玩家朝向派生，而由命中面法线定。
+  {"name":"native_torch","solid":false,"opaque":false,"cullMode":"cutout","emissive":14,"orientationModes":0,"geometry":"torch","shadowCast":false},
+  {"name":"native_ladder","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"vine","shadowCast":false},
+  {"name":"native_furnace","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  {"name":"native_furnace_lit","solid":true,"cullMode":"opaque","emissive":13,"orientationModes":4,"geometry":"box"},
+  {"name":"native_crafting_table","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  {"name":"native_farmland","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"native_wheat","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"flower","shadowCast":false},
+  {"name":"native_sapling_oak","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"flower","shadowCast":false},
+  {"name":"native_sapling_birch","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"flower","shadowCast":false},
+  {"name":"native_sapling_spruce","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"flower","shadowCast":false},
+  {"name":"native_gravel","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"native_sandstone","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"native_pumpkin","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  {"name":"native_jack_o_lantern","solid":true,"cullMode":"opaque","emissive":15,"orientationModes":4,"geometry":"box"},
+  {"name":"native_coal_ore","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  // 薄雪层：1/8 高。走 **opaque 通道 + opaque:false**（照 chimney 手法解耦）——
+  // 它不透明但只占 1/8 格，不得当邻居面剔除的遮挡依据，也不应吃 cutout 预算。
+  {"name":"native_snow_layer","solid":true,"supportsPlayer":true,"opaque":false,"cullMode":"opaque","orientationModes":0,"geometry":"snow_layer"},
+  {"name":"native_brown_mushroom","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"flower","shadowCast":false},
+  {"name":"native_log_spruce","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"native_planks_spruce","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"native_planks_birch","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
 ];

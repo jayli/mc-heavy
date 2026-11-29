@@ -430,7 +430,31 @@ export const TEMPLATES = {
     ...boxQuads(0.35, 0.35, 0.35, 0.65, 0.65, 0.65)
       .map((q) => ({ ...q, uvRegion: LAMP_BODY_REGION, em: true })),
   ],
+
 };
+
+// ---- native_ 两个新几何（批次一，2026-11-29）----
+//
+// 火把：细柱 x,z ∈ [7/16, 9/16]、y ∈ [0, 10/16]（上游 mesher.js case 'torch'）。
+// 6 面 = 24 顶点。贴图本身就是「中间一条竖柄 + 顶部火焰」的 16×16，
+// 故侧面取整张图的中窄条（x 7..9）、顶面取火焰那两行（y 3..6）。
+// ⚠️ uvRegion 的 v 轴是 **1 - y/16**（atlas 的 flipY 口径，照 LAMP_* 同手法）。
+// 写在 TEMPLATES 字面量**之后**：两个 REGION 常量声明靠后，对象字面量里引用会拿 undefined。
+
+// 火把贴图的子区域（tile 内归一化，v = 1 - y/16）
+const TORCH_SIDE_REGION = [7 / 16, 1 - 16 / 16, 9 / 16, 1 - 6 / 16];
+const TORCH_TOP_REGION = [7 / 16, 1 - 6 / 16, 9 / 16, 1 - 3 / 16];
+
+// 火把：细柱 6 面（侧面取柄部窄条、顶面取火焰）。
+// 直接写进 TEMPLATES 而不是在上方对象字面量里算 —— 常量声明顺序靠后。
+TEMPLATES.torch = boxQuads(7 / 16, 0, 7 / 16, 9 / 16, 10 / 16, 9 / 16)
+  .map((q) => ({ ...q, uvRegion: q.face === 2 ? TORCH_TOP_REGION : TORCH_SIDE_REGION }));
+
+// 薄雪层：1/8 高整幅（上游 `sh = 0.125`）。6 面 = 24 顶点。
+// 侧面取贴图底部两行（y 14..16），否则薄层侧面会拉伸出整张雪图的纹理。
+const SNOW_SIDE_REGION = [0, 1 - 16 / 16, 1, 1 - 14 / 16];
+TEMPLATES.snow_layer = boxQuads(0, 0, 0, 1, 0.125, 1)
+  .map((q) => ({ ...q, uvRegion: (q.face === 2 || q.face === 3) ? undefined : SNOW_SIDE_REGION }));
 
 // mc-lite 材质为 DoubleSide 的立方体方块（MaterialManager 注册 side 字段）：
 // 原本唯一成员是 realistic_oak_leaves。
