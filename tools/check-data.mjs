@@ -111,6 +111,7 @@ const SHALLOW = await import('./shallow-tarns-fingerprint.mjs');
 const GRASS_TEX = await import('./grass-textures-fingerprint.mjs');
 // 原版石砖三变体 + 紫珀方块的贴图烘焙参数与指纹（v3.19，同上）
 const STONE_TEX = await import('./stone-bricks-fingerprint.mjs');
+const CAMP_TEX = await import('./camp-textures-fingerprint.mjs');
 // 跨湖拱桥的材质契约（v2.24）：六种必须都是已注册的 opaque 方块
 const BRIDGE = await import('../src/gen/structures/shallow-water-bridge.js');
 const atlasMeta = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'atlas.json'), 'utf8'));
@@ -3880,6 +3881,81 @@ function checkStoneBrickTextures() {
   }
 }
 
+// ---------------------------------------------------------------- [兵营贴图] 契约（沙漠兵营 P0）
+
+/**
+ * [兵营贴图] 契约：29 张 16×16 产物 / 指纹 / 均值 / **不透明格数** / 帧号。
+ *
+ * 钉的失效路径（均为静默失败）：
+ *   ① 素材换了或换素材版本但没重烘 → 指纹 + assetsVersion 抓；
+ *   ② **动画条被整张当 16×16 用**（campfire_log_lit 源 16×64 / campfire_fire 源 16×128）
+ *      → 尺寸判据 + 均值判据（整条均值 ≠ 第 0 帧均值）；
+ *   ③ **透明区形状变了但均值仍在容差内**（换导出工具改边缘抗锯齿像素数）→ 不透明格数；
+ *   ④ 取帧号改了但没重烘 → meta.frame 与定义表比。
+ *
+ * ⚠️ 成功行的条件必须涵盖本函数全部判据。
+ */
+function checkCampTextures() {
+  const before = failures.length;
+  const fail = (m) => failures.push(`[兵营贴图] ${m}`);
+  const C = CAMP_TEX;
+
+  if (!fs.existsSync(C.CAMP_META)) { fail('缺 meta（跑 npm run camptextures）'); return; }
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(C.CAMP_META, 'utf8')); }
+  catch { fail('meta 不是合法 JSON（重跑 npm run camptextures）'); return; }
+  const fp = C.campTexturesInputFingerprint();
+  if (meta.fingerprints?.input !== fp.input) {
+    fail(`产物已过期：指纹不匹配（烘焙时 "${meta.fingerprints?.input?.slice(0, 12)}…" vs 当前 "${fp.input.slice(0, 12)}…"）→ 跑 npm run camptextures`);
+  }
+  if (meta.assetsVersion !== C.CAMP_ASSETS_VERSION) {
+    fail(`素材版本 ${meta.assetsVersion} ≠ 当前标定 ${C.CAMP_ASSETS_VERSION}（换了 minecraft-assets 版本要重烘）`);
+  }
+
+  let animated = 0;
+  for (const [name, def] of Object.entries(C.CAMP_TEXTURES)) {
+    const outFile = C.campOutputPath(name);
+    if (!fs.existsSync(outFile)) { fail(`缺产物 ${def.out}（跑 npm run camptextures）`); continue; }
+    const png = PNG.sync.read(fs.readFileSync(outFile));
+    if (png.width !== C.CAMP_TILE_SIZE || png.height !== C.CAMP_TILE_SIZE) {
+      fail(`${name}: 产物尺寸 ${png.width}×${png.height} ≠ ${C.CAMP_TILE_SIZE}²`
+        + `（动画条没切帧？源 ${def.source} 是竖条）`);
+      continue;
+    }
+    const rec = meta.textures?.[name];
+    if (!rec) { fail(`${name}: meta 里没有该贴图的记录`); continue; }
+    // 均值（与烘焙器同口径：alpha≥8，±0.05/通道）
+    const got = C.meanRgb(png);
+    const want = C.CAMP_TARGET_MEAN[name];
+    const dev = got.map((v, i) => Math.abs(v - want[i]));
+    if (dev.some((d) => d > 0.05)) {
+      fail(`${name}: 均值 ${got.map((v) => v.toFixed(2)).join('/')} 偏离标定 ${want.join('/')} > 0.05/通道`);
+    }
+    // 不透明格数（均值之外的第二条内容级判据）
+    let opaque = 0;
+    for (let i = 3; i < png.data.length; i += 4) if (png.data[i] >= 8) opaque++;
+    if (opaque !== C.CAMP_OPAQUE_CELLS[name]) {
+      fail(`${name}: 不透明格数 ${opaque} ≠ 标定 ${C.CAMP_OPAQUE_CELLS[name]}（透明区形状变了）`);
+    }
+    // 源图字节未改
+    if (rec.sourceSha256 !== C.fileSha256(C.campSourcePath(name))) {
+      fail(`${name}: 源图字节变了但未重烘（跑 npm run camptextures）`);
+    }
+    // 帧号一致（改取帧号而不重烘 = 图案整体换一帧）
+    if (rec.frame !== def.frame) {
+      fail(`${name}: meta 帧号 ${rec.frame} ≠ 定义表 ${def.frame}（改了取帧参数要重烘）`);
+    }
+    const src = PNG.sync.read(fs.readFileSync(C.campSourcePath(name)));
+    if (src.height > C.CAMP_TILE_SIZE) animated++;
+  }
+
+  if (failures.length === before) {
+    const n = Object.keys(C.CAMP_TEXTURES).length;
+    infos.push(`[兵营贴图] ${n} 张 ${C.CAMP_TILE_SIZE}² 产物 / 均值与不透明格数全部命中 / 源指纹匹配`
+      + `（minecraft-assets ${C.CAMP_ASSETS_VERSION}，含 ${animated} 张动画取第 0 帧）`);
+  }
+}
+
 // ---------------------------------------------------------------- [树叶剔除] 契约（v1.70）
 
 /**
@@ -4607,6 +4683,7 @@ await checkShallowTarns();   // 浅水高台：5 产物/palette 白名单/源方
 await checkMedievalShip();   // 中世纪船：4 旋转变体/朝向自洽/新方块声明/朝向表同源（⚠️ 漏了本行则门禁永不执行）
 checkGrassTextures();        // 草贴图：两个 16×16 产物 + 均值偏差 + 源图未改
 checkStoneBrickTextures();   // 石砖贴图（v3.19）：4 张 16×16 + 指纹 + 图案分区/众数一致性（⚠️ 漏了本行则门禁永不执行）
+checkCampTextures();         // 兵营贴图：29 张 16×16 + 指纹 + 均值 + 不透明格数 + 帧号（⚠️ 漏了本行则门禁永不执行）
 checkLeafCullingContract();  // v1.70：镂空遮挡体派生表与树叶族声明的一致性（⚠️ 漏了本行则门禁永不执行）
 
 console.log('[check:data] 数据契约检查');
