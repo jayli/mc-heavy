@@ -8,6 +8,9 @@
 // ⚠️ **本轮不做掉落物**（用户裁定只做方块本体）：猪牛羊被打死只倒地 + 碎块爆散，
 // 不掉肉/皮革/羊毛。不要凭直觉「补齐」掉落表。
 
+/** 实体类型名（EntityManager 注册键，与 SOLDIER_TYPE 同手法） */
+export const PASSIVE_TYPE = 'passive';
+
 /** 三种被动生物的体型与血量（上游标定，逐项对齐） */
 export const PASSIVE_SPECIES = Object.freeze({
   pig: Object.freeze({ width: 0.45, height: 0.9, health: 10, speed: 1.6 }),

@@ -82,6 +82,10 @@ import { probeDefinition, WEAPON_HITTABLE_TYPES } from '../entities/entity-types
 import { EntityRenderLayer, createProbeRenderDef } from '../render/entity-render-layer.js';
 import { ZombieService, zombieDefinition } from '../entities/zombies/zombie-system.js';
 import { SoldierService, soldierDefinition } from '../entities/soldiers/soldier-system.js';
+// 批次二：被动生物（猪/牛/羊）+ 自然刷怪
+import { PassiveService, passiveDefinition } from '../entities/passive/passive-system.js';
+import { PASSIVE_SPECIES_NAMES, PASSIVE_TYPE } from '../entities/passive/passive-config.js';
+import { PASSIVE_SPAWN, findPassiveSpawnPosition, isPassiveSpawnHour } from '../entities/passive/passive-spawner.js';
 import { SOLDIER, SOLDIER_TYPE, SOLDIER_SHOT, SOLDIER_TRACER } from '../entities/soldiers/soldier-config.js';
 import { soldierHitChance, soldierMissPoint, judgeSoldierShot } from '../entities/soldiers/soldier-shooting.js';
 import { findSoldierSpawnSite } from '../entities/soldiers/soldier-spawn-site.js';
@@ -146,7 +150,7 @@ import { SettingsPanel } from '../ui/settings-panel.js';
 import { createHotbar } from '../ui/hotbar.js';
 import { InventoryPanel } from '../ui/inventory.js';
 import { loadIconManifest } from '../ui/icons.js';
-import { getBiome } from '../gen/noise.js';
+import { getBiome, seededRandom } from '../gen/noise.js';
 import { loadStoredSettings, resolveSettings } from '../ui/settings.js';
 import { Toast } from '../ui/toast.js';
 import { pixelRatioFor, normPixelRatioMode } from '../render/pixel-ratio.js';
@@ -895,6 +899,16 @@ export class Game {
       onKnockback: (id, dx, dz) => this.soldierRenderer.noteKnockback(id, dx, dz),
     });
     this.entities.registerType(SOLDIER_TYPE, soldierDefinition);
+
+    // ---- 被动生物装配（批次二，2026-11-29）----
+    // 猪/牛/羊：不索敌不攻击，只有 wander 与被打后 flee。
+    // ⚠️ **自然刷怪器的门不读 skylight**（用户裁定不做光照遮挡 ⇒ 恒 15 零判别力），
+    //   而是「白天 + 草族地表 + 两格严格 air」，见 passive-spawner.js 文件头。
+    // ⚠️ 本轮**不做掉落物**（用户裁定）：打死只倒地 + 碎块爆散。
+    this.entities.registerType(PASSIVE_TYPE, passiveDefinition);
+    this.passives = new PassiveService({ entities: this.entities, world: this.world });
+    this._passiveSpawnAt = 0;
+    this._passiveSpawnAttempt = 0;
 
     // ---- 祭坛飞龙装配（v2.41）----
     // 龙是**景观实体**：全世界恰好一条，在带祭坛的高台地带上空盘旋。
@@ -1697,6 +1711,9 @@ export class Game {
       // ⚠️ **复用上一行已有的 `pp`** —— 重复 `const pp` 会是 SyntaxError（同一块作用域）。
       this.entities.update(dt, {
         world: this.world, registry: this.registry,
+        // 批次二：被动生物 agent 需要 nowMs（flee/wander 到期判定）与 rng。
+        // ⚠️ nowMs 走 performance 基准（红线：禁 Date.now）。
+        nowMs,
         minecarts: this.minecarts,
         // v2.62：多传 `velocity`（焰魔跳跃劈砍的落点预判）。矿车/丧尸不读它，零影响。
         // 士兵 Epic：速度另用于命中率公式（玩家跑得越快越难被打中），
@@ -1710,6 +1727,10 @@ export class Game {
         // 士兵 Agent 的班组上下文（由 SoldierService.update 本帧算好）
         ...(this.soldiers ? this.soldiers.agentContext() : {}),
       });
+      // 批次二：被动生物编排（留尸计时 / 超时回收 / 远距 despawn）+ 自然刷怪。
+      // ⚠️ **必须在 entities.update 之后**（与巢穴刷怪同口径）：本帧新生的实体
+      //   不在本帧被推进，否则它还没跑过物理就被 despawn 判据读到未落地位置。
+      this._updatePassives(dt, nowMs, [pp.x, pp.y, pp.z]);
       // 跨车写入统一生效 + 位置索引同步（设计文档 §3.4：必须在 entities.update 之后）
       this.minecarts.applyDeferred();
       this.minecarts.syncIndex();
@@ -5341,6 +5362,39 @@ export class Game {
    * `judgeProjectile` 内部用 `from = position − direction×stepLen` 还原本步穿越的线段，
    * 故即便只拿到步后位置也能判定正确区间。
    */
+  /**
+   * 被动生物编排 + 自然刷怪（批次二）。
+   *
+   * 刷怪内部 1Hz 节流（未到期直接 return，照迷你地图手法）。
+   * ⚠️ **满额也写回时钟**（照 nest-controller）：否则满额时每帧重试搜索。
+   * ⚠️ **attempt 只在真的产出一只后推进**：否则满额那拍空转推进，恢复后节律错乱。
+   *
+   * @param {number} dt @param {number} nowMs @param {number[]} playerPos
+   */
+  _updatePassives(dt, nowMs, playerPos) {
+    if (!this.passives) return;
+    this.passives.update(dt, { playerPosition: playerPos, nowMs });
+    const S = PASSIVE_SPAWN;
+    if (nowMs - this._passiveSpawnAt < S.intervalMs) return;
+    this._passiveSpawnAt = nowMs;
+    // 白天门（不读 skylight —— 恒 15 零判别力，见 passive-spawner 文件头）
+    const hour = this.dayNight?.hour;
+    if (!isPassiveSpawnHour(hour)) return;
+    if (this.passives.count() >= this.passives.maxAlive) return;
+    const species = PASSIVE_SPECIES_NAMES;
+    for (let i = 0; i < S.tries; i++) {
+      const pos = findPassiveSpawnPosition(
+        this.world, this.registry, playerPos, this.seed, this._passiveSpawnAttempt + i,
+      );
+      if (!pos) continue;
+      const pick = species[Math.floor(seededRandom(this._passiveSpawnAttempt, i, this.seed + 9200) * species.length)];
+      if (this.passives.spawn(pos, { species: pick }) !== null) {
+        this._passiveSpawnAttempt += S.tries;
+        return;
+      }
+    }
+  }
+
   _updateProjectiles(nowMs, dt) {
     for (const entity of [...this.entities.entities()]) {   // 快照：despawn 会改底层集合
       if (entity.type !== 'projectile') continue;

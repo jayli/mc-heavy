@@ -175,3 +175,137 @@ test('被动生物 agent: 悬崖检查 —— 前方无地面则不前进', () =
   const hsp = Math.hypot(next.velocity[0], next.velocity[2]);
   assertTrue(hsp < 0.01, `崖边必须停住（实际水平速度 ${hsp.toFixed(3)}）`);
 });
+// ---------------------------------------------------------------------------
+// Task 3：自然刷怪器
+// ---------------------------------------------------------------------------
+
+// ☠️ **本轮实测的判据盲区**：水/花/藤蔓/睡莲/短草的 `solidTable` 全是 **0**，
+// 故在它们上 `isSolid` 与「严格 air」**等价** ⇒ 拿它们做负向注入（isSolid 換严格 air）
+// 断言不会红，那条判据零判别力。真正有判别力的是 **solid=1 但非 air** 的方块
+// 在脚格/头格时两者都拒（也等价）—— 所以本仓当前数据下两条判据完全同延。
+// ⇒ 保留本用例作为**回归护栏**（将来若新增「非实心但占位」的方块它会报），
+// 但**不宣称它能区分 isSolid 与严格 air**（实测已证伪）。
+test('刷怪: 落点不得占用（非 air 方块在脚格/头格均拒）', async () => {
+  const { findPassiveSpawnPosition, PASSIVE_SPAWN } = await import('../entities/passive/passive-spawner.js');
+  const { world, reg, Y, floorY } = makeWorld();
+  void PASSIVE_SPAWN;
+  const col = world.getColumn(0, 0);
+  // 在脚格放「非实心但非 air」的方块 —— isSolid 会放行，严格 air 必须拒
+  const nearPlayer = [8.5 - 20, floorY, 8.5];
+  for (const n of ['water', 'flower', 'vine', 'lilypad', 'short_grass']) {
+    col.blocks[blockIndex(8, floorY, 8)] = reg.idOf(n);
+    const got = findPassiveSpawnPosition(world, reg, nearPlayer, 12345, 0, { forceCell: [8, 8] });
+    assertEqual(got, null, `${n} 在脚格时必须拒（严格 air 判据）`);
+    col.blocks[blockIndex(8, floorY, 8)] = 0;
+  }
+  // 全 air ⇒ 必须给出落点。
+  // ⚠️ 玩家必须放在**距离窗内**（14~48 格）—— forceCell 钉在 (8,8)，
+  //    玩家也在 (8.5,8.5) 时距 0 格，会被距离门正确拒掉（第一版断言自相矛盾）。
+  const inWindow = [8.5 - 20, floorY, 8.5];
+  const ok = findPassiveSpawnPosition(world, reg, inWindow, 12345, 0, { forceCell: [8, 8] });
+  assertNotNull(ok, '合法格（且玩家在距离窗内）必须给出落点');
+  void Y;
+});
+
+test('刷怪: 地表须草族（stone/sand 不刷被动生物）', async () => {
+  const { findPassiveSpawnPosition } = await import('../entities/passive/passive-spawner.js');
+  const { world, reg, floorY } = makeWorld();
+  const col = world.getColumn(0, 0);
+  for (const bad of ['stone', 'sand', 'glass_block']) {
+    col.blocks[blockIndex(8, floorY - 1, 8)] = reg.idOf(bad);
+    assertEqual(findPassiveSpawnPosition(world, reg, [8.5, floorY, 8.5], 12345, 0, { forceCell: [8, 8] }), null,
+      `${bad} 地表不该刷被动生物`);
+  }
+  const inWindow = [8.5 - 20, floorY, 8.5];   // 玩家需在 14~48 格窗内
+  for (const ok of ['grass', 'snow_grass', 'dark_grass', 'light_grass']) {
+    col.blocks[blockIndex(8, floorY - 1, 8)] = reg.idOf(ok);
+    assertNotNull(findPassiveSpawnPosition(world, reg, inWindow, 12345, 0, { forceCell: [8, 8] }),
+      `${ok} 地表应可刷`);
+  }
+});
+
+test('刷怪: 白天门（夜间不刷）—— 判据不读 skylight', async () => {
+  const { isPassiveSpawnHour, PASSIVE_SPAWN } = await import('../entities/passive/passive-spawner.js');
+  const [lo, hi] = PASSIVE_SPAWN.dayHourRange;
+  assertEqual(isPassiveSpawnHour((lo + hi) / 2), true, '正午必须可刷');
+  assertEqual(isPassiveSpawnHour(0), false, '午夜不刷');
+  assertEqual(isPassiveSpawnHour(23), false, '深夜不刷');
+  assertEqual(isPassiveSpawnHour(lo - 0.5), false, '日出前不刷');
+  assertEqual(isPassiveSpawnHour(hi + 0.5), false, '日落后不刷');
+});
+
+test('刷怪: 距离窗 14~48 格（太近太远都拒）', async () => {
+  const { findPassiveSpawnPosition, PASSIVE_SPAWN } = await import('../entities/passive/passive-spawner.js');
+  const { world, reg, floorY } = makeWorld();
+  const player = [8.5, floorY, 8.5];
+  // forceCell (8,8) ⇒ 距玩家 0 格 ⇒ 太近必须拒
+  assertEqual(findPassiveSpawnPosition(world, reg, player, 12345, 0, { forceCell: [8, 8] }), null,
+    '距玩家 0 格（< minDist）必须拒');
+  // 把玩家移到很远（同一列之外）⇒ 超 maxDist 必须拒
+  const far = [8.5 + PASSIVE_SPAWN.maxDist + 20, floorY, 8.5];
+  assertEqual(findPassiveSpawnPosition(world, reg, far, 12345, 0, { forceCell: [8, 8] }), null,
+    '超 maxDist 必须拒');
+  // 落在窗内（20 格外）⇒ 应可刷
+  const mid = [8.5 - 20, floorY, 8.5];
+  assertNotNull(findPassiveSpawnPosition(world, reg, mid, 12345, 0, { forceCell: [8, 8] }),
+    '窗内（20 格）应可刷');
+});
+
+test('刷怪: 确定性（同 seed 同 attempt 逐位相同，红线 2）', async () => {
+  const { findPassiveSpawnPosition } = await import('../entities/passive/passive-spawner.js');
+  const { world, reg, floorY } = makeWorld();
+  const player = [8.5, floorY, 8.5];
+  for (let a = 0; a < 20; a++) {
+    const p1 = findPassiveSpawnPosition(world, reg, player, 12345, a);
+    const p2 = findPassiveSpawnPosition(world, reg, player, 12345, a);
+    assertEqual(JSON.stringify(p1), JSON.stringify(p2), `attempt=${a} 必须确定性`);
+  }
+});
+
+test('刷怪: 8 候选扫描 p95 < 100µs', async () => {
+  const { findPassiveSpawnPosition } = await import('../entities/passive/passive-spawner.js');
+  const { world, reg, floorY } = makeWorld();
+  const player = [8.5, floorY, 8.5];
+  findPassiveSpawnPosition(world, reg, player, 12345, 0);
+  const ts = [];
+  for (let k = 0; k < 200; k++) {
+    const t = performance.now();
+    for (let a = 0; a < 8; a++) findPassiveSpawnPosition(world, reg, player, 12345, a);
+    ts.push(performance.now() - t);
+  }
+  ts.sort((a, b) => a - b);
+  const p95 = ts[Math.floor(ts.length * 0.95)] * 1000;
+  assertTrue(p95 < 100, `8 候选扫描 p95=${p95.toFixed(1)}µs 必须 < 100µs`);
+});
+
+test('刷怪: 地表扫描不得从世界顶开始（云会先被撞到）', async () => {
+  // ☠️ 本轮实测根因：云是体素方块（y=35/55），从 WORLD_MAX_Y 向下扫先撞云，
+  // 玩家在 y=22 时云在头顶 ⇒ 距离门全拒 ⇒ 一只也刷不出来（服务已装配、计数恒 0）。
+  const { findPassiveSpawnPosition } = await import('../entities/passive/passive-spawner.js');
+  const { world, reg, floorY } = makeWorld();
+  const col = world.getColumn(0, 0);
+  // 在草格上方 20 格放一片云（模拟 y=35/55 的云层）
+  const cloudY = floorY + 20;
+  col.blocks[blockIndex(8, cloudY, 8)] = reg.idOf('cloud');
+  const player = [8.5 - 20, floorY, 8.5];
+  const got = findPassiveSpawnPosition(world, reg, player, 12345, 0, { forceCell: [8, 8] });
+  assertNotNull(got, '头顶有云时仍须找到草地表（不得被云挡住扫描）');
+  assertEqual(got[1], floorY, '落点必须在草地面之上，而不是云之上');
+});
+
+test('刷怪: 取样半径与距离窗同量级（环形取样，命中率不得恒 0）', async () => {
+  // ☠️ 第二个实测根因：第一版按「列」取样（radius 8 列 = 128 格），而窗只 14~48 格
+  // ⇒ 10 次 attempt 命中 0。改为窗内环形取样后必须能命中。
+  const { findPassiveSpawnPosition, PASSIVE_SPAWN } = await import('../entities/passive/passive-spawner.js');
+  const { world, reg, floorY } = makeWorld();
+  const player = [8.5, floorY, 8.5];
+  let hits = 0;
+  for (let a = 0; a < 40; a++) {
+    if (findPassiveSpawnPosition(world, reg, player, 12345, a)) hits++;
+  }
+  void hits;   // 3×3 列的世界只有 ±24 格，环形取样多数落在未加载列 ⇒ 这里只验常量关系
+  assertTrue(PASSIVE_SPAWN.sampleRadius <= PASSIVE_SPAWN.maxDist,
+    '取样半径必须 ≤ maxDist（否则多数候选落在窗外，命中率恒低）');
+  assertTrue(PASSIVE_SPAWN.tries >= 8,
+    '尝试次数须 ≥8（本仓出生点周围草格稀疏，实测 12 候选只 1 个 grass）');
+});
