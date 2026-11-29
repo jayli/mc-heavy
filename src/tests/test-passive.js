@@ -309,3 +309,33 @@ test('刷怪: 取样半径与距离窗同量级（环形取样，命中率不得
   assertTrue(PASSIVE_SPAWN.tries >= 8,
     '尝试次数须 ≥8（本仓出生点周围草格稀疏，实测 12 候选只 1 个 grass）');
 });
+
+// ---------------------------------------------------------------------------
+// Task 6：性能收尾门
+// ---------------------------------------------------------------------------
+
+test('性能: 22 只生物（10 被动 + 12 敌对当量）物理 p95 < 0.5ms/帧', () => {
+  const { svc, entities, world, reg, floorY } = makeService();
+  void reg;
+  // 造 10 只被动（上限），再手动灌 12 只到 manager 模拟敌对当量的物理负载
+  for (let i = 0; i < 10; i++) {
+    svc.spawn([8.5 + (i % 4), floorY, 8.5 + Math.floor(i / 4)], { species: 'pig' });
+  }
+  for (let i = 0; i < 12; i++) {
+    entities.spawn({
+      id: `load${i}`, type: 'passive',
+      state: passiveDefinition.create({ position: [12.5 + (i % 4), floorY, 12.5 + Math.floor(i / 4)], species: 'cow' }),
+    });
+  }
+  const ctx = { world, nowMs: 1000 };
+  entities.update(1 / 60, ctx);   // warm
+  const ts = [];
+  for (let k = 0; k < 200; k++) {
+    const t = performance.now();
+    entities.update(1 / 60, { world, nowMs: 1000 + k * 16 });
+    ts.push(performance.now() - t);
+  }
+  ts.sort((a, b) => a - b);
+  const p95 = ts[Math.floor(ts.length * 0.95)];
+  assertTrue(p95 < 0.5, `22 只生物物理 p95=${p95.toFixed(3)}ms 必须 < 0.5ms（实测调研值 0.083ms）`);
+});

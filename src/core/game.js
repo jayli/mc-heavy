@@ -4322,7 +4322,15 @@ export class Game {
         : entity.type === SOLDIER_TYPE ? SOLDIER.height / 2
         : entity.type === IGNIS_TYPE ? IGNIS.height / 2
           : entity.type === GUARDIAN_TYPE ? GUARDIAN.height / 2
-            : 0;
+            // 批次二：被动生物逐 species、苦力怕从 config。
+            // ⚠️ **这是第五处同构三元链**（前四处：damageEntity / knockback /
+            //   _onEntityDeath / _emitDamageNumber）—— 漏了它，Cinder Fall 的溅射
+            //   会把新类型的 half 当 0（脚底）⇒ 边界几何下静默打不到。
+            //   由 tests/enemy-wiring.spec.mjs 的「溅射中心」门当场拓到（本轮实测）。
+            : entity.type === PASSIVE_TYPE
+              ? (PASSIVE_SPECIES[entity.state.species]?.height ?? 0.9) / 2
+              : entity.type === CREEPER_TYPE ? CREEPER.height / 2
+                : 0;
       if (Math.hypot(ex - cx, ey + half - cy, ez - cz) > cfg.blastRadius) continue;
       this.damageEntity(entity.id, cfg.damage, nowMs);
       damaged.add(entity.id);

@@ -19,6 +19,8 @@ import { ZOMBIE } from '../src/entities/zombies/zombie-config.js';
 import { IGNIS } from '../src/entities/ignis/ignis-config.js';
 import { GUARDIAN } from '../src/entities/guardian/guardian-config.js';
 import { SOLDIER } from '../src/entities/soldiers/soldier-config.js';
+import { PASSIVE_SPECIES } from '../src/entities/passive/passive-config.js';
+import { CREEPER } from '../src/entities/creeper/creeper-config.js';
 import { DRAGON_CORE_OBB } from '../src/entities/dragons/dragon-config.js';
 import { TURRET } from '../src/entities/turrets/turret-config.js';
 import { EXPLOSION_DAMAGE_RADIUS } from '../src/voxel/explosion.js';
@@ -77,6 +79,31 @@ export const ENEMY_ROSTER = Object.freeze({
   soldier: Object.freeze({
     service: 'soldiers', semantics: 'feet', height: SOLDIER.height,
     boss: false, blocksPlayer: false, deathSound: SOLDIER_DEATH_SOUND, burst: true,
+  }),
+  /**
+   * 被动生物（批次二，2026-11-29）。四条刻意登记：
+   * · `boss: false` —— 猪牛羊在场**不得**拉起 Boss 战 BGM；
+   * · `blocksPlayer: false` —— 不阻挡玩家（与丧尸/士兵同，否则 10 只猪会把玩家围住）；
+   * · `deathSound: null` —— **本轮无猪牛羊音效素材**（用户裁定音效不烘焙）。
+   *   写 null 而不是编一个 id：编了就是「名册说有声音而实际没有」的假登记。
+   * · `height` 取 **pig 的 0.9**，而不是三者最大值。
+   *   ☠️ **第一版取 max（1.4）被锚点门当场拓红**：本门的 headTopOffset 是**逐位相等**
+   *   判据，而 summonFor 造的是 pig（0.9）⇒ 期望 1.4 实测 0.9。
+   *   本表 height 必须与**门实际召唤的那个 species** 一致；真实锚点在 game.js 里
+   *   逐 species 算（PASSIVE_SPECIES[state.species].height），两者同源。
+   *   ⇒ 若将来把 summonFor 改成造 cow，本行必须同步改成 PASSIVE_SPECIES.cow.height。
+   */
+  passive: Object.freeze({
+    service: 'passives', semantics: 'feet', height: PASSIVE_SPECIES.pig.height,
+    boss: false, blocksPlayer: false, deathSound: null, burst: true,
+  }),
+  /**
+   * 苦力怕（批次二 Task 5）。`deathSound: null` 同上（无素材）；
+   * 自爆的爆炸音由既有 `_applyExplosion` 路径播，不在本表登记。
+   */
+  creeper: Object.freeze({
+    service: 'creepers', semantics: 'feet', height: CREEPER.height,
+    boss: false, blocksPlayer: false, deathSound: null, burst: true,
   }),
 });
 
