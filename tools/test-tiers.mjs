@@ -79,6 +79,8 @@ const ENTITY = [
   'entities',
   'enemy-roster',
   'enemy-wiring',
+  // 批次二（2026-11-29）：被动生物与苦力怕
+  'passive-mobs',
   'soldier',
   'zombies',
   'zombie-nests',

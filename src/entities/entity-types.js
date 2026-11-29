@@ -36,7 +36,7 @@ export const PROBE_AABB = Object.freeze({
  * 包括 tnt」。⚠️ **TNT 是第三份清单**（`_damageEntitiesInRadius` 原本只遍历丧尸），
  * 必须同时改那里，否则形态是「枪打得到而 TNT 炸不到」。
  */
-export const WEAPON_HITTABLE_TYPES = Object.freeze(['zombie', 'dragon', 'ignis', 'guardian', 'soldier']);
+export const WEAPON_HITTABLE_TYPES = Object.freeze(['zombie', 'dragon', 'ignis', 'guardian', 'soldier', 'passive']);
 
 /**
  * position 合法性：必须是 3 个有限数。

@@ -84,7 +84,9 @@ import { ZombieService, zombieDefinition } from '../entities/zombies/zombie-syst
 import { SoldierService, soldierDefinition } from '../entities/soldiers/soldier-system.js';
 // 批次二：被动生物（猪/牛/羊）+ 自然刷怪
 import { PassiveService, passiveDefinition } from '../entities/passive/passive-system.js';
-import { PASSIVE_SPECIES_NAMES, PASSIVE_TYPE } from '../entities/passive/passive-config.js';
+import { PASSIVE_SPECIES_NAMES, PASSIVE_SPECIES, PASSIVE_TYPE } from '../entities/passive/passive-config.js';
+import { PassiveRenderer } from '../render/passive-renderer.js';
+import { PASSIVE_MODEL } from '../render/passive-geometry.js';
 import { PASSIVE_SPAWN, findPassiveSpawnPosition, isPassiveSpawnHour } from '../entities/passive/passive-spawner.js';
 import { SOLDIER, SOLDIER_TYPE, SOLDIER_SHOT, SOLDIER_TRACER } from '../entities/soldiers/soldier-config.js';
 import { soldierHitChance, soldierMissPoint, judgeSoldierShot } from '../entities/soldiers/soldier-shooting.js';
@@ -907,6 +909,7 @@ export class Game {
     // ⚠️ 本轮**不做掉落物**（用户裁定）：打死只倒地 + 碎块爆散。
     this.entities.registerType(PASSIVE_TYPE, passiveDefinition);
     this.passives = new PassiveService({ entities: this.entities, world: this.world });
+    this.passiveRenderer = new PassiveRenderer({ scene: this.scene });
     this._passiveSpawnAt = 0;
     this._passiveSpawnAttempt = 0;
 
@@ -1731,6 +1734,8 @@ export class Game {
       // ⚠️ **必须在 entities.update 之后**（与巢穴刷怪同口径）：本帧新生的实体
       //   不在本帧被推进，否则它还没跑过物理就被 despawn 判据读到未落地位置。
       this._updatePassives(dt, nowMs, [pp.x, pp.y, pp.z]);
+      // 渲染同步（差集驱动 slot）—— 必须在编排之后，否则本帧回收的实体仍被画一帧。
+      this.passiveRenderer?.sync(this.passives.activeEntities(), nowMs, dt);
       // 跨车写入统一生效 + 位置索引同步（设计文档 §3.4：必须在 entities.update 之后）
       this.minecarts.applyDeferred();
       this.minecarts.syncIndex();
@@ -3657,6 +3662,12 @@ export class Game {
     if (!entity) return null;
     let result = null;
     if (entity.type === 'zombie') result = this.zombies.damage(id, amount, nowMs);
+    else if (entity.type === PASSIVE_TYPE) {
+      // 批次二：被动生物（猪/牛/羊）。同形状契约：红闪 + 致死置 dead 留尸。
+      // ⚠️ 无受击音（本轮无猪牛羊叫声音效素材，按用户「音效不烘焙」裁定不新增）。
+      if (!this.passives) return null;
+      result = this.passives.damage(id, amount, nowMs);
+    }
     else if (entity.type === SOLDIER_TYPE) {
       // 士兵：同形状契约（红闪 + 致死置 dead 留尸，1.2s 后由 Service 回收）
       if (!this.soldiers) return null;
@@ -3754,6 +3765,7 @@ export class Game {
     const dx = ((ex - p.x) / d) * amount;
     const dz = ((ez - p.z) / d) * amount;
     if (entity.type === 'zombie') return this.zombies.knockback(id, dx, dz);
+    if (entity.type === PASSIVE_TYPE) return this.passives ? this.passives.knockback(id, dx, dz) : false;
     if (entity.type === SOLDIER_TYPE) return this.soldiers ? this.soldiers.knockback(id, dx, dz) : false;
     if (entity.type === IGNIS_TYPE) return this.ignises ? this.ignises.knockback(id, dx, dz) : false;
     if (entity.type === DRAGON_TYPE) return this.dragons ? this.dragons.knockback(id, dx, dz) : false;
@@ -3803,7 +3815,17 @@ export class Game {
    */
   _onEntityDeath(entity, nowMs, { silent = false } = {}) {
     const type = entity.type;
-    if (type === 'zombie') {
+    const state = entity.state;
+    if (type === PASSIVE_TYPE) {
+      // 批次二：被动生物死亡 —— 碎块爆散（色取该 species 主色）。
+      // ⚠️ **无死亡音**（本轮无猪牛羊音效素材，按用户「音效不烘焙」裁定不新增）。
+      // ⚠️ 锚点同丧尸/士兵：**身体中心**（脚底 + height/2），用脚底会读作「地面炸了」。
+      const hex = (PASSIVE_MODEL[state.species] ?? PASSIVE_MODEL.pig).color;
+      const color = [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
+      const [x, y, z] = state.position;
+      const h = (PASSIVE_SPECIES[state.species] ?? PASSIVE_SPECIES.pig).height;
+      this.blockHitFx.spawnDeathBurst([x, y + h / 2, z], color, nowMs);
+    } else if (type === 'zombie') {
       // ⚠️ `silent` 是 TNT 半径杀伤路径用的（一发炸死 N 只只响一声，聚合在调用方）；
       // 特效不静默 —— 每只死亡的丧尸都要有自己的碎块爆散。
       if (!silent) this.audioManager?.play('z_die', SOUND_VOLUMES.z_die);
@@ -3875,6 +3897,10 @@ export class Game {
     // 头顶 y 的唯一权威（`initial` 与逐帧 `anchor` 共用，见上方说明）
     const headY = (t, baseY) => t === 'zombie'
       ? baseY + ZOMBIE.height
+      : t === PASSIVE_TYPE
+        // 批次二：被动生物脚底语义，身高逐 species（猪 0.9 / 牛 1.4 / 羊 1.3）。
+        // ⚠️ 漏这一支会落到飞龙口径（身体中心 +1.875）⇒ 数字飘在天上。
+        ? baseY + (PASSIVE_SPECIES[state.species]?.height ?? 0.9)
       : t === SOLDIER_TYPE
         ? baseY + SOLDIER.height
       : t === IGNIS_TYPE
@@ -4379,11 +4405,18 @@ export class Game {
         list: this.soldiers.activeEntities().filter((e) => !e.state.dead),
         svc: this.soldiers, half: SOLDIER.height / 2,
       }] : []),
+      // 批次二：被动生物。**第三份清单** —— 漏了它就是「枪打得到而 TNT 炸不到」。
+      // half 逐 species 取（猪 0.9 / 牛 1.4 / 羊 1.3），故逐实体算而不是组级常量。
+      ...(this.passives ? [{
+        list: this.passives.activeEntities().filter((e) => !e.state.dead),
+        svc: this.passives, half: null,   // null = 逐实体按 species 算
+      }] : []),
     ];
     for (const group of groups) {
       for (const entity of group.list) {
         const [px, py, pz] = entity.state.position;
-        const dy = py + group.half;
+        const half = group.half ?? ((PASSIVE_SPECIES[entity.state.species]?.height ?? 0.9) / 2);
+        const dy = py + half;
         if (Math.hypot(px - cx, dy - cy, pz - cz) > radius) continue;
         if (group.svc.damage(entity.id, damage, nowMs)?.dead) {
           killed = true;
@@ -4845,6 +4878,12 @@ export class Game {
     for (const s of this.soldiers?.activeEntities() ?? []) {
       if (s.state.dead) continue;
       targets.push({ id: s.id, position: [...s.state.position] });
+    }
+    // 批次二：炮塔也打被动生物（用户可建炮塔护院）。留尸的不索敌。
+    // ⚠️ **第二份清单** —— WEAPON_HITTABLE_TYPES 只管「能不能被打中」。
+    for (const pa of this.passives?.activeEntities() ?? []) {
+      if (pa.state.dead) continue;
+      targets.push({ id: pa.id, position: [...pa.state.position] });
     }
     const { updates } = computeTurretUpdates({
       turrets, targets, world: this.world, registry: this.registry,
