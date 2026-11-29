@@ -373,4 +373,18 @@ export const BLOCKS = [
   {"name":"dark_oak_slab_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block_updown"},
   // 砂岩墙（实心，挡视线与弹丸 ⇒ opaque:true，同 stone_brick_wall）
   {"name":"sandstone_wall","solid":true,"cullMode":"opaque","opaque":true,"orientationModes":4,"geometry":"wall"},
+  // ---- P1 Task 4：整块杂项（10 项）----
+  // 全部 box + solid + opaque（零新几何）。有正面的四项 om=4（照既有 chest 口径）。
+  // ⚠️ polished_andesite 复用本仓 stone_andesite 图（**近似映射**，设计稿 §7 未核边界）；
+  //    spruce_planks 复用 dark_planks（本仓无云杉木图）。
+  {"name":"barrel","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  {"name":"crafting_table","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  {"name":"furnace","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  {"name":"target","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"pumpkin","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  {"name":"coarse_dirt","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"polished_andesite","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"dirt_path","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"gravel","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"spruce_planks","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
 ];

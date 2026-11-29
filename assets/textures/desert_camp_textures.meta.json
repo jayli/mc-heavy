@@ -245,6 +245,94 @@
       ],
       "opaqueCells": 144
     },
+    "coarse_dirt": {
+      "source": "coarse_dirt.png",
+      "sourceSha256": "00f317cb04d7484982d4288c4f4ff5ab5c9f881e6940bbac05a84a02b09cb640",
+      "out": "coarse_dirt.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        119.4453,
+        85.6016,
+        59.3984
+      ],
+      "targetMean": [
+        119.4453,
+        85.6016,
+        59.3984
+      ],
+      "opaqueCells": 256
+    },
+    "gravel": {
+      "source": "gravel.png",
+      "sourceSha256": "cc9feb24f18337c9a4f01ca0c28a61bc2f0c629962d4f002c23623528c5ca0ea",
+      "out": "gravel.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        131.9336,
+        127.4609,
+        126.5039
+      ],
+      "targetMean": [
+        131.9336,
+        127.4609,
+        126.5039
+      ],
+      "opaqueCells": 256
+    },
+    "dirt_path_side": {
+      "source": "dirt_path_side.png",
+      "sourceSha256": "beaa93a455aeb1fa679a63aed59736914c17bc0fe4cda6b14d0308dba0f391f1",
+      "out": "dirt_path_side.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        136.5333,
+        101.075,
+        66.5625
+      ],
+      "targetMean": [
+        136.5333,
+        101.075,
+        66.5625
+      ],
+      "opaqueCells": 240
+    },
+    "dirt_path_top": {
+      "source": "dirt_path_top.png",
+      "sourceSha256": "c4f922a0e28e1f2e4d97de81f1b97dc9386260ee4e9ca1ee9abd23e9119731fa",
+      "out": "dirt_path_top.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        148.293,
+        121.6953,
+        65.3281
+      ],
+      "targetMean": [
+        148.293,
+        121.6953,
+        65.3281
+      ],
+      "opaqueCells": 256
+    },
     "barrel_top": {
       "source": "barrel_top.png",
       "sourceSha256": "f128c7d5dd1efe6c858789ea35d617663f925b20a0d5104c66e36cd859adb7e1",
@@ -665,7 +753,7 @@
     }
   },
   "fingerprints": {
-    "input": "b30f8470a11875739f1b9efff4f2bc1da1fabb2c578d43dcd4af0dda85e7dab2",
+    "input": "9b5bfa630aafcdcc6460f0ea0e1b3b9a8b26d1c830a7defa30bff245d5faca73",
     "sources": {
       "sandstone": "532e1da119576e3ca8a0983c173040fb3e932a935aba29aff79deb4c8a26fb1c",
       "sandstone_top": "321c39b772533abf1b6441d484d05e8e7bf1fa017c97acafcaec9e63781cb40c",
@@ -678,6 +766,10 @@
       "spruce_door_bottom": "5684f6fa01b213babc2ee0a07d8a5b1803fc652fe1bfbf461ff973cb07dffd89",
       "oak_trapdoor": "9d9bcc9384d838118faa92d487125b7db883e953aa6b77b9bca5780fc8593697",
       "ladder": "04ee25413328caf2421a1f4e484b519a21c49827b18cd5fd46314ca00075f412",
+      "coarse_dirt": "00f317cb04d7484982d4288c4f4ff5ab5c9f881e6940bbac05a84a02b09cb640",
+      "gravel": "cc9feb24f18337c9a4f01ca0c28a61bc2f0c629962d4f002c23623528c5ca0ea",
+      "dirt_path_side": "beaa93a455aeb1fa679a63aed59736914c17bc0fe4cda6b14d0308dba0f391f1",
+      "dirt_path_top": "c4f922a0e28e1f2e4d97de81f1b97dc9386260ee4e9ca1ee9abd23e9119731fa",
       "barrel_top": "f128c7d5dd1efe6c858789ea35d617663f925b20a0d5104c66e36cd859adb7e1",
       "barrel_bottom": "4391b6198ce8a8195d72eed294dcc037c1a99590de3ea3f4ee3501a3bb961fb4",
       "barrel_side": "a805eaf42d3bfff3fdd04b7e29ae1a8b10c8ac0aead2b171da505b17a22c66c1",

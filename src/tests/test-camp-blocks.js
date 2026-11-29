@@ -50,6 +50,9 @@ const BATCH3 = [...SANDSTONE_FULL,
   ...STAIR_BASES.flatMap((n) => [n, `${n}_updown`]),
   ...SLAB_BASES.flatMap((n) => [n, `${n}_updown`]),
   'sandstone_wall'];
+// Task 4：整块杂项 10 项
+const BATCH4 = ['barrel', 'crafting_table', 'furnace', 'target', 'pumpkin',
+  'coarse_dirt', 'polished_andesite', 'dirt_path', 'gravel', 'spruce_planks'];
 
 // ==================== Task 1：4 样 cherry-pick 几何 + 9 项 ====================
 
@@ -255,6 +258,52 @@ test('camp: sandstone_wall 是 opaque:true 且用侧面贴图（不是 top）', 
 test('camp: 27 项都有贴图映射且不标 shadowCast:false', () => {
   assertEqual(BATCH3.length, 27);
   for (const n of BATCH3) {
+    assertNotNull(FACES_DATA[n], `${n} 缺 FACES_DATA 映射`);
+    assertTrue(defOf(n).shadowCast !== false, `${n} 多标了 shadowCast:false`);
+  }
+});
+
+// ==================== Task 4：整块杂项 10 项 ====================
+
+test('camp: 10 项整块都是 box + solid + opaque', () => {
+  for (const n of BATCH4) {
+    const d = defOf(n);
+    assertEqual(d.geometry, 'box', `${n} 必须是单位立方体`);
+    assertEqual(d.solid, true, `${n} 必须实心`);
+    assertEqual(d.cullMode, 'opaque', `${n} 走 opaque 通道`);
+  }
+});
+
+test('camp: 有朝向的多面方块 om=4（barrel/furnace/crafting_table/pumpkin）', () => {
+  for (const n of ['barrel', 'furnace', 'crafting_table', 'pumpkin']) {
+    assertEqual(defOf(n).orientationModes, 4, `${n} 有正面，必须可旋转`);
+  }
+});
+
+test('camp: 熔炉/工作台/桶 的六面含各自的功能面图（不是六面同图）', () => {
+  const want = {
+    furnace: 'furnace_front',
+    crafting_table: 'crafting_table_front',
+    barrel: 'barrel_top',
+  };
+  for (const [n, face] of Object.entries(want)) {
+    const f = FACES_DATA[n];
+    assertTrue(Array.isArray(f), `${n} 必须是六面数组`);
+    assertEqual(f.length, 6, `${n} 六面齐全`);
+    assertTrue(f.includes(face), `${n} 必须含 ${face}`);
+  }
+});
+
+test('camp: 土路顶底异图（顶 dirt_path_top / 底 dirt）', () => {
+  const f = FACES_DATA.dirt_path;
+  assertTrue(Array.isArray(f), 'dirt_path 必须是六面数组');
+  assertEqual(f[2], 'dirt_path_top', '顶面是踩实的土路');
+  assertEqual(f[3], 'dirt', '底面是普通土');
+  assertEqual(f[0], 'dirt_path_side', '侧面是草沿过渡');
+});
+
+test('camp: 10 项都有贴图映射且不标 shadowCast:false', () => {
+  for (const n of BATCH4) {
     assertNotNull(FACES_DATA[n], `${n} 缺 FACES_DATA 映射`);
     assertTrue(defOf(n).shadowCast !== false, `${n} 多标了 shadowCast:false`);
   }

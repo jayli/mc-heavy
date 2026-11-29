@@ -297,6 +297,19 @@ export const WET_CLASS_DATA = Object.freeze({
   oak_slab_updown: WET_CLASS.WOOD,
   dark_oak_slab: WET_CLASS.WOOD,
   dark_oak_slab_updown: WET_CLASS.WOOD,
+  // P1 Task 4：土/砂砾 → SOIL（强吸水）；石材/木桶/工作台 → 按主材；
+  // 熔炉/靶子 → STONE（熔炉是石砌，靶子是干草+木但 MC 归石材观感）；
+  // 南瓜 → PLANT（植被，雨里保持哑光）。
+  barrel: WET_CLASS.WOOD,
+  crafting_table: WET_CLASS.WOOD,
+  spruce_planks: WET_CLASS.WOOD,
+  furnace: WET_CLASS.STONE,
+  target: WET_CLASS.STONE,
+  polished_andesite: WET_CLASS.POLISHED,
+  coarse_dirt: WET_CLASS.SOIL,
+  dirt_path: WET_CLASS.SOIL,
+  gravel: WET_CLASS.SOIL,
+  pumpkin: WET_CLASS.PLANT,
 });
 
 /**

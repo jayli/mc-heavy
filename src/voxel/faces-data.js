@@ -274,6 +274,24 @@ export const FACES_DATA = {
   dark_oak_slab_updown: 'dark_planks',
   // MC template_wall_post 的 wall 键 = block/sandstone（**侧面**，不是 top）
   sandstone_wall: 'sandstone',
+  // ---- P1 Task 4：整块杂项（10 项）----
+  // 六面顺序 [+X,-X,+Y,-Y,+Z,-Z]，MC 模型实测：
+  //   barrel = cube_bottom_top（顶 barrel_top / 底 barrel_bottom / 侧 barrel_side）
+  //   furnace = orientable（正面 furnace_front 在 +Z）
+  //   crafting_table = cube（顶 top / 底 oak_planks / 正面 front）
+  //   pumpkin/target = cube_column（顶底同图）
+  barrel: ['barrel_side', 'barrel_side', 'barrel_top', 'barrel_bottom', 'barrel_side', 'barrel_side'],
+  furnace: ['furnace_side', 'furnace_side', 'furnace_top', 'furnace_top', 'furnace_front', 'furnace_side'],
+  crafting_table: ['crafting_table_side', 'crafting_table_side', 'crafting_table_top', 'Oak_Planks', 'crafting_table_front', 'crafting_table_side'],
+  target: ['target_side', 'target_side', 'target_top', 'target_top', 'target_side', 'target_side'],
+  pumpkin: ['pumpkin_side', 'pumpkin_side', 'pumpkin_top', 'pumpkin_top', 'pumpkin_side', 'pumpkin_side'],
+  coarse_dirt: 'coarse_dirt',
+  // ⚠️ 近似映射：本仓 stone_andesite 是磨制安山岩的语义近邻（§7 未核边界）
+  polished_andesite: 'stone_andesite',
+  dirt_path: ['dirt_path_side', 'dirt_path_side', 'dirt_path_top', 'dirt', 'dirt_path_side', 'dirt_path_side'],
+  gravel: 'gravel',
+  // ⚠️ 近似映射：本仓无云杉木图，复用深色木板
+  spruce_planks: 'dark_planks',
 };
 
 /**

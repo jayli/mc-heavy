@@ -74,6 +74,12 @@ export const CAMP_TEXTURES = Object.freeze({
   // ---- 梯子 1 张（P1 Task 2 补：P0 当时判它可复用 procedural/handrail，
   //      但那是木杆图不是梯级图 ⇒ 改用原版 ladder）----
   ladder: Object.freeze({ source: 'ladder.png', out: 'ladder.png', frame: 0 }),
+  // ---- 土路 / 砂砾 / 粗土 4 张（P1 Task 4 补：P0 当时判它们可复用近似图
+  //      （dirt_podzol / stone_diorite），但那不是原版材质 ⇒ 改用真图）----
+  coarse_dirt: Object.freeze({ source: 'coarse_dirt.png', out: 'coarse_dirt.png', frame: 0 }),
+  gravel: Object.freeze({ source: 'gravel.png', out: 'gravel.png', frame: 0 }),
+  dirt_path_side: Object.freeze({ source: 'dirt_path_side.png', out: 'dirt_path_side.png', frame: 0 }),
+  dirt_path_top: Object.freeze({ source: 'dirt_path_top.png', out: 'dirt_path_top.png', frame: 0 }),
   // ---- 桶 4 张 ----
   barrel_top: Object.freeze({ source: 'barrel_top.png', out: 'barrel_top.png', frame: 0 }),
   barrel_bottom: Object.freeze({ source: 'barrel_bottom.png', out: 'barrel_bottom.png', frame: 0 }),
@@ -119,6 +125,10 @@ export const CAMP_TARGET_MEAN = Object.freeze({
   spruce_door_bottom: Object.freeze([105.8672, 80.3828, 48.8633]),
   oak_trapdoor: Object.freeze([124.9045, 99.4455, 56.7182]),
   ladder: Object.freeze([124.6528, 96.6528, 54.6806]),
+  coarse_dirt: Object.freeze([119.4453, 85.6016, 59.3984]),
+  gravel: Object.freeze([131.9336, 127.4609, 126.5039]),
+  dirt_path_side: Object.freeze([136.5333, 101.0750, 66.5625]),
+  dirt_path_top: Object.freeze([148.2930, 121.6953, 65.3281]),
   barrel_top: Object.freeze([134.5156, 100.5391, 58.4961]),
   barrel_bottom: Object.freeze([115.5781, 85.4219, 48.8477]),
   barrel_side: Object.freeze([107.8750, 81.3125, 50.1641]),
@@ -155,6 +165,7 @@ export const CAMP_OPAQUE_CELLS = Object.freeze({
   spruce_door_top: 256, spruce_door_bottom: 256,
   oak_trapdoor: 220,
   ladder: 144,
+  coarse_dirt: 256, gravel: 256, dirt_path_side: 240, dirt_path_top: 256,
   barrel_top: 256, barrel_bottom: 256, barrel_side: 256, barrel_top_open: 256,
   crafting_table_top: 256, crafting_table_side: 256, crafting_table_front: 256,
   furnace_top: 256, furnace_side: 256, furnace_front: 256, furnace_front_on: 256,

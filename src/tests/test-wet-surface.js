@@ -35,14 +35,15 @@ REG.freeze();
 
 // ---------- 分类覆盖（Review Focus #1）----------
 
-test('wet class: 全部 opaque/cutout 方块都已显式分类（193 项）', () => {
+test('wet class: 全部 opaque/cutout 方块都已显式分类（203 项）', () => {
   const target = BLOCKS.filter((b) => b.cullMode === 'opaque' || b.cullMode === 'cutout');
   // ⚠️ 2026-11-29（沙漠兵营 P1 Task 1）：9 项新方块全是 opaque/cutout ⇒ 150 → 159
   //    （opaque 105+2 石墙 = 107，cutout 45+7 = 52）。
   // ⚠️ 同日 Task 2：7 项全是 cutout ⇒ 159 → 166（cutout 52+7 = 59）。
   // ⚠️ 同日 Task 3：27 项中 5 opaque（4 砂岩整块 + 砂岩墙）+ 22 cutout
   //    ⇒ 166 → 193（opaque 107+5 = 112，cutout 59+22 = 81）。
-  assertEqual(target.length, 193, 'opaque 112 + cutout 81');
+  // ⚠️ 同日 Task 4：10 项全 opaque ⇒ 193 → 203（opaque 112+10 = 122）。
+  assertEqual(target.length, 203, 'opaque 122 + cutout 81');
   const missing = target.filter((b) => WET_CLASS_DATA[b.name] === undefined).map((b) => b.name);
   assertEqual(missing.join(','), '', '未分类方块');
   const names = new Set(target.map((b) => b.name));
