@@ -98,6 +98,28 @@ export const CAMP_BUILDINGS = Object.freeze({
   }),
 });
 
+/**
+ * 逐件冻结指标 —— **实测值**（`npm run camp -- --census` 可复现）。
+ *
+ * 烘焙器与 `check:data` 都比它：改了素材 / 映射表 / 算法后产物会变，
+ * 而格数可能仍然「看着合理」⇒ 必须有逐项冻结才能抓到。
+ *
+ * ⚠️ **loX/hiX 与 loZ/hiZ 不对称是正常的**：偶数跳度居中后必然偏一格
+ *    （如 width=26 ⇒ loX=-12, hiX=13）。P3 的布局要用精确 bbox，不能只存半宽。
+ * ⚠️ **dropped 全是 minecolonies hut 逻辑桩**（13 格），不是映射漏项 ——
+ *    映射漏项会 throw 而不是计入 dropped。
+ */
+export const CAMP_METRICS = Object.freeze({
+  campLighthouse: Object.freeze({ cells: 1547, dropped: 1, sourceNonAir: 1548, width: 13, height: 28, depth: 18, paletteSize: 23, loX: -6, hiX: 6, loZ: -8, hiZ: 9, minY: 1, maxY: 28 }),
+  campGuardTower: Object.freeze({ cells: 553, dropped: 1, sourceNonAir: 554, width: 7, height: 27, depth: 7, paletteSize: 15, loX: -3, hiX: 3, loZ: -3, hiZ: 3, minY: 1, maxY: 27 }),
+  campBarracks: Object.freeze({ cells: 2234, dropped: 3, sourceNonAir: 2237, width: 26, height: 14, depth: 12, paletteSize: 13, loX: -12, hiX: 13, loZ: -5, hiZ: 6, minY: 1, maxY: 14 }),
+  campArchery: Object.freeze({ cells: 2034, dropped: 1, sourceNonAir: 2035, width: 26, height: 14, depth: 12, paletteSize: 21, loX: -12, hiX: 13, loZ: -5, hiZ: 6, minY: 1, maxY: 14 }),
+  campCombatAcademy: Object.freeze({ cells: 2046, dropped: 1, sourceNonAir: 2047, width: 26, height: 14, depth: 12, paletteSize: 19, loX: -12, hiX: 13, loZ: -5, hiZ: 6, minY: 1, maxY: 14 }),
+  campBarracksTower: Object.freeze({ cells: 637, dropped: 2, sourceNonAir: 639, width: 11, height: 19, depth: 11, paletteSize: 16, loX: -5, hiX: 5, loZ: -5, hiZ: 5, minY: 1, maxY: 19 }),
+  campGatehouse: Object.freeze({ cells: 675, dropped: 1, sourceNonAir: 676, width: 18, height: 19, depth: 6, paletteSize: 19, loX: -8, hiX: 9, loZ: -2, hiZ: 3, minY: 1, maxY: 19 }),
+  campStable: Object.freeze({ cells: 512, dropped: 3, sourceNonAir: 515, width: 16, height: 20, depth: 16, paletteSize: 15, loX: -7, hiX: 8, loZ: -7, hiZ: 8, minY: 1, maxY: 20 }),
+});
+
 /** 源蓝图完整路径 */
 export function campSourcePath(key) {
   return path.join(CAMP_SRC_DIR, `${key}.blueprint`);
@@ -155,6 +177,7 @@ export function campInputFingerprint() {
   parts.push(`floorMaxY:${CAMP_FLOOR_MAX_Y}`);
   parts.push(`railSuffixes:${JSON.stringify(CAMP_RAIL_SUFFIXES)}`);
   parts.push(`railNames:${JSON.stringify(CAMP_RAIL_NAMES)}`);
+  parts.push(`metrics:${JSON.stringify(CAMP_METRICS)}`);
   return {
     input: crypto.createHash('sha256').update(parts.join('|')).digest('hex'),
     sources,
