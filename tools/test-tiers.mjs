@@ -217,7 +217,7 @@ export const UNIT_NODE_SAFE = [
   'test-lighting.js', 'test-load-progress.js', 'test-load-watchdog.js', 'test-medieval-ship.js',
   'test-mesher.js', 'test-minimap.js', 'test-molang.js', 'test-moonlight.js', 'test-storm-lance.js',
   // 批次一：native_ biome 斑块场（three-free 纯函数 + Perlin，Node 可跑）
-  'test-native-biome.js', 'test-block-support.js',
+  'test-native-biome.js', 'test-block-support.js', 'test-passive.js',
   // v3.44：「普通」环境风格（ASHLAR 光影移植）—— 纯数据/纯函数，Node 可跑
   'test-normal-style.js',
   // v3.51：光影微调参数表（three-free 纯数据 + 纯函数，Node 可跑）
