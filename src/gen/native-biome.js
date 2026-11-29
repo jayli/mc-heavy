@@ -32,7 +32,14 @@
 // ⚠️ 第一版曾把阈值取在 ±2.x（照 sin/cos 的 ±4 值域），结果 snowy/taiga 占比恒 0 ——
 // 「断言描述想象中的世界」那条坑。**改阈值前先打印实际分布**。
 import { getBiome, noise } from './noise.js';
-import { generateHeight, TERRAIN_HEIGHT_PARAMS } from './terrain.js';
+import { TERRAIN_HEIGHT_PARAMS } from './terrain-params.js';
+
+// ⚠️ **不得 import terrain.js**：terrain.fillColumn 要读本模块的 nativeBiomeOf /
+// nativeHeightOf，反向 import 会成环（ESM 循环下 TERRAIN_HEIGHT_PARAMS 可能拿到
+// undefined，形态是「高度全 NaN」而不是报错）。故参数表抽到 terrain-params.js，
+// 两边都从那里读 —— 仍是单一权威（红线 1）。
+// generateHeight 同理：本模块内联它的公式（与 terrain.generateHeightForBiome 逐字相同，
+// 由 test-native-biome 的「未借地格高度逐位不变」断言钉住）。
 
 /** native_ biome 的标定常量（唯一权威，禁止在第二处写字面量） */
 export const NATIVE_BIOME_PARAMS = Object.freeze({
@@ -186,14 +193,16 @@ export function nativeBiomeOf(x, z, seed) {
  */
 export function nativeHeightOf(x, z, seed) {
   const biome = nativeBiomeOf(x, z, seed);
-  if (!isNativeBiome(biome)) return generateHeight(x, z, seed);
-  const P = NATIVE_BIOME_PARAMS;
-  // 基底沿用既有 biome 调整（DESERT/SWAMP 系数），再叠加 native 整形
   const base = getBiome(x, z, seed);
   const T = TERRAIN_HEIGHT_PARAMS;
+  // 基底：与 terrain.generateHeightForBiome 逐字相同的公式（内联而非 import，避开循环）。
+  // 未借地的格直接返回它 ⇒ 与 generateHeight 逐位相等（既有存档不漂移）。
   let h = Math.floor(noise(x, z, seed, T.COARSE_SCALE) + noise(x, z, seed, T.FINE_SCALE) * T.FINE_WEIGHT);
   if (base === 'DESERT') h = Math.floor(h * T.DESERT_FACTOR + T.DESERT_OFFSET);
   if (base === 'SWAMP') h = Math.floor(h * T.SWAMP_FACTOR + T.SWAMP_OFFSET);
+  if (base === 'CITY') h = Math.floor(h * T.CITY_FACTOR + T.CITY_OFFSET);
+  if (!isNativeBiome(biome)) return h;
+  const P = NATIVE_BIOME_PARAMS;
   if (biome === 'native_mountain') {
     const ramp = Math.min(1, Math.max(0, (P.PATCH_LO - nativePatchAt(x, z, seed)) / P.MTN_RAMP));
     return Math.floor(h + ramp * P.MTN_GAIN);

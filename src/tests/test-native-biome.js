@@ -8,7 +8,12 @@
 import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import { getBiome } from '../gen/noise.js';
-import { generateHeight } from '../gen/terrain.js';
+import { generateHeight, fillColumn, surfaceTypeOfBiome } from '../gen/terrain.js';
+import { carveCaves } from '../gen/caves.js';
+import { ChunkColumn } from '../voxel/chunk-column.js';
+import { createRegistry } from '../voxel/block-registry.js';
+import { BLOCKS } from '../voxel/blocks-data.js';
+import { WORLD_MIN_Y, WORLD_MAX_Y, SEA_Y } from '../voxel/constants.js';
 import {
   NATIVE_BIOME_PARAMS, nativeBiomeOf, nativePatchAt, nativeHeightOf, isNativeBiome,
 } from '../gen/native-biome.js';
@@ -98,4 +103,107 @@ test('native biome: 确定性（同 seed 同坐标逐位相同，红线 2）', (
 
 test('native biome: 山地抬升常量是 +16（用户裁决，不是 +30）', () => {
   assertEqual(NATIVE_BIOME_PARAMS.MTN_GAIN, 16);
+});
+
+// ---------------------------------------------------------------------------
+// Task 2：高度分布 / 可走性 / 选址平整度门 / GEN 预算 / 地表映射
+// ---------------------------------------------------------------------------
+
+function makeRegistry() {
+  const reg = createRegistry();
+  for (const def of BLOCKS) reg.register(def.name, def);
+  reg.freeze();
+  return reg;
+}
+
+test('native biome: 高度分布命中标定（max=29、越界 0）', () => {
+  let mn = Infinity, mx = -Infinity, over = 0, under = 0;
+  for (let x = -400; x < 400; x += 2) {
+    for (let z = -400; z < 400; z += 2) {
+      const h = nativeHeightOf(x, z, SEED);
+      if (h < mn) mn = h;
+      if (h > mx) mx = h;
+      if (h > WORLD_MAX_Y - 4) over++;
+      if (h < WORLD_MIN_Y + 2) under++;
+    }
+  }
+  assertEqual(mx, 29, '山地 +16 后高度上限');
+  assertEqual(mn, -15, '深度下限不变');
+  assertEqual(over, 0, '不得超顶部可用带');
+  assertEqual(under, 0, '不得穿底部');
+});
+
+test('native biome: 可走性（逐格落差 >1 占比在标定区间）', () => {
+  let cliff = 0, pairs = 0;
+  for (let x = -400; x < 400; x += 2) {
+    for (let z = -400; z < 400; z += 2) {
+      pairs++;
+      if (Math.abs(nativeHeightOf(x + 1, z, SEED) - nativeHeightOf(x, z, SEED)) > 1) cliff++;
+    }
+  }
+  const pct = cliff / pairs * 100;
+  // 实测 0.46%（现状 0.19%）；区间 ±25%
+  assertTrue(pct >= 0.35 && pct <= 0.60, `落差 >1 占比 ${pct.toFixed(2)}% 须在 [0.35,0.60]`);
+});
+
+test('native biome: 选址平整度门不退化（house 12² span<=3）', () => {
+  // 确定性取样（不用 Math.random，否则无法区分 flake 与真失败）
+  let hit = 0;
+  const SAMPLES = 600, HALF = 6;
+  for (let i = 0; i < SAMPLES; i++) {
+    const cx = ((i * 137) % 1600) - 800, cz = ((i * 311) % 1600) - 800;
+    let min = Infinity, max = -Infinity, wet = false;
+    for (let x = cx - HALF; x <= cx + HALF && !wet; x += 2) {
+      for (let z = cz - HALF; z <= cz + HALF; z += 2) {
+        const h = nativeHeightOf(x, z, SEED);
+        if (h < SEA_Y) { wet = true; break; }
+        if (h < min) min = h;
+        if (h > max) max = h;
+      }
+    }
+    if (!wet && max - min <= 3) hit++;
+  }
+  const pct = hit / SAMPLES * 100;
+  // 实测 45.8%（现状 47.2%）
+  assertTrue(pct >= 44 && pct <= 49, `house 命中率 ${pct.toFixed(1)}% 须在 [44,49]`);
+});
+
+test('native biome: 四档地表映射均已登记', () => {
+  assertEqual(surfaceTypeOfBiome('native_snowy'), 'snow_grass');
+  assertEqual(surfaceTypeOfBiome('native_taiga'), 'grass');
+  assertEqual(surfaceTypeOfBiome('native_birch'), 'grass');
+  assertEqual(surfaceTypeOfBiome('native_mountain'), 'stone');
+});
+
+test('native biome: fillColumn 已接入 native 判定（雪原地表真的出现）', () => {
+  const reg = makeRegistry();
+  const snowId = reg.idOf('snow_grass');
+  let snowCells = 0;
+  // 扫 40×40 列找雪原（实测占比 2.4%，400 列足够命中）
+  for (let i = 0; i < 400 && snowCells === 0; i++) {
+    const cx = (i * 7) % 40 - 20, cz = (i * 13) % 40 - 20;
+    const col = new ChunkColumn(cx, cz);
+    fillColumn(col, SEED, reg);
+    for (let k = 0; k < col.blocks.length; k++) if (col.blocks[k] === snowId) snowCells++;
+  }
+  assertTrue(snowCells > 0, 'fillColumn 必须能生成 snow_grass 地表（否则 native 判定未接入）');
+});
+
+test('native biome: GEN 预算 p95 < 8ms（400 列 fillColumn+carveCaves）', () => {
+  const reg = makeRegistry();
+  const gen = (cx, cz) => {
+    const c = new ChunkColumn(cx, cz);
+    fillColumn(c, SEED, reg); carveCaves(c, SEED);
+    return c;
+  };
+  gen(0, 0);
+  const ts = [];
+  for (let i = 0; i < 400; i++) {
+    const t = performance.now();
+    gen((i * 7) % 60 - 30, (i * 13) % 60 - 30);
+    ts.push(performance.now() - t);
+  }
+  ts.sort((a, b) => a - b);
+  const p95 = ts[Math.floor(ts.length * 0.95)];
+  assertTrue(p95 < 8, `GEN p95=${p95.toFixed(3)}ms 必须 < 8ms`);
 });

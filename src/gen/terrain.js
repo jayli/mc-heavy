@@ -3,28 +3,12 @@
 // Worker 同构：本文件不得 import three。
 import { seededRandom, noise, getBiome } from './noise.js';
 import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../voxel/constants.js';
+import { nativeBiomeOf, nativeHeightOf } from './native-biome.js';
+import { TERRAIN_HEIGHT_PARAMS } from './terrain-params.js';
 
-/**
- * 地形高度参数（唯一权威）。
- *
- * ⚠️ **两个消费方**：`generateHeightForBiome`（CPU/Worker 生成侧）与 `render/ocean.js`
- * 的水面遮罩（TSL 着色器）。着色器无法调 JS 函数，只能同构实现 —— 数值常量必须从这里读。
- * 各写一份字面量会漂移出「生成侧的地形与水面遮罩判的不是同一套高度」的撕裂
- * （后果：陆地上出现假水面 / 真实湖泊失去水面，肉眼只觉得「水怪怪的」）。
- */
-export const TERRAIN_HEIGHT_PARAMS = Object.freeze({
-  /** 低频噪声 scale（地形大体轮廓） */
-  COARSE_SCALE: 0.08,
-  /** 高频噪声 scale（地形细节），权重 3 */
-  FINE_SCALE: 0.02,
-  FINE_WEIGHT: 3,
-  /** DESERT：`floor(h * 0.5 + 2)` —— 压低且更平坦 */
-  DESERT_FACTOR: 0.5, DESERT_OFFSET: 2,
-  /** SWAMP：`floor(h * 0.3 - 2)` —— 显著压低形成低洼湿地 */
-  SWAMP_FACTOR: 0.3, SWAMP_OFFSET: -2,
-  /** CITY：`floor(h * 0.25 + 1)` —— 进一步压平（M2 城市区域；着色器侧算不出，见 noise.js BIOME_PARAMS） */
-  CITY_FACTOR: 0.25, CITY_OFFSET: 1,
-});
+// re-export：既有 39 个消费方的 `import { TERRAIN_HEIGHT_PARAMS } from './terrain.js'`
+// 路径一行未改，拿到的仍是同一个对象（红线 1：不得变成第二份权威）。
+export { TERRAIN_HEIGHT_PARAMS };
 
 /** 指定 biome 的地形高度（biome 调整规则与 mc-lite TerrainGen.generateHeight 一致） */
 export function generateHeightForBiome(x, z, seed, biome) {
@@ -47,6 +31,13 @@ const SURFACE_BY_BIOME = {
   DESERT: ['sand', 'sand'],
   AZALEA: ['moss', 'dirt'],
   SWAMP: ['swamp_grass', 'dirt'],
+  // ---- native_ 四档（批次一）----
+  // 判定与高度在 gen/native-biome.js（后置细分，既有 5 档逐位不变）。
+  // native_birch / native_taiga 沿用 grass 地表 —— 它们的差异在植被与高度，不在地表方块。
+  native_snowy: ['snow_grass', 'dirt'],
+  native_taiga: ['grass', 'dirt'],
+  native_birch: ['grass', 'dirt'],
+  native_mountain: ['stone', 'stone'],
 };
 
 /**
@@ -78,8 +69,10 @@ export function fillColumn(column, seed, registry) {
   for (let lx = 0; lx < 16; lx++) {
     for (let lz = 0; lz < 16; lz++) {
       const wx = column.cx * 16 + lx, wz = column.cz * 16 + lz;
-      const biome = getBiome(wx, wz, seed);
-      const h = generateHeight(wx, wz, seed);
+      // 批次一：改读 native 判定（后置细分）。未被借地的格 h 与 generateHeight 逐位相等，
+      // 故既有存档的 edits diff 不漂移。**generateHeight 本体一行未改**（39 个消费方的入口）。
+      const biome = nativeBiomeOf(wx, wz, seed);
+      const h = nativeHeightOf(wx, wz, seed);
       const [surfId, subId] = surfIds[biome];
 
       if (h < SEA_Y) {
