@@ -31,6 +31,7 @@ import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { NbtReader } from './nbt-reader.mjs';
 import { classify, isAir } from './camp-classify.mjs';
+import { rotateOffset } from '../src/mesh/mesher.js';
 import {
   CAMP_BUILDINGS, CAMP_STRIDE, CAMP_META, CAMP_METRICS,
   campSourcePath, campOutputPath, campInputFingerprint, fileSha256,
@@ -143,6 +144,47 @@ function bakeOne(key) {
   return {
     json: { version: 1, stride: CAMP_STRIDE, floorRow: 1, palette, blocks },
     metrics,
+    // 供 variantOf 旋转用（基准朝向的格列表，已居中）
+    cells, dropped, sourceNonAir,
+  };
+}
+
+/**
+ * 基准格列表 + 旋转 o → 产物 JSON（照 bake-town.mjs 的 variantOf）。
+ *
+ * ⚠️ **meta 必须同步 `(meta + o) & 3`**：产物内部的台阶/栏杆自身朝向也要转，
+ *    只转坐标不转 meta 会让建筑转了而台阶没转 ⇒ 朝向错乱。
+ * ⚠️ **旋转后重新居中**：偶数跳度的 bbox 旋转后中心会偏，不重居中会让落位偏一格。
+ */
+function variantOf(base, o) {
+  const rotated = base.cells.map((c) => {
+    const [rx, , rz] = rotateOffset(c.x, 0, c.z, o);
+    return { x: rx, y: c.y, z: rz, name: c.name, meta: (c.meta + o) & 3 };
+  });
+  let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity;
+  let mny = Infinity, mxy = -Infinity;
+  for (const c of rotated) {
+    if (c.x < mnx) mnx = c.x; if (c.x > mxx) mxx = c.x;
+    if (c.z < mnz) mnz = c.z; if (c.z > mxz) mxz = c.z;
+    if (c.y < mny) mny = c.y; if (c.y > mxy) mxy = c.y;
+  }
+  const shiftX = Math.floor((mnx + mxx) / 2), shiftZ = Math.floor((mnz + mxz) / 2);
+  const palette = [], pi = new Map();
+  const blocks = [];
+  for (const c of rotated) {
+    let k = pi.get(c.name);
+    if (k === undefined) { k = palette.length; palette.push(c.name); pi.set(c.name, k); }
+    blocks.push(c.x - shiftX, c.y, c.z - shiftZ, k, c.meta);
+  }
+  return {
+    json: { version: 1, stride: CAMP_STRIDE, floorRow: 1, palette, blocks },
+    metrics: {
+      cells: rotated.length, dropped: base.dropped, sourceNonAir: base.sourceNonAir,
+      width: mxx - mnx + 1, height: mxy - mny + 1, depth: mxz - mnz + 1,
+      paletteSize: palette.length,
+      loX: mnx - shiftX, hiX: mxx - shiftX, loZ: mnz - shiftZ, hiZ: mxz - shiftZ,
+      minY: mny, maxY: mxy,
+    },
   };
 }
 
@@ -161,13 +203,18 @@ function assertMetrics(key, got) {
 function bake() {
   const records = {};
   for (const [key, def] of Object.entries(CAMP_BUILDINGS)) {
-    const { json, metrics } = bakeOne(key);
+    // 旋转变体：源同 `rotateFrom` 指的那件，烘焙期转好（运行期零旋转逻辑，红线 3）
+    const base = bakeOne(def.rotateFrom ?? key);
+    const { json, metrics } = def.rotate
+      ? variantOf(base, def.rotate)
+      : base;
     if (!AS_CENSUS) assertMetrics(key, metrics);
     records[key] = {
       source: def.source,
-      sourceSha256: fileSha256(campSourcePath(key)),
+      sourceSha256: fileSha256(campSourcePath(def.rotateFrom ?? key)),
       out: def.out,
       role: def.role,
+      rotate: def.rotate ?? 0,
       ...metrics,
     };
     if (!AS_CENSUS) {

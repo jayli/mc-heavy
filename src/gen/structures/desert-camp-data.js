@@ -43,12 +43,20 @@ export const DESERT_CAMP_SPANS = Object.freeze([5, 6, 7, 8]);
 export const DESERT_CAMP_MAX_GAP = 200;
 
 /**
+ * 营地最高点相对 `floorY` 的高度（格）= 灯塔 28。
+ * 供空岛压制判据用（照 RUINED_CITADEL_HEIGHT - FLOOR_ROW 的口径）。
+ * ⚠️ 取产物实测的最高 height（campLighthouse 28），不是猜的。
+ */
+export const DESERT_CAMP_MAX_HEIGHT = 28;
+
+/**
  * 8 件建筑的 key（与 `assets/structures/camp.meta.json` 的 buildings 键一致）。
  * ⚠️ 顺序确定性：布局按此顺序遍历。
  */
 export const DESERT_CAMP_KEYS = Object.freeze([
   'campLighthouse', 'campGuardTower', 'campBarracks', 'campArchery',
   'campCombatAcademy', 'campBarracksTower', 'campGatehouse', 'campStable',
+  'campGatehouseO1',
 ]);
 
 /**
@@ -61,6 +69,7 @@ export const DESERT_CAMP_KEYS = Object.freeze([
  *
  * ⚠️ **loX/hiX 不对称是正常的**：偶数跳度居中后必然偏一格（width=26 ⇒ loX=-12, hiX=13）。
  * 布局判据必须用精确 bbox，**不能用 width/2 当对称半宽**。
+ * ⚠️ **8 个 key 全用到**（campGatehouse 的基准朝向未用，用的是它的 o=1 变体）。
  */
 export const DESERT_CAMP_BBOX = Object.freeze({
   campLighthouse: Object.freeze({ loX: -6, hiX: 6, loZ: -8, hiZ: 9, height: 28 }),
@@ -71,4 +80,9 @@ export const DESERT_CAMP_BBOX = Object.freeze({
   campBarracksTower: Object.freeze({ loX: -5, hiX: 5, loZ: -5, hiZ: 5, height: 19 }),
   campGatehouse: Object.freeze({ loX: -8, hiX: 9, loZ: -2, hiZ: 3, height: 19 }),
   campStable: Object.freeze({ loX: -7, hiX: 8, loZ: -7, hiZ: 8, height: 20 }),
+  // 城门楼的 o=1 变体：**烘焙期已旋转并重居中**，故它是独立产物有自己的 bbox。
+  // ⚠️ **不能用 rotatedBBox('campGatehouse', 1) 算它**：那个函数旋转后**不重居中**
+  //    （得 z[-9,8]），而烘焙重居中后是 z[-8,9] —— 偶数跳度下中心约定差 1 格。
+  //    两者跳度相同（6×18）但偏移不同，用错会让建筑偏一格。
+  campGatehouseO1: Object.freeze({ loX: -2, hiX: 3, loZ: -8, hiZ: 9, height: 19 }),
 });

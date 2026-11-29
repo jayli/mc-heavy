@@ -7,6 +7,7 @@
       "sourceSha256": "15f32852d853a5c1f833cc7ab173f7aa505ef2d2c7f0b8408078aea22d6c4dd8",
       "out": "camp_lighthouse.json",
       "role": "center",
+      "rotate": 0,
       "cells": 1547,
       "dropped": 1,
       "sourceNonAir": 1548,
@@ -26,6 +27,7 @@
       "sourceSha256": "1ff1d36f56734afda8acb8207acee6c4bb4744fb5d5db8089101c348881e49ab",
       "out": "camp_guard_tower.json",
       "role": "corner",
+      "rotate": 0,
       "cells": 553,
       "dropped": 1,
       "sourceNonAir": 554,
@@ -45,6 +47,7 @@
       "sourceSha256": "d010b8fc0d91d60b5697ec3c379b4eddc3d414acd220beb73c485bd7c18e0ad7",
       "out": "camp_barracks.json",
       "role": "ring",
+      "rotate": 0,
       "cells": 2234,
       "dropped": 3,
       "sourceNonAir": 2237,
@@ -64,6 +67,7 @@
       "sourceSha256": "8540b7927e8933528d7632e38a79cc899477447de5719f696987863a20ad16ab",
       "out": "camp_archery.json",
       "role": "ring",
+      "rotate": 0,
       "cells": 2034,
       "dropped": 1,
       "sourceNonAir": 2035,
@@ -83,6 +87,7 @@
       "sourceSha256": "49a8961447d6fce39a7a1279312a3565634ca4ac07cf0a4dd7ae36ee37815fb8",
       "out": "camp_combat_academy.json",
       "role": "ring",
+      "rotate": 0,
       "cells": 2046,
       "dropped": 1,
       "sourceNonAir": 2047,
@@ -102,6 +107,7 @@
       "sourceSha256": "2fdc9f655a59a1629f6eedb13cb68c3bbe4d03f18e1178bc1165ba1d206e4b43",
       "out": "camp_barracks_tower.json",
       "role": "ring",
+      "rotate": 0,
       "cells": 637,
       "dropped": 2,
       "sourceNonAir": 639,
@@ -121,6 +127,7 @@
       "sourceSha256": "079057232ba42fe66b154faeaad485585b5f1e3bab9e01104c3b02c095fa7d98",
       "out": "camp_gatehouse.json",
       "role": "ring",
+      "rotate": 0,
       "cells": 675,
       "dropped": 1,
       "sourceNonAir": 676,
@@ -140,6 +147,7 @@
       "sourceSha256": "d81356cd9a0f3de2ef4468847994b3970f259758edb51d1cac425ff46fa60edd",
       "out": "camp_stable.json",
       "role": "ring",
+      "rotate": 0,
       "cells": 512,
       "dropped": 3,
       "sourceNonAir": 515,
@@ -153,10 +161,30 @@
       "hiZ": 8,
       "minY": 1,
       "maxY": 20
+    },
+    "campGatehouseO1": {
+      "source": "ancientathens/military/gatehouse1.blueprint",
+      "sourceSha256": "079057232ba42fe66b154faeaad485585b5f1e3bab9e01104c3b02c095fa7d98",
+      "out": "camp_gatehouse_o1.json",
+      "role": "ring",
+      "rotate": 1,
+      "cells": 675,
+      "dropped": 1,
+      "sourceNonAir": 676,
+      "width": 6,
+      "height": 19,
+      "depth": 18,
+      "paletteSize": 19,
+      "loX": -2,
+      "hiX": 3,
+      "loZ": -8,
+      "hiZ": 9,
+      "minY": 1,
+      "maxY": 19
     }
   },
   "fingerprints": {
-    "input": "e185d5f15a84efcf2e676770d8964c89e2bf65dfbd43fec222a24d98d2b322e0",
+    "input": "325d5eb35f46c66c6972ae006ea1dbeac58948980fb929468ade0bf3258b438c",
     "sources": {
       "campLighthouse": "15f32852d853a5c1f833cc7ab173f7aa505ef2d2c7f0b8408078aea22d6c4dd8",
       "campGuardTower": "1ff1d36f56734afda8acb8207acee6c4bb4744fb5d5db8089101c348881e49ab",
@@ -165,7 +193,8 @@
       "campCombatAcademy": "49a8961447d6fce39a7a1279312a3565634ca4ac07cf0a4dd7ae36ee37815fb8",
       "campBarracksTower": "2fdc9f655a59a1629f6eedb13cb68c3bbe4d03f18e1178bc1165ba1d206e4b43",
       "campGatehouse": "079057232ba42fe66b154faeaad485585b5f1e3bab9e01104c3b02c095fa7d98",
-      "campStable": "d81356cd9a0f3de2ef4468847994b3970f259758edb51d1cac425ff46fa60edd"
+      "campStable": "d81356cd9a0f3de2ef4468847994b3970f259758edb51d1cac425ff46fa60edd",
+      "campGatehouseO1": "079057232ba42fe66b154faeaad485585b5f1e3bab9e01104c3b02c095fa7d98"
     }
   }
 }

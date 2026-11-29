@@ -96,6 +96,15 @@ export const CAMP_BUILDINGS = Object.freeze({
     source: 'fortress/military/stable2.blueprint',
     style: 'fortress', out: 'camp_stable.json', role: 'ring',
   }),
+  // 城门楼的 o=1 旋转变体（槽位要它贴东缘，转 90°）。
+  // ⚠️ **烘焙期转好**（照 medieval_ship_o0..o3 先例）：运行期逐格旋转是 GEN 热路径
+  //    上的额外计算（红线 3），而给 rasterizeStructure 加 orient 参数会动既有 8 个调用点。
+  // ⚠️ **只烘需要的朝向**：11 个槽位里只有它非基准朝向 ⇒ 多 1 个变体，不是 8×4=32 个。
+  campGatehouseO1: Object.freeze({
+    source: 'ancientathens/military/gatehouse1.blueprint',
+    style: 'ancientathens', out: 'camp_gatehouse_o1.json', role: 'ring',
+    rotateFrom: 'campGatehouse', rotate: 1,
+  }),
 });
 
 /**
@@ -118,11 +127,13 @@ export const CAMP_METRICS = Object.freeze({
   campBarracksTower: Object.freeze({ cells: 637, dropped: 2, sourceNonAir: 639, width: 11, height: 19, depth: 11, paletteSize: 16, loX: -5, hiX: 5, loZ: -5, hiZ: 5, minY: 1, maxY: 19 }),
   campGatehouse: Object.freeze({ cells: 675, dropped: 1, sourceNonAir: 676, width: 18, height: 19, depth: 6, paletteSize: 19, loX: -8, hiX: 9, loZ: -2, hiZ: 3, minY: 1, maxY: 19 }),
   campStable: Object.freeze({ cells: 512, dropped: 3, sourceNonAir: 515, width: 16, height: 20, depth: 16, paletteSize: 15, loX: -7, hiX: 8, loZ: -7, hiZ: 8, minY: 1, maxY: 20 }),
+  campGatehouseO1: Object.freeze({ cells: 675, dropped: 1, sourceNonAir: 676, width: 6, height: 19, depth: 18, paletteSize: 19, loX: -2, hiX: 3, loZ: -8, hiZ: 9, minY: 1, maxY: 19 }),
 });
 
-/** 源蓝图完整路径 */
+/** 源蓝图完整路径（旋转变体指向它的源件 —— 变体没有自己的入库文件） */
 export function campSourcePath(key) {
-  return path.join(CAMP_SRC_DIR, `${key}.blueprint`);
+  const def = CAMP_BUILDINGS[key];
+  return path.join(CAMP_SRC_DIR, `${def?.rotateFrom ?? key}.blueprint`);
 }
 /** 产物完整路径 */
 export function campOutputPath(key) {

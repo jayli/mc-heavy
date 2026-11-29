@@ -27,7 +27,15 @@
 import { generateHeight } from '../terrain.js';
 import { getBiome } from '../noise.js';
 import { SEA_Y } from '../../voxel/constants.js';
-import { REGION_SIZE, CITY_TRANSITION_SIZE } from './region-config.js';
+import { REGION_SIZE, CITY_TRANSITION_SIZE, LANDMARK_OFFSET } from './region-config.js';
+import { computeRegionLocalGiantPyramid, PYRAMID_HALF } from './giant-pyramid.js';
+import { computeSkyCandidates } from './sky-structures.js';
+import { getRegionSeededCenter } from './region-center.js';
+import { LANDMARK_CLEARANCE } from './landmark-circles.js';
+import {
+  getPyramidCenterInRegion, getFrozenMountainCenterInRegion,
+  getPlainLandCenterInRegion, getIslandCenterInRegion,
+} from './landmarks.js';
 import { getCityBoundsForSeed } from './city-layout.js';
 import {
   computeRuinedCitadelAnchor, RUINED_CITADEL_HALF_X, RUINED_CITADEL_HALF_Z,
@@ -40,7 +48,7 @@ import { computeArenaAnchor, ARENA_HALF_X, ARENA_HALF_Z } from './arena.js';
 import { computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS } from './shallow-water-tarns.js';
 import { isTarnZone, computeTarnZone, TARN_ZONE_RADIUS } from './tarn-zone.js';
 import {
-  DESERT_CAMP_HALF, DESERT_CAMP_SPANS, DESERT_CAMP_MAX_GAP,
+  DESERT_CAMP_HALF, DESERT_CAMP_SPANS, DESERT_CAMP_MAX_GAP, DESERT_CAMP_MAX_HEIGHT,
 } from './desert-camp-data.js';
 
 const CITY_CLEARANCE = CITY_TRANSITION_SIZE;
@@ -150,8 +158,7 @@ export function desertCampCandidateValid(wx, wz, span, seed) {
  *
  * @returns {{wx:number, wz:number, floorY:number, span:number}|null} 找不到返回 null（不阻断 GEN）
  *
- * ## 实测（8 seed，先严后松档）
- * | seed | camp (wx,wz) | floorY | span | 距堡垒 |
+ * ## 实测（8 seed，先严后松档） * | seed | camp (wx,wz) | floorY | span | 距堡垒 |
  * |---|---|---:|---:|---:|
  * | 12345 | (-640,-71) | 4 | 5 | 171 |
  * | 99999 | (-233,197) | -1 | 7 | 105 |
@@ -165,6 +172,12 @@ export function desertCampCandidateValid(wx, wz, span, seed) {
  * ⚠️ **距堡垒 105~177 而不是紧贴**：AABB 不重叠要求 dx 或 dz 超「两半宽之和」
  *    （53+45=98 / 54+45=99），而斜方向候选要同时满足两个轴 ⇒ 实际净距比纸面大。
  *    用户说「旁边的相对空的位置」，105~177 格（约 6~11 个 chunk）仍在「旁边」语义内。
+ *
+ * ## layout 耗时实测（P4，交替对照 ON/OFF 各 2 轮）
+ * ON 中位 **13.84ms/region** vs OFF（不算 dcSuppress）**12.80** ⇒ 本结构增 ~1.04ms（8%）。
+ * 廉价距离门有效：远处 region **0.0002ms/次**，49 个 region 中 48 个全 false 早退。
+ * ⇒ 增量主要来自**锚点搜索本身**（环形候选 + 逐格精检），不是压制函数。
+ * ⚠️ 锚点有 memo（上限 64），同 seed 只算一次；上面对照是清缓存后的冷启动口径。
  */
 export function computeDesertCampAnchor(seed) {
   if (anchorMemo.has(seed)) return anchorMemo.get(seed);
@@ -287,4 +300,73 @@ export function desertCampOverlapsRegion(anchor, regionX, regionZ) {
   const rMinX = regionX * REGION_SIZE, rMaxX = rMinX + REGION_SIZE - 1;
   const rMinZ = regionZ * REGION_SIZE, rMaxZ = rMinZ + REGION_SIZE - 1;
   return minX <= rMaxX && maxX >= rMinX && minZ <= rMaxZ && maxZ >= rMinZ;
+}
+/**
+ * 本结构要压制哪些地标（layout 层用，照 `ruinedCitadelSuppressedLandmarks`）。
+ *
+ * ⚠️ **廉价距离门是性能关键**（ruined-citadel.js:490 记的实测教训）：本函数对**每个** region
+ * 都会被 `computeRegionLayout` 调用，而它内部要调 `computeRegionLocalGiantPyramid`（扫全区
+ * 沙漠）与 `computeSkyCandidates`（两个都是重函数）。不加门时废弃堡垒那次让
+ * `computeRegionLayout` 从 7.81 → 8.57ms/region，而 layout 在 GEN 计时路径上被 9 个邻域
+ * region 各调一次 ⇒ 会让 `lake-ripple.spec` 的波纹测量窗口被 layout 占满。
+ *
+ * ⚠️ **必须用「圆↔矩形相交」而不是「地标中心在占地内」**（大竞技场实测真缺陷）：
+ * 地标是「中心 + 半径」的圆，占地是矩形。plainLand 中心可能在占地外 1 格但半径 15
+ * 伸进来 ⇒ 中心判据漏压，实测 16 格植被穿模。
+ *
+ * @returns {{pyramid:boolean, frozenMountain:boolean, plainLand:boolean, island:boolean,
+ *           snowLand:boolean, giantPyramid:boolean, skyIslands:boolean}}
+ */
+export function desertCampSuppressedLandmarks(anchor, regionX, regionZ, seed) {
+  const out = {
+    pyramid: false, frozenMountain: false, plainLand: false, island: false,
+    snowLand: false, giantPyramid: false, skyIslands: false,
+  };
+  if (!anchor) return out;
+  const H = DESERT_CAMP_HALF;   // 营地方形对称 ⇒ x/z 同一个半宽
+
+  // 廉价门：region AABB 到营地矩形的最近距离 > 最大地标触及半径 ⇒ 全 false
+  const MAX_REACH = Math.max(...Object.values(LANDMARK_CLEARANCE)) + PYRAMID_HALF;
+  const regionMinX = regionX * REGION_SIZE, regionMaxX = regionMinX + REGION_SIZE - 1;
+  const regionMinZ = regionZ * REGION_SIZE, regionMaxZ = regionMinZ + REGION_SIZE - 1;
+  const gapX = Math.max(0, (anchor.wx - H) - regionMaxX, regionMinX - (anchor.wx + H));
+  const gapZ = Math.max(0, (anchor.wz - H) - regionMaxZ, regionMinZ - (anchor.wz + H));
+  if (Math.hypot(gapX, gapZ) > MAX_REACH) return out;
+
+  /** 圆↔矩形相交（地标圆心到营地矩形的最近距离 ≤ 半径） */
+  const hits = (cx, cz, r) => {
+    const dx = Math.max(0, Math.abs(cx - anchor.wx) - H);
+    const dz = Math.max(0, Math.abs(cz - anchor.wz) - H);
+    return Math.hypot(dx, dz) <= r;
+  };
+
+  const py = getPyramidCenterInRegion(regionX, regionZ, seed);
+  if (py && hits(py.cx, py.cz, LANDMARK_CLEARANCE.pyramid)) out.pyramid = true;
+  const fm = getFrozenMountainCenterInRegion(regionX, regionZ, seed);
+  if (fm && hits(fm.cx, fm.cz, LANDMARK_CLEARANCE.frozenMountain)) out.frozenMountain = true;
+  const plain = getPlainLandCenterInRegion(regionX, regionZ, seed);
+  if (plain && hits(plain.cx, plain.cz, LANDMARK_CLEARANCE.plainLand)) out.plainLand = true;
+  const isl = getIslandCenterInRegion(regionX, regionZ, seed);
+  if (isl && hits(isl.islandCx, isl.islandCz, LANDMARK_CLEARANCE.island)) out.island = true;
+  const raw = getRegionSeededCenter(regionX, regionZ, seed);
+  if (hits(raw.centerX + LANDMARK_OFFSET.SNOW_LAND_X, raw.centerZ + LANDMARK_OFFSET.SNOW_LAND_Z,
+    LANDMARK_CLEARANCE.snowLand)) {
+    out.snowLand = true;
+  }
+  // 巨型金字塔：方形占地，用方↔方相交（与 inGiantPyramidFootprint 同口径）
+  const gp = computeRegionLocalGiantPyramid(regionX, regionZ, seed);
+  if (gp && Math.abs(gp.wx - anchor.wx) <= PYRAMID_HALF + H
+    && Math.abs(gp.wz - anchor.wz) <= PYRAMID_HALF + H) out.giantPyramid = true;
+  // 空岛：本结构最高点是灯塔顶 floorY + 28（实测 world y ≈ 24~32），空岛底 y≥40
+  // ⇒ 当前恒不相撞。⚠️ 仍保留判据（照废弃堡垒 DR-6）：将来加高建筑时自动生效。
+  const topY = anchor.floorY + DESERT_CAMP_MAX_HEIGHT;
+  const sky = computeSkyCandidates(regionX, regionZ, seed).skyIslands;
+  for (let i = 0; i < sky.length; i += 5) {
+    const ox = sky[i] * 16 + 8, oz = sky[i + 1] * 16 + 8;
+    const bottomY = sky[i + 2], radius = sky[i + 3];
+    if (Math.abs(ox - anchor.wx) > radius + H) continue;
+    if (Math.abs(oz - anchor.wz) > radius + H) continue;
+    if (bottomY <= topY) { out.skyIslands = true; break; }
+  }
+  return out;
 }

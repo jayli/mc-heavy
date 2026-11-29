@@ -28,13 +28,14 @@ test('desert-camp layout: 11 座（1 灯塔 + 4 守卫塔 + 6 其他）', () => 
   for (const s of DESERT_CAMP_SLOTS) byKey.set(s.key, (byKey.get(s.key) || 0) + 1);
   assertEqual(byKey.get('campLighthouse'), 1, '灯塔恰好 1');
   assertEqual(byKey.get('campGuardTower'), 4, '守卫塔恰好 4');
-  // 其他 6 类各一座
+  // 其他 6 类各一座（城门楼用 o=1 变体 key，旋转已在烘焙期做完）
   for (const k of ['campBarracks', 'campArchery', 'campCombatAcademy',
-    'campBarracksTower', 'campGatehouse', 'campStable']) {
+    'campBarracksTower', 'campGatehouseO1', 'campStable']) {
     assertEqual(byKey.get(k), 1, `${k} 恰好 1 座`);
   }
-  // 8 个 key 全部用到（与产物清单一致）
-  assertEqual(byKey.size, DESERT_CAMP_KEYS.length, '8 类建筑全部有落位');
+  // 8 类建筑全部有落位（campGatehouse 的基准朝向未用，用的是变体）
+  assertEqual(byKey.size, 8, '8 类建筑全部有落位');
+  assertTrue(!byKey.has('campGatehouse'), '城门楼应用变体 key，不用基准朝向');
 });
 
 test('desert-camp layout: 灯塔在中心（dx=dz=0）', () => {
@@ -54,6 +55,8 @@ test('desert-camp layout: 四角守卫塔对称（±37, ±37）', () => {
 
 test('desert-camp layout: rotatedBBox 用真实 rotateOffset（不是宽高互换）', () => {
   // 实测 gatehouse（bbox x[-8,9] z[-2,3]）转 o=1 得 x[-2,3] z[-9,8]
+  // ⚠️ 这是**旋转后不重居中**的结果；烘焙变体会重居中（z[-8,9]）。
+  //    布局用变体 key + orient=0，不调本函数 —— 两者中心约定差 1 格。
   const b1 = rotatedBBox('campGatehouse', 1);
   assertEqual(b1.loX, -2); assertEqual(b1.hiX, 3);
   assertEqual(b1.loZ, -9); assertEqual(b1.hiZ, 8);

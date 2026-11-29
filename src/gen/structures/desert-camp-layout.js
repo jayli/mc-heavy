@@ -29,7 +29,8 @@ import { DESERT_CAMP_HALF, DESERT_CAMP_BBOX } from './desert-camp-data.js';
  *   · 四角 (±37,±37)：守卫塔 7×7×27（退线 5 格）
  *   · 北边 z=-28：兵营 x=-14、箭术场 x=+16（各 26×12）
  *   · 南边 z=+28：武学院 x=-14、马厩 x=+14
- *   · 东边 x=+32：城门楼 o=1（转 90° 后 6×18，贴东缘）
+ *   · 东边 x=+32：城门楼 **o=1 变体**（6×18，贴东缘）—— 旋转已在烘焙期做完，
+ *     故槽位 orient=0（运行期零旋转逻辑，红线 3）。
  *   · 西边 x=-32：兵营塔 11×11
  *
  * ⚠️ 顺序确定性：`computeDesertCampPlacements` 按此顺序输出，光栅化后写胜的顺序也由此定。
@@ -44,7 +45,7 @@ export const DESERT_CAMP_SLOTS = Object.freeze([
   Object.freeze({ key: 'campArchery', dx: 16, dz: -28, orient: 0, role: 'ring' }),
   Object.freeze({ key: 'campCombatAcademy', dx: -14, dz: 28, orient: 0, role: 'ring' }),
   Object.freeze({ key: 'campStable', dx: 14, dz: 28, orient: 0, role: 'ring' }),
-  Object.freeze({ key: 'campGatehouse', dx: 32, dz: 0, orient: 1, role: 'ring' }),
+  Object.freeze({ key: 'campGatehouseO1', dx: 32, dz: 0, orient: 0, role: 'ring' }),
   Object.freeze({ key: 'campBarracksTower', dx: -32, dz: 0, orient: 0, role: 'ring' }),
 ]);
 

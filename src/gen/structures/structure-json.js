@@ -10,6 +10,7 @@ import { resourceUrl } from '../../core/resource-url.js';
 // 里解析会失败 → 整个模块不加载 → **Worker 起不来 → 游戏白屏**（B1 教训，`check:arch` 抓不到
 // 这类运行时解析失败）。映射表与指纹留在 `tools/` 侧，纯数据在 `src/gen/structures/` 侧。
 import { KIT_VARIANTS } from './cloudland-kit-data.js';
+import { DESERT_CAMP_KEYS } from './desert-camp-data.js';
 // 城门竞技场的产物基名（纯数据、零 node 依赖）。
 // ⚠️ 与高台那批同一个理由：**不要 import `tools/arena-fingerprint.mjs`**（依赖 `node:fs`）。
 import { ARENA_VARIANTS } from './arena-variants.js';
@@ -102,6 +103,13 @@ for (const base of [
   ...KIT_VARIANTS.spire, ...KIT_VARIANTS.giantCloud,
 ]) {
   BASE_STRUCTURE_FILES[base] = `${base}.json`;
+}
+
+// 沙漠兵营（Desert Camp，2026-11-29）：从 `DESERT_CAMP_KEYS` 派生（同上理由）。
+// 命名约定：camelCase key → snake_case 文件名（`campLighthouse` → `camp_lighthouse.json`）。
+// ⚠️ 含城门楼的 o=1 旋转变体 `campGatehouseO1`（烘焙期已转好，运行期零旋转逻辑）。
+for (const key of DESERT_CAMP_KEYS) {
+  BASE_STRUCTURE_FILES[key] = `${key.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
 }
 
 export const STRUCTURE_FILES = Object.freeze(BASE_STRUCTURE_FILES);

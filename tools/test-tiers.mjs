@@ -233,6 +233,7 @@ export const UNIT_NODE_SAFE = [
   'test-desert-camp.js',
   'test-desert-camp-terrain.js',
   'test-desert-camp-layout.js',
+  'test-desert-camp-gen.js',
   'test-structure-json.js', 'test-structure-layout.js', 'test-sun-shade.js', 'test-tarn-altar.js',
   'test-tarn-terrain.js', 'test-tarn-zone-gen.js', 'test-tarn-zone.js', 'test-terrain.js',
   'test-tnt-chain.js', 'test-turret-top-bake.js', 'test-vegetation-leaves.js', 'test-vegetation.js',
