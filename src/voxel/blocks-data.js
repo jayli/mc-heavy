@@ -295,4 +295,27 @@ export const BLOCKS = [
   {"name":"cracked_stone_bricks","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
   {"name":"chiseled_stone_bricks","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
   {"name":"purpur_block","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  // ---- 沙漠兵营地带（Desert Camp，2026-11-29）----
+  // 设计稿：docs/superpowers/specs/2026-11-29-desert-camp-design.md §4.2
+  // 来源：MineColonies (ldtteam/minecolonies, GPL-3.0) 的 military 蓝图所需。
+  //
+  // ⚠️ **末尾追加**：前 159 项的 fingerprintOfPrefix 必须仍为 16d99151（旧存档按数字 id 读）。
+  // ⚠️ **非 box 几何必须显式 `opaque:false`**（走 cutout）—— 漏写会让 opaqueTable=1，
+  //    四项后果：面剔除 / AO / blocklight / 炮塔 LOS 与弹丸阻挡（最后一项改玩法）。
+  // ⚠️ **实心石墙是唯一例外**（`opaque:true`）：它要挡视线与弹丸。
+  // ⚠️ **不标 shadowCast:false**：那 14 项排除清单是 mc-lite 上游口径的封闭集
+  //    （check:data 的 [阴影投射] 契约钉住），MC 原版火把/栅栏/墙本就投影。
+  //
+  // 栅栏与栅栏门：本仓无开合状态机，栅栏门复用 fence 几何（有意偏离，§4.6）。
+  {"name":"oak_fence","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"fence"},
+  {"name":"dark_oak_fence","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"fence"},
+  {"name":"stone_brick_wall","solid":true,"cullMode":"opaque","opaque":true,"orientationModes":4,"geometry":"wall"},
+  {"name":"cobblestone_wall","solid":true,"cullMode":"opaque","opaque":true,"orientationModes":4,"geometry":"wall"},
+  {"name":"iron_bars","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"bars"},
+  // 火把 emissive=14 是 MC 原版值；solid:false —— 原版火把无碰撞箱（照 hanging_lamp）。
+  // ⚠️ 漏 emissive 的后果是**夜里营地全黑**，而格数/顶点数判据全绿（静默失效）。
+  {"name":"torch","solid":false,"cullMode":"cutout","opaque":false,"emissive":14,"orientationModes":4,"geometry":"torch"},
+  {"name":"wall_torch","solid":false,"cullMode":"cutout","opaque":false,"emissive":14,"orientationModes":4,"geometry":"torch"},
+  {"name":"oak_fence_gate","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"fence"},
+  {"name":"dark_oak_fence_gate","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"fence"},
 ];

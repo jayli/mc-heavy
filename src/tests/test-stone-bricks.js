@@ -232,6 +232,9 @@ test('stone-bricks: 新方块追加在 BLOCKS 末尾，既有 155 个 id 逐位�
   for (const [name, id] of Object.entries(FROZEN_IDS)) {
     assertEqual(BLOCKS.findIndex((b) => b.name === name), id, `${name} 的 id 必须恒为 ${id}`);
   }
-  assertEqual(BLOCKS.length, 159, '155 既有 + 4 新增');
-  assertDeepEqual(BLOCKS.slice(155).map((b) => b.name), NEW_BLOCKS, '新增 4 项按序追加在末尾');
+  // ⚠️ 2026-11-29（沙漠兵营 P1）：不再钉 `BLOCKS.length === 159` —— 那是「改动放大器」
+  //    （后续 Epic 末尾追加方块就必红，而本用例的意图是「那 4 项在 155..158」）。
+  //    改钉**区间**：石砖四项永占 155~158，末尾再追加多少项都不影响它。
+  assertTrue(BLOCKS.length >= 159, '至少 155 既有 + 4 新增');
+  assertDeepEqual(BLOCKS.slice(155, 159).map((b) => b.name), NEW_BLOCKS, '石砖 4 项永占 id 155~158');
 });

@@ -86,6 +86,9 @@ export const FLAT_BLOCKS = [
   'water', 'swamp_water', 'cloud', 'flower', 'short_grass', 'bush_grass', 'allium', 'azure_bluet',
   'dead_bush', 'oxeye_daisy', 'red_mushroom', 'vine', 'lilypad', 'mine_cart', 'hanging_lamp',
   'zombie_nest_alias_block', 'turret_alias_block',
+  // 沙漠兵营地带（2026-11-29）：两项 solid:false 的火把。
+  // 漏进本清单会让 [形状权威] 判「会渲成立方体」（火把图标变方块）。
+  'torch', 'wall_torch',
 ];
 
 /** 平面路径方块名 → 手工图标 tile（其余走 faces-data 的 face 0） */

@@ -243,6 +243,22 @@ export const WET_CLASS_DATA = Object.freeze({
   vine: WET_CLASS.PLANT,
   lilypad: WET_CLASS.PLANT,
   cactus: WET_CLASS.PLANT,
+
+  // ---- 沙漠兵营地带（Desert Camp P1 Task 1，2026-11-29）----
+  // 分类依据与同材既有方块一致（红线 1：不另立一套材质语义）：
+  //   石墙 → STONE（同 stone_bricks / cobblestone）
+  //   木栅栏/栅栏门 → WOOD（同 handrail / planks_step）
+  //   铁栏杆 → METAL（同 iron）
+  //   火把 → NONE（自发光体，同 hanging_lamp / glowstone）
+  stone_brick_wall: WET_CLASS.STONE,
+  cobblestone_wall: WET_CLASS.STONE,
+  oak_fence: WET_CLASS.WOOD,
+  dark_oak_fence: WET_CLASS.WOOD,
+  oak_fence_gate: WET_CLASS.WOOD,
+  dark_oak_fence_gate: WET_CLASS.WOOD,
+  iron_bars: WET_CLASS.METAL,
+  torch: WET_CLASS.NONE,
+  wall_torch: WET_CLASS.NONE,
 });
 
 /**

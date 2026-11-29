@@ -42,10 +42,10 @@ test('orientation: nextOrientation 非法输入回落 EAST（mc-lite `(current||
 
 // --- 门控集合：复用 orientationModesTable，不新增字段 ---
 
-test('orientation: 门控集合 = mc-heavy 46 项启用 / 113 项不参与旋转', () => {
+test('orientation: 门控集合 = mc-heavy 55 项启用 / 113 项不参与旋转', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 159);
+  assertEqual(all.length, 168);
   const enabled = all.filter((b) => reg.orientationModesTable[b.id] > 0);
   const disabled = all.filter((b) => reg.orientationModesTable[b.id] === 0);
   // ⚠️ 2026-11-04：realistic_oak_leaves（orientationModes=4）已删除 → 42 → 41。
@@ -55,7 +55,9 @@ test('orientation: 门控集合 = mc-heavy 46 项启用 / 113 项不参与旋转
   //    （不参与旋转的 109 不变：新方块是可旋转的 cross 植被）。
   // ⚠️ 2026-11-19（v3.19）：石砖三变体 + 紫珀 4 个都是 orientationModes=0 的整块
   //    ⇒ 启用 46 不变，不参与 109 → 113。
-  assertEqual(enabled.length, 46, '启用朝向的方块数（mc-lite 40 + 巨型金字塔 sand_step 1 + 中世纪船 planks_step_updown 1 − 已删 realistic_oak_leaves + 废弃堡垒 4 个台阶 + 矮草丛 1）');
+  // ⚠️ 2026-11-29（沙漠兵营 P1 Task 1）：9 项新方块**全部 orientationModes=4**
+  //    （栅栏 2 / 墙 2 / 铁栏杆 1 / 火把 2 / 栅栏门 2）⇒ 启用 46 → 55，不参与 113 不变。
+  assertEqual(enabled.length, 55, '启用朝向的方块数（mc-lite 40 + 巨型金字塔 sand_step 1 + 中世纪船 planks_step_updown 1 − 已删 realistic_oak_leaves + 废弃堡垒 4 个台阶 + 矮草丛 1 + 沙漠兵营 9）');
   assertEqual(disabled.length, 113, '恒 EAST 的方块数（124 方块的 mc-lite 是 84，此处多 sky_stone/sky_grass、巨树 8 个 giant_*、sand_slab、浅水高台 2 个草、中世纪船 half_block_updown、废弃堡垒 9 整块/柱 + 2 半砖、v3.19 石砖三变体 + 紫珀 4）');
   // 抽查：chest 启用、stone 不参与旋转、M2-7 新增的两个 sky 方块不参与旋转
   assertTrue(reg.orientationModesTable[reg.idOf('chest')] > 0, 'chest 启用朝向');

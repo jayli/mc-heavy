@@ -140,8 +140,10 @@ test('新方块必须追加在 BLOCKS 末尾（id 不得位移，否则旧存档
   assertEqual(BLOCKS.findIndex((b) => b.name === 'bush_grass'), 154,
     'bush_grass 的 id 恒为 154（后续新方块只能追加在它之后）');
   // v3.19：石砖三变体 + 紫珀 4 项追加在末尾
-  assertEqual(BLOCKS.length, 159, '155 既有 + 4 新增');
-  assertDeepEqual(BLOCKS.slice(155).map((b) => b.name),
+  // ⚠️ 2026-11-29（沙漠兵营 P1）：同 bush_grass 那条的理由 —— 钉**区间**而不是总数，
+  //    否则任何一次正当的末尾追加都会把本条推翻（改动放大器）。
+  assertTrue(BLOCKS.length >= 159, '至少 155 既有 + 4 新增');
+  assertDeepEqual(BLOCKS.slice(155, 159).map((b) => b.name),
     ['mossy_stone_bricks', 'cracked_stone_bricks', 'chiseled_stone_bricks', 'purpur_block'],
-    '新增 4 项按序追加在末尾');
+    '石砖 4 项永占 id 155~158');
 });

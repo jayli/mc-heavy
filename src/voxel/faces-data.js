@@ -214,6 +214,20 @@ export const FACES_DATA = {
   cracked_stone_bricks: 'cracked_stone_bricks',
   chiseled_stone_bricks: 'chiseled_stone_bricks',
   purpur_block: 'purpur_block',
+  // ---- 沙漠兵营地带（Desert Camp，2026-11-29）----
+  // 台阶/半砖/墙/栅栏在 MC 里**复用主材贴图**（实测 blocks_models.json）：
+  //   stone_brick_wall_post → stone_bricks、oak_fence_post → oak_planks。
+  // 所以本批 9 项**零新 PNG**，全用既有贴图。
+  // 火把/栅栏复用 procedural/handrail 的木杆贴图（都是木色）。
+  oak_fence: 'Oak_Planks',
+  dark_oak_fence: 'dark_planks',
+  stone_brick_wall: 'Stone_Bricks',
+  cobblestone_wall: 'Cobblestone',
+  iron_bars: 'iron',
+  torch: 'procedural/handrail',
+  wall_torch: 'procedural/handrail',
+  oak_fence_gate: 'Oak_Planks',
+  dark_oak_fence_gate: 'dark_planks',
 };
 
 /**
