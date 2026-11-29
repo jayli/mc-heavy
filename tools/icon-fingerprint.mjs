@@ -89,6 +89,8 @@ export const FLAT_BLOCKS = [
   // 沙漠兵营地带（2026-11-29）：两项 solid:false 的火把。
   // 漏进本清单会让 [形状权威] 判「会渲成立方体」（火把图标变方块）。
   'torch', 'wall_torch',
+  // P1 Task 2：两项 solid:false（营火 / 挂牌）。梯子 solid:true 故不进。
+  'campfire', 'oak_wall_sign',
 ];
 
 /** 平面路径方块名 → 手工图标 tile（其余走 faces-data 的 face 0） */

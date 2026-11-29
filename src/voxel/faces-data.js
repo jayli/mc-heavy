@@ -228,6 +228,16 @@ export const FACES_DATA = {
   wall_torch: 'procedural/handrail',
   oak_fence_gate: 'Oak_Planks',
   dark_oak_fence_gate: 'dark_planks',
+  // ---- P1 Task 2：用 P0 烘焙的新贴图 ----
+  // 门取下半图（单方块整门，不分上下半 ⇒ 只用一张，§4.6 有意偏离）。
+  // 按钮/挂牌复用木板图（MC button 的 texture 键就是 oak_planks）。
+  ladder: 'ladder',
+  oak_door: 'oak_door_bottom',
+  spruce_door: 'spruce_door_bottom',
+  oak_trapdoor: 'oak_trapdoor',
+  oak_button: 'Oak_Planks',
+  campfire: 'campfire_log',
+  oak_wall_sign: 'Oak_Planks',
 };
 
 /**

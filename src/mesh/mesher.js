@@ -442,6 +442,40 @@ export const TEMPLATES = {
     ...boxQuads(0.45, 0, 0.45, 0.55, 0.5, 0.55).map((q) => ({ ...q, em: false })),
     ...boxQuads(0.425, 0.5, 0.425, 0.575, 0.6, 0.575).map((q) => ({ ...q, em: true })),
   ],
+  // ---- 沙漠兵营地带的 6 样新几何（P1 Task 2）----
+  // 尺寸全部从 MC `blocks_models.json` 的 `elements` 实测取（/16 归一化），
+  // **不凭直觉** —— 设计稿 §2.12 列了逐样的原值。
+  //
+  // 梯子：MC `ladder` = [0,0,15.2]→[16,16,15.2] ⇒ **零厚度薄片**，贴 z=0.95 面。
+  // ⚠️ 不能用 boxQuads（它造 6 面闭合盒，零厚度会退化）；照 lilypad 手写单 quad。
+  // ⚠️ **必须 ds:true**：零厚度面从背面看会被背面剔除吃掉 ⇒ 梯子从一侧看不见。
+  ladder: [
+    { v: [[0, 0, 0.95], [1, 0, 0.95], [1, 1, 0.95], [0, 1, 0.95]], face: 4, ds: true },
+  ],
+  // 门：MC `door_bottom_left` = [0,0,0]→[3,16,16] ⇒ 3/16 厚板，贴 -X 侧。
+  // ⚠️ **单方块整门**（不分上下两半、无开合状态）是有意偏离（§4.6）：
+  //    本仓无方块状态机，MC 的 6 种开合×上下半无法表达。
+  door: boxQuads(0, 0, 0, 0.1875, 1, 1),
+  // 活板门：MC `template_trapdoor_bottom` = [0,0,0]→[16,3,16] ⇒ 3/16 横板贴底。
+  // 同上：只做贴底单态，不做 half=top / open 四态。
+  trapdoor: boxQuads(0, 0, 0, 1, 0.1875, 1),
+  // 按钮：MC `button` = [5,0,6]→[11,2,10] ⇒ 6/16 × 2/16 × 4/16 小凸块。
+  button: boxQuads(0.3125, 0, 0.375, 0.6875, 0.125, 0.625),
+  // 营火：MC `campfire_off` 的 **5 个** elements（4 根木条 + 中央底板），逐段 /16。
+  // ⚠️ 静态点燃态（无火焰粒子/烟）是有意偏离（§4.6）；emissive 在方块声明上。
+  campfire: [
+    ...boxQuads(0.0625, 0, 0, 0.3125, 0.25, 1),
+    ...boxQuads(0, 0.1875, 0.6875, 1, 0.4375, 0.9375),
+    ...boxQuads(0.6875, 0, 0, 0.9375, 0.25, 1),
+    ...boxQuads(0, 0.1875, 0.0625, 1, 0.4375, 0.3125),
+    ...boxQuads(0.3125, 0, 0, 0.6875, 0.0625, 1),
+  ],
+  // 挂牌：柱 0.1²×0.6 + 牌面 0.8×0.35×0.1（本仓无原版牌面几何，自拟）。
+  // ⚠️ MC 的 sign 是实体渲染（entity/signs/oak.png），本仓用方块几何近似 —— 有意偏离。
+  sign: [
+    ...boxQuads(0.45, 0, 0.45, 0.55, 0.6, 0.55),
+    ...boxQuads(0.1, 0.6, 0.45, 0.9, 0.95, 0.55),
+  ],
   planks_step: STEP_QUADS,
   cobblestone_step: stepQuadsOf('cobblestone_step'),
   cobblestone_step_updown: stepQuadsOf('cobblestone_step_updown'),

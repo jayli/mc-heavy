@@ -223,6 +223,28 @@
       ],
       "opaqueCells": 220
     },
+    "ladder": {
+      "source": "ladder.png",
+      "sourceSha256": "04ee25413328caf2421a1f4e484b519a21c49827b18cd5fd46314ca00075f412",
+      "out": "ladder.png",
+      "frame": 0,
+      "srcSize": [
+        16,
+        16
+      ],
+      "outSize": 16,
+      "outMean": [
+        124.6528,
+        96.6528,
+        54.6806
+      ],
+      "targetMean": [
+        124.6528,
+        96.6528,
+        54.6806
+      ],
+      "opaqueCells": 144
+    },
     "barrel_top": {
       "source": "barrel_top.png",
       "sourceSha256": "f128c7d5dd1efe6c858789ea35d617663f925b20a0d5104c66e36cd859adb7e1",
@@ -643,7 +665,7 @@
     }
   },
   "fingerprints": {
-    "input": "257ed9392403a85e566ac74436e721af15baa8b614edbb69b2be98ae298973ce",
+    "input": "b30f8470a11875739f1b9efff4f2bc1da1fabb2c578d43dcd4af0dda85e7dab2",
     "sources": {
       "sandstone": "532e1da119576e3ca8a0983c173040fb3e932a935aba29aff79deb4c8a26fb1c",
       "sandstone_top": "321c39b772533abf1b6441d484d05e8e7bf1fa017c97acafcaec9e63781cb40c",
@@ -655,6 +677,7 @@
       "spruce_door_top": "19ad965433bbc5b5654856770b0d4a1c9b2670a7d57e23b4df09339ffa013c36",
       "spruce_door_bottom": "5684f6fa01b213babc2ee0a07d8a5b1803fc652fe1bfbf461ff973cb07dffd89",
       "oak_trapdoor": "9d9bcc9384d838118faa92d487125b7db883e953aa6b77b9bca5780fc8593697",
+      "ladder": "04ee25413328caf2421a1f4e484b519a21c49827b18cd5fd46314ca00075f412",
       "barrel_top": "f128c7d5dd1efe6c858789ea35d617663f925b20a0d5104c66e36cd859adb7e1",
       "barrel_bottom": "4391b6198ce8a8195d72eed294dcc037c1a99590de3ea3f4ee3501a3bb961fb4",
       "barrel_side": "a805eaf42d3bfff3fdd04b7e29ae1a8b10c8ac0aead2b171da505b17a22c66c1",

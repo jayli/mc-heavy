@@ -318,4 +318,16 @@ export const BLOCKS = [
   {"name":"wall_torch","solid":false,"cullMode":"cutout","opaque":false,"emissive":14,"orientationModes":4,"geometry":"torch"},
   {"name":"oak_fence_gate","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"fence"},
   {"name":"dark_oak_fence_gate","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"fence"},
+  // ---- P1 Task 2：门 / 活板门 / 梯子 / 按钮 / 营火 / 挂牌（7 项）----
+  // 几何尺寸从 MC blocks_models.json 的 elements 实测（设计稿 §2.12）。
+  // ⚠️ 门/活板门只做单态（无开合状态机），挂牌用方块几何近似实体牌面 —— 都是有意偏离（§4.6）。
+  // ⚠️ 梯子 solid:true（可攀爬面要挡人），但几何是零厚度薄片 ⇒ 仍需 opaque:false。
+  {"name":"ladder","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"ladder"},
+  {"name":"oak_door","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"door"},
+  {"name":"spruce_door","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"door"},
+  {"name":"oak_trapdoor","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"trapdoor"},
+  {"name":"oak_button","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"button"},
+  // 营火 emissive=15（照 glowstone/hanging_lamp）；solid:false 无碰撞箱。
+  {"name":"campfire","solid":false,"cullMode":"cutout","opaque":false,"emissive":15,"orientationModes":0,"geometry":"campfire"},
+  {"name":"oak_wall_sign","solid":false,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"sign"},
 ];

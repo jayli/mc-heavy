@@ -38,6 +38,8 @@ function spanOf(quads, axis) {
 /** 本期新增的全部方块名（分批追加，Task 5 核总数） */
 const BATCH1 = ['oak_fence', 'dark_oak_fence', 'stone_brick_wall', 'cobblestone_wall',
   'iron_bars', 'torch', 'wall_torch', 'oak_fence_gate', 'dark_oak_fence_gate'];
+const BATCH2 = ['ladder', 'oak_door', 'spruce_door', 'oak_trapdoor', 'oak_button',
+  'campfire', 'oak_wall_sign'];
 
 // ==================== Task 1：4 样 cherry-pick 几何 + 9 项 ====================
 
@@ -106,6 +108,62 @@ test('camp: 墙的压顶宽于立柱（否则只是个柱子不是墙）', () =>
 
 test('camp: 9 项都有贴图映射', () => {
   for (const n of BATCH1) assertNotNull(FACES_DATA[n], `${n} 缺 FACES_DATA 映射`);
+});
+
+// ==================== Task 2：6 样新几何 + 7 项 ====================
+
+test('camp: 6 样新几何都在 TEMPLATES 里', () => {
+  for (const g of ['ladder', 'door', 'trapdoor', 'button', 'campfire', 'sign']) {
+    assertNotNull(TEMPLATES[g], `TEMPLATES.${g} 缺失`);
+    assertTrue(TEMPLATES[g].length > 0, `TEMPLATES.${g} 是空数组`);
+  }
+});
+
+test('camp: 梯子是零厚度双面薄片（ds:true，否则背面看不见）', () => {
+  const qs = TEMPLATES.ladder;
+  assertTrue(qs.every((q) => q.ds === true), '梯子所有 quad 必须 ds:true');
+  assertTrue(spanOf(qs, 'z') < 1e-6, '梯子必须是零厚度（z 跳度 0）');
+});
+
+test('camp: 门厚 3/16、活板门厚 3/16（MC elements 实测）', () => {
+  // MC door_bottom_left = [0,0,0]→[3,16,16]；template_trapdoor_bottom = [0,0,0]→[16,3,16]
+  assertTrue(Math.abs(spanOf(TEMPLATES.door, 'x') - 3 / 16) < 1e-6, '门厚必须 3/16');
+  assertTrue(Math.abs(spanOf(TEMPLATES.trapdoor, 'y') - 3 / 16) < 1e-6, '活板门厚必须 3/16');
+});
+
+test('camp: 按钮是小凸块（6/16 × 2/16 × 4/16，MC button elements）', () => {
+  const qs = TEMPLATES.button;
+  assertTrue(Math.abs(spanOf(qs, 'x') - 6 / 16) < 1e-6, '按钮宽 6/16');
+  assertTrue(Math.abs(spanOf(qs, 'y') - 2 / 16) < 1e-6, '按钮高 2/16');
+  assertTrue(Math.abs(spanOf(qs, 'z') - 4 / 16) < 1e-6, '按钮深 4/16');
+});
+
+test('camp: 营火 5 个部件（4 根木条 + 中央底板）', () => {
+  // MC campfire_off 有 5 个 elements，每个 boxQuads 出 6 面 ⇒ 30 quad
+  assertEqual(TEMPLATES.campfire.length, 30, '5 部件 × 6 面');
+});
+
+test('camp: 营火 emissive=15 且 solid=false；门/活板门/梯子 solid=true', () => {
+  const c = defOf('campfire');
+  assertEqual(c.emissive, 15, '营火 emissive=15（照 glowstone/hanging_lamp）');
+  assertEqual(c.solid, false, '营火无碰撞箱');
+  for (const n of ['oak_door', 'spruce_door', 'oak_trapdoor', 'ladder']) {
+    assertEqual(defOf(n).solid, true, `${n} 必须实心`);
+  }
+});
+
+test('camp: 7 项新声明的非 box 几何都显式 opaque:false', () => {
+  for (const n of BATCH2) {
+    assertEqual(defOf(n).opaque, false, `${n} 必须显式 opaque:false`);
+    assertNotNull(TEMPLATES[defOf(n).geometry], `${n} 的 geometry 无模板`);
+  }
+});
+
+test('camp: 7 项都有贴图映射且不标 shadowCast:false', () => {
+  for (const n of BATCH2) {
+    assertNotNull(FACES_DATA[n], `${n} 缺 FACES_DATA 映射`);
+    assertTrue(defOf(n).shadowCast !== false, `${n} 多标了 shadowCast:false`);
+  }
 });
 
 // ==================== 前缀指纹（每批都跑）====================

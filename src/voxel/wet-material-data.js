@@ -259,6 +259,15 @@ export const WET_CLASS_DATA = Object.freeze({
   iron_bars: WET_CLASS.METAL,
   torch: WET_CLASS.NONE,
   wall_torch: WET_CLASS.NONE,
+  // P1 Task 2：门/活板门/按钮/挂牌 → WOOD（同 oak_planks）；
+  // 梯子 → WOOD（MC ladder 材质是木）；营火 → NONE（自发光体）。
+  ladder: WET_CLASS.WOOD,
+  oak_door: WET_CLASS.WOOD,
+  spruce_door: WET_CLASS.WOOD,
+  oak_trapdoor: WET_CLASS.WOOD,
+  oak_button: WET_CLASS.WOOD,
+  oak_wall_sign: WET_CLASS.WOOD,
+  campfire: WET_CLASS.NONE,
 });
 
 /**
