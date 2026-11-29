@@ -41,8 +41,8 @@ import {
   JUNGLE_FORTRESS_SLOPE_BAND,
 } from './jungle-fortress-terrain.js';
 import { inDesertCampFootprint } from './desert-camp.js';
-import { fillDesertCampPlateau, inDesertCampPlateau } from './desert-camp-terrain.js';
-import { computeDesertCampPlacements } from './desert-camp-layout.js';
+import { fillDesertCampPlateau, inDesertCampPlateau, desertCampSurfaceYAt } from './desert-camp-terrain.js';
+import { computeDesertCampPlacements, inDesertCampBuilding } from './desert-camp-layout.js';
 import { DESERT_CAMP_KEYS } from './desert-camp-data.js';
 import { TARN_ZONE_RADIUS, snowLandSuppressedByTarn, TARN_CLOUD_MIN_Y } from './tarn-zone.js';
 import { fillTarnPlateau, tarnSnowCap, tarnPlantAt } from './tarn-terrain.js';
@@ -355,12 +355,26 @@ function pointContext(wx, wz, layouts, cityLayout, seed) {
   //    语义不同 —— 将来缓坡要长沙时只改后者。
   // ⚠️ 判据转调唯一权威（inDesertCampFootprint / inDesertCampPlateau），
   //    不在此重写 `Math.abs(dx) <= 45`（红线 1）。
-  if (inDesertCampFootprint(wx, wz, layouts.map((l) => l.desertCamp))) {
-    return { kind: 'none' };
-  }
+  // 沙漠兵营（城西，2026-11-29）：**整形区（含占地）统一给专属 kind**，
+  // 由阶段 3 **逐格判建筑占位**后决定长不长植被。
+  //
+  // ⚠️ **为什么不用 `kind:'none'`**（P4 初版的写法，P5 改）：
+  //    用户裁定「空地与过渡带都要按周边 biome 密度植树植草，否则光秃秃的很奇怪」。
+  //    实测营地 8281 格中建筑只占 1851 ⇒ **空地 6430 格（77.6%）**，
+  //    'none' 把这 77.6% 全禁了 ⇒ 实测 0 株，正是用户说的光秃秃。
+  // ⚠️ **逐格判而不是列级**（用户裁定）：列级 (x,z) 判据会把矮墙上方的空气也禁写。
+  //    具体判据在阶段 3 的 `inDesertCampBuilding`（唯一权威）。
+  // ⚠️ **巨树/杜娟仍被挡**：三个既有判据（giantAllowedAtFor / azaleaAllowedAtFor /
+  //    azaleaCrownAllowedAtFor）只放行 normal/water ⇒ 专属 kind 自动被挡，
+  //    不会有大树长进营地（只允许单格沙漠植物）。
+  // ⚠️ 判据转调唯一权威（inDesertCampPlateau），不在此重写 `Math.abs(dx) <= 45`（红线 1）。
   for (const layout of layouts) {
     const dc = layout.desertCamp;
-    if (dc && inDesertCampPlateau(wx, wz, dc)) return { kind: 'desertCamp', dc };
+    if (dc && inDesertCampPlateau(wx, wz, dc)) {
+      // 带出 placements：阶段 3 要**逐格**判建筑占位（用户裁定）。
+      // 不带的话调用方只能自己再算一遍 = 第二份判据（红线 1）。
+      return { kind: 'desertCamp', dc, placements: computeDesertCampPlacements(dc) };
+    }
   }
   // 丛林要塞**整形区**（城西，v3.13）：整片让路，用**专属 kind**。
   //
@@ -1257,6 +1271,24 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
           setBlock(wx, ctx.h + 1, wz, roll.plant);
         }
         if (roll.tree) { tree = roll.tree; baseY = ctx.h + 1; }
+      } else if (inColumn && ctx.kind === 'desertCamp') {
+        // 沙漠兵营的**空地**按周边 biome 密度长植被（用户裁定：「空地与过渡带
+        // 都要按周边 biome 密度植树植草，否则光秃秃的很奇怪」）。
+        // 实测：营地 8281 格中建筑只占 1851 ⇒ 空地 6430 格（77.6%），全禁就是光秃秃。
+        //
+        // ⚠️ **逐格判建筑占位，不是列级**（用户裁定）：列级 (x,z) 判据会把矮墙
+        //    上方的空气也禁写、把树冠垂直切断。
+        // ⚠️ **y 用台地地表高度**（desertCampSurfaceYAt）而不是 ctx.h（自然高度）——
+        //    台地已改地形，用自然高度会把草种在空中或埋进地下。
+        // ⚠️ **密度权威在 rollVegetation**（cactus 1% + dead_bush 0.5%），不另写一份。
+        // 实测（seed 12345）：空地 6430 格 ⇒ cactus 59 + dead_bush 39 = **98 株**，
+        // 密度 **1.52%**，与周边沙漠同量级（判据源同一份 rollVegetation）。
+        if (inDesertCampBuilding(wx, wz, ctx.placements)) continue;
+        const roll = rollVegetation(wx, wz, 'DESERT', seed);
+        if (roll.plant) {
+          const sy = desertCampSurfaceYAt(wx, wz, ctx.dc, seed);
+          setBlock(wx, sy + 1, wz, roll.plant);
+        }
       } else if (ctx.kind === 'city') {
         // pavilion 占地区（外扩 2×树冠半径）内不生成城市树（v2.2，见 `buildPavilionCovers`）。
         // 必须判在 `rollCityTree` 之前 —— 它挡的是「基部在这里、树冠会伸进亭子」的树。

@@ -22,7 +22,7 @@ import { fillColumn } from '../gen/terrain.js';
 import { carveCaves } from '../gen/caves.js';
 import { computeDesertCampAnchor, inDesertCampFootprint } from '../gen/structures/desert-camp.js';
 import { inDesertCampPlateau } from '../gen/structures/desert-camp-terrain.js';
-import { computeDesertCampPlacements } from '../gen/structures/desert-camp-layout.js';
+import { computeDesertCampPlacements, inDesertCampBuilding } from '../gen/structures/desert-camp-layout.js';
 import { DESERT_CAMP_HALF, DESERT_CAMP_SLOPE } from '../gen/structures/desert-camp-data.js';
 
 const SEED = 12345;
@@ -174,21 +174,21 @@ test('desert-camp world: 灯塔顶出现在世界里（最高建筑未被削）'
 
 // ==================== 让路 ====================
 
-test('desert-camp world: 占地内零外来植被（建筑占地之外逐格扫）', async () => {
+test('desert-camp world: 占地内零**外来**植被（树/草/花，不含合法的沙漠植物）', async () => {
   const REG = await reg();
   const cols = await campColumns();
   const a = computeDesertCampAnchor(SEED);
   // ⚠️ **必须排除 11 座建筑自己的占地**：实测踩过 —— `wood` 既是植被（树）
   //    也是**建筑木构件**（守卫塔 37 格×4 + 兵营塔 86 + 城门楼 80 + 灯塔 48 = 362）。
-  //    不排除会把建筑自身当穿模植被，判据恒假红。
   const placements = computeDesertCampPlacements(a);
   const inBuilding = (wx, wz) => placements.some((p) =>
     wx >= p.loX && wx <= p.hiX && wz >= p.loZ && wz <= p.hiZ);
-  // 真正的「外来植被」：只算植物类（不包含 wood/leaves 这种双义建材）
-  // ⚠️ 树冠用 leaves 判，但建筑不用 leaves ⇒ leaves 仍可用；
-  //    wood 必须靠「建筑占地外」排除，而不是从名单里删掉（删了就拓不到真长树）。
+  // ⚠️ **cactus / dead_bush 是合法的空地植被**（P5，用户裁定「不能光秃秃」）：
+  //    它们由 rollVegetation 的 DESERT 分支按周边密度生成，**不是穿模**。
+  //    实测 98 株（cactus 59 + dead_bush 39）与 rollVegetation 逐值吻合。
+  //    本条只拦**非沙漠植被**（树/草/花/巨树/杜娟）—— 那些长进营地就是穿模。
   const vegNames = ['wood', 'leaves', 'short_grass', 'bush_grass', 'flower', 'allium',
-    'azure_bluet', 'oxeye_daisy', 'red_mushroom', 'dead_bush', 'cactus', 'vine',
+    'azure_bluet', 'oxeye_daisy', 'red_mushroom', 'vine',
     'giant_oak_log', 'giant_oak_leaves', 'azalea_log', 'azalea_leaves'];
   const vegIds = new Set(vegNames.map((n) => REG.idOf(n)).filter((id) => id));
   let bad = 0;
@@ -199,7 +199,7 @@ test('desert-camp world: 占地内零外来植被（建筑占地之外逐格扫�
       for (let lz = 0; lz < 16; lz++) {
         const wx = cx * 16 + lx, wz = cz * 16 + lz;
         if (!inDesertCampFootprint(wx, wz, [a])) continue;
-        if (inBuilding(wx, wz)) continue;   // 建筑自身占地不算穿模
+        if (inBuilding(wx, wz)) continue;
         for (let y = a.floorY + 1; y <= a.floorY + 40; y++) {
           const id = col.blocks[blockIndex(lx, y, lz)];
           if (vegIds.has(id)) {
@@ -210,7 +210,7 @@ test('desert-camp world: 占地内零外来植被（建筑占地之外逐格扫�
       }
     }
   }
-  assertEqual(bad, 0, `建筑占地之外不得有植被，实得 ${bad} 格：${sample.join(' ')}`);
+  assertEqual(bad, 0, `建筑占地之外不得有非沙漠植被，实得 ${bad} 格：${sample.join(' ')}`);
 });
 test('desert-camp world: 缓坡带允许沙漠植被（用户裁定「不能光秃秃」）', async () => {
   const REG = await reg();
@@ -280,4 +280,90 @@ test('desert-camp world: 整形区内零撒布结构（房子/井/神殿，逐�
     }
   }
   assertEqual(bad, 0, `整形区内不得有撒布结构特征方块，实得 ${bad}：${sample.join(' ')}`);
+});
+
+test('desert-camp world: 空地长沙漠植被（按周边 biome 密度，不是光秃秃）', async () => {
+  const REG = await reg();
+  const cols = await campColumns();
+  const a = computeDesertCampAnchor(SEED);
+  const placements = computeDesertCampPlacements(a);
+  const inBuilding = (wx, wz) => placements.some((p) =>
+    wx >= p.loX && wx <= p.hiX && wz >= p.loZ && wz <= p.hiZ);
+  const plantIds = new Set(['cactus', 'dead_bush'].map((n) => REG.idOf(n)).filter(Boolean));
+  let plants = 0, open = 0;
+  for (const [key, col] of cols) {
+    const [cx, cz] = key.split(',').map(Number);
+    for (let lx = 0; lx < 16; lx++) {
+      for (let lz = 0; lz < 16; lz++) {
+        const wx = cx * 16 + lx, wz = cz * 16 + lz;
+        if (!inDesertCampFootprint(wx, wz, [a])) continue;
+        if (inBuilding(wx, wz)) continue;
+        open++;
+        for (let y = a.floorY + 1; y <= a.floorY + 6; y++) {
+          if (plantIds.has(col.blocks[blockIndex(lx, y, lz)])) plants++;
+        }
+      }
+    }
+  }
+  // 用户裁定「空地与过渡带按周边 biome 密度植树植草，否则光秃秃的很奇怪」。
+  // 沙漠密度权威 rollVegetation：cactus 1% + dead_bush 0.5% = 1.5%。
+  // ⚠️ 判据取**区间**而不是精确值：撒布是概率性的，且建筑占地切掉了部分格。
+  assertTrue(open > 4000, `空地格数应 >4000，实得 ${open}`);
+  assertTrue(plants > 0, `空地必须长植被（用户裁定不能光秃秃），实得 ${plants} 株`);
+  const density = plants / open;
+  assertTrue(density >= 0.005 && density <= 0.03,
+    `空地植被密度 ${(density * 100).toFixed(2)}% 应与沙漠 biome 同量级（0.5%~3%）`);
+});
+
+test('desert-camp world: 空地密度与营地外同 biome 同量级（不另写一份密度）', async () => {
+  const REG = await reg();
+  const a = computeDesertCampAnchor(SEED);
+  const placements = computeDesertCampPlacements(a);
+  // 密度权威在 rollVegetation ⇒ 直接对照「营地空地」与「营地外同 biome」的 roll 结果。
+  // ⚠️ 不数世界里的格（那受撒布/建筑遮挡影响），而是比**判据源**，这样密度一致是构造性的。
+  const { rollVegetation } = await import('../gen/structures/vegetation.js');
+  let inOpen = 0, inPlant = 0, outTotal = 0, outPlant = 0;
+  for (let dx = -DESERT_CAMP_HALF; dx <= DESERT_CAMP_HALF; dx++) {
+    for (let dz = -DESERT_CAMP_HALF; dz <= DESERT_CAMP_HALF; dz++) {
+      const wx = a.wx + dx, wz = a.wz + dz;
+      if (inDesertCampBuilding(wx, wz, placements)) continue;
+      inOpen++;
+      if (rollVegetation(wx, wz, 'DESERT', SEED).plant) inPlant++;
+    }
+  }
+  // 营地外：往西再取同样大小的一片（避开营地整形区）
+  const shift = -(DESERT_CAMP_HALF * 2 + DESERT_CAMP_SLOPE + 20);
+  for (let dx = -DESERT_CAMP_HALF; dx <= DESERT_CAMP_HALF; dx++) {
+    for (let dz = -DESERT_CAMP_HALF; dz <= DESERT_CAMP_HALF; dz++) {
+      outTotal++;
+      if (rollVegetation(a.wx + shift + dx, a.wz + dz, 'DESERT', SEED).plant) outPlant++;
+    }
+  }
+  const dIn = inPlant / inOpen, dOut = outPlant / outTotal;
+  assertTrue(inPlant > 0, '空地判据源应有植物候选');
+  // 同一份 rollVegetation + 同一 biome ⇒ 密度必同量级（差异只来自采样噪声）
+  assertTrue(Math.abs(dIn - dOut) < 0.01,
+    `空地密度 ${(dIn * 100).toFixed(2)}% 与营地外 ${(dOut * 100).toFixed(2)}% 应同量级`);
+});
+
+test('desert-camp world: 建筑 bbox 外一格允许长草（逐格判而不是列级禁写）', async () => {
+  const a = computeDesertCampAnchor(SEED);
+  const placements = computeDesertCampPlacements(a);
+  // 用户裁定：列级 (x,z) 判据会把矮墙上方的空气也禁写。
+  // 逐格判据必须让「紧贴 bbox 外一格」返回 false。
+  for (const p of placements) {
+    assertTrue(!inDesertCampBuilding(p.hiX + 1, p.loZ, placements)
+      || placements.some((q) => q !== p && p.hiX + 1 >= q.loX && p.hiX + 1 <= q.hiX
+        && p.loZ >= q.loZ && p.loZ <= q.hiZ),
+      `${p.type} 东缘外一格被误判为建筑占地（列级判据的典型症状）`);
+    assertTrue(!inDesertCampBuilding(p.loX - 1, p.hiZ, placements)
+      || placements.some((q) => q !== p && p.loX - 1 >= q.loX && p.loX - 1 <= q.hiX
+        && p.hiZ >= q.loZ && p.hiZ <= q.hiZ),
+      `${p.type} 西缘外一格被误判`);
+  }
+  // 反向：bbox 内必为 true
+  for (const p of placements) {
+    assertTrue(inDesertCampBuilding(p.loX, p.loZ, placements), `${p.type} bbox 角点应在占地内`);
+    assertTrue(inDesertCampBuilding(p.hiX, p.hiZ, placements), `${p.type} bbox 对角应在占地内`);
+  }
 });

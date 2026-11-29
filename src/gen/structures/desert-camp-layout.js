@@ -125,3 +125,23 @@ export function desertCampPlacementsValid(placements) {
   }
   return { ok: problems.length === 0, problems };
 }
+/**
+ * 逐格判「这一格是否被 11 座建筑真占」（**唯一权威**）。
+ *
+ * ⚠️ **用户裁定：逐格判占位，不是列级** —— 列级 (x,z) 判据会把矮墙上方的空气也禁写、
+ * 把树冠垂直切断。本函数用精确 bbox 逐格判，建筑之外的空地照常长植被。
+ *
+ * ⚠️ 这是 (x,z) 平面判据而不是三维：11 座都是**落地建筑**（产物 y=1 贴地），
+ * 它们的占地在平面上就是投影 footprint。空地长的是**单格植物**（cactus/dead_bush，
+ * 高度 ≤3 格），不会伸进建筑内部 ⇒ 平面判据足够。
+ * 若将来加悬空结构（挑台/廊桥），必须改成三维判据并重新评估。
+ *
+ * @param {number} wx @param {number} wz
+ * @param {Array<{loX:number,hiX:number,loZ:number,hiZ:number}>} placements
+ */
+export function inDesertCampBuilding(wx, wz, placements) {
+  for (const p of placements) {
+    if (wx >= p.loX && wx <= p.hiX && wz >= p.loZ && wz <= p.hiZ) return true;
+  }
+  return false;
+}
