@@ -113,6 +113,7 @@ const GRASS_TEX = await import('./grass-textures-fingerprint.mjs');
 const STONE_TEX = await import('./stone-bricks-fingerprint.mjs');
 const CAMP_TEX = await import('./camp-textures-fingerprint.mjs');
 const CAMP_BP = await import('./camp-fingerprint.mjs');
+const CAMP_SITE = await import('../src/gen/structures/desert-camp-data.js');
 // 跨湖拱桥的材质契约（v2.24）：六种必须都是已注册的 opaque 方块
 const BRIDGE = await import('../src/gen/structures/shallow-water-bridge.js');
 const atlasMeta = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'atlas.json'), 'utf8'));
@@ -4034,12 +4035,32 @@ function checkCampBlueprints() {
     if (yBad) fail(`${key}: ${yBad} 格 y < 1（rasterizeStructure 按 y+b.y-1 落位，y=1 是贴地层）`);
     totalCells += cells;
     totalDropped += want.dropped;
+
+    // ⚠️ **bbox 双向钉住**：Worker 侧的 `desert-camp-data.js` 与 node 侧冻结指标
+    //    必须逐值相等。只改一边会让布局用的 bbox 与真实产物漂移，
+    //    而**方块层面完全看不出**（建筑重叠或超界 1~2 格）。
+    //    同 `ruined-citadel-data.js` 与指纹模块的双向钉住手法。
+    const siteBox = CAMP_SITE.DESERT_CAMP_BBOX[key];
+    if (!siteBox) {
+      fail(`${key}: desert-camp-data.js 的 DESERT_CAMP_BBOX 缺该件`);
+    } else {
+      for (const f of ['loX', 'hiX', 'loZ', 'hiZ']) {
+        if (siteBox[f] !== want[f]) {
+          fail(`${key}: bbox.${f} 两侧不一致（data ${siteBox[f]} vs 产物 ${want[f]}）`
+            + ' —— 重烘后必须同步 desert-camp-data.js');
+        }
+      }
+      if (siteBox.height !== want.height) {
+        fail(`${key}: height 两侧不一致（data ${siteBox.height} vs 产物 ${want.height}）`);
+      }
+    }
   }
 
   if (failures.length === before) {
     const n = Object.keys(C.CAMP_BUILDINGS).length;
     infos.push(`[兵营蓝图] ${n} 件产物 / ${totalCells} 格（丢弃 ${totalDropped} 格 hut 逻辑桩）`
-      + ` / 逐件冻结指标与源指纹匹配 / palette 全在 registry / meta 与下标无越界`);
+      + ` / 逐件冻结指标与源指纹匹配 / palette 全在 registry / meta 与下标无越界`
+      + ` / bbox 与 desert-camp-data.js 双向一致`);
   }
 }
 
