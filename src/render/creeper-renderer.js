@@ -10,6 +10,9 @@
 // ⚠️ **本轮不做嘶嘶声**（assets/sounds 无该素材，用户裁定音效不烘焙）。
 // ⚠️ **自爆不留尸** ⇒ 本渲染器不需要倒地/缩零分支（与被动生物不同）。
 import * as THREE from 'three';
+import { remapFaceUV } from './zombie-model.js';
+
+const UV_FACES = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
 import { CREEPER } from '../entities/creeper/creeper-config.js';
 
 /** 苦力怕基色（上游 camo 绿的主色） */
@@ -19,13 +22,18 @@ const WHITE = 0xffffff;
 
 /** 部件（上游 MODELS.creeper：head/body/leg0..3） */
 export const CREEPER_PARTS = Object.freeze(['head', 'body', 'leg0', 'leg1', 'leg2', 'leg3']);
+/**
+ * 部件尺寸与枢轴（格，均 px/16）。
+ * ☠️ size 必须 /16 而非 /32：上游 buildBoxMesh 的入参是**半 extents**，
+ * BoxGeometry 要全尺寸（与 passive-geometry 同一根因，本轮实测）。
+ */
 const MODEL = Object.freeze({
-  head: { size: [8 / 32, 8 / 32, 8 / 32], pivot: [0, 18 / 16, 0], off: [0, 4 / 16, 0] },
-  body: { size: [8 / 32, 12 / 32, 4 / 32], pivot: [0, 18 / 16, 0], off: [0, -6 / 16, 0] },
-  leg0: { size: [4 / 32, 6 / 32, 4 / 32], pivot: [-2 / 16, 6 / 16, -3 / 16], off: [0, -3 / 16, 0] },
-  leg1: { size: [4 / 32, 6 / 32, 4 / 32], pivot: [2 / 16, 6 / 16, -3 / 16], off: [0, -3 / 16, 0] },
-  leg2: { size: [4 / 32, 6 / 32, 4 / 32], pivot: [-2 / 16, 6 / 16, 3 / 16], off: [0, -3 / 16, 0] },
-  leg3: { size: [4 / 32, 6 / 32, 4 / 32], pivot: [2 / 16, 6 / 16, 3 / 16], off: [0, -3 / 16, 0] },
+  head: { size: [8 / 16, 8 / 16, 8 / 16], pivot: [0, 18 / 16, 0], off: [0, 4 / 16, 0] },
+  body: { size: [8 / 16, 12 / 16, 4 / 16], pivot: [0, 18 / 16, 0], off: [0, -6 / 16, 0] },
+  leg0: { size: [4 / 16, 6 / 16, 4 / 16], pivot: [-2 / 16, 6 / 16, -3 / 16], off: [0, -3 / 16, 0] },
+  leg1: { size: [4 / 16, 6 / 16, 4 / 16], pivot: [2 / 16, 6 / 16, -3 / 16], off: [0, -3 / 16, 0] },
+  leg2: { size: [4 / 16, 6 / 16, 4 / 16], pivot: [-2 / 16, 6 / 16, 3 / 16], off: [0, -3 / 16, 0] },
+  leg3: { size: [4 / 16, 6 / 16, 4 / 16], pivot: [2 / 16, 6 / 16, 3 / 16], off: [0, -3 / 16, 0] },
 });
 const LEG_PHASE = Object.freeze({ leg0: 1, leg1: -1, leg2: -1, leg3: 1 });
 
@@ -33,22 +41,35 @@ const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 const _root = new THREE.Object3D();
 const _part = new THREE.Object3D();
 const _m = new THREE.Matrix4();
-const _scaleVec = new THREE.Vector3();
 const _color = new THREE.Color();
 
 export class CreeperRenderer {
-  constructor({ scene, maxActive = CREEPER.maxAlive }) {
+  constructor({ scene, maxActive = CREEPER.maxAlive, skinManifest = null, skinTexture = null }) {
     this.scene = scene;
     this.maxActive = maxActive;
-    const box = new THREE.BoxGeometry(1, 1, 1);
-    const n = box.attributes.position.count;
-    box.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
-    this._geo = box;
-    this._material = new THREE.MeshBasicNodeMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    this._skinTexture = skinTexture;
+    // 逐部件真实尺寸几何 + 皮肤 UV（照 passive/zombie 同手法）
+    const skin = skinManifest?.skins?.find((x) => x.name === 'creeper');
+    this._geos = {};
+    for (const part of CREEPER_PARTS) {
+      const def = MODEL[part];
+      const g = new THREE.BoxGeometry(def.size[0], def.size[1], def.size[2]);
+      if (skin) {
+        const key = part === 'head' || part === 'body' ? part : 'leg';
+        const rects = skin.regions[key];
+        const uv = g.getAttribute('uv');
+        for (let f = 0; f < UV_FACES.length; f++) remapFaceUV(uv, f, rects[UV_FACES[f]], true);
+      }
+      this._geos[part] = g;
+    }
+    // 有皮肤时基色必须白（three 把 instanceColor 乘到纹理上）
+    this._material = new THREE.MeshBasicMaterial(
+      skinTexture ? { color: 0xffffff, map: skinTexture } : { color: 0xffffff },
+    );
 
     this.meshes = {};
     for (const part of CREEPER_PARTS) {
-      const mesh = new THREE.InstancedMesh(box, this._material, maxActive);
+      const mesh = new THREE.InstancedMesh(this._geos[part], this._material, maxActive);
       mesh.name = `creeper:${part}`;
       mesh.frustumCulled = false;
       mesh.visible = false;
@@ -103,7 +124,7 @@ export class CreeperRenderer {
     const s = 1 + swell * CREEPER.swellScale + Math.sin(nowMs * 0.02) * swell * 0.05;
 
     // 颜色：受击红闪优先，其次引信闪白
-    let hex = CREEPER_COLOR;
+    let hex = this._skinTexture ? WHITE : CREEPER_COLOR;
     if (nowMs < state.flashedUntil) hex = CREEPER_FLASH_COLOR;
     else if (state.fuse > 0 && (Math.floor(state.fuse / 0.1) & 1)) hex = WHITE;
     _color.setHex(hex);
@@ -122,8 +143,6 @@ export class CreeperRenderer {
       _part.scale.set(1, 1, 1);
       _part.updateMatrix();
       _m.makeTranslation(def.off[0], def.off[1], def.off[2]);
-      _scaleVec.set(def.size[0], def.size[1], def.size[2]);
-      _m.scale(_scaleVec);
       _m.premultiply(_part.matrix);
       _m.premultiply(_root.matrix);
       this.meshes[part].setMatrixAt(slot, _m);
@@ -141,7 +160,7 @@ export class CreeperRenderer {
       this.scene.remove(mesh);
       mesh.dispose();
     }
-    this._geo.dispose();
+    for (const part of CREEPER_PARTS) this._geos[part].dispose();
     this._material.dispose();
     this._slots.clear();
   }

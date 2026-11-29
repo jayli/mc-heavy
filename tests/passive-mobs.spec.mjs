@@ -199,38 +199,52 @@ test('被动生物: 空载时全部池 visible=false（draw call 回到基线）
   });
   expect(r.every((v) => v === false), '空载必须全部 visible=false').toBe(true);
 });
-test('被动生物: 三 species 的体色可区分，且羊不是纯白骨架（用户实玩报告）', async ({ page }) => {
-  // ☠️ 用户 2026-11-29 实玩截图：动物「只有骨架，没有贴图」。
-  // 实测根因**不是染色管线坏了**（猪粉/牛棕都正确上屏），而是我给羊选的
-  // 单一基色 0xe8e8e8 本身近白，且六部件同色 ⇒ 没有头/腿对比，读作白色骨架。
-  // 上游羊是「白毛身体 + 棕褐头 #d8c0b0 + 蹄 #c0a896」，我漏掉了逐部件配色。
+test('被动生物: 三 species 都真的挂了皮肤贴图（用户两次实玩报告「只有骨架」）', async ({ page }) => {
+  // ☠️ 用户 2026-11-29 两次报告「动物只有骨架，没有贴图」。
+  // 第一次我误判为「羊的配色太浅」去调颜色 —— 用户的第二张截图是**猪**，证明方向错了。
+  // 真根因：**动物从来没有贴图**（本轮范围里没烘生物皮肤），纯色盒读作骨架。
+  // 修法：烘四张 MC 标准盒展开皮肤 + 逐部件 BoxGeometry + 逐面 UV 重映射。
   //
-  // 判据：**逐部件色必须有对比**（头与身体色差 > 阈值），且三 species 互不相同。
+  // 判据①：材质必须真的有 map，且是 64×64（不是 null 回落纯色）。
   await boot(page);
   const r = await page.evaluate(async () => {
     const g = window.__MC_GAME__;
-    const { PASSIVE_MODEL } = await import('/src/render/passive-geometry.js');
     const out = {};
     for (const sp of ['pig', 'cow', 'sheep']) {
-      const m = PASSIVE_MODEL[sp];
-      // partColor 若不存在则回落到 species.color（旧行为）
-      const headHex = m.partColor?.head ?? m.color;
-      const bodyHex = m.partColor?.body ?? m.color;
-      const legHex = m.partColor?.leg0 ?? m.color;
-      const rgb = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
-      const d = (a, b) => {
-        const x = rgb(a), y = rgb(b);
-        return Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) + Math.abs(x[2] - y[2]);
-      };
-      out[sp] = { headHex, bodyHex, legHex, headBodyDiff: d(headHex, bodyHex), bodyLegDiff: d(bodyHex, legHex) };
+      const mesh = g.passiveRenderer.meshesBySpecies[sp].head;
+      out[sp] = { hasMap: !!mesh.material.map, w: mesh.material.map?.image?.width ?? 0 };
+    }
+    out.creeper = {
+      hasMap: !!g.creeperRenderer.meshes.head.material.map,
+      w: g.creeperRenderer.meshes.head.material.map?.image?.width ?? 0,
+    };
+    return out;
+  });
+  for (const sp of ['pig', 'cow', 'sheep', 'creeper']) {
+    expect(r[sp].hasMap, `${sp} 必须挂皮肤贴图（null = 回落纯色 = 用户报告的骨架）`).toBe(true);
+    expect(r[sp].w, `${sp} 皮肤须 64×64`).toBe(64);
+  }
+});
+
+test('被动生物: 部件几何衔接（头不脱开身体、腿落地）', async ({ page }) => {
+  // ☠️ 第二个实测根因：上游 buildBoxMesh(size/32) 的入参是**半 extents**，
+  // 而 BoxGeometry 要**全尺寸** ⇒ 必须 px/16。第一版照抄 /32 当全尺寸 ⇒ 整体半缩，
+  // 而 pivot/off 仍是 /16 ⇒ 牛腿顶 0.5625 与 body 底 1.09 之间空 0.53 格（头飘在空中）。
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    const { PASSIVE_MODEL } = await import('/src/render/passive-geometry.js');
+    const out = {};
+    for (const [sp, m] of Object.entries(PASSIVE_MODEL)) {
+      const b = m.parts.body, l = m.parts.leg0;
+      const bodyBot = b.pivot[1] + b.off[1] - b.size[1] / 2;
+      const legTop = l.pivot[1] + l.off[1] + l.size[1] / 2;
+      const legBottom = l.pivot[1] + l.off[1] - l.size[1] / 2;
+      out[sp] = { gap: +Math.abs(legTop - bodyBot).toFixed(4), legBottom: +legBottom.toFixed(4) };
     }
     return out;
   });
-  // 羊必须有头/身对比（否则就是白骨架）
-  expect(r.sheep.headBodyDiff, '羊头与身体必须有色差（否则读作纯白骨架）').toBeGreaterThan(40);
-  // 三 species 身体色互不相同
-  const bodies = [r.pig.bodyHex, r.cow.bodyHex, r.sheep.bodyHex];
-  expect(new Set(bodies).size, '三 species 身体色必须互不相同').toBe(3);
-  // 羊身体不能是纯白（0xffffff）——那在任何光照下都读作骨架
-  expect(r.sheep.bodyHex, '羊身体不得为纯白').not.toBe(0xffffff);
+  for (const [sp, v] of Object.entries(r)) {
+    expect(v.gap, `${sp} 腿顶与身体底必须衔接（>0.1 格 = 头身脱开）`).toBeLessThan(0.1);
+    expect(v.legBottom, `${sp} 腿底必须落地（y=0）`).toBeCloseTo(0, 3);
+  }
 });

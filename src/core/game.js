@@ -90,6 +90,7 @@ import { PASSIVE_MODEL } from '../render/passive-geometry.js';
 import { CreeperService, creeperDefinition } from '../entities/creeper/creeper-system.js';
 import { CREEPER_TYPE, CREEPER } from '../entities/creeper/creeper-config.js';
 import { CreeperRenderer, CREEPER_COLOR } from '../render/creeper-renderer.js';
+import { loadMobSkinTexture, loadMobSkinManifest } from '../render/mob-skin-texture.js';
 import { PASSIVE_SPAWN, findPassiveSpawnPosition, isPassiveSpawnHour } from '../entities/passive/passive-spawner.js';
 import { SOLDIER, SOLDIER_TYPE, SOLDIER_SHOT, SOLDIER_TRACER } from '../entities/soldiers/soldier-config.js';
 import { soldierHitChance, soldierMissPoint, judgeSoldierShot } from '../entities/soldiers/soldier-shooting.js';
@@ -918,7 +919,25 @@ export class Game {
     // ⚠️ 本轮**不做掉落物**（用户裁定）：打死只倒地 + 碎块爆散。
     this.entities.registerType(PASSIVE_TYPE, passiveDefinition);
     this.passives = new PassiveService({ entities: this.entities, world: this.world });
-    this.passiveRenderer = new PassiveRenderer({ scene: this.scene });
+    // 皮肤加载（批次二追加）—— 用户两次实玩报告「动物只有骨架没贴图」。
+    // ⚠️ **加载失败不得让整个游戏起不来**（照龙/武器模型的容错口径）：
+    //   失败则 skinTextures=null，渲染器回落逐部件纯色（至少不是白骨架）。
+    let passiveSkins = null, passiveManifest = null;
+    try {
+      passiveManifest = await loadMobSkinManifest();
+      passiveSkins = {};
+      for (const sp of ['pig', 'cow', 'sheep']) {
+        passiveSkins[sp] = await loadMobSkinTexture(sp);
+      }
+      this._creeperSkin = await loadMobSkinTexture('creeper');
+      this._mobSkinManifest = passiveManifest;
+    } catch (err) {
+      console.warn('[passive] 皮肤加载失败，动物回落纯色（不影响游戏）:', err);
+      passiveSkins = null; passiveManifest = null;
+    }
+    this.passiveRenderer = new PassiveRenderer({
+      scene: this.scene, skinManifest: passiveManifest, skinTextures: passiveSkins,
+    });
     this._passiveSpawnAt = 0;
     this._passiveSpawnAttempt = 0;
 
@@ -934,7 +953,11 @@ export class Game {
       onExplode: (pos) => this._creeperExplode(pos),
       onKnockback: () => {},
     });
-    this.creeperRenderer = new CreeperRenderer({ scene: this.scene });
+    this.creeperRenderer = new CreeperRenderer({
+      scene: this.scene,
+      skinManifest: this._mobSkinManifest ?? null,
+      skinTexture: this._creeperSkin ?? null,
+    });
 
     // ---- 祭坛飞龙装配（v2.41）----
     // 龙是**景观实体**：全世界恰好一条，在带祭坛的高台地带上空盘旋。

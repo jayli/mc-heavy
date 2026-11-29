@@ -30,7 +30,6 @@ const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 const _root = new THREE.Object3D();
 const _part = new THREE.Object3D();
 const _m = new THREE.Matrix4();
-const _scaleVec = new THREE.Vector3();
 const _color = new THREE.Color();
 
 /** 步态：每格相位（照 view-bob 的步频口径，被动生物走得慢 ⇒ 取 2.4） */
@@ -43,38 +42,60 @@ export class PassiveRenderer {
    * @param {{scene:THREE.Scene, maxActive?:number}} deps
    *   maxActive 缺省 2×maxAlive（含留尸余量，与 Service 的 slot 池同口径）
    */
-  constructor({ scene, maxActive = PASSIVE.maxAlive * 2 }) {
+  constructor({ scene, maxActive = PASSIVE.maxAlive * 2, skinManifest = null, skinTextures = null }) {
     this.scene = scene;
     this.maxActive = maxActive;
-    this._geos = buildPassiveGeometries();
-    this._material = new THREE.MeshBasicNodeMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    this._geos = buildPassiveGeometries(skinManifest, true);
+    this._skinTextures = skinTextures;
 
-    /** @type {Object<string, THREE.InstancedMesh>} */
-    this.meshes = {};
-    for (const part of PASSIVE_PARTS) {
-      const mesh = new THREE.InstancedMesh(this._geos.unit, this._material, maxActive);
-      mesh.name = `passive:${part}`;
-      mesh.frustumCulled = false;   // 实例池包围球按零 scale 算，会被误剔除
-      mesh.visible = false;         // 空载不提交渲染
-      for (let i = 0; i < maxActive; i++) {
-        mesh.setMatrixAt(i, _zero);
-        mesh.setColorAt(i, _color.setHex(0xffffff));
+    /**
+     * 逐 species × 逐部件一个 InstancedMesh。
+     *
+     * ⚠️ **为何不能六部件共用一个池**（用户两次实玩报告「只有骨架没贴图」的根因）：
+     * 三 species 的皮肤版式不同（猪 8×8×8 头 / 羊 6×6×8 头）且各自一张纹理，
+     * 而 InstancedMesh 只能绑一份几何 + 一份材质 ⇒ 必须按 species 分池。
+     * 池数 3×6=18，但**空载时全部 visible=false** ⇒ draw call 回到基线（与丧尸同手法）。
+     *
+     * 材质基色**必须白**：three 自动 `instanceColor.mul(colorNode)`，
+     * 有 map 时非白基色会把纹理乘暗（照 zombie-renderer 的同口径注释）。
+     */
+    this.meshesBySpecies = {};
+    this._materials = [];
+    for (const species of Object.keys(PASSIVE_MODEL)) {
+      const tex = skinTextures?.[species] ?? null;
+      const material = new THREE.MeshBasicMaterial(
+        tex ? { color: 0xffffff, map: tex } : { color: 0xffffff },
+      );
+      this._materials.push(material);
+      this.meshesBySpecies[species] = {};
+      for (const part of PASSIVE_PARTS) {
+        const mesh = new THREE.InstancedMesh(this._geos[species][part], material, maxActive);
+        mesh.name = `passive:${species}:${part}`;
+        mesh.frustumCulled = false;
+        mesh.visible = false;
+        for (let i = 0; i < maxActive; i++) {
+          mesh.setMatrixAt(i, _zero);
+          mesh.setColorAt(i, _color.setHex(0xffffff));
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        this.scene.add(mesh);
+        this.meshesBySpecies[species][part] = mesh;
       }
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      this.scene.add(mesh);
-      this.meshes[part] = mesh;
     }
+    /** 兼容旧诊断入口：meshes 指向当前有实体的那个 species（缺省 pig） */
+    this.meshes = this.meshesBySpecies.pig;
 
     /** @type {Map<string,number>} id → slot（差集驱动） */
     this._slots = new Map();
     /** 空闲 slot 栈（低位优先）。⚠️ 不得抢占仍被占用的 slot（士兵实测教训） */
     this._freeSlots = [];
     for (let i = maxActive - 1; i >= 0; i--) this._freeSlots.push(i);
-    /** 逐 slot 渲染态 */
+    /** 逐 slot 渲染态（species 决定写哪一组池） */
     this._poses = new Array(maxActive).fill(null).map(() => ({
       entityId: null, walkPhase: 0, species: 'pig',
     }));
+    /** 全局 slot 池跨 species 共享：一个 slot 同时只属于一只动物 */
   }
 
   /**
@@ -94,20 +115,31 @@ export class PassiveRenderer {
         this._poses[slot].entityId = e.id;
         this._poses[slot].walkPhase = 0;
       }
+      this._poses[slot].species = PASSIVE_MODEL[e.state.species] ? e.state.species : 'pig';
       this._writeSlot(slot, this._poses[slot], e.state, nowMs, dt);
     }
     for (const [id, slot] of [...this._slots]) {
       if (live.has(id)) continue;
-      for (const part of PASSIVE_PARTS) {
-        this.meshes[part].setMatrixAt(slot, _zero);
-        this.meshes[part].instanceMatrix.needsUpdate = true;
+      // 回收：**三组池都要清该 slot**（不知道它上次属于哪个 species，
+      // 只清当前 species 会在另一组里留下残影）。
+      for (const sp of Object.keys(this.meshesBySpecies)) {
+        for (const part of PASSIVE_PARTS) {
+          this.meshesBySpecies[sp][part].setMatrixAt(slot, _zero);
+          this.meshesBySpecies[sp][part].instanceMatrix.needsUpdate = true;
+        }
       }
       this._poses[slot].entityId = null;
       this._slots.delete(id);
       if (!this._freeSlots.includes(slot)) this._freeSlots.push(slot);
     }
-    const any = this._slots.size > 0;
-    for (const part of PASSIVE_PARTS) this.meshes[part].visible = any;
+    // 逐 species 判是否有活实例 ⇒ 只点亮用到的那组（空载 draw call 回基线）
+    const used = new Set();
+    for (const slot of this._slots.values()) used.add(this._poses[slot].species);
+    for (const sp of Object.keys(this.meshesBySpecies)) {
+      const on = used.has(sp);
+      for (const part of PASSIVE_PARTS) this.meshesBySpecies[sp][part].visible = on;
+    }
+    this.meshes = this.meshesBySpecies[[...used][0] ?? 'pig'];
   }
 
   /** 写一个 slot 的 6 部件矩阵与颜色 */
@@ -140,6 +172,8 @@ export class PassiveRenderer {
     _root.scale.set(shrink, shrink, shrink);
     _root.updateMatrix();
 
+    const species = PASSIVE_MODEL[state.species] ? state.species : 'pig';
+    const meshes = this.meshesBySpecies[species];
     for (const part of PASSIVE_PARTS) {
       const def = model.parts[part];
       const phase = PASSIVE_LEG_PHASE[part];
@@ -148,20 +182,21 @@ export class PassiveRenderer {
       _part.rotation.set(swing, 0, 0);
       _part.scale.set(1, 1, 1);
       _part.updateMatrix();
-      // 盒心偏移 + 尺寸缩放（几何是单位盒）
+      // 盒心偏移（几何已是真实尺寸，**不再逐实例 scale**）
       _m.makeTranslation(def.off[0], def.off[1], def.off[2]);
-      // ⚠️ 零分配：scale 向量走模块级常量（每帧 6 部件 × N 只，新建 Vector3 会堆 GC）
-      _scaleVec.set(def.size[0], def.size[1], def.size[2]);
-      _m.scale(_scaleVec);
       _m.premultiply(_part.matrix);
       _m.premultiply(_root.matrix);
-      this.meshes[part].setMatrixAt(slot, _m);
-      // 逐部件色（头/身/腿不同）—— 红闪时全部件纯红。
-      // ⚠️ 单一 species 色会让羊读作白骨架（用户实玩报告，见 PASSIVE_MODEL.partColor）。
-      _color.setHex(flash ? PASSIVE_FLASH_COLOR : (model.partColor?.[part] ?? model.color));
-      this.meshes[part].setColorAt(slot, _color);
-      this.meshes[part].instanceMatrix.needsUpdate = true;
-      if (this.meshes[part].instanceColor) this.meshes[part].instanceColor.needsUpdate = true;
+      meshes[part].setMatrixAt(slot, _m);
+      // **有皮肤时基色必须白**（three 把 instanceColor 乘到纹理上，非白会乘暗）；
+      // 无皮肤时才回落逐部件纯色（加载失败的降级路径）。
+      // 红闪：纯红 × 纹理 ⇒ 整个动物变红（与丧尸同口径）。
+      const hex = flash ? PASSIVE_FLASH_COLOR
+        : this._skinTextures?.[species] ? 0xffffff
+          : (model.partColor?.[part] ?? model.color);
+      _color.setHex(hex);
+      meshes[part].setColorAt(slot, _color);
+      meshes[part].instanceMatrix.needsUpdate = true;
+      if (meshes[part].instanceColor) meshes[part].instanceColor.needsUpdate = true;
     }
   }
 
@@ -169,13 +204,16 @@ export class PassiveRenderer {
   slotOf(id) { return this._slots.get(id) ?? -1; }
 
   dispose() {
-    for (const part of PASSIVE_PARTS) {
-      const mesh = this.meshes[part];
-      this.scene.remove(mesh);
-      mesh.dispose();
+    for (const sp of Object.keys(this.meshesBySpecies)) {
+      for (const part of PASSIVE_PARTS) {
+        const mesh = this.meshesBySpecies[sp][part];
+        this.scene.remove(mesh);
+        mesh.dispose();
+        this._geos[sp][part].dispose();
+      }
     }
-    this._geos.unit.dispose();
-    this._material.dispose();
+    for (const m of this._materials) m.dispose();
+    // 纹理由加载方持有（同丧尸口径），本层不释放
     this._slots.clear();
   }
 }

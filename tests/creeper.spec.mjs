@@ -86,7 +86,10 @@ test('苦力怕: 膨胀随引信单调增（读实例矩阵 scale）', async ({ 
       const slot = g.creeperRenderer.slotOf(id);
       g.creeperRenderer.meshes.body.getMatrixAt(slot, m);
       m.decompose(p3, q, s);
-      return +(s.x / (8 / 32)).toFixed(4);   // 归一到部件自身宽度 = 纯 swell 因子
+      // ⚠️ **几何改真实尺寸后，实例矩阵的 scale 就是纯 swell 因子**（不再含部件尺寸）。
+      // 旧版几何是单位盒、尺寸走实例 scale ⇒ 那时才需要除以部件宽度归一。
+      // 现在再除一次会把 1 变成 2（本轮实测假红）。实测：fuse 0→0.75→1.49 给 1→1.06→1.119。
+      return +s.x.toFixed(4);
     };
     return { at0: sample(0), atHalf: sample(0.75), atFull: sample(1.49) };
   });

@@ -113,6 +113,8 @@ const GRASS_TEX = await import('./grass-textures-fingerprint.mjs');
 const STONE_TEX = await import('./stone-bricks-fingerprint.mjs');
 // native_ 20 方块的贴图烘焙参数与指纹（批次一，2026-11-29）
 const NATIVE_TEX = await import('./native-blocks-fingerprint.mjs');
+// 四张生物皮肤的版式/配色/指纹（批次二追加，2026-11-29）
+const MOB_SKIN = await import('./mob-skin-fingerprint.mjs');
 // 跨湖拱桥的材质契约（v2.24）：六种必须都是已注册的 opaque 方块
 const BRIDGE = await import('../src/gen/structures/shallow-water-bridge.js');
 const atlasMeta = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'atlas.json'), 'utf8'));
@@ -3940,6 +3942,61 @@ function checkNativeBlockTextures() {
   }
 }
 
+// ---------------------------------------------------------------- [生物皮肤] 契约（批次二）
+
+/**
+ * [生物皮肤] 契约：4 张 64×64 / 指纹 / **脸矩形非空**。
+ *
+ * ⚠️ **「脸非空」是本段的核心判据**：用户两次实玩报告「动物只有骨架没贴图」，
+ * 而尺寸/指纹全绿 —— 因为那时根本没有皮肤文件。现在有了文件，还要防
+ * 「烘出来了但五官没画上」（绘制顺序错会让噪声盖掉眼睛，均值判据抓不到）。
+ * 判据：脸矩形内必须存在**暗像素**（眼睛 #1d1d3a / 苦力怕脸 #0a0a0a）。
+ */
+function checkMobSkins() {
+  const before = failures.length;
+  const fail = (m) => failures.push(`[生物皮肤] ${m}`);
+  const M = MOB_SKIN;
+
+  if (!fs.existsSync(M.MOB_SKIN_JSON)) { fail('缺 skins.json（跑 npm run mobskins）'); return; }
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(M.MOB_SKIN_JSON, 'utf8')); }
+  catch { fail('skins.json 不是合法 JSON（重跑 npm run mobskins）'); return; }
+  const fp = M.mobSkinInputFingerprint();
+  if (meta.fingerprints?.input !== fp.input) {
+    fail(`产物已过期：指纹不匹配 → 跑 npm run mobskins`);
+  }
+  if (meta.layoutVersion !== M.SKIN_LAYOUT_VERSION) {
+    fail(`版式版本 ${meta.layoutVersion} ≠ ${M.SKIN_LAYOUT_VERSION}`);
+  }
+
+  const summary = [];
+  for (const name of M.MOB_SKIN_NAMES) {
+    const file = M.skinPngPath(name);
+    if (!fs.existsSync(file)) { fail(`缺 ${name}.png（跑 npm run mobskins）`); continue; }
+    const png = PNG.sync.read(fs.readFileSync(file));
+    if (png.width !== M.SKIN_SIZE || png.height !== M.SKIN_SIZE) {
+      fail(`${name}: 尺寸 ${png.width}×${png.height} ≠ ${M.SKIN_SIZE}²`); continue;
+    }
+    // 脸矩形（nz = front）内必须有暗像素 = 眼睛/脸真的画上了
+    const rect = M.skinRectsOf(name, 'head').nz;
+    let dark = 0, opaque = 0;
+    for (let y = Math.min(rect[1], rect[3]); y < Math.max(rect[1], rect[3]); y++) {
+      for (let x = Math.min(rect[0], rect[2]); x < Math.max(rect[0], rect[2]); x++) {
+        const i = (y * png.width + x) * 4;
+        if (png.data[i + 3] === 0) continue;
+        opaque++;
+        if (png.data[i] < 80 && png.data[i + 1] < 80 && png.data[i + 2] < 100) dark++;
+      }
+    }
+    if (opaque === 0) { fail(`${name}: 脸矩形全透明（绘制顺序错？）`); continue; }
+    if (dark === 0) { fail(`${name}: 脸矩形无暗像素 ⇒ 眼睛/脸没画上（用户报告的「骨架」形态）`); continue; }
+    summary.push(`${name} 脸暗点 ${dark}`);
+  }
+  if (failures.length === before) {
+    infos.push(`[生物皮肤] ${M.MOB_SKIN_NAMES.length} 张 ${M.SKIN_SIZE}²（${summary.join(' · ')}），指纹与五官均已核`);
+  }
+}
+
 // ---------------------------------------------------------------- [树叶剔除] 契约（v1.70）
 
 /**
@@ -4668,6 +4725,7 @@ await checkMedievalShip();   // 中世纪船：4 旋转变体/朝向自洽/新�
 checkGrassTextures();        // 草贴图：两个 16×16 产物 + 均值偏差 + 源图未改
 checkStoneBrickTextures();   // 石砖贴图（v3.19）：4 张 16×16 + 指纹 + 图案分区/众数一致性（⚠️ 漏了本行则门禁永不执行）
 checkNativeBlockTextures();  // native 方块（批次一）：20 方块 / 38 张 16×16 + 指纹 + 非空 + atlas 入图
+checkMobSkins();             // 生物皮肤（批次二）：4 张 64×64 + 指纹 + 脸非空
 checkLeafCullingContract();  // v1.70：镂空遮挡体派生表与树叶族声明的一致性（⚠️ 漏了本行则门禁永不执行）
 
 console.log('[check:data] 数据契约检查');
