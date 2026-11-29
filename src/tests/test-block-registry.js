@@ -15,7 +15,7 @@ test('BlockRegistry: air 恒为 ID 0', () => {
   assertEqual(reg.idOf('air'), 0);
 });
 
-test('BlockRegistry: 179 方块全部注册且 ID 唯一', () => {
+test('BlockRegistry: 182 方块全部注册且 ID 唯一', () => {
   const reg = createRegistry();
   for (const def of BLOCKS) reg.register(def.name, def);
   // 126 + 巨树景观 8 个 giant_* + 巨型金字塔 2 个 sand_step/sand_slab
@@ -24,12 +24,12 @@ test('BlockRegistry: 179 方块全部注册且 ID 唯一', () => {
   // + 废弃堡垒 15 个（9 整块/柱 + 4 台阶 + 2 半砖，2026-11-10）= 154
   // + 矮草丛 bush_grass（v3.12，2026-11-17）= 155
   // + 原版石砖三变体 + 紫珀方块（v3.19，2026-11-19）= 159
-  // + native_ 原版方块 20 个（批次一，2026-11-29）= 179
+  // + native_ 原版方块 20 个（批次一，2026-11-29）+ 3 档云杉变体叶（同日）= 182
   //   ⚠️ 原 22 项去掉 leaves_birch / leaves_spruce 两项（用户裁定复用既有 13 种树叶）
-  assertEqual(reg.count, 179);
+  assertEqual(reg.count, 182);
   const ids = new Set();
   for (const def of BLOCKS) ids.add(reg.idOf(def.name));
-  assertEqual(ids.size, 179);
+  assertEqual(ids.size, 182);
 });
 
 test('BlockRegistry: sky_stone/sky_grass 注册且 solid+opaque（M2-7 空岛）', () => {
@@ -518,7 +518,7 @@ const NATIVE_20 = [
 
 test('native 方块: 20 项全部注册，且都在数组末尾（前 159 项 id 语义不变）', () => {
   const names = BLOCKS.map((b) => b.name);
-  assertEqual(names.length, 179);
+  assertEqual(names.length, 182);
   assertDeepEqual(names.slice(159), NATIVE_20, '20 项必须按此顺序追加在末尾');
 });
 
