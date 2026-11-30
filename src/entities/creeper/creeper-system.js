@@ -23,7 +23,7 @@ const PHYS_BOX = Object.freeze({
 
 export function createCreeperState({
   position, velocity, yaw, health, fuse, swell, exploded,
-  flashedUntil, dead, deadT, onGround, _physAccum,
+  flashedUntil, dead, deadT, onGround, _physAccum, source,
 } = {}) {
   return {
     position: normalizePosition(position) ?? [0, 0, 0],
@@ -38,6 +38,17 @@ export function createCreeperState({
     deadT: Number.isFinite(deadT) ? deadT : 0,
     onGround: onGround === true,
     _physAccum: Number.isFinite(_physAccum) ? _physAccum : 0,
+    /**
+     * 来源标记（`'debug-key'` / 巢穴 id）。
+     *
+     * ☠️ **本轮补上的既有缺口**（2026-11-30，由 V 键判据抓到）：
+     *   `spawn()` 一直在传 `{source}`，但本函数的解构里没有它 ⇒ 静默丢弃。
+     *   丧尸（`zombie-system.js` createState）与士兵都保留了它，只有苦力怕漏。
+     *   形态：所有诊断/判据读 `state.source` 恒得 null，分不出「按键生成」与「巢穴产出」。
+     * ⚠️ **必须在重建时保留**（同丧尸 `prev.source` 口径）：`damage`/`knockback`/agent
+     *   都经本函数重建 state，不保留会让每次受伤把来源抹掉。
+     */
+    source: typeof source === 'string' ? source : null,
   };
 }
 

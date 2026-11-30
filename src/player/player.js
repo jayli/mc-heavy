@@ -101,7 +101,7 @@ export class Player {
    * @param {() => boolean} [opts.isModal] 模态谓词（M3.1）：返回 true 时 keydown 全部拦截。
    *        注入而非直接引用 Game，保持 Player 不反向依赖 core/（依赖方向 §3）
    */
-  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null }) {
+  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null }) {
     this.world = world;
     this.camera = camera;
     this.scheduler = scheduler;
@@ -116,6 +116,11 @@ export class Player {
     this._onSpawnZombie = onSpawnZombie;
     /** 士兵 Epic：C 键召唤士兵（Game 注入；缺省 null ⇒ C 键无效果，fixture 安全） */
     this._onSpawnSoldier = onSpawnSoldier;
+    /**
+     * 生成入口 Epic（2026-11-30）：V 键生成苦力怕（Game 注入；缺省 null ⇒ V 键无效果）。
+     * 与 X/C 同手法：Player 不反向依赖 core/（依赖方向 §3）。
+     */
+    this._onSpawnCreeper = onSpawnCreeper;
     /** 士兵 Epic：玩家开火时通知士兵班组（听枪声搜索）。缺省 null ⇒ 不通知 */
     this._onPlayerShot = onPlayerShot;
     /**
@@ -343,6 +348,11 @@ export class Player {
       // 同样非重复事件才触发 —— 按住 C 会以键盘重复率连续召唤。
       // C 曾是 Boss 召唤键（v2.43 改为 B），现已空闲。
       if (e.code === 'KeyC' && !e.repeat && this._onSpawnSoldier) this._onSpawnSoldier();
+      // 生成入口 Epic（2026-11-30 用户裁定）：KeyV 生成一只苦力怕。
+      // 同样**非重复事件**才触发 —— 按住 V 会以键盘重复率（约 30Hz）连续生成，
+      // 瞬间填满 20 只上限（KeyX 注释记过这个坑）。上限由 CreeperService.spawn 负责。
+      // 不 preventDefault：V 不是浏览器功能键（与 KeyF / KeyX 同口径）。
+      if (e.code === 'KeyV' && !e.repeat && this._onSpawnCreeper) this._onSpawnCreeper();
       // v2.43：KeyB 召唤玩家所在地图的 Boss（用户 2026-11-07：从 C 改为 B，C 不再绑定）。
       // 同样**非重复事件**才触发 —— 按住 B 会以
       // 键盘重复率（约 30Hz）连续调用，虽然 `summon` 对已占槽位幂等（返回 'exists'），

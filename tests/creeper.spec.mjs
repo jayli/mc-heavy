@@ -140,3 +140,108 @@ test('苦力怕: 空载时全部池 visible=false', async ({ page }) => {
   });
   expect(r.every((v) => v === false)).toBe(true);
 });
+
+// ============ 生成入口 Epic（2026-11-30）============
+
+test('苦力怕: 上限 20 且渲染池同步扩容（防「计数对但看不见」）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    const g = window.__MC_GAME__;
+    const { CREEPER } = await import('/src/entities/creeper/creeper-config.js');
+    const THREE = await import('three');
+    // 直接沿玩家周围扫格刷满（不走按键，只验容量链路）
+    const pp = g.player.physics.pos;
+    let ok = 0;
+    for (let dx = -8; dx <= 8 && ok < CREEPER.maxAlive; dx++) {
+      for (let dz = -8; dz <= 8 && ok < CREEPER.maxAlive; dz++) {
+        if (g.creepers.spawn([Math.floor(pp.x) + dx + 0.5, Math.floor(pp.y), Math.floor(pp.z) + dz + 0.5])) ok++;
+      }
+    }
+    g.creeperRenderer.sync(g.creepers.activeEntities(), performance.now(), 1 / 60);
+    // 逐部件池容量与已用槽位数
+    const caps = Object.values(g.creeperRenderer.meshes).map((m) => m.instanceMatrix.count);
+    const slots = g.creepers.activeEntities().map((e) => g.creeperRenderer.slotOf(e.id));
+    void THREE;
+    return {
+      maxAlive: CREEPER.maxAlive, spawned: ok,
+      rendererMax: g.creeperRenderer.maxActive,
+      minCap: Math.min(...caps),
+      distinctSlots: new Set(slots).size,
+      badSlots: slots.filter((s) => s < 0 || s >= CREEPER.maxAlive).length,
+      overCap: g.creepers.spawn([Math.floor(pp.x) + 20.5, Math.floor(pp.y), Math.floor(pp.z) + 20.5]),
+    };
+  });
+  expect(r.maxAlive, '用户裁定上限 20').toBe(20);
+  expect(r.spawned, '必须能刷满 20 只').toBe(20);
+  expect(r.rendererMax, '渲染池容量必须 = CREEPER.maxAlive').toBe(r.maxAlive);
+  expect(r.minCap, '每个部件的 InstancedMesh 容量都须 ≥ 20').toBeGreaterThanOrEqual(20);
+  expect(r.distinctSlots, '20 只必须拿到 20 个不同槽位（否则互相覆盖）').toBe(20);
+  expect(r.badSlots, '不得有越界/无效槽位').toBe(0);
+  expect(r.overCap, '第 21 只必须被拒').toBe(null);
+});
+
+test('苦力怕: 按 V 真实生成一只（走玩家入口，不只走测试 API）', async ({ page }) => {
+  await boot(page);
+  const before = await page.evaluate(() => window.__MC_GAME__.creepers.count());
+  await page.keyboard.press('KeyV');
+  await page.waitForTimeout(300);
+  const after = await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    const list = g.creepers.activeEntities();
+    const last = list[list.length - 1];
+    const p = g.player.physics.pos;
+    return {
+      count: g.creepers.count(),
+      source: last?.state?.source ?? null,
+      dy: last ? +(last.state.position[1] - p.y).toFixed(2) : null,
+    };
+  });
+  expect(after.count, '按 V 必须多出一只').toBe(before + 1);
+  expect(after.source, 'source 须标 debug-key').toBe('debug-key');
+  // 连通洪泛的高度带 ±3（relaxed 更宽）—— 关键是**不得掉进深层矿洞**
+  expect(Math.abs(after.dy), `落点与玩家高差不得过大（实测 ${after.dy}）`).toBeLessThanOrEqual(8);
+});
+
+test('苦力怕: 剑砍未死 ⇒ 红闪 + 后退 0.9 格；枪击未死 ⇒ 只红闪不退', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    const g = window.__MC_GAME__;
+    const { WEAPONS } = await import('/src/player/weapons/weapon-catalog.js');
+    const pp = g.player.physics.pos;
+    let id = null;
+    for (let dx = -3; dx <= 3 && !id; dx++) {
+      for (let dz = -3; dz <= 3 && !id; dz++) {
+        id = g.creepers.spawn([Math.floor(pp.x) + dx + 0.5, Math.floor(pp.y), Math.floor(pp.z) + dz + 0.5]);
+      }
+    }
+    if (!id) return { skip: true };
+    const st0 = g.creepers.get(id).state;
+    const p0 = [...st0.position];
+    const t0 = performance.now();
+    // ① 枪击路径（damageEntity）—— 只红闪，不该位移
+    g.damageEntity(id, 1, t0);
+    const stGun = g.creepers.get(id).state;
+    const gun = {
+      flashed: stGun.flashedUntil > t0,
+      moved: Math.hypot(stGun.position[0] - p0[0], stGun.position[2] - p0[2]),
+    };
+    // ② 剑击退路径（knockbackEntity，距离取 catalog 单一权威）
+    const dist = WEAPONS.sword.knockbackDistance;
+    const p1 = [...g.creepers.get(id).state.position];
+    const okKb = g.knockbackEntity(id, dist);
+    const stSword = g.creepers.get(id).state;
+    const moved = Math.hypot(stSword.position[0] - p1[0], stSword.position[2] - p1[2]);
+    // 方向必须是「背离玩家」
+    const away = (stSword.position[0] - p1[0]) * (p1[0] - pp.x)
+      + (stSword.position[2] - p1[2]) * (p1[2] - pp.z);
+    return { skip: false, gun, dist, okKb, moved, away, alive: !!g.creepers.get(id) };
+  });
+  if (r.skip) test.skip();
+  expect(r.alive, '前置：1 点伤害不该致死').toBe(true);
+  expect(r.gun.flashed, '枪击未死必须置红闪').toBe(true);
+  expect(r.gun.moved, '枪击不得位移（与丧尸/小动物同口径）').toBeLessThan(1e-9);
+  expect(r.okKb, 'knockbackEntity 必须受理 creeper').toBe(true);
+  expect(r.dist, '剑击退距离单一权威 = 0.9').toBeCloseTo(0.9, 6);
+  expect(r.moved, '剑砍必须后退 0.9 格').toBeCloseTo(0.9, 6);
+  expect(r.away, '位移方向必须背离玩家').toBeGreaterThan(0);
+});

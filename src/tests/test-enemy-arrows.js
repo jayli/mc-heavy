@@ -52,19 +52,21 @@ function ent(type, position, extra = {}) {
   return { type, state: { position, ...extra } };
 }
 
-test('敌人箭头: 五类登记与显示顺序固定（尸/兵/龙/守/焰）', () => {
+test('敌人箭头: 六类登记与显示顺序固定（尸/兵/龙/守/焰/苦）', () => {
+  // 生成入口 Epic（2026-11-30）：五类 → 六类（苦力怕**追加在末尾**）。
   assertDeepEqual(ENEMY_ARROW_ROWS.map((r) => r.key),
-    ['zombie', 'soldier', 'dragon', 'guardian', 'ignis'], '用户点名五类');
-  assertEqual(ENEMY_ARROW_ROWS.length, 5);
+    ['zombie', 'soldier', 'dragon', 'guardian', 'ignis', 'creeper'], '用户点名五类 + 苦力怕');
+  assertEqual(ENEMY_ARROW_ROWS.length, 6);
 });
 
-test('敌人箭头: 配色 = 用户裁定的五色，且互不相同', () => {
+test('敌人箭头: 配色 = 用户裁定的六色，且互不相同', () => {
   assertEqual(ARROW_COLORS.soldier, '#ffffff', 'soldier 纯白（用户 2026-11-26 追加裁定，原为灰）');
   assertEqual(ARROW_COLORS.zombie, '#4ade80', '丧尸 绿');
   assertEqual(ARROW_COLORS.dragon, '#a855f7', '飞龙 紫');
   assertEqual(ARROW_COLORS.ignis, '#facc15', '焰魔 黄');
   assertEqual(ARROW_COLORS.guardian, '#ff69b4', '末影守卫 粉红（用户确认「分红」= 粉红）');
-  assertEqual(new Set(Object.values(ARROW_COLORS)).size, 5, '五色必须互不相同（撞色 = 分不出类型）');
+  assertEqual(ARROW_COLORS.creeper, '#166534', '苦力怕 深绿（用户 2026-11-30 指定色值）');
+  assertEqual(new Set(Object.values(ARROW_COLORS)).size, 6, '六色必须互不相同（撞色 = 分不出类型）');
 });
 
 test('敌人箭头: type 从各自 config 派生，不写字面量（改名时静默读成 0 的防线）', () => {

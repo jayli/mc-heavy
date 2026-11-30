@@ -68,12 +68,13 @@ import { SOLDIER, SOLDIER_TYPE } from '../entities/soldiers/soldier-config.js';
 import { IGNIS, IGNIS_TYPE } from '../entities/ignis/ignis-config.js';
 import { GUARDIAN, GUARDIAN_TYPE } from '../entities/guardian/guardian-config.js';
 import { DRAGON_TYPE } from '../entities/dragons/dragon-config.js';
+import { CREEPER, CREEPER_TYPE } from '../entities/creeper/creeper-config.js';
 
 /** 容器元素 id（E2E 的 DOM 契约） */
 export const ARROW_ID = 'mc-enemy-arrows';
 
 /**
- * 五类配色（**唯一权威**，用户 2026-11-26 裁定）。
+ * 六类配色（**唯一权威**，用户 2026-11-26 裁定；苦力怕 2026-11-30 追加）。
  *
  * · soldier 取**纯白** `#ffffff`（用户同日追加：「把 soldier 的灰色箭头改为纯白色」；
  *   v3.42 曾用偏冷亮灰 `#9aa3ad`）；
@@ -87,10 +88,12 @@ export const ARROW_COLORS = Object.freeze({
   dragon: '#a855f7',
   guardian: '#ff69b4',
   ignis: '#facc15',
+  // 苦力怕：**深绿**（用户 2026-11-30 指定色值）—— 与丧尸的亮绿 #4ade80 区分开。
+  creeper: '#166534',
 });
 
 /**
- * 五类登记（顺序 = 屏幕上的推开顺序，也是 `enemyArrowTargets` 的输出顺序）。
+ * 六类登记（顺序 = 屏幕上的推开顺序，也是 `enemyArrowTargets` 的输出顺序）。
  *
  * ⚠️ `type` 全部从各自 config import —— 在这里写字面量就是第二份类型名权威
  * （改名时静默读成 0）。丧尸的类型名历史上是字面量 `'zombie'`（`zombie-system.js`
@@ -103,6 +106,8 @@ export const ENEMY_ARROW_ROWS = Object.freeze([
   Object.freeze({ key: 'dragon', type: DRAGON_TYPE, color: ARROW_COLORS.dragon, height: null }),
   Object.freeze({ key: 'guardian', type: GUARDIAN_TYPE, color: ARROW_COLORS.guardian, height: GUARDIAN.height }),
   Object.freeze({ key: 'ignis', type: IGNIS_TYPE, color: ARROW_COLORS.ignis, height: IGNIS.height }),
+  // 生成入口 Epic（2026-11-30）：**追加在末尾**，保住既有逐项索引断言。
+  Object.freeze({ key: 'creeper', type: CREEPER_TYPE, color: ARROW_COLORS.creeper, height: CREEPER.height }),
 ]);
 
 /** 类型名 → 登记项（派生，不写第二份 if 链） */

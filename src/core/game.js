@@ -1403,6 +1403,8 @@ export class Game {
       onSpawnZombie: () => this.spawnZombieNearPlayer(),
       // 士兵 Epic：C 键召唤士兵 + 玩家开火时通知士兵班组（听枪声搜索）
       onSpawnSoldier: () => this.spawnSoldierNearPlayer(),
+      // 生成入口 Epic（2026-11-30）：V 键生成苦力怕（同手法注入回调）
+      onSpawnCreeper: () => this.spawnCreeperNearPlayer(),
       onPlayerShot: (pos) => this.soldiers?.hearShot(pos, performance.now()),
       // v2.43：B 键召唤玩家所在地图的 Boss。注入回调而非传 Game（依赖方向 §3，同手法）
       onSummonBoss: () => this.summonBoss(),
@@ -4781,6 +4783,8 @@ export class Game {
     const controller = new ZombieNestController({
       world: this.world, zombies: this.zombies, editor: this.editor, anchor: entity,
       soldiers: this.soldiers,
+      // 生成入口 Epic（2026-11-30）：每 5 只丧尸插 1 只苦力怕（旁路计数，不改 spawnOrder）。
+      creepers: this.creepers,
       onInvalidated: (nid) => this._invalidateNest(nid),
     });
     this.nests.setController(id, controller);
@@ -5655,6 +5659,41 @@ export class Game {
     const id = this.soldiers.spawn(site.position, { source: 'debug-key' });
     return {
       spawned: id, position: site.position, attempts: site.stage, count: this.soldiers.count(),
+      dy: site.dy, stage: site.stage,
+    };
+  }
+
+  /**
+   * 在玩家附近生成一只苦力怕（V 键，生成入口 Epic 2026-11-30）。
+   *
+   * ## 落点走**连通洪泛**，不照 `spawnZombieNearPlayer`
+   *
+   * 后者「随机角度 2~10 格 + 向下扫 64 格」只问「这一格能不能站」，不问它与玩家是否连通
+   * ⇒ 洞穴顶板天然满足它（用户 2026-11-27 实玩推翻过士兵那边的同款缺陷，实测最深 −39 格）。
+   * `findSoldierSpawnSite` 的可达性由构造保证，云与矿洞结构性到不了。
+   *
+   * ⚠️ **返回值形状照 `spawnSoldierNearPlayer`**（`{spawned, position, attempts, count, dy, stage}`），
+   *   便于 spec 用同一套解构。
+   * ⚠️ **静默失败会让玩家以为按键坏了** ⇒ 无落点/满额都给 toast（照 summonBoss 既有裁定）。
+   *
+   * @returns {{spawned:string|null, position:number[]|null, attempts:number, count:number,
+   *            dy:number|null, stage:number}}
+   */
+  spawnCreeperNearPlayer() {
+    const count = () => this.creepers?.count() ?? 0;
+    if (!this.creepers) {
+      return { spawned: null, position: null, attempts: 0, count: 0, dy: null, stage: 0 };
+    }
+    const p = this.player.physics.pos;
+    const site = findSoldierSpawnSite(this.world, [p.x, p.y, p.z]);
+    if (!site) {
+      this._bossToast('附近没有可站的地方');
+      return { spawned: null, position: null, attempts: 0, count: count(), dy: null, stage: 0 };
+    }
+    const id = this.creepers.spawn(site.position, { source: 'debug-key' });
+    if (!id) this._bossToast(`苦力怕已达上限 ${CREEPER.maxAlive}`);
+    return {
+      spawned: id, position: site.position, attempts: site.stage, count: count(),
       dy: site.dy, stage: site.stage,
     };
   }

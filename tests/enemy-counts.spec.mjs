@@ -41,7 +41,7 @@ async function boot(page, query = '') {
 /** 读 HUD 当前五项文本 */
 const TEXTS = (id) => [...document.querySelectorAll(`#${id} span`)].map((s) => s.textContent.trim());
 
-test('敌人计数行：装在血心右侧，五项都在一行（不换行）', async ({ page }) => {
+test('敌人计数行：装在血心右侧，六项都在一行（不换行）', async ({ page }) => {
   test.setTimeout(180_000);
   await boot(page);
 
@@ -71,7 +71,7 @@ test('敌人计数行：装在血心右侧，五项都在一行（不换行）',
   expect(m.missing ?? false, '计数行元素必须存在（#mc-enemy-counts）').toBe(false);
 
   // ---- 五项内容与顺序 ----
-  expect(m.texts.length, '必须恰好五项').toBe(ENEMY_COUNT_ROWS.length);
+  expect(m.texts.length, '必须恰好六项').toBe(ENEMY_COUNT_ROWS.length);
   expect(m.texts, '标签 = 简写，顺序 = 尸/兵/龙/守/焰').toEqual(
     ENEMY_COUNT_ROWS.map((r) => `${r.label} 0`).map((t, i) => (m.texts[i]?.replace(/\d+/, '0') ?? t)));
   expect(m.countsHudLabels, 'HUD 内部状态与 DOM 一致').toEqual(m.texts);
@@ -88,13 +88,13 @@ test('敌人计数行：装在血心右侧，五项都在一行（不换行）',
   expect(m.zIndex, '与血心同层 50').toBe('50');
 });
 
-test('敌人计数行：0 也常显（召唤前五项全在，不是空白）', async ({ page }) => {
+test('敌人计数行：0 也常显（召唤前六项全在，不是空白）', async ({ page }) => {
   test.setTimeout(180_000);
   await boot(page);
   const texts = await page.evaluate(TEXTS, COUNT_ID);
-  expect(texts.length, '五项必须都在（用户裁定：0 也常显）').toBe(5);
+  expect(texts.length, '六项必须都在（用户裁定：0 也常显）').toBe(ENEMY_COUNT_ROWS.length);
   for (const [i, t] of texts.entries()) {
-    expect(t, `第 ${i + 1} 项不得为空串`).toMatch(/^[尸兵龙守焰] \d+$/);
+    expect(t, `第 ${i + 1} 项不得为空串`).toMatch(/^[尸兵龙守焰苦] \d+$/);
   }
 });
 
@@ -262,7 +262,7 @@ test('敌人计数行：窄视口真的被压缩且给省略号（不是硬切�
   // ---- 真的被截了 ----
   expect(m.scrollWidth, `内容必须超出可视宽（scroll ${m.scrollWidth} / client ${m.clientWidth}）`)
     .toBeGreaterThan(m.clientWidth);
-  expect(m.count, '五项元素仍在（截断 ≠ 删除）').toBe(5);
+  expect(m.count, '六项元素仍在（截断 ≠ 删除）').toBe(ENEMY_COUNT_ROWS.length);
 
   // ---- ⭐ 降级形态：每项自身不得被压碎（截断只发生在容器层面）----
   //
@@ -274,8 +274,10 @@ test('敌人计数行：窄视口真的被压缩且给省略号（不是硬切�
   //   ② `span 是否落在容器可见区内` —— 对两种形态读数几乎相同（前两项都可见），零判别力。
   // 有效的是「盒宽是否仍容得下自己的文字」：整行截断下每项盒宽 = 文字宽；
   // 逐项压缩下盒宽被压到 17px 而文字需 26px。
+  // 生成入口 Epic（2026-11-30）：六项。**实测 6 项仍全 false** ⇒ 加第六项后
+  // 降级形态仍是「整行截断」而不是「逐项压缩」（设计稿 §5.3 担心的结构失效未发生）。
   expect(m.squeezed, '任何一项都不得被压碎（压缩只能发生在容器层面）')
-    .toEqual(Array(5).fill(false));
+    .toEqual(Array(ENEMY_COUNT_ROWS.length).fill(false));
 });
 
 test('敌人计数行：宽视口下不缺省（充足空间时不画蛇添足加省略号）', async ({ page }) => {
@@ -289,7 +291,7 @@ test('敌人计数行：宽视口下不缺省（充足空间时不画蛇添足�
       texts: [...el.querySelectorAll('span')].map((s) => s.textContent.trim()),
     };
   }, COUNT_ID);
-  expect(m.texts.length, '五项都在').toBe(5);
+  expect(m.texts.length, '六项都在').toBe(ENEMY_COUNT_ROWS.length);
   // 空间充足时内容宽 ≤ 可视宽 ⇒ 不触发省略号（全数字可读）
   expect(m.scrollWidth, `宽屏下不该被压（scroll ${m.scrollWidth} / client ${m.clientWidth}）`)
     .toBeLessThanOrEqual(m.clientWidth + 1);

@@ -144,3 +144,69 @@ test('苦力怕: 临时实体不写盘（红线 2）', () => {
   assertEqual(creeperDefinition.serialize(), null);
   assertEqual(creeperDefinition.deserialize(), null);
 });
+
+// ---------------------------------------------------------------------------
+// 生成入口 Epic（2026-11-30）：上限 20 / 受击反馈
+// ---------------------------------------------------------------------------
+
+test('苦力怕: 存活上限 20（用户 2026-11-30 裁定，与丧尸 maxActive 同口径）', () => {
+  assertEqual(CREEPER.maxAlive, 20);
+});
+
+test('苦力怕: 连续 spawn 到 20 只成功，第 21 只被拒', () => {
+  const { svc, floorY } = makeService();
+  let ok = 0;
+  // 落点互不相同（同格会被 EntityManager 的 id 规则拒）；跨 3×3 列 = 48×48 格足够
+  for (let i = 0; i < CREEPER.maxAlive; i++) {
+    const x = -8.5 + (i % 8) * 2;
+    const z = -8.5 + Math.floor(i / 8) * 2;
+    if (svc.spawn([x, floorY, z]) !== null) ok++;
+  }
+  assertEqual(ok, CREEPER.maxAlive, `必须能刷满 ${CREEPER.maxAlive} 只`);
+  assertEqual(svc.count(), CREEPER.maxAlive);
+  assertEqual(svc.spawn([12.5, floorY, 12.5]), null, '满额后必须返回 null');
+});
+
+test('苦力怕: 未死受击 ⇒ 置红闪窗口（任何伤害路径）', () => {
+  const { svc, floorY } = makeService();
+  const id = svc.spawn([8.5, floorY, 8.5]);
+  const before = svc.get(id).state;
+  assertEqual(before.flashedUntil, 0, '前置：出生时不在红闪中');
+  const r = svc.damage(id, 5, 1000);
+  assertEqual(r.dead, false, '5 < 20 血，不该死');
+  const after = svc.get(id).state;
+  assertEqual(after.flashedUntil, 1000 + CREEPER.flashMs, '红闪窗口 = now + flashMs');
+  assertEqual(after.health, 15);
+});
+
+test('苦力怕: 无敌帧 —— 红闪窗口内的第二次伤害不扣血', () => {
+  const { svc, floorY } = makeService();
+  const id = svc.spawn([8.5, floorY, 8.5]);
+  svc.damage(id, 5, 1000);
+  const r2 = svc.damage(id, 5, 1000 + CREEPER.flashMs - 1);
+  assertEqual(r2.health, 15, '窗口内不扣血（与丧尸/被动生物同口径）');
+  const r3 = svc.damage(id, 5, 1000 + CREEPER.flashMs);
+  assertEqual(r3.health, 10, '窗口结束后照常扣血');
+});
+
+test('苦力怕: 击退是位置位移（不写 velocity —— 否则下一步被 agent 覆写）', () => {
+  const { svc, floorY } = makeService();
+  const id = svc.spawn([8.5, floorY, 8.5]);
+  const p0 = [...svc.get(id).state.position];
+  const v0 = [...svc.get(id).state.velocity];
+  assertEqual(svc.knockback(id, 0.9, 0), true);
+  const st = svc.get(id).state;
+  assertTrue(Math.abs(st.position[0] - (p0[0] + 0.9)) < 1e-9, 'x 必须位移 0.9 格');
+  assertEqual(st.position[1], p0[1], '击退不改 y');
+  assertEqual(st.position[2], p0[2], 'z 不变（纯 x 方向推）');
+  assertEqual(st.velocity[0], v0[0], 'velocity 不得被写（水平 velocity 是 AI 意图）');
+});
+
+test('苦力怕: 致死立即 despawn 不留尸（deadLingerSeconds = 0）', () => {
+  const { svc, floorY } = makeService();
+  const id = svc.spawn([8.5, floorY, 8.5]);
+  const r = svc.damage(id, 1e9, 1000);
+  assertEqual(r.dead, true);
+  assertEqual(svc.get(id), null, '致死即回收（与丧尸同口径，不同于被动生物的留尸）');
+  assertEqual(svc.count(), 0, 'slot 必须归还，否则满额后不再刷');
+});
