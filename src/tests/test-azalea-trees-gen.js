@@ -11,9 +11,14 @@
 import { test } from './runner.js';
 import { assertEqual, assertTrue, assertNotNull } from './assert.js';
 import { computeRegionLayout, neighborRegionKeys } from '../gen/structures/structure-layout.js';
-import { applyStructuresToColumn, azaleaAllowedAtFor } from '../gen/structures/apply.js';
+import { applyStructuresToColumn, azaleaAllowedAtFor, azaleaCrownAllowedAtFor } from '../gen/structures/apply.js';
 import { rollVegetation } from '../gen/structures/vegetation.js';
-import { applyAzaleaTrees, loadAzaleaTrees } from '../gen/structures/azalea-trees.js';
+import {
+  applyAzaleaTrees, loadAzaleaTrees, collectAzaleaTrees, isAzaleaTreeAllowed,
+  collectOtherTrunks, acceptAzaleaTrunks, variantsByFootprint, treeBox, trunkBaseColumnsOf,
+  AZALEA_TRUNK_CLEARANCE,
+} from '../gen/structures/azalea-trees.js';
+import { REGION_SIZE } from '../gen/structures/region-config.js';
 import { getBiome } from '../gen/noise.js';
 import { fillColumn, generateHeight } from '../gen/terrain.js';
 import { carveCaves } from '../gen/caves.js';
@@ -110,27 +115,108 @@ test('接线：真实 GEN 后 column 里有杜鹃树方块（新树真的长出�
   assertTrue(leaves > 0, `有无花叶 ${leaves} 格`);
 });
 
+/**
+ * 找一个「整棵杜鹃树（AABB）完整落在单个 column 内」的 column。
+ * ⚠️ 不能拿 findAzaleaColumn 的锚点列直接判基座/树高：锚点常落在 biome 边界，
+ * 它的树干在邻列，本列只收到越界树冠（实测锚点列只有 1 根被裁断的树干）。
+ * 树的选取用生产路径同一份判据（collectAzaleaTrees + isAzaleaTreeAllowed，
+ * 锚点用 allowedAt、九点用 crownAllowedAt），不写第二套。
+ */
+async function findWholeTreeColumn() {
+  const { variants } = await loadAzaleaTrees();
+  const city = computeRegionLayout(0, 0, SEED).city;
+  const footprintOrder = variantsByFootprint(variants);
+  const seen = new Set();
+  for (let rx = -2; rx <= 2; rx++) {
+    for (let rz = -2; rz <= 2; rz++) {
+      const layouts = layoutsFor(rx * 25, rz * 25);
+      const allowed = azaleaAllowedAtFor(layouts, city, SEED);
+      const crown = azaleaCrownAllowedAtFor(layouts, city, SEED);
+      // 与 applyAzaleaTrees 同一口径：候选全集 = 全部邻域 layouts 的外包，贪心 + 降级链
+      let lx0 = Infinity, lx1 = -Infinity, lz0 = Infinity, lz1 = -Infinity;
+      for (const l of layouts) {
+        const x0 = l.regionX * REGION_SIZE, z0 = l.regionZ * REGION_SIZE;
+        lx0 = Math.min(lx0, x0); lx1 = Math.max(lx1, x0 + REGION_SIZE - 1);
+        lz0 = Math.min(lz0, z0); lz1 = Math.max(lz1, z0 + REGION_SIZE - 1);
+      }
+      const fullWin = { minX: lx0, maxX: lx1, minZ: lz0, maxZ: lz1 };
+      const fixed = collectAzaleaTrees(layouts, SEED, variants, fullWin, 0);
+      const probeRects = fixed.map((t) => ({
+        minX: t.x0 - AZALEA_TRUNK_CLEARANCE, maxX: t.x1 + AZALEA_TRUNK_CLEARANCE,
+        minZ: t.z0 - AZALEA_TRUNK_CLEARANCE, maxZ: t.z1 + AZALEA_TRUNK_CLEARANCE,
+      }));
+      const otherGrid = collectOtherTrunks(layouts, SEED, variants, fullWin, null, probeRects);
+      const downgradeOf = (c) => {
+        const out = [];
+        if (isAzaleaTreeAllowed(c, allowed, crown)) out.push(c);
+        for (const v of footprintOrder) {
+          if (v === c.variant) continue;
+          const cand = { wx: c.wx, wy: c.wy, wz: c.wz, variant: v, rot: c.rot, ...treeBox(v, c.rot, c.wx, c.wz) };
+          if (isAzaleaTreeAllowed(cand, allowed, crown)) out.push(cand);
+        }
+        return out;
+      };
+      const chosen = new Map();
+      const acceptedAll = acceptAzaleaTrunks(fixed, otherGrid, AZALEA_TRUNK_CLEARANCE, { downgrade: downgradeOf, chosen });
+      for (const [key, t] of chosen) {
+        if (!acceptedAll.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        const cx = Math.floor(t.wx / 16), cz = Math.floor(t.wz / 16);
+        const win = { minX: cx * 16, maxX: cx * 16 + 15, minZ: cz * 16, maxZ: cz * 16 + 15 };
+        if (t.x0 >= win.minX && t.x1 <= win.maxX && t.z0 >= win.minZ && t.z1 <= win.maxZ) {
+          return { cx, cz, wx: t.wx, wz: t.wz, tree: t };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 test('接线：杜鹃树方块全部落在地表之上（不埋进地下、不悬在半空）', async () => {
   const reg = makeRegistry();
-  const spot = findAzaleaColumn();
-  assertNotNull(spot, '找到有杜鹃树落位的 column');
+  const spot = await findWholeTreeColumn();
+  assertNotNull(spot, '找到整棵树完整落在单个 column 内的杜鹃树');
   const col = await genColumn(reg, spot.cx, spot.cz);
-  const ids = new Set([reg.idOf('azalea_log'), reg.idOf('azalea_leaves'), reg.idOf('azalea_flowers')]);
-  let minY = Infinity, maxY = -Infinity, n = 0;
+  const logId = reg.idOf('azalea_log');
+  const ids = new Set([logId, reg.idOf('azalea_leaves'), reg.idOf('azalea_flowers')]);
+  // ⚠️ **地表必须逐格取，不能拿锚点的地表判整棵树**（2026-11-30 实测推翻旧写法）：
+  // 树冠判据 azaleaCrownAllowedAtFor 刻意允许伸到 AZALEA 之外，锚点落在 biome 边界时
+  // 树冠那几格的地表可以比锚点高好几格（native_ biome 叠加后更常见）。旧写法用
+  // generateHeight(锚点) 判整列 minY，量到的是邻格树冠，报「悬空」而树本身贴着各自地表。
+  // 现在：叶/花逐格判不埋进地下；基座与树高只对锚点树干列判（该树 AABB 完整在本列，
+  // 树干不会被 column 边缘裁断）。树干分支列会悬在树冠层，不参与基座判据。
+  let leafBuried = 0, n = 0;
+  // 基座列 = 变体的 y=0 层树干列（trunkBaseColumnsOf，与地基填充同一份）；
+  // 树干分支列悬在树冠层，不参与基座判据。树高按变体自身高度判（光栅化不改变高度）。
+  const t = spot.tree;
+  const baseKeys = new Set(trunkBaseColumnsOf(t.variant, t.rot, t.x0, t.z0).map(([x, z]) => `${x},${z}`));
+  const bases = new Map();
   for (let i = 0; i < col.blocks.length; i++) {
-    if (!ids.has(col.blocks[i])) continue;
-    // index → y（blockIndex 的逆，见 constants.js:27-30）
+    const id = col.blocks[i];
+    if (!ids.has(id)) continue;
+    n++;
     const y = Math.floor(i / 256) + (-32);
-    minY = Math.min(minY, y); maxY = Math.max(maxY, y); n++;
+    const rem = i % 256, lz = Math.floor(rem / 16), lx = rem % 16;
+    const wx = spot.cx * 16 + lx, wz = spot.cz * 16 + lz;
+    const g = generateHeight(wx, wz, SEED);
+    if (id !== logId && y < g) leafBuried++;
+    const key = `${wx},${wz}`;
+    if (id === logId && baseKeys.has(key)) bases.set(key, Math.min(bases.get(key) ?? Infinity, y));
   }
   assertTrue(n > 0, '有杜鹃树方块');
-  const groundH = generateHeight(spot.wx, spot.wz, SEED);
-  // 最低格必须在地表附近（±AZALEA_SUPPORT_MAX 内：地基填充会把树干补到地表）
-  assertTrue(minY >= groundH - 1 && minY <= groundH + 2,
-    `最低杜鹃方块 y=${minY} 应贴地表 ${groundH}（±2 容差）`);
-  // 最高格 = 最低 + 树高（≤29，最大档）
-  assertTrue(maxY - minY <= 30, `树高 ${maxY - minY + 1} ≤ 30（最大档 29）`);
-  assertTrue(maxY - minY >= 11, `树高 ${maxY - minY + 1} ≥ 12（最小档 12）`);
+  assertEqual(leafBuried, 0, `叶/花埋进地下的格数 ${leafBuried}（应为 0）`);
+  assertEqual(bases.size, baseKeys.size, `基座树干列 ${bases.size}/${baseKeys.size} 都写进了 column`);
+  for (const [key, minY] of bases) {
+    const [wx, wz] = key.split(',').map(Number);
+    const g = generateHeight(wx, wz, SEED);
+    assertTrue(minY >= g && minY <= g + 2,
+      `基座树干列 (${wx},${wz}) 最低 y=${minY} 应贴该列地表 ${g}（±2 容差）`);
+  }
+  let variantH = 0;
+  for (let k = 1; k < t.variant.cells.length; k += 4) variantH = Math.max(variantH, t.variant.cells[k]);
+  variantH += 1;
+  assertTrue(variantH <= 30, `树高 ${variantH} ≤ 30（最大档 29）`);
+  assertTrue(variantH >= 11, `树高 ${variantH} ≥ 12（最小档 12）`);
 });
 
 test('确定性：同一 column 两次 GEN 逐格一致（红线 2）', async () => {

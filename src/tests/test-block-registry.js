@@ -515,11 +515,15 @@ const NATIVE_20 = [
   'native_coal_ore', 'native_snow_layer', 'native_brown_mushroom',
   'native_log_spruce', 'native_planks_spruce', 'native_planks_birch',
 ];
+// 同日追加的 3 档云杉变体叶（删山地 + 树冠分档，2026-11-29）：仍在前 159 项之后，不清档
+const SPRUCE_LEAF_3 = [
+  'native_leaves_spruce_deep', 'native_leaves_spruce_warm', 'native_leaves_spruce_pale',
+];
 
-test('native 方块: 20 项全部注册，且都在数组末尾（前 159 项 id 语义不变）', () => {
+test('native 方块: 20 项 + 3 档云杉叶全部注册，且都在数组末尾（前 159 项 id 语义不变）', () => {
   const names = BLOCKS.map((b) => b.name);
   assertEqual(names.length, 182);
-  assertDeepEqual(names.slice(159), NATIVE_20, '20 项必须按此顺序追加在末尾');
+  assertDeepEqual(names.slice(159), [...NATIVE_20, ...SPRUCE_LEAF_3], '23 项必须按此顺序追加在末尾');
 });
 
 test('native 方块: 前缀指纹 fingerprintOfPrefix(159) == 追加前的全量指纹（不清档）', () => {
