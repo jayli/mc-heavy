@@ -338,7 +338,7 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.scene = new THREE.Scene();
     // far 覆盖加载半径对角线（滞回 +2 圈 × 16 × sqrt2 余量），与 setupFog 口径一致
-    this.camera = new THREE.PerspectiveCamera(70, 1, 0.1, (viewDistance + 2) * 16 * 1.5);
+    this.camera = new THREE.PerspectiveCamera(73, 1, 0.1, (viewDistance + 2) * 16 * 1.5);
     // M4：camera 必须加入 scene 图——three.js 中挂在 camera 下的子节点（视图武器模型）
     // 只有当 camera 本身在 scene 里才会被渲染。对齐 mc-lite Engine.js:139
     // `this.scene.add(this.camera)`；不加则 ViewWeapon 把枪挂到 camera 后永不渲染
