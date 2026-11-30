@@ -5,6 +5,7 @@ import { applyStructuresToColumn } from '../gen/structures/apply.js';
 import { getCitySurfaceY } from '../gen/structures/city-layout.js';
 import { getSnowLandInfo, getFrozenMountainInfo, getIslandInfo, getCityInfo, getCityFinalSurfaceY } from '../gen/structures/landmarks.js';
 import { generateHeight, generateHeightForBiome, fillColumn } from '../gen/terrain.js';
+import { nativeHeightOf } from '../gen/native-biome.js';
 import { carveCaves } from '../gen/caves.js';
 import { noise } from '../gen/noise.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
@@ -243,7 +244,11 @@ test('城市残丘清除：城内列地表上方无自然地形残留（grass/di
   const wx = 32, wz = -107;
   const ci = getCityInfo(wx, wz, city);
   assertNotNull(ci, 'point inside city');
-  const naturalH = generateHeight(wx, wz, SEED);
+  // ⚠️ **断言上界必须是 `nativeHeightOf`（= fillColumn 的真实填充上界）**，不是 generateHeight。
+  // 旧写法与被测代码共用同一个错误假设：`[sy+1, gh]` 区间确实干净，看不见 `gh+1..nh`
+  // 那一层（native 借地抬升）。实测盲区：seed 12345 有 822 格、seed 11726175 有 12175 格。
+  // 本格是 DESERT（不借地）⇒ 两口径相等，故另有 test-terrain-height-parity 用 native 借地格钉住。
+  const naturalH = nativeHeightOf(wx, wz, SEED);
   const surfaceY = getCityFinalSurfaceY(wx, wz, ci, SEED);
   assertTrue(naturalH > surfaceY, `fixture precondition: naturalH(${naturalH}) > surfaceY(${surfaceY})`);
 
@@ -267,7 +272,7 @@ test('城市残丘清除：城内树木植根于城市地表而非残留丘顶',
   const wx = 52, wz = 222;
   const ci = getCityInfo(wx, wz, city);
   assertNotNull(ci, 'point inside city');
-  const naturalH = generateHeight(wx, wz, SEED);
+  const naturalH = nativeHeightOf(wx, wz, SEED);   // 同上一条：与 fillColumn 同口径
   const surfaceY = getCityFinalSurfaceY(wx, wz, ci, SEED);
   assertTrue(naturalH > surfaceY, `fixture precondition: naturalH(${naturalH}) > surfaceY(${surfaceY})`);
 

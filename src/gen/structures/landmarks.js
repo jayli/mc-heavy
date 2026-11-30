@@ -13,7 +13,8 @@ import {
   ISLAND_SEA_LEVEL,
 } from './region-config.js';
 import { seededRandom, getBiome } from '../noise.js';
-import { generateHeight, generateHeightForBiome } from '../terrain.js';
+import { generateHeight } from '../terrain.js';
+import { nativeHeightOf } from '../native-biome.js';
 import { getCityInfo, getCitySurfaceY } from './city-layout.js';
 import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constants.js';
 
@@ -763,8 +764,10 @@ export function getCityFinalSurfaceY(wx, wz, cityInfo, seed) {
   const nearbyLandmark = detectNearbyLandmark(wx, wz, seed);
 
   if (cityInfo.isTransition) {
-    const naturalBiome = getBiome(wx, wz, seed);
-    const naturalH = generateHeightForBiome(wx, wz, seed, naturalBiome);
+    // ⚠️ **必须与 `fillColumn` 同口径（`nativeHeightOf`）**：过渡带是「城市地表 ↔ 自然地表」
+    // 的混合，基准取低一格会让 surfaceY 停在旧高度，而 fillColumn 已填到 native 高度
+    // ⇒ 顶上那层自然方块既没被覆写也没被清除（用户 2026-11-30 实玩报告的残丘形态之一）。
+    const naturalH = nativeHeightOf(wx, wz, seed);
 
     let targetHeight = citySurfaceY;
     let blendFactor = 0;
@@ -815,7 +818,12 @@ export function getCityFinalSurfaceY(wx, wz, cityInfo, seed) {
  */
 export function generateCity(wx, wz, h, cityInfo, setBlock, seed) {
   const surfaceY = getCityFinalSurfaceY(wx, wz, cityInfo, seed);
-  const naturalH = generateHeight(wx, wz, seed);
+  // ⚠️ **清除/补实的上下界必须是 `fillColumn` 的真实填充上界 `nativeHeightOf`**，
+  // 不是 `generateHeight`。两者在 native 借地格上差 1 格（taiga ×1.06+1 / snowy ×0.94），
+  // 用旧口径 ⇒ 最顶那层草皮永远擦不到。用户 2026-11-30 实玩报告（seed 11726175，
+  // 城内 (233,432)）：gh=13 / nh=14 / 城市地表 2 ⇒ 悬着一块 12 格高的草皮板；
+  // 全城分阶段快照归因实测 1834 格。判据见 test-terrain-height-parity。
+  const naturalH = nativeHeightOf(wx, wz, seed);
 
   const fillStartY = Math.min(h, surfaceY);
   const fillEndY = surfaceY;
@@ -871,7 +879,8 @@ export function generateCity(wx, wz, h, cityInfo, setBlock, seed) {
   // fillColumn 按自然 biome 预填整列到 naturalH；城市覆写仅写至城市地表 surfaceY。
   // 当 naturalH > surfaceY 时，surfaceY+1..naturalH 的预填草/土/石残留为接地的自然地形丘，
   // 凸出于城市地表并包裹按城市地表放置的建筑。mc-lite 稀疏存储不预填城内自然地形故无此问题。
-  // 注意：传入的 h 是 CITY 压平高度（很低），不能用作清除上界；须另取自然高度 generateHeight。
+  // 注意：传入的 h 是 CITY 压平高度（很低），不能用作清除上界；须另取自然高度 nativeHeightOf
+  // （与 fillColumn 同口径，见本函数开头 naturalH 的注释）。
   // 本函数运行于地形整形阶段（结构/植被注入之前），此处清除不会误伤建筑或树木。
   for (let y = surfaceY + 1; y <= naturalH && y < WORLD_MAX_Y; y++) {
     setBlock(wx, y, wz, 'air');

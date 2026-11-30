@@ -371,12 +371,13 @@ function pointContext(wx, wz, layouts, cityLayout, seed) {
     if (layout.plainLand && getPlainLandInfo(wx, wz, layout.plainLand)) return { kind: 'none' };
     const slInfo = getSnowLandInfo(wx, wz, layout.snowLand, seed);
     if (slInfo) {
-      const sy = snowLandSurfaceY(generateHeight(wx, wz, seed), slInfo);
+      // 与阶段 1 的整形基准同口径（nativeHeightOf）—— 否则植被会长在低一格的旧地表上。
+      const sy = snowLandSurfaceY(nativeHeightOf(wx, wz, seed), slInfo);
       return { kind: 'snow', core: slInfo.zone === 'core', belowSea: sy <= SEA_Y - 1, surfaceY: sy };
     }
     const fmInfo = getFrozenMountainInfo(wx, wz, layout.frozenMountain, seed);
     if (fmInfo) {
-      const sy = frozenMountainSurfaceY(generateHeight(wx, wz, seed), fmInfo);
+      const sy = frozenMountainSurfaceY(nativeHeightOf(wx, wz, seed), fmInfo);
       return { kind: 'fm', core: fmInfo.zone === 'core', belowSea: sy <= SEA_Y - 1, surfaceY: sy };
     }
   }
@@ -560,9 +561,14 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
 
       // CITY biome 压平：城内点走 CITY 分支（mc-lite 语义的逐点近似）
       const cityInfo = cityLayout ? getCityInfo(wx, wz, cityLayout) : null;
+      // ⚠️ **非城内的整形基准必须与 `fillColumn` 同口径（`nativeHeightOf`）**：
+      // 地标（金字塔/岛/平地/雪原/冰封山）都是「在自然地表上覆写」，基准取低一格
+      // 会让 fillColumn 填的最顶那层自然方块既不被覆写也不被清除。
+      // 实测（seed 11726175）：冰封山 1314 格 / 金字塔 897 格 顶格残留 grass。
+      // 城内仍用 CITY 压平高度（generateCity 自己取 nativeHeightOf 作清除上界）。
       const h = cityInfo
         ? generateHeightForBiome(wx, wz, seed, 'CITY')
-        : generateHeight(wx, wz, seed);
+        : nativeHeightOf(wx, wz, seed);
 
       if (cityInfo) {
         generateCity(wx, wz, h, cityInfo, setBlock, seed);
@@ -978,8 +984,11 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       for (let lz = lz0; lz <= lz1; lz++) {
         const wx = column.cx * 16 + lx;
         const wz = column.cz * 16 + lz;
-        const naturalH = generateHeight(wx, wz, seed);
+        const naturalH = nativeHeightOf(wx, wz, seed);
         // ① 清空地板以上、自然地表以下的凸起
+        // ⚠️ 上界取 nativeHeightOf（= fillColumn 的填充上界），不是 generateHeight：
+        //    旧口径在 native 借地格上低一格 ⇒ 顶那层草皮从地板里长出来。
+        //    实测 seed 11726175 围场占地内 1634 格漏清（默认 seed 12345 为 0，故判据须换 seed）。
         for (let y = a.floorY + 1; y <= naturalH; y++) {
           column.blocks[blockIndex(lx, y, lz)] = 0;
           column.meta[blockIndex(lx, y, lz)] = 0;
@@ -1035,8 +1044,10 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       for (let lz = lz0; lz <= lz1; lz++) {
         const wx = column.cx * 16 + lx;
         const wz = column.cz * 16 + lz;
-        const naturalH = generateHeight(wx, wz, seed);
+        const naturalH = nativeHeightOf(wx, wz, seed);
         // ① 清空地板以上、自然地表以下的沙丘凸起（沙漠 span≤5，最多清 5 层）
+        // ⚠️ 上界与 fillColumn 同口径（见围场那一段的理由）。DESERT 不借地 ⇒ 当前逐位等价，
+        //    但口径必须统一：将来若放宽借地范围，这里不会静默漏清。
         for (let y = ba.floorY + 1; y <= naturalH; y++) {
           column.blocks[blockIndex(lx, y, lz)] = 0;
           column.meta[blockIndex(lx, y, lz)] = 0;
@@ -1092,8 +1103,9 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       for (let lz = lz0; lz <= lz1; lz++) {
         const wx = column.cx * 16 + lx;
         const wz = column.cz * 16 + lz;
-        const naturalH = generateHeight(wx, wz, seed);
+        const naturalH = nativeHeightOf(wx, wz, seed);
         // ① 清空甲板以上、自然地表以下的沙丘凸起（沙漠 span≤5，最多清 5 层）
+        // ⚠️ 上界与 fillColumn 同口径（同大竞技场）。
         for (let y = rc.floorY + 1; y <= naturalH; y++) {
           column.blocks[blockIndex(lx, y, lz)] = 0;
           column.meta[blockIndex(lx, y, lz)] = 0;

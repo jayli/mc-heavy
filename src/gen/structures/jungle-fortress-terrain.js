@@ -9,13 +9,14 @@
 // ⇒ 削平/铺地表/填实三步与 16 格插值缓坡**全部删除**。
 //
 // ## 本文件现在只做三件事
-//   ① `jungleFortressSurfaceYAt`：地表唯一权威（内部 = generateHeight）
+//   ① `jungleFortressSurfaceYAt`：地表唯一权威（内部 = nativeHeightOf）
 //   ② `inJungleFortressTerraform`：植被管理区（占地 + 16，范围与 v3.13 相同）
 //   ③ `fillJungleFortressPiers` / `fillJungleFortressSkirt`（后续 Task 加）
 //
 // Worker 同构：本文件不得 import three。
 import { getBiome } from '../noise.js';
-import { generateHeight, surfaceTypeOfBiome } from '../terrain.js';
+import { surfaceTypeOfBiome } from '../terrain.js';
+import { nativeHeightOf } from '../native-biome.js';
 import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constants.js';
 import { floorRowOf } from './structure-json.js';
 import { JUNGLE_FORTRESS_HALF_X, JUNGLE_FORTRESS_HALF_Z } from './jungle-fortress-data.js';
@@ -48,7 +49,17 @@ export const JUNGLE_FORTRESS_SKIRT_OUTER = 22;
  *
  * ⚠️ v3.18：**恒返回数值，不再返回 null**（旧语义的 null = 「在自适应带外不整形」，
  *    现在全区都有定义）。返回 **过渡带处理后的地面 T**：
- *    内部非带列 = `generateHeight`；过渡带 = DR-10 包络值；建筑列 = nat。
+ *    内部非带列 = `nativeHeightOf`；过渡带 = DR-10 包络值；建筑列 = nat。
+ *
+ * ⚠️ **nat 必须与 `fillColumn` 同口径（`nativeHeightOf`）**：本函数的返回值是
+ *    **植被基点的唯一权威**（apply 阶段 3 的 `surface + 1`），读旧口径会把草/花/树
+ *    写到真实地表**里**而不是之上。单变量对照实测（seed 11726175）：
+ *    (-476,213) 的 oxeye_daisy 旧口径在 y=7（= grass 那一格）、新口径在 y=8；
+ *    管理区内共 108 格植被受影响。判据见 test-terrain-height-parity。
+ *
+ * ⚠️ **裙边/墩本身零方块变化**（实测 pier+skirt 逐格相同）：裙边只在 T>nat 时写，
+ *    而 T 与 nat 同步抬升 ⇒ 差值不变。所以不要拿「顶格是不是 grass」当判据 ——
+ *    T==nat 的格顶格本就是自然草（实测 1123 格），那是正确地形。
  *
  * @param {number} wx @param {number} wz @param {number} seed
  * @param {{wx:number, wz:number, floorY:number}} anchor
@@ -56,7 +67,7 @@ export const JUNGLE_FORTRESS_SKIRT_OUTER = 22;
  */
 export function jungleFortressSurfaceYAt(wx, wz, seed, anchor) {
   const field = jfSkirtFieldCached(anchor, seed);
-  if (!field) return generateHeight(wx, wz, seed);   // 产物未加载（预热前）⇒ 自然高度
+  if (!field) return nativeHeightOf(wx, wz, seed);   // 产物未加载（预热前）⇒ 自然高度
   return field.T(wx - anchor.wx, wz - anchor.wz);
 }
 
@@ -181,7 +192,7 @@ export function fillJungleFortressPiers(column, anchor, seed, registry, data) {
     const wx = anchor.wx + px, wz = anchor.wz + pz;
     if (wx < colMinX || wx > colMinX + 15 || wz < colMinZ || wz > colMinZ + 15) continue;
     const baseWy = baseY + (minNy - floorRow);
-    const h = generateHeight(wx, wz, seed);
+    const h = nativeHeightOf(wx, wz, seed);
     for (let wy = baseWy - 1; wy > h; wy--) put(wx, wy, wz, mossyId);
   }
 
@@ -328,7 +339,7 @@ function buildJungleFortressSkirtField(anchor, seed, data) {
   const nat = (x, z) => {
     const k = `${x},${z}`;
     let v = hC.get(k);
-    if (v === undefined) { v = generateHeight(anchor.wx + x, anchor.wz + z, seed); hC.set(k, v); }
+    if (v === undefined) { v = nativeHeightOf(anchor.wx + x, anchor.wz + z, seed); hC.set(k, v); }
     return v;
   };
   // 预填高度缓存：一次扫带内全部列，避免 Dijkstra 里逐次 Map miss 的抖动
