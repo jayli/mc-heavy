@@ -2,12 +2,14 @@
 import * as THREE from 'three';
 import { raycastVoxel } from './raycast.js';
 import { scanPlaceCells } from './place-ray.js';
+import { findAttachmentCell } from './attach-ray.js';
 import { PlayerPhysics } from './physics.js';
 import { StepLift } from './step-lift.js';
 import { ViewBob, BOB } from './view-bob.js';
 import { HOTBAR_ITEMS as HOTBAR } from './hotbar-items.js';
 import { createCreativeInventory } from './inventory.js';
 import { getPlacementOrientation, recordRemovedBlock } from './orientation.js';
+import { attachmentMeta, SUPPORT_RULES } from '../voxel/block-support.js';
 import { PLAYER_MAX_HEALTH } from './health.js';
 import { WeaponController } from './weapons/weapon-controller.js';
 import { WEAPON_IDS, WEAPONS } from './weapons/weapon-catalog.js';
@@ -99,7 +101,7 @@ export class Player {
    * @param {() => boolean} [opts.isModal] 模态谓词（M3.1）：返回 true 时 keydown 全部拦截。
    *        注入而非直接引用 Game，保持 Player 不反向依赖 core/（依赖方向 §3）
    */
-  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null }) {
+  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null }) {
     this.world = world;
     this.camera = camera;
     this.scheduler = scheduler;
@@ -114,6 +116,11 @@ export class Player {
     this._onSpawnZombie = onSpawnZombie;
     /** 士兵 Epic：C 键召唤士兵（Game 注入；缺省 null ⇒ C 键无效果，fixture 安全） */
     this._onSpawnSoldier = onSpawnSoldier;
+    /**
+     * 生成入口 Epic（2026-11-30）：V 键生成苦力怕（Game 注入；缺省 null ⇒ V 键无效果）。
+     * 与 X/C 同手法：Player 不反向依赖 core/（依赖方向 §3）。
+     */
+    this._onSpawnCreeper = onSpawnCreeper;
     /** 士兵 Epic：玩家开火时通知士兵班组（听枪声搜索）。缺省 null ⇒ 不通知 */
     this._onPlayerShot = onPlayerShot;
     /**
@@ -341,6 +348,11 @@ export class Player {
       // 同样非重复事件才触发 —— 按住 C 会以键盘重复率连续召唤。
       // C 曾是 Boss 召唤键（v2.43 改为 B），现已空闲。
       if (e.code === 'KeyC' && !e.repeat && this._onSpawnSoldier) this._onSpawnSoldier();
+      // 生成入口 Epic（2026-11-30 用户裁定）：KeyV 生成一只苦力怕。
+      // 同样**非重复事件**才触发 —— 按住 V 会以键盘重复率（约 30Hz）连续生成，
+      // 瞬间填满 20 只上限（KeyX 注释记过这个坑）。上限由 CreeperService.spawn 负责。
+      // 不 preventDefault：V 不是浏览器功能键（与 KeyF / KeyX 同口径）。
+      if (e.code === 'KeyV' && !e.repeat && this._onSpawnCreeper) this._onSpawnCreeper();
       // v2.43：KeyB 召唤玩家所在地图的 Boss（用户 2026-11-07：从 C 改为 B，C 不再绑定）。
       // 同样**非重复事件**才触发 —— 按住 B 会以
       // 键盘重复率（约 30Hz）连续调用，虽然 `summon` 对已占槽位幂等（返回 'exists'），
@@ -1046,7 +1058,20 @@ export class Player {
       const up = k.has('Space') ? 1 : 0;
       const down = (k.has('ShiftLeft') || k.has('ShiftRight')) ? 1 : 0;
       this.physics.moveVertical(up - down);
-    } else if (k.has('Space')) this.physics.jump();
+    } else if (this.physics.climbing) {
+      // 梯子攀爬（上游 player.js:131-136 逐位口径）：
+      //   W 或空格 = 上爬 · Shift = 抓稳悬停 · 什么都不按 = 缓慢下滑。
+      // ⚠️ **Shift 在这里是「悬停」而不是飞行态的「下降」** —— 两个模态互斥。
+      // ⚠️ **悬停用 `null` 而不是 0**：physics 侧 `0` 是「无输入→下滑」，
+      //   写 0 会让按住 Shift 的玩家持续下滑（判据会红）。
+      // ⚠️ W 同时仍用于上面的 `move()`（水平）—— 上游也是 `keys['KeyW'] || keys['Space']`，
+      //   贴墙时水平分量被碰撞挡住，只剩上爬，这正是 MC 手感。
+      const shift = k.has('ShiftLeft') || k.has('ShiftRight');
+      this.physics.climbInput = shift ? null : ((k.has('KeyW') || k.has('Space')) ? 1 : 0);
+    } else {
+      this.physics.climbInput = 0;
+      if (k.has('Space')) this.physics.jump();
+    }
   }
 
   /**
@@ -1280,12 +1305,27 @@ export class Player {
    *
    * - 候选判据与「头格出局」只在 `place-ray.js` 的 `scanPlaceCells` 一处（红线 1）；
    *   身体守卫与写入只在 `_placeSingle()` 一处。
+   * - **例外：附着类中的梯子（`SUPPORT_RULES === 'wall'`）走 `attach-ray.js`**（2026-11-30）：
+   *   它要的是「第一个**实心**方块的侧面」，与本函数的两条路径语义都不同（见该文件头）。
    * - 回调里放成功即中止遍历，不存在「写后读」；扫描 ≤ 15 格、仅右键触发，开销 ≤ 5 µs 量级。
    * @param {number} id 方块 id
    * @param {object | null} hit 主射线命中（`this.target`）；打空传 null
    * @returns {boolean} 是否真的放下了一块
    */
   _placeNearest(id, hit) {
+    // 附着类中的**梯子**走专用扫描（2026-11-30 用户）：沿视线找**第一个实心方块的侧面**，
+    // 非实心方块（藤蔓/花草/另一架梯子）既不终止扫描也不提供附着面。
+    // ☠️ 不能走下面的 `hit.prevPos`：主射线的判据是「非空气且非水即命中」，墙前长藤蔓时
+    //   命中的是**藤蔓格**，prevPos 于是把梯子放到离墙两格的空中（实测悬空）。
+    // ⚠️ **只改梯子**：火把仍走既有 A 路径（它的贴墙档仍是 opaque，且可立在地上）。
+    if (SUPPORT_RULES[this.registry.nameOf(id)] === 'wall') {
+      const cp = this.camera.position;
+      this.camera.getWorldDirection(_forward);
+      const a = findAttachmentCell(this.world, this.registry,
+        [cp.x, cp.y, cp.z], [_forward.x, _forward.y, _forward.z], id);
+      if (!a.hit) return false;
+      return this._placeSingle(a.placeCell[0], a.placeCell[1], a.placeCell[2], id, a.normal);
+    }
     // 命中一律优先：直接放命中面前，不看沿途候选。
     // ⚠️ 不再判 `hit.dist`：v2.25 的 `typeof hit.dist === 'number'` 守卫是为了让「缺 dist 的手塞
     // target」退回扫描路径；现在命中与距离无关，手塞 target（多个既有 spec 用）与真实 target 同路。
@@ -1311,9 +1351,13 @@ export class Player {
    * 返回 false 有两种原因（被 AABB 守卫拒绝 / 编辑无变化），调用方一律当作「这格放不下」。
    * @param {number} x @param {number} y @param {number} z 放置格
    * @param {number} id 方块 id
+   * @param {number[]} [faceNormal] 命中面法线。**附着类扫描路径必须传它**：
+   *        那条路径的落点来自 `findAttachmentCell` 而不是 `this.target`，后者的法线
+   *        属于另一个（可能非实心的）命中格 —— 读它会把梯子贴错面。
+   *        缺省回落 `this.target.normal`（既有 A 路径 / 打空扫描路径逐位不变）。
    * @returns {boolean} 是否真的放下了一块
    */
-  _placeSingle(x, y, z, id) {
+  _placeSingle(x, y, z, id, faceNormal = undefined) {
     // 不与玩家自身 AABB 重叠（v2.22）。
     //
     // **必须是真实 AABB，不得退回格近似**：旧实现是
@@ -1329,8 +1373,15 @@ export class Player {
     // 「合法地放行」的情形。
     if (this.registry.solidTable[id] === 1 && this.physics.overlapsBlock(x, y, z)) return false;
     // M3.2：算放置朝向（三分支，不看玩家 yaw）。与 M3.1 的取物品逻辑正交叠加。
-    const meta = getPlacementOrientation(x, y, z, id, this.registry.orientationModesTable,
-      this.lastRemovedBlock, this.placementOrientationMemory);
+    // 批次二：附着类（火把/梯子）**优先走命中面法线**而不是 orientation 记忆 ——
+    // 它们的朝向由「贴在哪面墙」定，与玩家朝向/上次挖块记忆无关。
+    // ⚠️ null = 拒放（火把倒挂 / 梯子贴顶底面），必须在写世界之前早退。
+    const normal = faceNormal ?? this.target?.normal;
+    const attach = normal ? attachmentMeta(id, this.registry, normal) : undefined;
+    if (attach === null) return false;
+    const meta = attach !== undefined ? attach
+      : getPlacementOrientation(x, y, z, id, this.registry.orientationModesTable,
+        this.lastRemovedBlock, this.placementOrientationMemory);
     // M4-0：改走唯一编辑路径。朝向作为 meta 传入——不得退化为只传 id（M3.2 语义）。
     const report = this.editor.setBlock({ x, y, z, id, meta });
     if (report.changes.length === 0) return false;

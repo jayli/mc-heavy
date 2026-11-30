@@ -176,3 +176,51 @@ test('rain-wet-ground: 会湿的材质覆盖了湿地面着色器的全部非 NO
   assertEqual(inRegistry, declared, 'registry 的 wetClassTable 必须与 wet-material-data 一一对应');
   assertTrue(declared > 100, `非 NONE 类应覆盖绝大多数建材，实际 ${declared}`);
 });
+// ---------- ④ 亚体素碰撞后的支撑格取法（2026-11-30）----------
+//
+// ☠️ **为什么必须有这组**（本轮实测，30 组材质组合中 6 组翻转）：
+//   亚体素碰撞后玩家站在半砖/薄雪层上时 `pos.y = blockY + 0.5 / + 0.125`，
+//   旧判据 `floor(y) - 1` 会指向支撑块的**下一格**而不是支撑块本身。
+//   基底是 glowstone / cloud / glass_block（wetClass = NONE）时，
+//   旧口径 true（读到半砖）→ 新口径 false（读到基底）⇒ 雨天脚步声选错路。
+//   修法 = 脚底格 ∪ 下一格**两点取样**（与梯子 climbing 的两点取样同手法）。
+//
+// ⚠️ 判据必须用**真实盒顶面**当脚底 y（0.5 / 0.125），不能写整格 y=21 ——
+//   后者在缺陷版下也全绿（零判别力）。
+
+test('rain-wet-ground: 站在半砖上（脚底 = blockY+0.5）仍算湿地，即使基底不湿', () => {
+  for (const base of ['glowstone', 'cloud', 'glass_block']) {
+    const cells = new Map();
+    put(cells, 4, 19, 4, base);
+    put(cells, 4, 20, 4, 'sand_slab');
+    assertTrue(rainWetGround(fakeWorld(cells), REG, 4.5, 20.5, 4.5),
+      `${base} 上的半砖：脚底 20.5 时支撑块是半砖自己，必须算湿`);
+  }
+});
+
+test('rain-wet-ground: 站在薄雪层上（脚底 = blockY+0.125）仍算湿地', () => {
+  for (const base of ['glowstone', 'glass_block']) {
+    const cells = new Map();
+    put(cells, 4, 19, 4, base);
+    put(cells, 4, 20, 4, 'native_snow_layer');
+    assertTrue(rainWetGround(fakeWorld(cells), REG, 4.5, 20.125, 4.5),
+      `${base} 上的薄雪层：脚底 20.125 时必须算湿`);
+  }
+});
+
+test('rain-wet-ground: 整格顶面口径逐位零回归（脚底恰在 blockY+1）', () => {
+  const cells = new Map();
+  put(cells, 4, 20, 4, 'grass');
+  assertTrue(rainWetGround(fakeWorld(cells), REG, 4.5, 21, 4.5), '露天草地（整格口径）不变');
+  const dry = new Map();
+  put(dry, 4, 20, 4, 'glowstone');
+  assertFalse(rainWetGround(fakeWorld(dry), REG, 4.5, 21, 4.5), 'glowstone 不湿（整格口径）不变');
+});
+
+test('rain-wet-ground: 半砖上有屋顶时仍算干地（两点取样不得吃掉室内判据）', () => {
+  const cells = new Map();
+  put(cells, 4, 19, 4, 'glowstone');
+  put(cells, 4, 20, 4, 'sand_slab');
+  put(cells, 4, 24, 4, 'stone_bricks');
+  assertFalse(rainWetGround(fakeWorld(cells), REG, 4.5, 20.5, 4.5), '屋顶下必须算干');
+});

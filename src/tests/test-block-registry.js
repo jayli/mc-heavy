@@ -1,12 +1,13 @@
 import { test } from './runner.js';
-import { assertEqual, assertThrows, assertTrue } from './assert.js';
+import { assertEqual, assertThrows, assertTrue, assertDeepEqual } from './assert.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
 import { WorldData } from '../voxel/world-data.js';
 import { Player } from '../player/player.js';
 import { isWeaponDestructible } from '../player/weapons/weapon-target-policy.js';
-import { buildItemNames } from '../player/inventory.js';
+import { buildItemNames, NON_PLACEABLE_ITEMS, HIDDEN_FROM_INVENTORY } from '../player/inventory.js';
+import { FACES_DATA } from '../voxel/faces-data.js';
 
 test('BlockRegistry: air 恒为 ID 0', () => {
   const reg = createRegistry();
@@ -14,7 +15,7 @@ test('BlockRegistry: air 恒为 ID 0', () => {
   assertEqual(reg.idOf('air'), 0);
 });
 
-test('BlockRegistry: 159 方块全部注册且 ID 唯一', () => {
+test('BlockRegistry: 182 方块全部注册且 ID 唯一', () => {
   const reg = createRegistry();
   for (const def of BLOCKS) reg.register(def.name, def);
   // 126 + 巨树景观 8 个 giant_* + 巨型金字塔 2 个 sand_step/sand_slab
@@ -23,10 +24,12 @@ test('BlockRegistry: 159 方块全部注册且 ID 唯一', () => {
   // + 废弃堡垒 15 个（9 整块/柱 + 4 台阶 + 2 半砖，2026-11-10）= 154
   // + 矮草丛 bush_grass（v3.12，2026-11-17）= 155
   // + 原版石砖三变体 + 紫珀方块（v3.19，2026-11-19）= 159
-  assertEqual(reg.count, 159);
+  // + native_ 原版方块 20 个（批次一，2026-11-29）+ 3 档云杉变体叶（同日）= 182
+  //   ⚠️ 原 22 项去掉 leaves_birch / leaves_spruce 两项（用户裁定复用既有 13 种树叶）
+  assertEqual(reg.count, 182);
   const ids = new Set();
   for (const def of BLOCKS) ids.add(reg.idOf(def.name));
-  assertEqual(ids.size, 159);
+  assertEqual(ids.size, 182);
 });
 
 test('BlockRegistry: sky_stone/sky_grass 注册且 solid+opaque（M2-7 空岛）', () => {
@@ -498,4 +501,74 @@ test('BlockRegistry: 生产 registry 的 fingerprint 是 8 位十六进制串', 
   for (const def of BLOCKS) reg2.register(def.name, def);
   reg2.freeze();
   assertEqual(reg2.fingerprint(), fp, '两次构建的指纹相同');
+});
+
+// ---------------------------------------------------------------------------
+// 批次一 Task 4：20 个 native_ 方块（末尾追加，不清档）
+// ---------------------------------------------------------------------------
+
+const NATIVE_20 = [
+  'native_torch', 'native_ladder', 'native_furnace', 'native_furnace_lit',
+  'native_crafting_table', 'native_farmland', 'native_wheat',
+  'native_sapling_oak', 'native_sapling_birch', 'native_sapling_spruce',
+  'native_gravel', 'native_sandstone', 'native_pumpkin', 'native_jack_o_lantern',
+  'native_coal_ore', 'native_snow_layer', 'native_brown_mushroom',
+  'native_log_spruce', 'native_planks_spruce', 'native_planks_birch',
+];
+// 同日追加的 3 档云杉变体叶（删山地 + 树冠分档，2026-11-29）：仍在前 159 项之后，不清档
+const SPRUCE_LEAF_3 = [
+  'native_leaves_spruce_deep', 'native_leaves_spruce_warm', 'native_leaves_spruce_pale',
+];
+
+test('native 方块: 20 项 + 3 档云杉叶全部注册，且都在数组末尾（前 159 项 id 语义不变）', () => {
+  const names = BLOCKS.map((b) => b.name);
+  assertEqual(names.length, 182);
+  assertDeepEqual(names.slice(159), [...NATIVE_20, ...SPRUCE_LEAF_3], '23 项必须按此顺序追加在末尾');
+});
+
+test('native 方块: 前缀指纹 fingerprintOfPrefix(159) == 追加前的全量指纹（不清档）', () => {
+  const mk = (ns) => {
+    const r = createRegistry();
+    for (const n of ns) r.register(n, { solid: true });
+    r.freeze();
+    return r;
+  };
+  const names = BLOCKS.map((b) => b.name);
+  const old = mk(names.slice(0, 159));
+  const now = mk(names);
+  assertTrue(old.fingerprint() !== now.fingerprint(), '全量指纹必须变（否则本用例无判别力）');
+  assertEqual(now.fingerprintOfPrefix(159), old.fingerprint(),
+    '前 159 项指纹必须与旧全量相等 ⇒ 既有 id 语义未变，不得清档');
+});
+
+test('native 方块: 每项都有 FACES_DATA 条目（否则背包空槽 / mesher 无面数据）', () => {
+  for (const n of NATIVE_20) {
+    assertTrue(Object.prototype.hasOwnProperty.call(FACES_DATA, n), `${n} 缺 FACES_DATA 条目`);
+    const v = FACES_DATA[n];
+    const tiles = typeof v === 'string' ? [v] : v;
+    assertTrue(Array.isArray(tiles) && tiles.length > 0, `${n} 的 FACES_DATA 值非法`);
+    for (const t of tiles) assertTrue(typeof t === 'string' && t.length > 0, `${n} 有空 tile 名`);
+  }
+});
+
+test('native 方块: emissive 三项命中标定（火把 14 / 熔炉点燃 13 / 南瓜灯 15）', () => {
+  const of = (n) => BLOCKS.find((b) => b.name === n);
+  assertEqual(of('native_torch').emissive, 14);
+  assertEqual(of('native_furnace_lit').emissive, 13);
+  assertEqual(of('native_jack_o_lantern').emissive, 15);
+});
+
+test('native 方块: 非 box 几何必须显式 opaque:false（否则误剔邻居面）', () => {
+  for (const n of NATIVE_20) {
+    const b = BLOCKS.find((x) => x.name === n);
+    if (b.geometry === 'box') continue;
+    assertEqual(b.opaque, false, `${n}（geometry=${b.geometry}）必须显式 opaque:false`);
+  }
+});
+
+test('native 方块: 全部进背包（不在两个排除集合里）', () => {
+  for (const n of NATIVE_20) {
+    assertTrue(!NON_PLACEABLE_ITEMS.includes(n), `${n} 不得在 NON_PLACEABLE_ITEMS`);
+    assertTrue(!HIDDEN_FROM_INVENTORY.includes(n), `${n} 不得在 HIDDEN_FROM_INVENTORY`);
+  }
 });

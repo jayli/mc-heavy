@@ -111,6 +111,10 @@ const SHALLOW = await import('./shallow-tarns-fingerprint.mjs');
 const GRASS_TEX = await import('./grass-textures-fingerprint.mjs');
 // 原版石砖三变体 + 紫珀方块的贴图烘焙参数与指纹（v3.19，同上）
 const STONE_TEX = await import('./stone-bricks-fingerprint.mjs');
+// native_ 20 方块的贴图烘焙参数与指纹（批次一，2026-11-29）
+const NATIVE_TEX = await import('./native-blocks-fingerprint.mjs');
+// 四张生物皮肤的版式/配色/指纹（批次二追加，2026-11-29）
+const MOB_SKIN = await import('./mob-skin-fingerprint.mjs');
 // 跨湖拱桥的材质契约（v2.24）：六种必须都是已注册的 opaque 方块
 const BRIDGE = await import('../src/gen/structures/shallow-water-bridge.js');
 const atlasMeta = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'atlas.json'), 'utf8'));
@@ -1516,6 +1520,11 @@ function checkShadowCastContract() {
     'cloud', 'flower', 'short_grass', 'bush_grass', 'allium', 'azure_bluet', 'dead_bush',
     'oxeye_daisy', 'red_mushroom', 'vine', 'lilypad',
     'playground_block', 'playground_center_block', 'hanging_lamp',
+    // native_ 7 项（批次一）：都是细柄/贴面/十字装饰几何，不占满整格。
+    // 判据与既有 flower/vine 同口径：它们投影会在地面留下「整格方块影」而不是细柄影。
+    // ⚠️ native_snow_layer **不在此**：它是实心薄层（solid=true），应该投影。
+    'native_torch', 'native_ladder', 'native_wheat',
+    'native_sapling_oak', 'native_sapling_birch', 'native_sapling_spruce', 'native_brown_mushroom',
   ]);
 
   // ① 声明侧：shadowCast:false 的集合必须恰好等于期望清单
@@ -3880,6 +3889,179 @@ function checkStoneBrickTextures() {
   }
 }
 
+// ---------------------------------------------------------------- [native 方块] 契约（批次一）
+
+/**
+ * [native 方块] 契约：20 方块 / 38 张 16×16 产物 / 指纹 / 非空 / tile 已入 atlas。
+ *
+ * ⚠️ **四条判据缺一不可**：
+ *   ① 指纹—— 拓「改了绘制参数却未重烘」（已知盲区：只改算法不改参数时指纹不变）
+ *   ② 尺寸—— 拓「烘错分辨率」（atlas 会把非 16² 拉伸，胉看只觉模糊）
+ *   ③ **非空**—— 拓「全透明空图」：图标与面都渲不出来，但尺寸/指纹全绿
+ *   ④ **tile 已入 atlas** —— 拓「烘了 PNG 但未跑 npm run atlas」：mesher 拿不到 uv ⇒ 面消失
+ */
+function checkNativeBlockTextures() {
+  const before = failures.length;
+  const fail = (m) => failures.push(`[native 方块] ${m}`);
+  const N = NATIVE_TEX;
+
+  if (!fs.existsSync(N.NATIVE_BLOCKS_META)) { fail('缺 meta（跑 npm run nativeblocks）'); return; }
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(N.NATIVE_BLOCKS_META, 'utf8')); }
+  catch { fail('meta 不是合法 JSON（重跑 npm run nativeblocks）'); return; }
+
+  const fp = N.nativeBlocksInputFingerprint();
+  if (meta.fingerprints?.input !== fp.input) {
+    fail(`产物已过期：指纹不匹配（烘焙时 "${meta.fingerprints?.input?.slice(0, 12)}…" vs 当前 "${fp.input.slice(0, 12)}…"）→ 跑 npm run nativeblocks`);
+  }
+  if (meta.blocks?.length !== N.NATIVE_BLOCK_TEXTURES.length) {
+    fail(`meta 方块数 ${meta.blocks?.length} ≠ ${N.NATIVE_BLOCK_TEXTURES.length}`);
+  }
+
+  const atlasTiles = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/atlas.json'), 'utf8')).tiles;
+  let cutout = 0, opaque = 0;
+  for (const tile of N.ALL_TILES) {
+    const file = N.tileOutputPath(tile);
+    if (!fs.existsSync(file)) { fail(`缺产物 ${tile}.png（跑 npm run nativeblocks）`); continue; }
+    const png = PNG.sync.read(fs.readFileSync(file));
+    if (png.width !== N.TILE_SIZE || png.height !== N.TILE_SIZE) {
+      fail(`${tile}: 尺寸 ${png.width}×${png.height} ≠ ${N.TILE_SIZE}²`); continue;
+    }
+    let solid = 0, clear = 0;
+    for (let i = 3; i < png.data.length; i += 4) {
+      if (png.data[i] === 255) solid++;
+      else if (png.data[i] === 0) clear++;
+    }
+    if (solid === 0) { fail(`${tile}: 全透明空图（画法未生效）`); continue; }
+    if (clear > 0) cutout++; else opaque++;
+    if (!atlasTiles[tile]) fail(`${tile}: 未入 atlas（跑 npm run atlas）`);
+  }
+
+  if (failures.length === before) {
+    infos.push(`[native 方块] ${N.NATIVE_BLOCK_TEXTURES.length} 方块 / ${N.ALL_TILES.length} 张 ${N.TILE_SIZE}²（${cutout} 镞空 + ${opaque} 不透明），指纹与 atlas 入图均已核`);
+  }
+}
+
+// ---------------------------------------------------------------- [针叶叶色] 契约（2026-11-29）
+
+/**
+ * [针叶叶色] 契约：4 档云杉绿的**色相区间**与**两两色差**，从真实 atlas 像素量。
+ *
+ * ⚠️ **为什么必须量像素而不是读烘焙参数**：base 是「受光最亮那档」的目标色，
+ * 输出均值 = base × 0.8831（源图亮度比），两者不是一回事。读参数断言会全绿而画面同色。
+ *
+ * 钉的失效路径（本轮手调 4 轮全踩到）：
+ *   ① 三档 base 太接近 ⇒ 实测两两色差 11.4，玩家分不出来（但指纹/尺寸/孔洞率全绿）；
+ *   ② 为拉开色差把 B 压到等于 R ⇒ H=120° 跌出针叶绿区，向杜鹃黄绿靠；
+ *   ③ 混进 cherry（H≈327 粉）或 azalea（H≈81 黄绿）—— 用户明确排除项。
+ */
+function checkSpruceTints() {
+  const before = failures.length;
+  const fail = (m) => failures.push(`[针叶叶色] ${m}`);
+  const NAMES = ['giant_spruce_leaves', 'native_leaves_spruce_deep',
+    'native_leaves_spruce_warm', 'native_leaves_spruce_pale'];
+  const atlasJson = path.join(ROOT, 'assets', 'atlas.json');
+  const atlasPng = path.join(ROOT, 'assets', 'atlas.png');
+  if (!fs.existsSync(atlasJson) || !fs.existsSync(atlasPng)) { fail('缺 atlas 产物'); return; }
+  const meta = JSON.parse(fs.readFileSync(atlasJson, 'utf8'));
+  const png = PNG.sync.read(fs.readFileSync(atlasPng));
+  const hueOf = ([r, g, b]) => {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (!d) return 0;
+    let h;
+    if (mx === r) h = ((g - b) / d) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4;
+    return ((h * 60) + 360) % 360;
+  };
+  const means = [];
+  for (const n of NAMES) {
+    const t = meta.tiles[`procedural/${n}`];
+    if (!t) { fail(`atlas 缺 tile procedural/${n}（跑 npm run gianttextures && npm run atlas）`); return; }
+    let r = 0, g = 0, b = 0, c = 0;
+    for (let y = t.y; y < t.y + t.h; y++) {
+      for (let x = t.x; x < t.x + t.w; x++) {
+        const i = (y * png.width + x) * 4;
+        if (png.data[i + 3] < 128) continue;
+        r += png.data[i]; g += png.data[i + 1]; b += png.data[i + 2]; c++;
+      }
+    }
+    if (!c) { fail(`${n} 全透明`); return; }
+    means.push([r / c, g / c, b / c]);
+  }
+  const hues = means.map(hueOf);
+  for (let i = 0; i < NAMES.length; i++) {
+    if (hues[i] < 130 || hues[i] > 165) {
+      fail(`${NAMES[i]} 色相 ${hues[i].toFixed(0)}° 越出针叶绿区 [130,165]（粉≈327 / 杜鹃≈81）`);
+    }
+  }
+  let minD = Infinity, pair = '';
+  for (let i = 0; i < means.length; i++) {
+    for (let j = i + 1; j < means.length; j++) {
+      const d = Math.hypot(means[i][0] - means[j][0], means[i][1] - means[j][1], means[i][2] - means[j][2]);
+      if (d < minD) { minD = d; pair = `${NAMES[i]}↔${NAMES[j]}`; }
+    }
+  }
+  // 15 = 实测可辨下界；本轮实测 17.0。不得为了通过而放宽（第一版 11.4 是真的分不出来）。
+  if (minD < 15) fail(`两两最小色差 ${minD.toFixed(1)}（${pair}）< 15 ⇒ 玩家分不出档位`);
+  if (failures.length === before) {
+    infos.push(`[针叶叶色] 4 档色相 ${hues.map((h) => h.toFixed(0)).join('/')}°，最小色差 ${minD.toFixed(1)}（均达标）`);
+  }
+}
+
+// ---------------------------------------------------------------- [生物皮肤] 契约（批次二）
+
+/**
+ * [生物皮肤] 契约：4 张 64×64 / 指纹 / **脸矩形非空**。
+ *
+ * ⚠️ **「脸非空」是本段的核心判据**：用户两次实玩报告「动物只有骨架没贴图」，
+ * 而尺寸/指纹全绿 —— 因为那时根本没有皮肤文件。现在有了文件，还要防
+ * 「烘出来了但五官没画上」（绘制顺序错会让噪声盖掉眼睛，均值判据抓不到）。
+ * 判据：脸矩形内必须存在**暗像素**（眼睛 #1d1d3a / 苦力怕脸 #0a0a0a）。
+ */
+function checkMobSkins() {
+  const before = failures.length;
+  const fail = (m) => failures.push(`[生物皮肤] ${m}`);
+  const M = MOB_SKIN;
+
+  if (!fs.existsSync(M.MOB_SKIN_JSON)) { fail('缺 skins.json（跑 npm run mobskins）'); return; }
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(M.MOB_SKIN_JSON, 'utf8')); }
+  catch { fail('skins.json 不是合法 JSON（重跑 npm run mobskins）'); return; }
+  const fp = M.mobSkinInputFingerprint();
+  if (meta.fingerprints?.input !== fp.input) {
+    fail(`产物已过期：指纹不匹配 → 跑 npm run mobskins`);
+  }
+  if (meta.layoutVersion !== M.SKIN_LAYOUT_VERSION) {
+    fail(`版式版本 ${meta.layoutVersion} ≠ ${M.SKIN_LAYOUT_VERSION}`);
+  }
+
+  const summary = [];
+  for (const name of M.MOB_SKIN_NAMES) {
+    const file = M.skinPngPath(name);
+    if (!fs.existsSync(file)) { fail(`缺 ${name}.png（跑 npm run mobskins）`); continue; }
+    const png = PNG.sync.read(fs.readFileSync(file));
+    if (png.width !== M.SKIN_SIZE || png.height !== M.SKIN_SIZE) {
+      fail(`${name}: 尺寸 ${png.width}×${png.height} ≠ ${M.SKIN_SIZE}²`); continue;
+    }
+    // 脸矩形（nz = front）内必须有暗像素 = 眼睛/脸真的画上了
+    const rect = M.skinRectsOf(name, 'head').nz;
+    let dark = 0, opaque = 0;
+    for (let y = Math.min(rect[1], rect[3]); y < Math.max(rect[1], rect[3]); y++) {
+      for (let x = Math.min(rect[0], rect[2]); x < Math.max(rect[0], rect[2]); x++) {
+        const i = (y * png.width + x) * 4;
+        if (png.data[i + 3] === 0) continue;
+        opaque++;
+        if (png.data[i] < 80 && png.data[i + 1] < 80 && png.data[i + 2] < 100) dark++;
+      }
+    }
+    if (opaque === 0) { fail(`${name}: 脸矩形全透明（绘制顺序错？）`); continue; }
+    if (dark === 0) { fail(`${name}: 脸矩形无暗像素 ⇒ 眼睛/脸没画上（用户报告的「骨架」形态）`); continue; }
+    summary.push(`${name} 脸暗点 ${dark}`);
+  }
+  if (failures.length === before) {
+    infos.push(`[生物皮肤] ${M.MOB_SKIN_NAMES.length} 张 ${M.SKIN_SIZE}²（${summary.join(' · ')}），指纹与五官均已核`);
+  }
+}
+
 // ---------------------------------------------------------------- [树叶剔除] 契约（v1.70）
 
 /**
@@ -4607,6 +4789,9 @@ await checkShallowTarns();   // 浅水高台：5 产物/palette 白名单/源方
 await checkMedievalShip();   // 中世纪船：4 旋转变体/朝向自洽/新方块声明/朝向表同源（⚠️ 漏了本行则门禁永不执行）
 checkGrassTextures();        // 草贴图：两个 16×16 产物 + 均值偏差 + 源图未改
 checkStoneBrickTextures();   // 石砖贴图（v3.19）：4 张 16×16 + 指纹 + 图案分区/众数一致性（⚠️ 漏了本行则门禁永不执行）
+checkNativeBlockTextures();  // native 方块（批次一）：20 方块 / 38 张 16×16 + 指纹 + 非空 + atlas 入图
+checkMobSkins();             // 生物皮肤（批次二）：4 张 64×64 + 指纹 + 脸非空
+checkSpruceTints();          // 针叶叶色（2026-11-29）：4 档色相区间 + 两两色差
 checkLeafCullingContract();  // v1.70：镂空遮挡体派生表与树叶族声明的一致性（⚠️ 漏了本行则门禁永不执行）
 
 console.log('[check:data] 数据契约检查');

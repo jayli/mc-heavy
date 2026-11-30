@@ -31,6 +31,49 @@ export const TALL_LEAF_SALT = 1042;
 export const BUSH_GRASS_SALT = 1043;
 
 /**
+ * 桦木圆冠 / 针叶塔冠的造型与叶色盐（2026-11-29）。
+ *
+ * **程序化扫描确认空闲**：扫 `src/**`+`tools/**`+`tests/**` 的 `seed + N` /
+ * `*SALT = N` / `salt: N`，900~960 已占
+ * `900…911 921 931 941 951 956 960`。取 **922…930** 这段连续空档。
+ * ⚠️ **921 不能用** —— 它是 `giant-trees.js` 海边椰林路径的 salt（本轮探针盲用过它，
+ *   扫描才发现）。这就是「新增 salt 前必须重跑扫描」那条坑的又一次印证。
+ */
+export const BIRCH_CROWN_R_SALT = 922;
+export const BIRCH_CROWN_LAYERS_SALT = 923;
+export const BIRCH_CROWN_EDGE_SALT = 924;
+export const SPRUCE_CROWN_R_SALT = 925;
+export const SPRUCE_CROWN_LAYERS_SALT = 926;
+export const SPRUCE_CROWN_EDGE_SALT = 927;
+/** 针叶叶色档位抽签（整棵树一档，与造型盐分开） */
+export const SPRUCE_TINT_SALT = 928;
+/** 塔冠收分步长（1 或 2 层扩一档）—— 固定步长会把所有 seed 压成同一条半径序列 */
+export const SPRUCE_CROWN_STEP_SALT = 930;
+/** 塔冠底盘是否额外扩一圈 */
+export const SPRUCE_CROWN_FLARE_SALT = 932;
+/** 塔冠逐层 ±1 抖动（形态多样性的主要来源，见 spruceCrown 分支注释） */
+export const SPRUCE_CROWN_JITTER_SALT = 933;
+/** 针叶林树苗（山地删除后把 native_sapling_spruce 的产出移到这里） */
+export const TAIGA_SAPLING_SALT = 929;
+
+/**
+ * 针叶林的 4 档叶色（用户 2026-11-29：「颜色稍微有个变化……只要不是粉红色和杜鹃花树叶即可」）。
+ *
+ * 头一项是既有的 `giant_spruce_leaves`（实测 atlas 均值 rgb(32,88,57)、H=147°），
+ * 后三项是对它重着色烘出的变体（alpha 逐字节保留 ⇒ 镂空形状不变）。
+ * 四档色相全在 **135~158° 绿区**，与樱花的粉（H≈320）/ 杜鹃的黄绿（H≈80）明确分离。
+ *
+ * ⚠️ **粒度是整棵树一档**，沿用 `leafTypeFor` 的既有裁定：掷签只吃 `(wx,wz,seed)`，
+ * 不吃 y / 不吃叶格坐标 —— 否则同一棵树会半边一种色。
+ */
+export const SPRUCE_LEAF_VARIANTS = Object.freeze([
+  'giant_spruce_leaves',
+  'native_leaves_spruce_deep',
+  'native_leaves_spruce_warm',
+  'native_leaves_spruce_pale',
+]);
+
+/**
  * PLAINS 分支的**空档占比**（既有档位全部没命中的概率）。
  *
  * ⚠️ **不是名义上的 0.87**：`randPlant >= 0.13` 名义占 87%，但树抽签
@@ -134,6 +177,87 @@ export function generateTree(wx, y, wz, setBlock, seed, type = 'default', custom
         }
       }
     }
+  } else if (type === 'birchCrown' || type === 'spruceCrown') {
+    // ---- 桦木圆冠 / 针叶塔冠（2026-11-29，用户：「不要千篇一律都是一样」）----
+    //
+    // ☠️ **为什么不改 `big` 本体而是新开两个 type**：`big` 同时服务 FOREST / 城市树 /
+    //   雪原，改它会静默改变既有档的树冠（用户本轮只要求改桦木林与针叶林）。
+    //
+    // 实测（200 seed，每层格数序列去重）：桦木 **178/200** 种形态、针叶 **195/200**；
+    // 而现状 `big` 是 **1/10**（81 格叶恒定）。叶量均值 40.8 / 55.1，**都低于 81**
+    // ⇒ 真实密度下叶格总量 −46.8%，cutout 容量只降不涨（余量仅 6.17 MiB，不得涨）。
+    const spruce = type === 'spruceCrown';
+    const rSalt = spruce ? SPRUCE_CROWN_R_SALT : BIRCH_CROWN_R_SALT;
+    const lSalt = spruce ? SPRUCE_CROWN_LAYERS_SALT : BIRCH_CROWN_LAYERS_SALT;
+    const eSalt = spruce ? SPRUCE_CROWN_EDGE_SALT : BIRCH_CROWN_EDGE_SALT;
+    const h = spruce
+      ? 7 + Math.floor(treeRand(wx, wz, seed, 402) * 7)
+      : 6 + Math.floor(treeRand(wx, wz, seed, 402) * 8);
+    const logMat = customLog || (spruce ? 'native_log_spruce' : 'birch_log');
+    const leafMat = customLeaf || (spruce ? 'giant_spruce_leaves' : 'giant_birch_leaves');
+    for (let i = 0; i < h; i++) blocks.push({ x: wx, y: y + i, z: wz, type: logMat });
+
+    const R = 2 + Math.floor(treeRand(wx, wz, seed, rSalt) * 2);          // 2 或 3
+    const layers = spruce
+      ? 5 + Math.floor(treeRand(wx, wz, seed, lSalt) * 3)                 // 5~7
+      : 3 + Math.floor(treeRand(wx, wz, seed, lSalt) * 2);                // 3~4
+    const top = y + h;
+    for (let l = 0; l < layers; l++) {
+      const ly = top - layers + 1 + l;
+      const t = l / (layers - 1);                                        // 0 底 → 1 顶
+      if (spruce) {
+        // 塔冠：**逐层递减的整数半径**，下宽上尖。
+        //
+        // ⚠️ 第一版写 `r = R×(1−t×0.92)`，奇数层再 ×0.62 —— 实测取整后
+        //   **中间几层全是 3×3**（R=2 时 r 从 2.0 降到 1.0，四舍五入后恒为 1），
+        //   轮廓变成「上下一样粗的柱子 + 一个底盘」，不是塔。
+        //   改用**从顶往下数的整数档位**：顶 1 格尖、往下每两层扩 1，
+        //   底盘再扩到 R ⇒ 层与层半径真的不同（实测 1/1/2/2/3）。
+        // ⚠️ 固定步长会让形态数掉到 123（<150 判据）、叶量均值涨到 75.5：
+        //   因为「每两层扩 1」把所有 seed 压成同一条半径序列。
+        //   故步长逐树随机（1 或 2 层扩一档）+ 底盘额外扩一圈的掷签，
+        //   形态数回到 150+ 且均值仍低于 81（实测见 test-vegetation）。
+        const fromTop = layers - 1 - l;
+        const step = 1 + Math.floor(treeRand(wx, wz, seed, SPRUCE_CROWN_STEP_SALT) * 2);
+        const flare = treeRand(wx, wz, seed, SPRUCE_CROWN_FLARE_SALT) < 0.5 ? 1 : 0;
+        let ri = fromTop === 0 ? 0 : Math.min(R + flare, 1 + Math.floor((fromTop - 1) / step));
+        // 逐层 ±1 抖动（只在中间层，不动顶尖与底盘）—— 这是**形态多样性的主要来源**：
+        // 光靠 R/layers/step 三个整树参数，实测最多 169 种形态但叶量均值 82.8（>81）；
+        // 加逐层抖动后形态数上去而均值下来（每层独立掷签，一半层收窄）。
+        if (fromTop > 0
+            && treeRand(wx, wz, seed + ly * 13, SPRUCE_CROWN_JITTER_SALT) < 0.68) {
+          ri = Math.max(1, ri - 1);
+        }
+        for (let dx = -R; dx <= R; dx++) {
+          for (let dz = -R; dz <= R; dz++) {
+            const d = Math.max(Math.abs(dx), Math.abs(dz));               // 切比雪夫 ⇒ 方形层
+            if (d > ri) continue;
+            // ⚠️ **只删四个角，不删整圈**：第一版写 `d === ri` 当作「边缘」，
+            //   但切比雪夫距离下那是**整个环**—— ri=1 时 3×3 层除中心外全被判为边缘，
+            //   40% 概率删完只剩四个悬空角（实测轮廓 `█·█ / ··· / █·█`）⇒ 观感仍是散方块。
+            //   真正的「边缘毛糙」只该发生在角上（|dx|==|dz|==ri）。
+            if (ri >= 2 && Math.abs(dx) === ri && Math.abs(dz) === ri
+                && treeRand(wx + dx, wz + dz, seed + ly * 7, eSalt) < 0.55) continue;
+            if (dx === 0 && dz === 0 && l < layers - 1) continue;         // 树干位
+            blocks.push({ x: wx + dx, y: ly, z: wz + dz, type: leafMat });
+          }
+        }
+      } else {
+        // 圆冠：逐层半径正弦鼓胀 + 顶层收顶；欧氏距离判圆
+        const r = l === layers - 1 ? R * 0.5 : R * (0.72 + 0.28 * Math.sin(t * Math.PI));
+        for (let dx = -R; dx <= R; dx++) {
+          for (let dz = -R; dz <= R; dz++) {
+            const d = Math.hypot(dx, dz);
+            if (d > r + 0.3) continue;
+            // 同理：只在**最外圈**（d > r−0.35）缺角，且概率降到 0.35。
+            // 原来的 `r−0.55` + 0.5 会把次外层也吃掉，小半径时间接掏空中心。
+            if (d > r - 0.35 && treeRand(wx + dx, wz + dz, seed + ly * 7, eSalt) < 0.35) continue;
+            if (dx === 0 && dz === 0 && l < layers - 1) continue;
+            blocks.push({ x: wx + dx, y: ly, z: wz + dz, type: leafMat });
+          }
+        }
+      }
+    }
   } else if (type === 'azalea') {
     const h = 4 + Math.floor(treeRand(wx, wz, seed, 403) * 3);
     for (let i = 0; i < h; i++) blocks.push({ x: wx, y: y + i, z: wz, type: 'azalea_log' });
@@ -170,7 +294,7 @@ export function generateTree(wx, y, wz, setBlock, seed, type = 'default', custom
   // _addOptimized：完全被树块包围的透明叶不写（mc-lite 语义：isTransparent 动态判定，
   // 含 azalea_flowers——Tree.js:118 仅排除 vine）
   const keySet = new Set(blocks.map((b) => `${b.x},${b.y},${b.z}`));
-  const TRANSPARENT_LEAF = new Set(['leaves', 'yellow_leaves', 'sky_leaves', 'azalea_leaves', 'azalea_flowers', 'swamp_leaves', 'snow_leaves', 'realistic_yellow_leaves', ...GIANT_LEAF_SPECIES]);
+  const TRANSPARENT_LEAF = new Set(['leaves', 'yellow_leaves', 'sky_leaves', 'azalea_leaves', 'azalea_flowers', 'swamp_leaves', 'snow_leaves', 'realistic_yellow_leaves', ...GIANT_LEAF_SPECIES, ...SPRUCE_LEAF_VARIANTS]);
   for (const b of blocks) {
     if (TRANSPARENT_LEAF.has(b.type)) {
       const surrounded = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
@@ -228,6 +352,57 @@ export function rollVegetation(wx, wz, biome, seed) {
     if (seededRandom(wx, wz, seed + 24) < 0.005) return { plant: 'dead_bush' };
     return {};
   }
+
+  // ---- native_ 四档（批次一，2026-11-29）----
+  //
+  // ⚠️ **必须放在 PLAINS 兜底之前**：新 biome 不加分支会落进兜底 ⇒ 长成平原
+  //   （用户明确否过「光秃秃的很奇怪」）。判据见 test-vegetation.js 的「分布与 PLAINS 不同」。
+  // ⚠️ **树叶复用既有 13 种**（用户裁定）：云杉用 giant_spruce_leaves、桦木用
+  //   giant_birch_leaves，**不新烘 native_leaves_***（cutout 内存余量只 6.17 MiB）。
+  // ⚠️ **salt 用新编号 900~91x**，不复用既有 1..24 / 800..805 ——
+  //   复用会静默改变既有档的抽签结果（vegetation.js:200 注释记的 seed+15 教训）。
+  if (biome === 'native_taiga') {
+    // 针叶林：密云杉（上游 4~6 棵/列 ≈ 0.028/格）+ 少量蘑菇
+    // ⚠️ **树冠走 spruceCrown 而不是 big**（用户 2026-11-29：「树叶都是组成了大方块的模样，
+    //   千篇一律」）—— 实测 big 是实心 5×5×4 盒、**10 个 seed 完全同一形状**（81 格叶、零随机）。
+    // ⚠️ **叶色走 4 档混表**（用户：「颜色也稍微有个变化，别千篇一律，只要不是粉红色和杜鹃花叶即可」）。
+    if (seededRandom(wx, wz, seed + 900) < 0.028) {
+      return {
+        tree: {
+          type: 'spruceCrown',
+          customLog: 'native_log_spruce',
+          customLeaf: SPRUCE_LEAF_VARIANTS[Math.floor(seededRandom(wx, wz, seed + SPRUCE_TINT_SALT) * SPRUCE_LEAF_VARIANTS.length)],
+        },
+      };
+    }
+    if (seededRandom(wx, wz, seed + 901) < 0.02) return { plant: 'native_brown_mushroom' };
+    if (seededRandom(wx, wz, seed + 902) < 0.04) return { plant: 'short_grass' };
+    // 树苗：山地删除后把 `native_sapling_spruce` 的产出移到这里（方块本身保留，
+    // 用户：「已经迁移过来的 22 种方块也保留下来」）。新盐，不复用已释放的 910。
+    if (seededRandom(wx, wz, seed + TAIGA_SAPLING_SALT) < 0.004) return { plant: 'native_sapling_spruce' };
+    return {};
+  }
+  if (biome === 'native_birch') {
+    // 桦木林：密桦木（用既有 giant_birch_leaves）+ 花草。树冠走 birchCrown（不规则圆冠）。
+    if (seededRandom(wx, wz, seed + 903) < 0.026) {
+      return { tree: { type: 'birchCrown', customLog: 'birch_log', customLeaf: 'giant_birch_leaves' } };
+    }
+    if (seededRandom(wx, wz, seed + 904) < 0.05) return { plant: 'short_grass' };
+    if (seededRandom(wx, wz, seed + 905) < 0.02) return { plant: 'azure_bluet' };
+    return {};
+  }
+  if (biome === 'native_snowy') {
+    // 雪原：稀疏云杉（上游 0.3 棵/列 ≈ 0.002/格）+ 极少量枯丛
+    if (seededRandom(wx, wz, seed + 906) < 0.002) {
+      return { tree: { type: 'big', customLog: 'native_log_spruce', customLeaf: 'giant_spruce_leaves' } };
+    }
+    if (seededRandom(wx, wz, seed + 907) < 0.006) return { plant: 'dead_bush' };
+    return {};
+  }
+  // native_mountain 分支已整档删除（用户 2026-11-29）。原 salt 908/909/910 随之释放，
+  // 但**不得回收给别的用途**：回收会让旧存档里那些格的新抽签与旧地形纠缠。
+  // ⚠️ `native_sapling_spruce` 方块**保留**（用户：已迁移的方块都保留），
+  //   改由针叶林少量产出（salt 902 之后的新档），不随山地一起消失。
   // PLAINS 等
   if (seededRandom(wx, wz, seed + 1) < 0.005) return { tree: { type: 'default', leafMix: 'sapling' } };
   const randPlant = seededRandom(wx, wz, seed + 2);

@@ -1,6 +1,9 @@
 import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
-import { StepLift } from '../player/step-lift.js';
+import { StepLift, STEP_LIFT_EPSILON } from '../player/step-lift.js';
+import { ZOMBIE_STEP_LIFT } from '../entities/zombies/zombie-config.js';
+import { IGNIS_STEP_LIFT } from '../entities/ignis/ignis-config.js';
+import { GUARDIAN_STEP_LIFT } from '../entities/guardian/guardian-config.js';
 
 test('step-lift: 触发后 offset=-lift，衰减收敛到 0', () => {
   const sl = new StepLift();
@@ -54,4 +57,18 @@ test('step-lift: maxLag 只改封顶，不改衰减速率与归零阈值', () =>
   a.trigger(1); b.trigger(1);
   for (let i = 0; i < 12; i++) { a.update(1 / 60); b.update(1 / 60); }
   assertEqual(b.offset, a.offset, '同样 1 格抬升的衰减轨迹必须逐位相同');
+});
+
+// ---- 上升判定噪声门的唯一权威（v3.61 被动生物/苦力怕缓动）----
+//
+// 本文件已是 DECAY_RATE / CUTOFF / MAX_LAG 的唯一权威，噪声门属同一件事实。
+// ⚠️ 既有四个消费方（zombie/ignis/guardian 的 *_STEP_LIFT.epsilon、soldier 的模块级
+//    LIFT_EPSILON）本轮**一字不动**，这里只钉「新导出的值与它们同值」——
+//    漂移的形态是「玩家/丧尸/动物上台阶的触发灵敏度不一样」，只能靠实玩发现。
+
+test('step-lift: STEP_LIFT_EPSILON 与既有三处 STEP_LIFT.epsilon 同值（不写第二份）', () => {
+  assertEqual(STEP_LIFT_EPSILON, 1e-4, '噪声门 = 1e-4（台阶抬升 0.01~1.0 格，平地 dy 恒 0）');
+  assertEqual(STEP_LIFT_EPSILON, ZOMBIE_STEP_LIFT.epsilon, '与丧尸同值');
+  assertEqual(STEP_LIFT_EPSILON, IGNIS_STEP_LIFT.epsilon, '与焰魔同值');
+  assertEqual(STEP_LIFT_EPSILON, GUARDIAN_STEP_LIFT.epsilon, '与守卫同值');
 });

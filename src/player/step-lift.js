@@ -12,6 +12,21 @@ const CUTOFF = 0.004;   // 视觉不可见阈值，归零收敛
  */
 const MAX_LAG = 1.0;
 
+/**
+ * 上升判定的噪声门（格）：`dy > STEP_LIFT_EPSILON` 才当作一次上台阶。
+ *
+ * **实测两侧都很远**：台阶抬升在 0.01~1.0 格；落地后与平地移动的物理 y **逐帧完全不变**
+ * （丧尸侧实测 180 帧 `dy` 恒 0）⇒ 1e-4 既不会把浮点噪声当台阶，也不会漏真实的抬升。
+ * **不得放成 0.01 以上**：斜蹭台阶边沿时 `oldY` 带小数 ⇒ 抬升量可小到 0.01 量级，
+ * 那也必须缓动，否则仍是瞬移。
+ *
+ * ⚠️ 既有四个消费方（`ZOMBIE_STEP_LIFT` / `IGNIS_STEP_LIFT` / `GUARDIAN_STEP_LIFT` 的
+ * `epsilon`、`soldier-renderer.js` 的模块级 `LIFT_EPSILON`）**保持原样**，同值由
+ * `test-step-lift.js` 钉住。本导出是给新消费方（被动生物 / 苦力怕）用的，
+ * 目的是不再新增第 5、6 份字面量副本（红线 1）。
+ */
+export const STEP_LIFT_EPSILON = 1e-4;
+
 export class StepLift {
   /** @param {number} [maxLag=1.0] 滞后上限（格），取该实体的台阶上限 */
   constructor(maxLag = MAX_LAG) {

@@ -17,8 +17,74 @@ import {
   assertUndefined, AssertionError,
 } from './assert.js';
 import { BOB, ViewBob } from '../player/view-bob.js';
-import { VIEW_ARM, ViewArm, ARM_POSE, PLAYER_SKIN_UV } from '../render/view-arm.js';
+import {
+  VIEW_ARM, ViewArm, ARM_POSE, PLAYER_SKIN_UV, armPoseMatrix,
+} from '../render/view-arm.js';
 import { VIEW_BOB } from '../render/view-bob-config.js';
+
+/**
+ * 视图缩放（v3.60）—— **字面量写死，不从 `VIEW_ARM.viewScale` 派生**
+ *（policy §2.7 第 7 类：抄被测常量会让「改成 1」的注入恒真）。
+ *
+ * 用户 2026-11-30 裁定档位：手臂在**世界空间**缩到 0.35 倍，
+ * 而**屏幕呈现逐像素不变**（透视投影下 `S(s)·M` 与 `M` 成像恒等）。
+ */
+const VIEW_SCALE = 0.35;
+
+/** 玩家 AABB 半宽（`player/physics.js` 的 `PLAYER_WIDTH = 0.6`）—— 眼到墙面的最近距离 */
+const PLAYER_HALF_WIDTH = 0.3;
+/** 主相机近平面（`core/game.js` 的 `PerspectiveCamera(73, 1, 0.1, …)`） */
+const CAMERA_NEAR = 0.1;
+
+/**
+ * 把 mesh 的实际姿态还原成矩阵，并取**真实几何**全部 48 顶点的相机空间 z 范围。
+ * ⚠️ 不用盒 8 角近似：袖子外扩 0.25px 让真实极值比盒角更靠外（实测差 0.023 格）。
+ */
+function geometryZRange(arm) {
+  const m = new THREE.Matrix4().compose(arm.mesh.position, arm.mesh.quaternion, arm.mesh.scale);
+  const pos = arm.mesh.geometry.attributes.position;
+  const v = new THREE.Vector3();
+  let zMin = Infinity;
+  let zMax = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    v.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(m);
+    zMin = Math.min(zMin, v.z);
+    zMax = Math.max(zMax, v.z);
+  }
+  return { zMin, zMax };
+}
+
+/**
+ * 把 ViewArm 驱到指定 (swing, equip, bob) 状态。
+ *
+ * ☠️ **不能直写 `arm.swingProgress`**（本轮实测踩到）：`update()` 会从
+ * `swingElapsed` **重算** swingProgress，而它初值是时长（=不在挥动）
+ * ⇒ 直写后任何 update 都把它刷回 1，于是所有采样点都是静止姿态
+ * ⇒ 「屏幕恒等」与「穿模扫描」两条全变成在测同一个姿态（假结论）。
+ * 正解：写 `swingElapsed = swing × 时长`（这是 update 真正读的量）。
+ */
+function driveArm(arm, swing, equip, bobPhase, bobAmp) {
+  arm.drawProgress = 1 - Math.sqrt(equip);
+  arm.swingElapsed = swing * VIEW_ARM.swingDuration;
+  arm.update(0, { bobPhase, bobAmp });
+}
+
+/** 贴墙时的穿模深度（格）：玩家贴到墙面时眼睛离墙 0.3，手臂比它更远的部分即穿进墙里 */
+function wallPenetration(zMin) {
+  return Math.max(0, -zMin - PLAYER_HALF_WIDTH);
+}
+
+/** 相机空间点 → 屏幕像素（fov 73 / 1280×720，与真游戏页同口径） */
+const PROBE_W = 1280;
+const PROBE_H = 720;
+const PROBE_TAN = Math.tan((73 / 2) * Math.PI / 180);
+const PROBE_ASPECT = PROBE_W / PROBE_H;
+function toScreen(v) {
+  return [
+    ((v.x / (-v.z * PROBE_TAN * PROBE_ASPECT)) + 1) / 2 * PROBE_W,
+    (1 - v.y / (-v.z * PROBE_TAN)) / 2 * PROBE_H,
+  ];
+}
 
 /** 浮点比较（sin/cos 与指数收敛无法精确等于字面量） */
 function assertClose(actual, expected, tolerance, message = '') {
@@ -526,10 +592,14 @@ test('view-arm: 静止姿态的相机空间锚点（上游变换链在本仓相�
   // 手臂盒局部角：手端 y = −2/16，肩端 y = 10/16；x/z 中心 = (−3+1)/2/16 与 0
   const hand = new THREE.Vector3((-3 + 2) / 16, -2 / 16, 0).applyMatrix4(m);
   const shoulder = new THREE.Vector3((-3 + 2) / 16, 10 / 16, 0).applyMatrix4(m);
-  // 实测（swing=0）：整盒 z ∈ [−1.185, −0.438]，全部顶点在近平面之外
+  // 实测（swing=0，**v3.60 视图缩放 0.35 后**）：手端 z = −0.184843、肩端 z = −0.383326。
+  // 旧带 [−1.6,−0.3] 是未缩放口径（手端 −0.528），缩放后必须同除 s 重标，
+  // 否则它描述的是一个已不存在的尺度（policy：不放宽阀值，而是按新口径重标）。
+  // 新带取 [−0.56,−0.105] = 旧带 × 0.35；实测值 −0.1848 两侧都不贴线。
   assertTrue(hand.z < -0.1, `手端须在相机前方（z < −0.1），实测 ${hand.z}`);
   assertTrue(shoulder.z < -0.1, `肩端须在相机前方，实测 ${shoulder.z}`);
-  assertTrue(hand.z > -1.6 && hand.z < -0.3, `手端 z 须落在实测带 [−1.6,−0.3]，实测 ${hand.z}`);
+  assertTrue(hand.z > -0.56 && hand.z < -0.105,
+    `手端 z 须落在缩放后的实测带 [−0.56,−0.105]，实测 ${hand.z}`);
   // 手臂在**右侧**（相机空间 x > 0）且偏下（y < 0）—— 原版第一人称右手的方位
   assertTrue(hand.x > 0, `右手须在相机空间右侧，实测 x=${hand.x}`);
   assertTrue(hand.y < 0, `右手须偏下，实测 y=${hand.y}`);
@@ -708,6 +778,195 @@ test('view-arm: 步态 y 只向下（脚步落地的观感），x 双侧摆动',
   assertTrue(down > 60, `步态 y 须确实下探，实测 ${down} 帧`);
   // 上游 `cos(ph)*bobX*amp` ⇒ x 双侧
   assertTrue(left > 20 && right > 20, `步态 x 须双侧摆动，实测 左${left}/右${right}`);
+  arm.dispose();
+});
+
+// ------------------------------------------------------- 视图缩放（v3.60）
+//
+// 用户 2026-11-30：「玩家的手的建模有点太大了……向前靠近前面的方块，手臂就会埋进去
+// ……把手臂的大小做一个缩小，缩小向玩家距离，但让玩家在第一视角的呈现中跟原来是
+// 完全一样的」。
+//
+// **机制**：透视投影对「绕眼睛的均匀缩放」恒等 —— `proj(S(s)·M·v) ≡ proj(M·v)`
+//（x/(−z) 与 y/(−z) 里 s 上下相消）。所以整条相机空间变换链左乘 S(s) 后，
+// **屏幕逐像素不变**，而世界空间占位按 s 缩小 ⇒ 不再伸进前方方块。
+//
+// ☠️ **两种半吊子实现都会毁掉观感**（本轮实测，判别力已量化）：
+//   · 只缩几何（`mesh.scale=s`，位移不缩）⇒ 屏幕最大偏差 **556.8 px**；
+//   · 只缩位移（`mesh.position×s`，几何不缩）⇒ 屏幕最大偏差 **46874 px**。
+// 正确实现实测偏差 **8.2e-13 px**。故「屏幕恒等」这条判据阈取 0.01px 即可把两者都抓死。
+
+test('view-arm: 视图缩放常量 = 0.35，且几何仍是上游原始像素盒（缩放只在姿态层）', () => {
+  // ⚠️ **几何不许改**：上游 4×12×4 像素是 UV 版式的依据，改几何会让皮肤采样错位。
+  // 缩放必须落在**姿态矩阵**（相机空间），几何保持原样。
+  assertEqual(VIEW_ARM.viewScale, VIEW_SCALE, '视图缩放须是用户裁定的 0.35');
+  assertTrue(Object.isFrozen(VIEW_ARM), 'VIEW_ARM 须冻结');
+  const { arm } = makeArm();
+  const pos = arm.mesh.geometry.attributes.position;
+  let x0 = Infinity; let x1 = -Infinity; let y0 = Infinity; let y1 = -Infinity;
+  for (let i = 0; i < 24; i++) {
+    x0 = Math.min(x0, pos.getX(i)); x1 = Math.max(x1, pos.getX(i));
+    y0 = Math.min(y0, pos.getY(i)); y1 = Math.max(y1, pos.getY(i));
+  }
+  assertClose(x1 - x0, 4 / 16, 1e-6, '几何宽仍须是 4px/16（缩放不得烘进几何）');
+  assertClose(y1 - y0, 12 / 16, 1e-6, '几何长仍须是 12px/16');
+  // mesh.scale 承担缩放（decompose 出来的），故它必须是 s 而不是 1
+  arm.update(1);
+  assertClose(arm.mesh.scale.x, VIEW_SCALE, 1e-12, 'mesh.scale.x 须 = 视图缩放');
+  assertClose(arm.mesh.scale.y, VIEW_SCALE, 1e-12, 'mesh.scale.y 须 = 视图缩放');
+  assertClose(arm.mesh.scale.z, VIEW_SCALE, 1e-12, 'mesh.scale.z 须 = 视图缩放（均匀，否则观感变形）');
+  arm.dispose();
+});
+
+test('view-arm: 缩放后屏幕投影与未缩放逐像素相同（全状态扫描）', () => {
+  /**
+   * 这是本轮的**核心不变式**：用户要「第一视角呈现跟原来完全一样」。
+   *
+   * 判据 = 单变量 A/B：同一状态下一侧走 `armPoseMatrix`（未缩放的原始链），
+   * 另一侧走 mesh 的实际姿态；两侧投影**真实几何全部 48 顶点**到屏幕比最大距离。
+   *
+   * ⚠️ **对照侧必须含 bob**：bob 也在相机空间，若实现只缩了链内而漏了 bob，
+   * 静止用例全绿而跑动时手臂会漂。故扫描覆盖 swing × equip × bobPhase。
+   */
+  const { arm } = makeArm();
+  const pos = arm.mesh.geometry.attributes.position;
+  const locals = [];
+  for (let i = 0; i < pos.count; i++) {
+    locals.push(new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)));
+  }
+  const m = new THREE.Matrix4();
+  let maxDev = 0;
+  let worst = null;
+  for (let si = 0; si <= 10; si++) {
+    const swing = si / 10;
+    for (let ei = 0; ei <= 4; ei++) {
+      const equip = ei / 4;
+      for (let bi = 0; bi < 12; bi++) {
+        const ph = bi * Math.PI / 6;
+        // 被测侧：真实 mesh 姿态（含 bob）
+        driveArm(arm, swing, equip, ph, 1);
+        m.compose(arm.mesh.position, arm.mesh.quaternion, arm.mesh.scale);
+        // 对照侧：原始未缩放链 + 同一 bob（**字面量口径**，不经 VIEW_ARM）
+        const ref = armPoseMatrix(swing, equip);
+        ref.premultiply(new THREE.Matrix4().makeTranslation(
+          Math.cos(ph) * 0.012, -Math.abs(Math.sin(ph)) * 0.014, 0));
+        ref.premultiply(new THREE.Matrix4().makeRotationZ(Math.sin(ph) * 0.018));
+        for (const l of locals) {
+          const a = toScreen(l.clone().applyMatrix4(ref));
+          const b = toScreen(l.clone().applyMatrix4(m));
+          const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+          if (d > maxDev) { maxDev = d; worst = { swing, equip, ph }; }
+        }
+      }
+    }
+  }
+  // 实测正确实现 8.2e-13 px；阈 0.01px 两侧都不贴线，且两种半吊子实现（556.8 / 46874 px）必红。
+  assertTrue(maxDev < 0.01,
+    `缩放后屏幕投影须与未缩放逐像素相同（<0.01px），实测 ${maxDev.toExponential(3)}px @ ${JSON.stringify(worst)}`);
+  // 前提：投影确实落在屏幕上（防「两侧都投到无穷远」使相等断言恒真）
+  driveArm(arm, 1, 0, 0, 0);
+  m.compose(arm.mesh.position, arm.mesh.quaternion, arm.mesh.scale);
+  const handScreen = toScreen(locals[0].clone().applyMatrix4(m));
+  assertTrue(Number.isFinite(handScreen[0]) && Number.isFinite(handScreen[1]),
+    '前提：投影须是有限值');
+  assertTrue(handScreen[0] > PROBE_W * 0.5, `前提：手臂须在右半屏，实测 x=${handScreen[0]}`);
+  arm.dispose();
+});
+
+test('view-arm: 缩放后世界占位真的变小（静止贴墙穿模 0.909 → 0.123 格）', () => {
+  /**
+   * ⚠️ **判据落在世界空间的绝对量，不是「屏幕看起来小了」** —— 屏幕恒等是上一条，
+   * 这一条抓的是「屏幕对了但世界没缩」（例如把 s 乘到了投影而不是模型矩阵）。
+   *
+   * 实测（真实几何 48 顶点，含袖子外扩）：
+   *   s=1    静止 zMin = −1.208594 ⇒ 贴墙穿模 **0.908594** 格
+   *   s=0.35 静止 zMin = −0.423008 ⇒ 贴墙穿模 **0.123008** 格（−86.5%）
+   * 阈取 0.25 格：s=1 必红，s=0.35 留一倍余量；s≥0.6 也会红（0.425）。
+   */
+  const { arm } = makeArm();
+  arm.update(1);
+  const { zMin, zMax } = geometryZRange(arm);
+  const pen = wallPenetration(zMin);
+  assertTrue(pen < 0.25,
+    `静止贴墙穿模须 < 0.25 格（缩放前实测 0.909），实测 ${pen.toFixed(6)}`);
+  assertTrue(pen > 0, '前提：仍须有可测的前伸（否则可能是手臂根本没画）');
+  // 世界前伸总量 = 眼睛到手臂最远端；缩放前 1.209 格，缩放后 0.423 格
+  assertTrue(-zMin < 0.6, `手臂最远端离眼睛须 < 0.6 格（缩放前 1.209），实测 ${(-zMin).toFixed(6)}`);
+  // 近平面守卫：缩放把整条链拉近眼睛，**不得越过 near**（否则手臂被近平面切掉）
+  assertTrue(-zMax > CAMERA_NEAR,
+    `静止最近端须在近平面之外（> ${CAMERA_NEAR}），实测 ${(-zMax).toFixed(6)}`);
+  arm.dispose();
+});
+
+test('view-arm: 挥动 + 跑动全程既不越过近平面、穿模也小于缩放前一半', () => {
+  /**
+   * 全状态扫描（挥动 41 档 × bob 32 相位 + 收起 21 档）。
+   *
+   * 实测 s=0.35：
+   *   最大穿模 **0.2458** 格（p≈0.53；缩放前 1.2593）
+   *   最贴近平面 **0.1316**（p≈0.015）⇒ 余量 **0.0316** 格
+   * 阈：穿模 < 0.5（缩放前 1.259 必红）、近平面余量 > 0.01（s≤0.25 时余量为负 ⇒ 必红）。
+   */
+  const { arm } = makeArm();
+  let worstPen = 0;
+  let minNearMargin = Infinity;
+  const scan = (swing, equip) => {
+    for (let bi = 0; bi < 32; bi++) {
+      driveArm(arm, swing, equip, bi * Math.PI / 16, 1);
+      const { zMin, zMax } = geometryZRange(arm);
+      worstPen = Math.max(worstPen, wallPenetration(zMin));
+      minNearMargin = Math.min(minNearMargin, -zMax - CAMERA_NEAR);
+    }
+  };
+  for (let i = 0; i <= 40; i++) scan(i / 40, 0);
+  for (let i = 0; i <= 20; i++) scan(1, i / 20);
+  assertTrue(worstPen < 0.5,
+    `挥动+跑动全程穿模须 < 0.5 格（缩放前实测 1.259），实测 ${worstPen.toFixed(6)}`);
+  assertTrue(worstPen > 0.05, '前提：挥动确实前探（否则本条零判别力）');
+  assertTrue(minNearMargin > 0.01,
+    `全程须在近平面之外且留 >0.01 格余量，实测最小余量 ${minNearMargin.toFixed(6)}`);
+  arm.dispose();
+});
+
+test('view-arm: 缩放不改朝向（长轴逐位不变），只改位置与均匀 scale', () => {
+  /**
+   * 「动作相对位置保持一样」的硬判据：缩放是**相似变换**，不得掺进任何旋转。
+   * 若有人用「绕某点旋转 + 平移」凑位置，长轴朝向会变 ⇒ 本条真红。
+   *
+   * ☠️ **判据不能落在 `quaternion.angleTo` 上**（本轮实测踩到，同
+   * `test-view-bob-wiring.js` 的 minigun 万向锁教训）：`Matrix4.decompose` 的
+   * 四元数提取在迹接近零的分支上有浮点敏感度 —— **同一实例重复跑两次
+   * `update(0)`、什么都不改，swing=0.25 时也恒差 2.98e-8 rad**（实测）。
+   * 拿 1e-9 当阀是假红。改比**真实几何的长轴方向**（两点差归一化，与 scale 无关）：
+   * 实测七个相位全部 **0.000e+0**，而任何旋转污染都会给它非零值。
+   */
+  const { arm } = makeArm();
+  const axisOf = (m) => {
+    const a = new THREE.Vector3(-1 / 16, -2 / 16, 0).applyMatrix4(m);
+    const b = new THREE.Vector3(-1 / 16, 10 / 16, 0).applyMatrix4(m);
+    return b.sub(a).normalize();
+  };
+  const m = new THREE.Matrix4();
+  for (const swing of [0, 0.1, 0.25, 0.5, 0.707, 0.9, 1]) {
+    driveArm(arm, swing, 0, 0.7, 1);
+    const ref = armPoseMatrix(swing, 0);
+    ref.premultiply(new THREE.Matrix4().makeTranslation(
+      Math.cos(0.7) * 0.012, -Math.abs(Math.sin(0.7)) * 0.014, 0));
+    ref.premultiply(new THREE.Matrix4().makeRotationZ(Math.sin(0.7) * 0.018));
+    const rp = new THREE.Vector3(); const rq = new THREE.Quaternion(); const rs = new THREE.Vector3();
+    ref.decompose(rp, rq, rs);
+    m.compose(arm.mesh.position, arm.mesh.quaternion, arm.mesh.scale);
+    // 长轴朝向逐位不变（实测 0）—— 这才是「动作一样」的几何含义
+    assertClose(axisOf(m).angleTo(axisOf(ref)), 0, 1e-9,
+      `swing=${swing} 时长轴朝向须与未缩放链逐位相同`);
+    // 位置严格按 s 缩（实测比值 0.350000000000）
+    assertClose(arm.mesh.position.distanceTo(rp.clone().multiplyScalar(VIEW_SCALE)), 0, 1e-12,
+      `swing=${swing} 时位置须 = 未缩放位置 × ${VIEW_SCALE}`);
+    // 均匀 scale（非均匀会让手臂变胖/变短，观感变形）
+    assertClose(arm.mesh.scale.x, VIEW_SCALE, 1e-12, 'scale.x');
+    assertClose(arm.mesh.scale.y, VIEW_SCALE, 1e-12, 'scale.y');
+    assertClose(arm.mesh.scale.z, VIEW_SCALE, 1e-12, 'scale.z');
+  }
   arm.dispose();
 });
 

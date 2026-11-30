@@ -875,3 +875,102 @@ test('巢穴: 交替不改变 8 秒节流与落点扫描（既有冻结口径）
   assertEqual(f.soldierCalls[0].position[0], f.origin[0] + 0.5, '落点仍是首个合法候选');
   assertEqual(f.soldierCalls[0].source, 'nest-a', '士兵 spawn 也须带 source=nestId');
 });
+
+// ============ 生成入口 Epic（2026-11-30）：每 5 只丧尸插 1 只苦力怕 ============
+//
+// 用户裁定：「丧尸巢穴里，平均每生成五个丧尸，就生成一个苦力怕」。
+//
+// ⚠️ **实现是旁路计数器，不是把 creeper 加进 `spawnOrder`**：
+//   后者是严格轮转，加第三项会把士兵/丧尸各自的产出频率稀释成 2/3，
+//   且 `spawnOrder` 注释明写「顺序是载荷性的」。旁路只在「第 6 次产出」这一个点替换类型。
+
+/**
+ * 5:1 夹具：在交替夹具上再注入 creepers（可设满额）。
+ *
+ * ☠️ **`creeperCalls` 记的是「尝试」，`creeperSpawned` 才是「产出」**（本轮实测踩到）：
+ *   满额时旁路每拍都试一次 creeper 并拿到 null，然后回落既有交替。
+ *   用 calls 判「这一拍产了什么」会把回落拍误读成 creeper（第一版就是这么假红的）。
+ */
+function makeCreeperNestFixture({ creeperFull = false, withCreepers = true, ...rest } = {}) {
+  const f = makeAlternatingFixture(rest);
+  const creeperCalls = [];
+  const creeperSpawned = [];
+  const creepers = {
+    spawn(position, opts) {
+      creeperCalls.push({ position, source: opts?.source ?? null });
+      if (creeperFull) return null;
+      creeperSpawned.push({ position, source: opts?.source ?? null });
+      return 'c-1';
+    },
+  };
+  const controller = new ZombieNestController({
+    world: f.world, zombies: f.zombies, editor: f.editor, anchor: f.anchor,
+    soldiers: f.soldiers,
+    ...(withCreepers ? { creepers } : {}),
+  });
+  return { ...f, controller, creepers, creeperCalls, creeperSpawned };
+}
+
+/**
+ * 推进 n 拍（每拍 8 秒），返回逐拍**真实产出**类型序列。
+ * ⚠️ 苦力怕看 `creeperSpawned`（成功）而不是 `creeperCalls`（尝试）。
+ */
+function tickNest(f, n) {
+  const order = [];
+  for (let i = 1; i <= n; i++) {
+    const z = f.spawnCalls.length, s = f.soldierCalls.length, c = f.creeperSpawned.length;
+    f.controller.update(i * 8_000);
+    if (f.creeperSpawned.length > c) order.push('creeper');
+    else if (f.soldierCalls.length > s) order.push('soldier');
+    else if (f.spawnCalls.length > z) order.push('zombie');
+    else order.push('none');
+  }
+  return order;
+}
+
+test('巢穴 5:1: 常量在 nest-config 单一权威', () => {
+  assertEqual(NEST.creeperEveryNZombies, 5);
+});
+
+test('巢穴 5:1: 每 5 只丧尸后的那一拍产苦力怕（士兵产出不受影响）', () => {
+  const f = makeCreeperNestFixture();
+  // 交替首项是 soldier ⇒ 产出序列 sol,zom,sol,zom,...
+  // 丧尸累计到 5 只需 10 拍（第 2,4,6,8,10 拍）⇒ 第 11 拍插苦力怕。
+  const order = tickNest(f, 12);
+  assertDeepEqual(order.slice(0, 10),
+    ['soldier', 'zombie', 'soldier', 'zombie', 'soldier', 'zombie', 'soldier', 'zombie', 'soldier', 'zombie'],
+    '前 10 拍必须与既有交替逐位相同（士兵节律不得被稀释）');
+  assertEqual(order[10], 'creeper', '第 5 只丧尸之后的那一拍必须产苦力怕');
+  assertEqual(f.creeperSpawned.length, 1);
+  assertEqual(f.creeperSpawned[0].source, 'nest-a', '苦力怕 spawn 也须带 source=nestId');
+});
+
+test('巢穴 5:1: 苦力怕满额 ⇒ 回落既有交替且计数不清零（下次再试）', () => {
+  const f = makeCreeperNestFixture({ creeperFull: true });
+  const order = tickNest(f, 12);
+  // 第 11 拍旁路试 creeper 拿到 null ⇒ 回落既有交替（该拍首选是 soldier）。
+  // ⚠️ 判据是「**不得吃掉产出**」，不是「必须产丧尸」—— 后者是我第一版写错的期望值：
+  //   交替轮到 soldier，回落产 soldier 才是对的（已由一次性探针实测确认真实序列）。
+  assertEqual(order[10], 'soldier', '满额那一拍必须回落到既有交替的首选（不得无产出）');
+  assertEqual(order[11], 'zombie', '下一拍照常交替');
+  assertEqual(f.creeperSpawned.length, 0, '满额时一只也产不出');
+  assertEqual(f.creeperCalls.length, 2, '计数不清零 ⇒ 第 11/12 拍都先试了苦力怕');
+});
+
+test('巢穴 5:1: creepers 未注入 ⇒ 逐位回到旧行为（既有 fixture 零回归）', () => {
+  const f = makeCreeperNestFixture({ withCreepers: false });
+  const order = tickNest(f, 12);
+  assertEqual(f.creeperCalls.length, 0, '未注入时不得调它');
+  assertDeepEqual(order.slice(0, 12),
+    ['soldier', 'zombie', 'soldier', 'zombie', 'soldier', 'zombie',
+      'soldier', 'zombie', 'soldier', 'zombie', 'soldier', 'zombie'],
+    '未注入 creepers 时交替序列逐位不变');
+});
+
+test('巢穴 5:1: 只有丧尸推进计数，士兵不推进', () => {
+  const f = makeCreeperNestFixture();
+  // 前 4 拍 = sol,zom,sol,zom ⇒ 丧尸只 2 只，远未到 5
+  tickNest(f, 4);
+  assertEqual(f.creeperCalls.length, 0, '士兵产出不得被计入丧尸数');
+  assertEqual(f.spawnCalls.length, 2);
+});

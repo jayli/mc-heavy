@@ -223,6 +223,38 @@ async function summonFor(page, type, opts = {}) {
     const baseY = await page.evaluate((i) => window.__MC_GAME__.entities.get(i).state.position[1], id);
     return { id, baseY };
   }
+  if (type === 'passive' || type === 'creeper') {
+    // 批次二：被动生物/苦力怕没有「按键召唤」入口（它们是自然刷怪）。
+    // 走 service.spawn 在**玩家脚下附近**找可站格 —— 与士兵分支同口径（等它自己站稳）。
+    await gotoOpenField(page, opts);
+    await waitPlayerLanded(page);
+    const svcName = type === 'passive' ? 'passives' : 'creepers';
+    const id = await page.evaluate((svc) => {
+      const g = window.__MC_GAME__;
+      const pp = g.player.physics.pos;
+      for (let dx = -3; dx <= 3; dx++) {
+        for (let dz = -3; dz <= 3; dz++) {
+          const got = g[svc].spawn([
+            Math.floor(pp.x) + dx + 0.5, Math.floor(pp.y), Math.floor(pp.z) + dz + 0.5,
+          ]);
+          if (got) return got;
+        }
+      }
+      return null;
+    }, svcName);
+    expect(id, `${type} 前置：service.spawn 必须造出一只`).not.toBeNull();
+    await page.waitForFunction(({ i, svc }) => {
+      const e = window.__MC_GAME__.entities.get(i);
+      if (!e) return false;
+      const w = window.__P_Y_HIST__ ?? (window.__P_Y_HIST__ = []);
+      w.push(e.state.position[1]);
+      if (w.length > 3) w.shift();
+      return w.length === 3 && w.every((v) => v === w[0]);
+    }, { i: id, svc: svcName }, { timeout: 30_000, polling: 150 });
+    await page.evaluate(() => { window.__P_Y_HIST__ = []; });
+    const baseY = await page.evaluate((i) => window.__MC_GAME__.entities.get(i).state.position[1], id);
+    return { id, baseY };
+  }
   throw new Error(`summonFor: 未支持的类型 ${type}`);
 }
 
@@ -275,7 +307,11 @@ test('伤害/击退/受击音/死亡音与爆散：逐类型接线', async ({ pa
       g.blockHitFx.reset();
       const debris0 = g.blockHitFx.activeDebrisCount;
       const deathBefore = cnt(cfg.deathSound);
-      const kill = g.damageEntity(id, 99999, now());
+      // ⚠️ **致死一击的时刻必须跳过无敌帧**（批次二）：被动生物/苦力怕有
+      //   200ms 无敌帧（与丧尸/士兵不同，它们没有）。两次 damage 用同一个 now()
+      //   会让第二次落在帧内 ⇒ 不扣血、kill.dead=false ⇒ 断言假红。
+      //   既有类型无无敌帧，加 500ms 对它们零影响（只是时间戳变大）。
+      const kill = g.damageEntity(id, 99999, now() + 500);
       const deathAfter = cnt(cfg.deathSound);
       const debris1 = g.blockHitFx.activeDebrisCount;
       return {
@@ -299,7 +335,12 @@ test('伤害/击退/受击音/死亡音与爆散：逐类型接线', async ({ pa
       expect(r.hitDelta, `${r.type} 非致死命中必须播 ${cfg.hitSound}`).toBeGreaterThanOrEqual(1);
     }
     expect(r.killDead, `${r.type} 致死伤害必须 dead`).toBe(true);
-    expect(r.deathDelta, `${r.type} 死亡必须播 ${cfg.deathSound}`).toBeGreaterThanOrEqual(1);
+    // 批次二：`deathSound: null` = **刻意无死亡音**（猪牛羊/苦力怕无音效素材，
+    // 用户裁定音效不烘焙）—— 与 `burst: false`（龙）同手法：刻意不做不是遗漏。
+    // 写 null 而不编一个 id，否则就是「名册说有声音而实际没有」的假登记。
+    if (cfg.deathSound) {
+      expect(r.deathDelta, `${r.type} 死亡必须播 ${cfg.deathSound}`).toBeGreaterThanOrEqual(1);
+    }
     if (cfg.burst) {
       expect(r.debrisDelta, `${r.type} 死亡必须爆散碎块`).toBeGreaterThan(0);
     } else {

@@ -82,6 +82,16 @@ import { probeDefinition, WEAPON_HITTABLE_TYPES } from '../entities/entity-types
 import { EntityRenderLayer, createProbeRenderDef } from '../render/entity-render-layer.js';
 import { ZombieService, zombieDefinition } from '../entities/zombies/zombie-system.js';
 import { SoldierService, soldierDefinition } from '../entities/soldiers/soldier-system.js';
+// 批次二：被动生物（猪/牛/羊）+ 自然刷怪
+import { PassiveService, passiveDefinition } from '../entities/passive/passive-system.js';
+import { PASSIVE_SPECIES_NAMES, PASSIVE_SPECIES, PASSIVE_TYPE } from '../entities/passive/passive-config.js';
+import { PassiveRenderer } from '../render/passive-renderer.js';
+import { PASSIVE_MODEL } from '../render/passive-geometry.js';
+import { CreeperService, creeperDefinition } from '../entities/creeper/creeper-system.js';
+import { CREEPER_TYPE, CREEPER } from '../entities/creeper/creeper-config.js';
+import { CreeperRenderer, CREEPER_COLOR } from '../render/creeper-renderer.js';
+import { loadMobSkinTexture, loadMobSkinManifest } from '../render/mob-skin-texture.js';
+import { PASSIVE_SPAWN, findPassiveSpawnPosition, isPassiveSpawnHour } from '../entities/passive/passive-spawner.js';
 import { SOLDIER, SOLDIER_TYPE, SOLDIER_SHOT, SOLDIER_TRACER } from '../entities/soldiers/soldier-config.js';
 import { soldierHitChance, soldierMissPoint, judgeSoldierShot } from '../entities/soldiers/soldier-shooting.js';
 import { findSoldierSpawnSite } from '../entities/soldiers/soldier-spawn-site.js';
@@ -146,7 +156,8 @@ import { SettingsPanel } from '../ui/settings-panel.js';
 import { createHotbar } from '../ui/hotbar.js';
 import { InventoryPanel } from '../ui/inventory.js';
 import { loadIconManifest } from '../ui/icons.js';
-import { getBiome } from '../gen/noise.js';
+import { getBiome, seededRandom } from '../gen/noise.js';
+import { nativeBiomeOf } from '../gen/native-biome.js';
 import { loadStoredSettings, resolveSettings } from '../ui/settings.js';
 import { Toast } from '../ui/toast.js';
 import { pixelRatioFor, normPixelRatioMode } from '../render/pixel-ratio.js';
@@ -327,7 +338,7 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.scene = new THREE.Scene();
     // far 覆盖加载半径对角线（滞回 +2 圈 × 16 × sqrt2 余量），与 setupFog 口径一致
-    this.camera = new THREE.PerspectiveCamera(70, 1, 0.1, (viewDistance + 2) * 16 * 1.5);
+    this.camera = new THREE.PerspectiveCamera(73, 1, 0.1, (viewDistance + 2) * 16 * 1.5);
     // M4：camera 必须加入 scene 图——three.js 中挂在 camera 下的子节点（视图武器模型）
     // 只有当 camera 本身在 scene 里才会被渲染。对齐 mc-lite Engine.js:139
     // `this.scene.add(this.camera)`；不加则 ViewWeapon 把枪挂到 camera 后永不渲染
@@ -753,7 +764,13 @@ export class Game {
         commit: () => {
           const zombies = this.zombies?.despawnColumn(key) ?? 0;
           const soldiers = this.soldiers?.despawnColumn(key) ?? 0;
-          const n = zombies + soldiers + unload.commit();
+          // 批次二：被动生物/苦力怕同口径 —— **必须先走 service 的 despawnColumn**
+          // （它回收实体并**归还 slot**），再让 commit 收尾。漏了它：commit 会 despawn
+          // 实体但 service 的 _slots 不释放 ⇒ slot 池被占死，该列再加载后刷不出新生物。
+          // 由本轮终审自审抓到（与上方丧尸/士兵的 ⚠️ 同一根因）。
+          const passives = this.passives?.despawnColumn(key) ?? 0;
+          const creepers = this.creepers?.despawnColumn(key) ?? 0;
+          const n = zombies + soldiers + passives + creepers + unload.commit();
           // 矿车：commit 回收了该 column 的持久矿车 → 重建位置索引（清掉已回收车的条目）
           if (this.minecarts) this.minecarts.syncIndex();
           return n;
@@ -895,6 +912,53 @@ export class Game {
       onKnockback: (id, dx, dz) => this.soldierRenderer.noteKnockback(id, dx, dz),
     });
     this.entities.registerType(SOLDIER_TYPE, soldierDefinition);
+
+    // ---- 被动生物装配（批次二，2026-11-29）----
+    // 猪/牛/羊：不索敌不攻击，只有 wander 与被打后 flee。
+    // ⚠️ **自然刷怪器的门不读 skylight**（用户裁定不做光照遮挡 ⇒ 恒 15 零判别力），
+    //   而是「白天 + 草族地表 + 两格严格 air」，见 passive-spawner.js 文件头。
+    // ⚠️ 本轮**不做掉落物**（用户裁定）：打死只倒地 + 碎块爆散。
+    this.entities.registerType(PASSIVE_TYPE, passiveDefinition);
+    this.passives = new PassiveService({ entities: this.entities, world: this.world });
+    // 皮肤加载（批次二追加）—— 用户两次实玩报告「动物只有骨架没贴图」。
+    // ⚠️ **加载失败不得让整个游戏起不来**（照龙/武器模型的容错口径）：
+    //   失败则 skinTextures=null，渲染器回落逐部件纯色（至少不是白骨架）。
+    let passiveSkins = null, passiveManifest = null;
+    try {
+      passiveManifest = await loadMobSkinManifest();
+      passiveSkins = {};
+      for (const sp of ['pig', 'cow', 'sheep']) {
+        passiveSkins[sp] = await loadMobSkinTexture(sp);
+      }
+      this._creeperSkin = await loadMobSkinTexture('creeper');
+      this._mobSkinManifest = passiveManifest;
+    } catch (err) {
+      console.warn('[passive] 皮肤加载失败，动物回落纯色（不影响游戏）:', err);
+      passiveSkins = null; passiveManifest = null;
+    }
+    this.passiveRenderer = new PassiveRenderer({
+      scene: this.scene, skinManifest: passiveManifest, skinTextures: passiveSkins,
+    });
+    this._passiveSpawnAt = 0;
+    this._passiveSpawnAttempt = 0;
+
+    // ---- 苦力怕装配（批次二 Task 5）----
+    // ⚠️ **自爆走 computeExplosion + _applyExplosion，不走 explodeTnt**：
+    //   后者的去重集合以「格坐标」为键、语义是「这个 TNT 格已引爆过」。
+    //   苦力怕的格**不是 TNT** ⇒ 走它会把那个格的键永久留在集合里，
+    //   之后玩家在同一格放 TNT 会**静默不爆**（火球 Epic 已踩过这个坑，
+    //   见 _applyExplosion 的 ⚠️ 注释）。故与火球同口径。
+    this.entities.registerType(CREEPER_TYPE, creeperDefinition);
+    this.creepers = new CreeperService({
+      entities: this.entities, world: this.world,
+      onExplode: (pos) => this._creeperExplode(pos),
+      onKnockback: () => {},
+    });
+    this.creeperRenderer = new CreeperRenderer({
+      scene: this.scene,
+      skinManifest: this._mobSkinManifest ?? null,
+      skinTexture: this._creeperSkin ?? null,
+    });
 
     // ---- 祭坛飞龙装配（v2.41）----
     // 龙是**景观实体**：全世界恰好一条，在带祭坛的高台地带上空盘旋。
@@ -1339,6 +1403,8 @@ export class Game {
       onSpawnZombie: () => this.spawnZombieNearPlayer(),
       // 士兵 Epic：C 键召唤士兵 + 玩家开火时通知士兵班组（听枪声搜索）
       onSpawnSoldier: () => this.spawnSoldierNearPlayer(),
+      // 生成入口 Epic（2026-11-30）：V 键生成苦力怕（同手法注入回调）
+      onSpawnCreeper: () => this.spawnCreeperNearPlayer(),
       onPlayerShot: (pos) => this.soldiers?.hearShot(pos, performance.now()),
       // v2.43：B 键召唤玩家所在地图的 Boss。注入回调而非传 Game（依赖方向 §3，同手法）
       onSummonBoss: () => this.summonBoss(),
@@ -1685,6 +1751,11 @@ export class Game {
       this.ignises?.update(dt, { playerPosition: [pp.x, pp.y, pp.z], nowMs });
       // 守卫的寻路拍（同帧序、同节流口径）
       this.guardians?.update(dt, { playerPosition: [pp.x, pp.y, pp.z], nowMs });
+      // v3.61：苦力怕的寻路拍（复用丧尸的 A* + 8 向决策），同帧序 ——
+      // **必须在 entities.update 之前**，那样 Agent 本帧的移动意图才读得到本帧的 navDir。
+      // ⚠️ 它与下面 `creepers.update()`（消费 exploded ⇒ 爆炸）**刻意分成两个方法**：
+      //   导航必须在前、爆炸消费必须在后（本帧新生的实体不该在未跑物理时被判定）。
+      this.creepers?.stepNavigation(dt, { playerPosition: [pp.x, pp.y, pp.z], nowMs });
       // ⚠️ **v2.43 起龙不再每帧自动 spawn**（原 `this.dragons.ensure()` 已删）：
       // 龙只在按 B 时召唤（`summonBoss()`）。保留自动生成的形态是「Boss1 已在 → 召唤 Boss2」
       // 永远命中「已在」，而高台地带没有 Boss2 ⇒ B 键对高台地带毫无作用。
@@ -1697,6 +1768,9 @@ export class Game {
       // ⚠️ **复用上一行已有的 `pp`** —— 重复 `const pp` 会是 SyntaxError（同一块作用域）。
       this.entities.update(dt, {
         world: this.world, registry: this.registry,
+        // 批次二：被动生物 agent 需要 nowMs（flee/wander 到期判定）与 rng。
+        // ⚠️ nowMs 走 performance 基准（红线：禁 Date.now）。
+        nowMs,
         minecarts: this.minecarts,
         // v2.62：多传 `velocity`（焰魔跳跃劈砍的落点预判）。矿车/丧尸不读它，零影响。
         // 士兵 Epic：速度另用于命中率公式（玩家跑得越快越难被打中），
@@ -1710,6 +1784,15 @@ export class Game {
         // 士兵 Agent 的班组上下文（由 SoldierService.update 本帧算好）
         ...(this.soldiers ? this.soldiers.agentContext() : {}),
       });
+      // 批次二：被动生物编排（留尸计时 / 超时回收 / 远距 despawn）+ 自然刷怪。
+      // ⚠️ **必须在 entities.update 之后**（与巢穴刷怪同口径）：本帧新生的实体
+      //   不在本帧被推进，否则它还没跑过物理就被 despawn 判据读到未落地位置。
+      this._updatePassives(dt, nowMs, [pp.x, pp.y, pp.z]);
+      // 渲染同步（差集驱动 slot）—— 必须在编排之后，否则本帧回收的实体仍被画一帧。
+      this.passiveRenderer?.sync(this.passives.activeEntities(), nowMs, dt);
+      // 苦力怕：编排（消费 exploded ⇒ 爆炸 + 回收）+ 渲染同步
+      this.creepers?.update(dt, { playerPosition: [pp.x, pp.y, pp.z], nowMs });
+      this.creeperRenderer?.sync(this.creepers?.activeEntities() ?? [], nowMs, dt);
       // 跨车写入统一生效 + 位置索引同步（设计文档 §3.4：必须在 entities.update 之后）
       this.minecarts.applyDeferred();
       this.minecarts.syncIndex();
@@ -3031,11 +3114,19 @@ export class Game {
     return this.scheduler?.structureIndex?._layouts?.get('0,0')?.city ?? null;
   }
 
-  /** 玩家位置的 biome 名（M3-4 坐标 HUD；CITY 布局边界优先，否则 getBiome 纯函数） */
+  /**
+   * 玩家位置的 biome 名（M3-4 坐标 HUD；CITY 布局边界优先）。
+   *
+   * ⚠️ **必须走 `nativeBiomeOf` 而不是裸 `getBiome`**：后者是既有 5 档的基底判定，
+   * 拿不到 native_snowy / native_taiga / native_birch。旧写法会让 HUD 在针叶林里
+   * 显示「biome PLAINS」—— 本轮实测碰到：探针说 native_taiga、HUD 说 PLAINS，
+   * 两边不一致时先怀疑测量口径（而不是先信其中一个）。
+   * 地形与植被早已走 nativeBiomeOf，只有 HUD 这一处漏接。
+   */
   biomeAt(x, z) {
     const city = this.cityLayout();
     if (city && getCityInfo(Math.floor(x), Math.floor(z), city)) return 'CITY';
-    return getBiome(Math.floor(x), Math.floor(z), this.seed);
+    return nativeBiomeOf(Math.floor(x), Math.floor(z), this.seed);
   }
 
   /**
@@ -3636,6 +3727,17 @@ export class Game {
     if (!entity) return null;
     let result = null;
     if (entity.type === 'zombie') result = this.zombies.damage(id, amount, nowMs);
+    else if (entity.type === CREEPER_TYPE) {
+      // 批次二：苦力怕。同形状契约（红闪 + 致死立即 despawn，不留尸）。
+      if (!this.creepers) return null;
+      result = this.creepers.damage(id, amount, nowMs);
+    }
+    else if (entity.type === PASSIVE_TYPE) {
+      // 批次二：被动生物（猪/牛/羊）。同形状契约：红闪 + 致死置 dead 留尸。
+      // ⚠️ 无受击音（本轮无猪牛羊叫声音效素材，按用户「音效不烘焙」裁定不新增）。
+      if (!this.passives) return null;
+      result = this.passives.damage(id, amount, nowMs);
+    }
     else if (entity.type === SOLDIER_TYPE) {
       // 士兵：同形状契约（红闪 + 致死置 dead 留尸，1.2s 后由 Service 回收）
       if (!this.soldiers) return null;
@@ -3733,6 +3835,8 @@ export class Game {
     const dx = ((ex - p.x) / d) * amount;
     const dz = ((ez - p.z) / d) * amount;
     if (entity.type === 'zombie') return this.zombies.knockback(id, dx, dz);
+    if (entity.type === PASSIVE_TYPE) return this.passives ? this.passives.knockback(id, dx, dz) : false;
+    if (entity.type === CREEPER_TYPE) return this.creepers ? this.creepers.knockback(id, dx, dz) : false;
     if (entity.type === SOLDIER_TYPE) return this.soldiers ? this.soldiers.knockback(id, dx, dz) : false;
     if (entity.type === IGNIS_TYPE) return this.ignises ? this.ignises.knockback(id, dx, dz) : false;
     if (entity.type === DRAGON_TYPE) return this.dragons ? this.dragons.knockback(id, dx, dz) : false;
@@ -3782,7 +3886,23 @@ export class Game {
    */
   _onEntityDeath(entity, nowMs, { silent = false } = {}) {
     const type = entity.type;
-    if (type === 'zombie') {
+    const state = entity.state;
+    if (type === CREEPER_TYPE) {
+      // 苦力怕被武器打死（不是自爆）：绿色碎块爆散。自爆路径已由爆炸特效覆盖。
+      const hex = CREEPER_COLOR;
+      const color = [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
+      const [x, y, z] = state.position;
+      this.blockHitFx.spawnDeathBurst([x, y + CREEPER.height / 2, z], color, nowMs);
+    } else if (type === PASSIVE_TYPE) {
+      // 批次二：被动生物死亡 —— 碎块爆散（色取该 species 主色）。
+      // ⚠️ **无死亡音**（本轮无猪牛羊音效素材，按用户「音效不烘焙」裁定不新增）。
+      // ⚠️ 锚点同丧尸/士兵：**身体中心**（脚底 + height/2），用脚底会读作「地面炸了」。
+      const hex = (PASSIVE_MODEL[state.species] ?? PASSIVE_MODEL.pig).color;
+      const color = [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
+      const [x, y, z] = state.position;
+      const h = (PASSIVE_SPECIES[state.species] ?? PASSIVE_SPECIES.pig).height;
+      this.blockHitFx.spawnDeathBurst([x, y + h / 2, z], color, nowMs);
+    } else if (type === 'zombie') {
       // ⚠️ `silent` 是 TNT 半径杀伤路径用的（一发炸死 N 只只响一声，聚合在调用方）；
       // 特效不静默 —— 每只死亡的丧尸都要有自己的碎块爆散。
       if (!silent) this.audioManager?.play('z_die', SOUND_VOLUMES.z_die);
@@ -3854,6 +3974,12 @@ export class Game {
     // 头顶 y 的唯一权威（`initial` 与逐帧 `anchor` 共用，见上方说明）
     const headY = (t, baseY) => t === 'zombie'
       ? baseY + ZOMBIE.height
+      : t === PASSIVE_TYPE
+        // 批次二：被动生物脚底语义，身高逐 species（猪 0.9 / 牛 1.4 / 羊 1.3）。
+        // ⚠️ 漏这一支会落到飞龙口径（身体中心 +1.875）⇒ 数字飘在天上。
+        ? baseY + (PASSIVE_SPECIES[state.species]?.height ?? 0.9)
+        : t === CREEPER_TYPE
+          ? baseY + CREEPER.height
       : t === SOLDIER_TYPE
         ? baseY + SOLDIER.height
       : t === IGNIS_TYPE
@@ -4241,7 +4367,15 @@ export class Game {
         : entity.type === SOLDIER_TYPE ? SOLDIER.height / 2
         : entity.type === IGNIS_TYPE ? IGNIS.height / 2
           : entity.type === GUARDIAN_TYPE ? GUARDIAN.height / 2
-            : 0;
+            // 批次二：被动生物逐 species、苦力怕从 config。
+            // ⚠️ **这是第五处同构三元链**（前四处：damageEntity / knockback /
+            //   _onEntityDeath / _emitDamageNumber）—— 漏了它，Cinder Fall 的溅射
+            //   会把新类型的 half 当 0（脚底）⇒ 边界几何下静默打不到。
+            //   由 tests/enemy-wiring.spec.mjs 的「溅射中心」门当场拓到（本轮实测）。
+            : entity.type === PASSIVE_TYPE
+              ? (PASSIVE_SPECIES[entity.state.species]?.height ?? 0.9) / 2
+              : entity.type === CREEPER_TYPE ? CREEPER.height / 2
+                : 0;
       if (Math.hypot(ex - cx, ey + half - cy, ez - cz) > cfg.blastRadius) continue;
       this.damageEntity(entity.id, cfg.damage, nowMs);
       damaged.add(entity.id);
@@ -4358,11 +4492,23 @@ export class Game {
         list: this.soldiers.activeEntities().filter((e) => !e.state.dead),
         svc: this.soldiers, half: SOLDIER.height / 2,
       }] : []),
+      // 苦力怕（批次二）：TNT 半径杀伤也能炸死它。half 从 config 派生。
+      ...(this.creepers ? [{
+        list: this.creepers.activeEntities().filter((e) => !e.state.dead && !e.state.exploded),
+        svc: this.creepers, half: CREEPER.height / 2,
+      }] : []),
+      // 批次二：被动生物。**第三份清单** —— 漏了它就是「枪打得到而 TNT 炸不到」。
+      // half 逐 species 取（猪 0.9 / 牛 1.4 / 羊 1.3），故逐实体算而不是组级常量。
+      ...(this.passives ? [{
+        list: this.passives.activeEntities().filter((e) => !e.state.dead),
+        svc: this.passives, half: null,   // null = 逐实体按 species 算
+      }] : []),
     ];
     for (const group of groups) {
       for (const entity of group.list) {
         const [px, py, pz] = entity.state.position;
-        const dy = py + group.half;
+        const half = group.half ?? ((PASSIVE_SPECIES[entity.state.species]?.height ?? 0.9) / 2);
+        const dy = py + half;
         if (Math.hypot(px - cx, dy - cy, pz - cz) > radius) continue;
         if (group.svc.damage(entity.id, damage, nowMs)?.dead) {
           killed = true;
@@ -4642,6 +4788,8 @@ export class Game {
     const controller = new ZombieNestController({
       world: this.world, zombies: this.zombies, editor: this.editor, anchor: entity,
       soldiers: this.soldiers,
+      // 生成入口 Epic（2026-11-30）：每 5 只丧尸插 1 只苦力怕（旁路计数，不改 spawnOrder）。
+      creepers: this.creepers,
       onInvalidated: (nid) => this._invalidateNest(nid),
     });
     this.nests.setController(id, controller);
@@ -4824,6 +4972,17 @@ export class Game {
     for (const s of this.soldiers?.activeEntities() ?? []) {
       if (s.state.dead) continue;
       targets.push({ id: s.id, position: [...s.state.position] });
+    }
+    // 批次二：炮塔也打被动生物（用户可建炮塔护院）。留尸的不索敌。
+    // ⚠️ **第二份清单** —— WEAPON_HITTABLE_TYPES 只管「能不能被打中」。
+    for (const pa of this.passives?.activeEntities() ?? []) {
+      if (pa.state.dead) continue;
+      targets.push({ id: pa.id, position: [...pa.state.position] });
+    }
+    // 苦力怕：炮塔也打它（已自爆的不索敌）。
+    for (const cr of this.creepers?.activeEntities() ?? []) {
+      if (cr.state.dead || cr.state.exploded) continue;
+      targets.push({ id: cr.id, position: [...cr.state.position] });
     }
     const { updates } = computeTurretUpdates({
       turrets, targets, world: this.world, registry: this.registry,
@@ -5341,6 +5500,57 @@ export class Game {
    * `judgeProjectile` 内部用 `from = position − direction×stepLen` 还原本步穿越的线段，
    * 故即便只拿到步后位置也能判定正确区间。
    */
+  /**
+   * 被动生物编排 + 自然刷怪（批次二）。
+   *
+   * 刷怪内部 1Hz 节流（未到期直接 return，照迷你地图手法）。
+   * ⚠️ **满额也写回时钟**（照 nest-controller）：否则满额时每帧重试搜索。
+   * ⚠️ **attempt 只在真的产出一只后推进**：否则满额那拍空转推进，恢复后节律错乱。
+   *
+   * @param {number} dt @param {number} nowMs @param {number[]} playerPos
+   */
+  _updatePassives(dt, nowMs, playerPos) {
+    if (!this.passives) return;
+    this.passives.update(dt, { playerPosition: playerPos, nowMs });
+    const S = PASSIVE_SPAWN;
+    if (nowMs - this._passiveSpawnAt < S.intervalMs) return;
+    this._passiveSpawnAt = nowMs;
+    // 白天门（不读 skylight —— 恒 15 零判别力，见 passive-spawner 文件头）
+    const hour = this.dayNight?.hour;
+    if (!isPassiveSpawnHour(hour)) return;
+    if (this.passives.count() >= this.passives.maxAlive) return;
+    const species = PASSIVE_SPECIES_NAMES;
+    for (let i = 0; i < S.tries; i++) {
+      const pos = findPassiveSpawnPosition(
+        this.world, this.registry, playerPos, this.seed, this._passiveSpawnAttempt + i,
+      );
+      if (!pos) continue;
+      const pick = species[Math.floor(seededRandom(this._passiveSpawnAttempt, i, this.seed + 9200) * species.length)];
+      if (this.passives.spawn(pos, { species: pick }) !== null) {
+        this._passiveSpawnAttempt += S.tries;
+        return;
+      }
+    }
+  }
+
+  /**
+   * 苦力怕自爆（批次二 Task 5）。
+   *
+   * ⚠️ **走 computeExplosion + _applyExplosion，不走 explodeTnt**（同火球口径）：
+   * explodeTnt 的 `_ignitingTnt` 以格坐标为键、语义是「该 TNT 格已引爆」，
+   * 苦力怕的格不是 TNT ⇒ 走它会把键永久留下，之后同格放 TNT 静默不爆。
+   *
+   * ⚠️ 爆炸口径**复用既有 TNT**（3×3×3 破坏 + 5×5×5 连锁），不单独标定 power=3。
+   * 这是我的决定（最省且与既有去重/伤害分发一致）；若实玩觉得太大再单独标定。
+   *
+   * @param {number[]} pos 苦力怕脚底位置
+   */
+  _creeperExplode(pos) {
+    const center = [Math.floor(pos[0]), Math.floor(pos[1]), Math.floor(pos[2])];
+    const result = computeExplosion({ world: this.world, registry: this.registry, center });
+    this._applyExplosion(result);
+  }
+
   _updateProjectiles(nowMs, dt) {
     for (const entity of [...this.entities.entities()]) {   // 快照：despawn 会改底层集合
       if (entity.type !== 'projectile') continue;
@@ -5458,6 +5668,41 @@ export class Game {
     };
   }
 
+  /**
+   * 在玩家附近生成一只苦力怕（V 键，生成入口 Epic 2026-11-30）。
+   *
+   * ## 落点走**连通洪泛**，不照 `spawnZombieNearPlayer`
+   *
+   * 后者「随机角度 2~10 格 + 向下扫 64 格」只问「这一格能不能站」，不问它与玩家是否连通
+   * ⇒ 洞穴顶板天然满足它（用户 2026-11-27 实玩推翻过士兵那边的同款缺陷，实测最深 −39 格）。
+   * `findSoldierSpawnSite` 的可达性由构造保证，云与矿洞结构性到不了。
+   *
+   * ⚠️ **返回值形状照 `spawnSoldierNearPlayer`**（`{spawned, position, attempts, count, dy, stage}`），
+   *   便于 spec 用同一套解构。
+   * ⚠️ **静默失败会让玩家以为按键坏了** ⇒ 无落点/满额都给 toast（照 summonBoss 既有裁定）。
+   *
+   * @returns {{spawned:string|null, position:number[]|null, attempts:number, count:number,
+   *            dy:number|null, stage:number}}
+   */
+  spawnCreeperNearPlayer() {
+    const count = () => this.creepers?.count() ?? 0;
+    if (!this.creepers) {
+      return { spawned: null, position: null, attempts: 0, count: 0, dy: null, stage: 0 };
+    }
+    const p = this.player.physics.pos;
+    const site = findSoldierSpawnSite(this.world, [p.x, p.y, p.z]);
+    if (!site) {
+      this._bossToast('附近没有可站的地方');
+      return { spawned: null, position: null, attempts: 0, count: count(), dy: null, stage: 0 };
+    }
+    const id = this.creepers.spawn(site.position, { source: 'debug-key' });
+    if (!id) this._bossToast(`苦力怕已达上限 ${CREEPER.maxAlive}`);
+    return {
+      spawned: id, position: site.position, attempts: site.stage, count: count(),
+      dy: site.dy, stage: site.stage,
+    };
+  }
+
   /** 只读士兵诊断（测试/HUD）。 */
   soldiersDebugState() {
     return this.soldiers ? this.soldiers.debugState() : { alive: 0, dead: 0, bursting: 0, advancerId: null };
@@ -5495,6 +5740,13 @@ export class Game {
     this.soldiers?.dispose();
     this.soldierRenderer?.dispose();
     this.soldierMuzzleFx?.dispose();
+    // 批次二：被动生物与苦力怕（同口径 —— service 回收实体后释放渲染器）。
+    // ⚠️ **漏了就是 GPU 缓冲泄漏**：重载世界时旧 InstancedMesh 池不从 scene 移除，
+    //   每次重载多 12 个 mesh（6 部件 × 2 类型）。由本轮终审自审抓到。
+    this.passives?.dispose();
+    this.passiveRenderer?.dispose();
+    this.creepers?.dispose();
+    this.creeperRenderer?.dispose();
     // 祭坛飞龙（v2.41）：service 回收实体后释放渲染器（与启动顺序相反）
     this.dragons?.dispose();
     this.dragonRenderer?.dispose();

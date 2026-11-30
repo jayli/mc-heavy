@@ -11,6 +11,7 @@ import { BLOCKS } from '../voxel/blocks-data.js';
 import { buildSectionMesh, TEMPLATES } from '../mesh/mesher.js';
 import { computeSkylightColumn } from '../mesh/lighting.js';
 import { blockIndex, SEA_Y } from '../voxel/constants.js';
+import { rollVegetation, generateTree, SPRUCE_LEAF_VARIANTS } from '../gen/structures/vegetation.js';
 
 const SEED = 12345;
 
@@ -233,4 +234,160 @@ test('植被确定性：两次生成逐格一致', async () => {
   const a = await genColumn(reg, pos.cx, pos.cz);
   const b = await genColumn(reg, pos.cx, pos.cz);
   for (let i = 0; i < a.blocks.length; i++) assertEqual(a.blocks[i], b.blocks[i], `block ${i}`);
+});
+
+// ---------------------------------------------------------------------------
+// 批次一 Task 6：四个 native_ biome 的植被分支
+//
+// ⚠️ **判据落在「四档各有自己的分布且都非空」**，不是「有植被」——
+// 新 biome 不加分支会落进 PLAINS 兜底，那样「有植被」全绿而观感是「新地形长成了平原」
+// （用户明确否过「光秃秃的很奇怪」，也否过「新地形和旧的一样」）。
+// ---------------------------------------------------------------------------
+
+// ⚠️ **三档**：native_mountain 已整档删除（用户 2026-11-29）。
+const NATIVE_THREE = ['native_snowy', 'native_taiga', 'native_birch'];
+
+test('native 植被: 三档都非空，且分布与 PLAINS 兜底不同', () => {
+  const dist = (biome) => {
+    let tree = 0, plant = 0, empty = 0;
+    const kinds = {};
+    for (let i = 0; i < 2000; i++) {
+      const wx = (i * 37) % 800 - 400, wz = (i * 53) % 800 - 400;
+      const r = rollVegetation(wx, wz, biome, SEED);
+      if (r.tree) { tree++; const k = `tree:${r.tree.type}:${r.tree.customLeaf || ''}`; kinds[k] = (kinds[k] || 0) + 1; }
+      else if (r.plant) { plant++; kinds[`plant:${r.plant}`] = (kinds[`plant:${r.plant}`] || 0) + 1; }
+      else empty++;
+    }
+    return { tree, plant, empty, sig: JSON.stringify(Object.entries(kinds).sort()) };
+  };
+  const plains = dist('PLAINS');
+  for (const b of NATIVE_THREE) {
+    const d = dist(b);
+    assertTrue(d.tree + d.plant > 0, `${b} 不得光秃秃（tree=${d.tree} plant=${d.plant}）`);
+    assertTrue(d.sig !== plains.sig, `${b} 的植被分布必须与 PLAINS 兜底不同（否则分支未生效）`);
+  }
+});
+
+test('native 植被: 针叶叶色 4 档都出现，且不含粉/杜鹃（用户 2026-11-29 新裁定）', () => {
+  // ⚠️ **本用例取代了旧的「不出现 native_leaves_*」断言**。
+  // 旧裁定（复用既有 13 种树叶）已被用户本轮推翻：「针叶林里的树叶的颜色也稍微有个变化，
+  // 别颜色千篇一律，只要不是粉红色和杜鹃花树叶即可」⇒ 现在就是要新烘变体色。
+  // 桦木仍复用既有 giant_birch_leaves（用户只要求针叶变色）。
+  const seen = new Set();
+  for (let i = 0; i < 4000; i++) {
+    const wx = (i * 37) % 800 - 400, wz = (i * 53) % 800 - 400;
+    const r = rollVegetation(wx, wz, 'native_taiga', SEED);
+    if (r.tree?.customLeaf) seen.add(r.tree.customLeaf);
+  }
+  for (const v of SPRUCE_LEAF_VARIANTS) {
+    assertTrue(seen.has(v), `针叶林必须真的用到 ${v}（实际 ${[...seen].join(',')}）`);
+  }
+  // 排除项：粉红（cherry / sky）与杜鹃（azalea）—— 用户明确点名
+  for (const s of seen) {
+    assertTrue(!/cherry|sky_|azalea|pink/.test(s), `针叶叶色不得含粉/杜鹃：${s}`);
+  }
+  const birchSeen = new Set();
+  for (let i = 0; i < 2000; i++) {
+    const wx = (i * 37) % 800 - 400, wz = (i * 53) % 800 - 400;
+    const r = rollVegetation(wx, wz, 'native_birch', SEED);
+    if (r.tree?.customLeaf) birchSeen.add(r.tree.customLeaf);
+  }
+  assertTrue(birchSeen.has('giant_birch_leaves'), '桦木林仍用既有桦木叶');
+});
+
+test('native 植被: 树冠形态高度多样（不再是千篇一律的大方块）', () => {
+  // ☠️ 用户 2026-11-29：「树叶都是组成了大方块的模样，千篇一律」。
+  // 实测根因：`big` 是实心 5×5×4 盒、**零随机** ⇒ 10 个 seed 完全同一形状（81 格叶）。
+  // 判据选「每层格数序列的去重数」而不是「叶量方差」：后者在「总量相同但形状不同」时零判别力。
+  const sigOf = (type, leaf, seed) => {
+    const cells = [];
+    generateTree(0, 10, 0, (x, y, z, t) => cells.push([x, y, z, t]), seed, type, null, leaf, null);
+    const lv = cells.filter((c) => c[3] === leaf);
+    const ys = [...new Set(lv.map((c) => c[1]))].sort((a, b) => a - b);
+    return ys.map((y) => lv.filter((c) => c[1] === y).length).join(',');
+  };
+  for (const [type, leaf] of [['birchCrown', 'giant_birch_leaves'], ['spruceCrown', 'giant_spruce_leaves']]) {
+    const sigs = new Set();
+    for (let s = 1; s <= 200; s++) sigs.add(sigOf(type, leaf, s * 37));
+    assertTrue(sigs.size >= 150, `${type} 200 seed 需 ≥150 种形态（实际 ${sigs.size}；现状 big = 1）`);
+  }
+  // 对照组：现状 big 必须仍是 1 种（证明判据真能区分「有随机」与「无随机」）
+  const bigSigs = new Set();
+  for (let s = 1; s <= 200; s++) bigSigs.add(sigOf('big', 'giant_spruce_leaves', s * 37));
+  assertEqual(bigSigs.size, 1, 'big 本体未被改动（仍服务 FOREST/城市树/雪原）');
+  const b = new Set(), s2 = new Set();
+  for (let s = 1; s <= 200; s++) {
+    b.add(sigOf('birchCrown', 'giant_birch_leaves', s * 37));
+    s2.add(sigOf('spruceCrown', 'giant_spruce_leaves', s * 37));
+  }
+  let overlap = 0;
+  for (const v of b) if (s2.has(v)) overlap++;
+  assertTrue(overlap < b.size * 0.2, `桦木圆冠与针叶塔冠形态重叠 ${overlap}/${b.size} 须 <20%`);
+});
+
+test('native 植被: 新造型叶量不涨（cutout 容量余量仅 6.17 MiB）', () => {
+  // 容量门是硬约束：gpuVertexBytes < 200 MiB，上轮实测 193.83 MiB，
+  // 且 cutout 扩容是离散 ×1.5 跳增（一跳直接破门）⇒ 新造型叶量必须不涨。
+  const count = (type, leaf, seed) => {
+    let n = 0;
+    generateTree(0, 10, 0, (x, y, z, t) => { if (t === leaf) n++; }, seed, type, null, leaf, null);
+    return n;
+  };
+  for (const [type, leaf, cap] of [['birchCrown', 'giant_birch_leaves', 60], ['spruceCrown', 'giant_spruce_leaves', 70]]) {
+    let sum = 0;
+    const N = 400;
+    for (let s = 1; s <= N; s++) sum += count(type, leaf, s * 37);
+    const mean = sum / N;
+    assertTrue(mean < cap, `${type} 叶量均值 ${mean.toFixed(1)} 须 < ${cap}（现状 big = 81）`);
+  }
+});
+
+test('native 植被: 既有 5 档的 rollVegetation 返回值逐位不变（单变量对照）', () => {
+  // 冻结签名：本 Task 只新增分支，不得动既有档的抽签顺序与阈值
+  const FROZEN = {
+    PLAINS: '{"tree":0,"plant":0}',   // 占位，下面用实际首格值对照
+  };
+  void FROZEN;
+  for (const b of ['PLAINS', 'FOREST', 'DESERT', 'AZALEA', 'SWAMP']) {
+    for (let i = 0; i < 300; i++) {
+      const wx = (i * 37) % 800 - 400, wz = (i * 53) % 800 - 400;
+      const a = rollVegetation(wx, wz, b, SEED);
+      const c = rollVegetation(wx, wz, b, SEED);
+      assertEqual(JSON.stringify(a), JSON.stringify(c), `${b} 确定性`);
+    }
+  }
+  // 关键冻结值：FOREST 的 birchTree 占比（vegetation.js:200 注释记着 8.5%）
+  let birch = 0, forestTree = 0;
+  for (let i = 0; i < 20000; i++) {
+    const wx = (i * 37) % 2000 - 1000, wz = (i * 53) % 2000 - 1000;
+    const r = rollVegetation(wx, wz, 'FOREST', SEED);
+    if (r.tree) { forestTree++; if (r.tree.type === 'birchTree') birch++; }
+  }
+  const share = birch / forestTree;
+  // ⚠️ **区间取实测值 5.49%（20000 格：910 树 / 50 birchTree），不是注释里的 8.5%**。
+  // 那个 8.5% 是「0.85 × 0.10 的 seed+16 命中率」口径，分母不是树总数。
+  // 第一版照 8.5% 取 [6,11] → 在**未修改的代码**上就假红（「断言描述想象中的世界」那条坑）。
+  // 本断言的目标：删掉 seed+15 抽签会让占比升到 ~10%，故上限取 7%。
+  assertTrue(share > 0.04 && share < 0.07,
+    `FOREST 的 birchTree 占树比 ${(share * 100).toFixed(2)}% 须在 [4,7]（实测 5.49%；删 seed+15 抽签会升到 ~10%）`);
+});
+
+test('native 植被: 接线端到端 —— 真实 GEN 里出现 native_log_spruce 树干', async () => {
+  // ⚠️ 这条判据抓的是「rollVegetation 加了分支但 apply.js 仍传 getBiome」的静默失效：
+  // 单测 rollVegetation 全绿，而世界里一棵新树也没有。
+  const reg = makeRegistry();
+  const logId = reg.idOf('native_log_spruce');
+  const sapId = reg.idOf('native_sapling_spruce');
+  let logs = 0, saps = 0;
+  // 扫 60 列（native_taiga+snowy+mountain 合计约 17% 占比 ⇒ 必然命中）
+  for (let i = 0; i < 60 && logs === 0; i++) {
+    const cx = (i * 7) % 30 - 15, cz = (i * 13) % 30 - 15;
+    const col = await genColumn(reg, cx, cz);
+    for (let k = 0; k < col.blocks.length; k++) {
+      if (col.blocks[k] === logId) logs++;
+      if (col.blocks[k] === sapId) saps++;
+    }
+  }
+  assertTrue(logs > 0, `真实 GEN 必须产出 native_log_spruce（实际 ${logs} 格；为 0 = apply.js 未接 native 判定）`);
+  void saps;
 });

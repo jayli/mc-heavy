@@ -140,7 +140,7 @@ test('背包 open：显示 + pushModal + 清空按键', async () => {
   });
 });
 
-test('背包 open：渲染 149 个非空槽且首槽选中', async () => {
+test('背包 open：渲染 172 个非空槽且首槽选中', async () => {
   await withPanel((panel) => {
     panel.open();
     const slots = document.querySelectorAll('#inventory-grid .mc-slot');
@@ -151,7 +151,8 @@ test('背包 open：渲染 149 个非空槽且首槽选中', async () => {
     // ⚠️ 废弃堡垒（2026-11-10）：15 个新方块进背包 → 129 → 144
     // ⚠️ 矮草丛（v3.12，2026-11-17）：bush_grass 进背包 → 144 → 145
     // ⚠️ 石砖三变体 + 紫珀（v3.19，2026-11-19）：4 个全进背包 → 145 → 149
-    assertEqual(slots.length, 149, '物品集合全量入包 = 149 槽（6 项不入包）');
+    // ⚠️ native_ 原版方块 20 + 3 档云杉叶（2026-11-29）：23 个全进背包 → 149 → 172
+    assertEqual(slots.length, 172, '物品集合全量入包 = 172 槽（6 项不入包）');
     assertEqual(document.querySelectorAll('#inventory-grid .mc-slot.selected').length, 1);
     assertTrue(slots[0].classList.contains('selected'), 'selectedSlot=0 高亮首槽');
     assertEqual(slots[0].dataset.index, '0');
@@ -403,14 +404,14 @@ test('渲染：异形方块槽位图标裁剪参数互不相同（9 项等轴测
 test('渲染：空槽不列出（只渲染非空槽，mc-lite 同行为）', async () => {
   await withPanel((panel, game) => {
     panel.open();
-    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 149);
-    game.player.inventory.slots[148].clear(); // 清空末槽（149 项 → 下标 148）
+    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 172);
+    game.player.inventory.slots[171].clear(); // 清空末槽（172 项 → 下标 171）
     game.player.inventory.slots[5].clear();
     panel.render();
-    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 147);
+    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 170);
     const idxs = [...document.querySelectorAll('#inventory-grid .mc-slot')]
       .map((el) => Number(el.dataset.index));
-    assertFalse(idxs.includes(148), '空槽不在列');
+    assertFalse(idxs.includes(171), '空槽不在列');
     assertFalse(idxs.includes(5));
     assertEqual(idxs[0], 0, 'data-index 仍是背包真实槽索引（非渲染序号）');
     assertEqual(idxs[5], 6, '跳过空槽后索引连续但值跳号');

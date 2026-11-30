@@ -1,9 +1,19 @@
 // src/player/physics.js — AABB 碰撞 + 定步长积分（§4.5.1，常数移植 mc-lite Physics.js）
 import { WORLD_HEIGHT } from '../voxel/constants.js';
+import { collisionBoxesOf, rotateCollisionBoxes } from '../mesh/mesher.js';
 
 const PLAYER_WIDTH = 0.6;
 const PLAYER_HEIGHT = 1.8;
 const GRAVITY = -24.0;
+/**
+ * 攀爬速度（2026-11-29，上游 MineJS `js/player.js:131-136` 逐位值）。
+ * ⚠️ 三档语义**互不相同**，不要合并：
+ *   上爬 2.3（W 或空格）· 悬停 0（Shift 抓稳）· 无输入 −1.6（缓慢下滑，不是自由落体）。
+ * ⚠️ Shift 在梯子上是「抓稳」而**不是**飞行态的「下降」—— 两个模态互斥，
+ *   `flying` 分支在攀爬之前早退（上游同序）。
+ */
+const CLIMB_UP = 2.3;
+const CLIMB_DOWN = -1.6;
 const JUMP_FORCE = 10.0;
 const SPEED = 8.0;
 /**
@@ -21,6 +31,51 @@ export const FLY_SPEED_MULT = 2;
 export const FLY_VERTICAL_SPEED = 8;
 const MAX_STEP = 1.0;
 const EPSILON = 0.001;
+
+// ---------------------------------------------------------------------------
+// 亚体素碰撞（2026-11-30）—— 用户「碰撞以实际占据实心空间的部分为准」
+// 设计稿：docs/superpowers/specs/2026-11-30-player-subvoxel-collision-design.md
+// 上游语义：MineJS `js/world.js:326 getCollisions` + `js/player.js:252 moveCollide`
+//（每格一个真实碰撞盒 + 贴面钳位）。**不搬它的架构**，也不搬它「无 step-up」
+//（本仓 MAX_STEP=1.0 自动上台阶是红线 12 的既有手感，必须保留）。
+// ---------------------------------------------------------------------------
+
+/**
+ * 碰撞扫描的**格外余量**。
+ *
+ * ☠️ **为什么必须非零**（实测，不是保险）：三个几何的盒**真的越出本格**——
+ *   cactus x∈[−0.025,1.025] y到 1.05、handrail x/z 到 1.125、chimney y∈[−0.5,1.5]。
+ *   只扫 AABB 覆盖的格时，站在烟囱中段（脚底 2.4）的 AABB 不含格 y=1，
+ *   而那个格的盒伸到 2.5 ⇒ **漏判、直接穿过去**。
+ * 取 1：实测最大越界 0.5（烟囱）< 1。
+ */
+const CELL_PAD = 1;
+
+/**
+ * 单子步最大位移（格）。
+ *
+ * ☠️ **必须小于最薄的碰撞盒**（薄雪层 0.125），否则高速下落会**隧穿**：
+ *   从 y=96 掉到世界底时 v≈78 格/秒 ⇒ 单步 1.3 格，一步跨过整个薄层。
+ *   （旧整格口径下 1.0 厚的地板也会隧穿 —— 本改动順带修好，不另行开口。）
+ * 取 0.1：小于 0.125；常态水平位移 8/60=0.133 ⇒ 2 子步，站立时竖直 0.0067 ⇒ 1 子步。
+ */
+const MAX_SUBSTEP = 0.1;
+
+/** 碰撞盒池（复用对象，避免 60Hz 热路径每帧分配几百个盒） */
+function makeBoxPool() { return { boxes: [], n: 0 }; }
+function poolBox(pool, i) {
+  let b = pool.boxes[i];
+  if (!b) { b = { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }; pool.boxes[i] = b; }
+  return b;
+}
+/**
+ * ☠️ **三个独立池，不得合并**：`_moveAxis` 持着命中盒去调 `_tryStepUp`，
+ * 而后者内部又调 `_collides` 做校验 —— 共用一个池会把外层正在读的盒静默改写
+ *（同 pitfalls「共享 scratch + 延迟求值 ⇒ 锚点串位」）。
+ */
+const _hitPool = makeBoxPool();    // _moveAxis 的钳位依据
+const _stepPool = makeBoxPool();   // _tryStepUp 的候选面
+const _tmpPool = makeBoxPool();    // _collides / collidesAt 的布尔判定
 /**
  * 水中水平阻力系数：`step()` 里水平位移 = vel × dt × drag。
  * 导出供 `player.js` 传给 `viewBob.update`（脚步声判据要按它折算期望位移，
@@ -100,6 +155,15 @@ export class PlayerPhysics {
     this.vel = { x: 0, y: 0, z: 0 };
     this.onGround = false;
     this.inWater = false;
+    /**
+     * 攀爬输入（由 `Player._applyInput` 每帧喂）：
+     *   `1` = 上爬（W/空格）· `null` = 悬停（Shift）· `0` = 无输入（缓慢下滑）。
+     * ⚠️ **`null` 与 `0` 语义不同**，不得用 `|| 0` 归一 —— 那会把「抓稳」变成「下滑」。
+     * 不在梯子格上时本字段被忽略。
+     */
+    this.climbInput = 0;
+    /** 本步是否处于攀爬态（诊断/测试可读；唯一权威在 step 内逐帧重算） */
+    this.climbing = false;
     /**
      * 飞行态（spec §4.1：**唯一权威在本类**，`Player` 不复制一份）。`true` 时 `step()` 走
      * `_stepFlying()`（零重力 + 恒定垂直速度），并且飞行中 `onGround` 恒为 false。
@@ -232,12 +296,25 @@ export class PlayerPhysics {
   step(dt) {
     // 先把玩家从 Boss 身体盒里推出来（若被罩住）：否则下面的移动会因 `_collides()` 恒真而四轴冻结
     this._ejectFromBoss(dt);
-    if (this.flying) { this._stepFlying(dt); return; }
+    if (this.flying) { this._stepFlying(dt); this.climbing = false; return; }
     const w = this.world;
     this.inWater = w.getBlockId(Math.floor(this.pos.x), Math.floor(this.pos.y + 0.5), Math.floor(this.pos.z)) === w.registry.idOf('water');
-    const gravity = this.inWater ? GRAVITY * 0.4 : GRAVITY;
-    this.vel.y += gravity * dt;
-    if (this.inWater) { this.vel.y = Math.max(this.vel.y, -4); }
+    // 攀爬判定（上游 player.js:90）：**脚部 y+0.1 与中部 y+0.9 两点取样**，不是只看脚。
+    // 只看脚会让「头已进梯子格但脚还在下面」时爬不动（半格错位）。
+    // ⚠️ 权威是 registry.climbTable（由 blocks-data 的 `climb:true` 派生），
+    //    这里**不写方块名清单**（红线 1）。
+    const ct = w.registry.climbTable;
+    const fx = Math.floor(this.pos.x), fz = Math.floor(this.pos.z);
+    this.climbing = !!(ct && (ct[w.getBlockId(fx, Math.floor(this.pos.y + 0.1), fz)]
+      || ct[w.getBlockId(fx, Math.floor(this.pos.y + 0.9), fz)]));
+    if (this.climbing) {
+      // 竖直速度由输入直接给，**跳过重力**（上游 `P.vel[1] = cv`）。
+      this.vel.y = this.climbInput === null ? 0 : (this.climbInput > 0 ? CLIMB_UP : CLIMB_DOWN);
+    } else {
+      const gravity = this.inWater ? GRAVITY * 0.4 : GRAVITY;
+      this.vel.y += gravity * dt;
+      if (this.inWater) { this.vel.y = Math.max(this.vel.y, -4); }
+    }
     const drag = this.horizontalDrag;
     // 分轴移动 + 碰撞
     this._moveAxis(this.vel.x * dt * drag, 0);
@@ -269,29 +346,91 @@ export class PlayerPhysics {
     this.vel.x = 0; this.vel.z = 0;
   }
 
+  /**
+   * 分轴推进 + **贴面钳位**（2026-11-30 亚体素）。
+   *
+   * 旧实现是「整格采样 + 8 次二分回退」，只能停在碰撞**之前** ——
+   * 做不到「脚底落在 0.125 上沿」。现在改成上游 MineJS 同口径：
+   * 撞到就把坐标**钳到接触面**（向下 `maxY` / 向上 `minY − 高` / 水平 `minX − 半宽`）。
+   *
+   * ☠️ **子步是必需的，不是优化**：本步位移可能远大于最薄盒（0.125），
+   *   一步跨过去就**隧穿**（高速下落 v≈78 格/秒 ⇒ 单步 1.3 格）。
+   * ☠️ **钳位后必须重算命中集**（同上游 `b1 = box()`）：一次推进可能同时撞多个盒，
+   *   只钳第一个会留下穿透。
+   * ⚠️ **矿车仍走整格二分回退**：它不是方块、不在 `_collectBoxes` 里，
+   *   没有可钳的面 ⇒ 保留旧路径（乘坐绑定容差 0.3 的既有咬合不变）。
+   */
   _moveAxis(delta, axis) {
     if (delta === 0) return;
     const p = this.pos;
-    const keys = ['x', 'y', 'z'];
-    const k = keys[axis];
-    const old = p[k];
+    const k = ['x', 'y', 'z'][axis];
     // M2-7：仅 Y 轴向下把 supportsPlayer（云）计入碰撞；向上/水平/_tryStepUp 只查 solid
     const supportDown = axis === 1 && delta < 0;
-    p[k] += delta;
-    if (this._collides(supportDown)) {
-      // 水平轴：尝试自动上台阶（mc-lite tryStepUp 手感，MAX_STEP=1.0）
-      if (axis !== 1 && this._tryStepUp()) return;
-      // 二分回退到不碰撞位置
+    const steps = Math.max(1, Math.ceil(Math.abs(delta) / MAX_SUBSTEP));
+    const sub = delta / steps;
+    for (let s = 0; s < steps; s++) {
+      const old = p[k];
+      p[k] += sub;
+      const n = this._collectBoxes(p.x, p.y, p.z, _hitPool, supportDown);
+      // 矿车（不在盒集里）与 Boss 盒：无可钳的面 ⇒ 走既有二分回退
+      const soft = (this.minecarts && this._minecartHit())
+        || (this.ignises && this.ignises.overlapsAabb(this.aabb()))
+        || (this.guardians && this.guardians.overlapsAabb(this.aabb()));
+      if (n === 0 && !soft) continue;
+      // 水平轴：先试自动上台阶（mc-lite tryStepUp 手感，MAX_STEP=1.0）
+      // ⚠️ **soft 命中时走旧整格 step-up**（矿车/Boss 不在盒集里，没有可抬的面）。
+      if (axis !== 1 && (n > 0 || soft) && this._tryStepUp(soft && n === 0)) continue;
+      if (n > 0) {
+        /**
+         * 贴面钳位（上游 `moveCollide` 同口径）：撞到就把坐标钳到接触面。
+         *
+         * ⚠️ **不需要逐盒重判重叠**（负向验证实测）：`_collectBoxes` 已按严格
+         *   不等式筛过，而本方法是**单轴推进**⇒ 命中集里的盒必然仍重叠。
+         *   实测拆掉重判（注入 3/3b，含多盒夹具）62 例全绿 ⇒ 那是冗余代码，已删。
+         *   上游之所以要 `b1 = box()` 重算，是因为它把三轴写在同一个循环里。
+         *
+         * ☠️ **不得改成 `Math.min/max` 收紧**（本轮实测回归）：那会把已经贴在
+         *   另一个盒面上的坐标往回拉 —— 站着时扫描带 CELL_PAD 余量会扫到脚下地板。
+         */
+        const hw = PLAYER_WIDTH / 2;
+        for (let i = 0; i < n; i++) {
+          const b = _hitPool.boxes[i];
+          if (axis === 1) {
+            p.y = sub < 0 ? b.maxY : b.minY - PLAYER_HEIGHT;
+          } else if (axis === 0) {
+            p.x = sub > 0 ? b.minX - hw : b.maxX + hw;
+          } else {
+            p.z = sub > 0 ? b.minZ - hw : b.maxZ + hw;
+          }
+        }
+        if (axis === 1 && sub < 0) this.onGround = true;
+        this.vel[k] = 0;
+        return;
+      }
+      // 只剩矿车/Boss：二分回退（与改动前逐字同口径）
       let lo = 0, hi = 1;
       for (let i = 0; i < 8; i++) {
         const mid = (lo + hi) / 2;
-        p[k] = old + delta * mid;
+        p[k] = old + sub * mid;
         if (this._collides(supportDown)) hi = mid; else lo = mid;
       }
-      p[k] = old + delta * lo;
-      if (axis === 1 && delta < 0) this.onGround = true;
+      p[k] = old + sub * lo;
+      if (axis === 1 && sub < 0) this.onGround = true;
       this.vel[k] = 0;
+      return;
     }
+  }
+
+  /** 矿车占据格是否与本步 AABB 相交（cell-based，与改动前同口径） */
+  _minecartHit() {
+    const hw = PLAYER_WIDTH / 2;
+    const x0 = Math.floor(this.pos.x - hw), x1 = Math.floor(this.pos.x + hw);
+    const y0 = Math.floor(this.pos.y), y1 = Math.floor(this.pos.y + PLAYER_HEIGHT - EPSILON);
+    const z0 = Math.floor(this.pos.z - hw), z1 = Math.floor(this.pos.z + hw);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+      if (this.minecarts.carAt(x, y, z)) return true;
+    }
+    return false;
   }
 
   /**
@@ -321,30 +460,135 @@ export class PlayerPhysics {
    * 设计文档 §6 偏离 ⑧。
    * @returns {boolean} 是否成功登上
    */
-  _tryStepUp() {
+  _tryStepUp(legacyOnly = false) {
     // 飞行时没有「自动上台阶」的概念（原版飞行撞到方块边缘就是停住）。
     if (this.flying) return false;
     // 跳跃上升段拒绝（下落中允许 —— 见上方注释）。站立时本步 vel.y 已被重力压成负值，
     // 故「在地面上」也走这条放行分支。
     if (!this.onGround && this.vel.y > 0) return false;
     const oldY = this.pos.y;
-    // 脚底抬到上一格顶面（站立时 y≈整数，+0.01 容错浮点噪声）
-    const lifted = Math.floor(oldY + 0.01) + 1;
-    // 超过一格不算台阶（与 zombie-system.js 的 MAX_STEP 同口径）。
-    // 没有这条时 `oldY≈x.99` 会算出 `x+2`（抬 1.01 格）→ 抬过头后下一帧掉回，观感是「跳了一下」。
-    if (lifted - oldY > MAX_STEP) return false;
-    this.pos.y = lifted;
-    if (!this._collides()) {
-      this.stepLiftAccum += this.pos.y - oldY; // 记录抬升量（相机缓动用）
-      this.vel.y = 0;
-      return true;
+    /**
+     * 候选面 = **前方真实碰撞盒的顶面**（2026-11-30 亚体素）。
+     *
+     * 旧实现恒取 `floor(oldY+0.01)+1`（上一格整数面）⇒ 薄雪层也被抬满一格。
+     * 现在从本步意图位置上命中的盒里取顶面，按**升序**逐个试：
+     *   · 薄雪层 → 1.125、下半砖 → 1.5、台阶高半 → 2.0。
+     *   · 台阶从**高半侧**进时先拿到 1.5（低半顶面）⇒ 两级抬升；
+     *     从低半侧进时 AABB 一跨进格就同时压到上下两半 ⇒ 1.5 被否、直接到 2.0
+     *     （**几何必然，MC 原版同行为** —— 探针实测，见设计稿 §4.3）。
+     *
+     * ⚠️ **仍保留整数面候选作兵底**：矿车不在盒集里（它不是方块），
+     *   而乘坐绑定靠的就是「抬到 carY+1」—— 漏了它会让空格上车静默失效。
+     * ⚠️ **两条护栏一字不改**：抬升量 ≤ MAX_STEP（不凭空爬墙），
+     *   且抬后整个 AABB 无碰撞（2 格墙 / 头顶净空不足仍抬不上）。
+     */
+    const n = legacyOnly ? 0 : this._collectBoxes(this.pos.x, oldY, this.pos.z, _stepPool);
+    const faces = [];
+    for (let i = 0; i < n; i++) {
+      const top = _stepPool.boxes[i].maxY;
+      if (top > oldY && top - oldY <= MAX_STEP) faces.push(top);
+    }
+    /**
+     * 整数面候选。
+     *
+     * ☠️ **`legacyOnly` 时它是唯一候选**（矿车/Boss 路径）：矿车不是方块、不在盒集里，
+     *   而乘坐绑定靠的就是「抬到 carY+1」。
+     * ☠️ **非 legacy 路径下它只在「没有真实盒候选」时兵底**（本轮实测缺陷）：
+     *   无条件把它加进候选会让「前方有薄盒、但旁边有矿车」时先试抬整格 ⇒
+     *   `_collides()` 果矿车恒真 ⇒ 抬升被否 ⇒ 玩家卡在车前 0.3 格永远上不了车。
+     */
+    const integral = Math.floor(oldY + 0.01) + 1;
+    if ((legacyOnly || faces.length === 0) && integral > oldY && integral - oldY <= MAX_STEP) {
+      faces.push(integral);
+    }
+    faces.sort((a, b) => a - b);
+    for (let i = 0; i < faces.length; i++) {
+      const lifted = faces[i];
+      if (i > 0 && Math.abs(lifted - faces[i - 1]) < 1e-9) continue;
+      this.pos.y = lifted;
+      if (!this._collides()) {
+        this.stepLiftAccum += this.pos.y - oldY; // 记录抬升量（相机缓动用）
+        this.vel.y = 0;
+        return true;
+      }
     }
     this.pos.y = oldY;
     return false;
   }
 
   /**
-   * AABB 0.6×1.8×0.6 与实心方块采样检测。
+   * 收集与指定 AABB **正体积重叠**的碰撞盒（写进 `pool`，返回个数）。
+   *
+   * 这是本文件碰撞判据的**唯一实现**：`_collides` / `collidesAt` / `_moveAxis` /
+   * `_tryStepUp` 全部经它 —— 四处各写一份会漂移出「物理说没撞、台阶说能上」。
+   *
+   * ☠️ **三条载荷性约束**：
+   * ① **严格不等式**：贴面不算重叠（否则站稳后下一步重力会把人再压进盒里）。
+   * ② **扫描带 CELL_PAD 余量**：跨格几何（烟囱/栏杆/仙人掌）的盒伸出本格。
+   * ③ **满格方块走快路径**：`collisionBoxesOf` 返 null ⇒ 直接用整格，
+   *   与旧 `isSolid` 口径**逐位等价**（135 个满格实心方块零回归）。
+   *
+   * ⚠️ **矿车 / 云 / Boss 不在本函数**：矿车与云仍在 `_collides` 里按整格判
+   *（它们不是方块、没有几何）；Boss 盒在 `_collides` 顶部。本函数只管**方块**。
+   *
+   * @param {number} x @param {number} y @param {number} z 候选脚底中心
+   * @param {{boxes:Array,n:number}} pool 输出池
+   * @param {boolean} [includeSupportsPlayer=false] 云（supportsPlayer）也计碰撞
+   * @returns {number} 命中盒个数
+   */
+  _collectBoxes(x, y, z, pool, includeSupportsPlayer = false) {
+    const w = this.world;
+    const hw = PLAYER_WIDTH / 2;
+    const aMinX = x - hw, aMaxX = x + hw;
+    const aMinY = y, aMaxY = y + PLAYER_HEIGHT;
+    const aMinZ = z - hw, aMaxZ = z + hw;
+    const x0 = Math.floor(aMinX) - CELL_PAD, x1 = Math.floor(aMaxX) + CELL_PAD;
+    const y0 = Math.floor(aMinY) - CELL_PAD, y1 = Math.floor(aMaxY - EPSILON) + CELL_PAD;
+    const z0 = Math.floor(aMinZ) - CELL_PAD, z1 = Math.floor(aMaxZ) + CELL_PAD;
+    const solidTable = w.registry.solidTable;
+    const supportTable = w.registry.supportsPlayerTable;
+    let n = 0;
+    for (let bx = x0; bx <= x1; bx++) {
+      for (let by = y0; by <= y1; by++) {
+        for (let bz = z0; bz <= z1; bz++) {
+          const id = w.getBlockId(bx, by, bz);
+          const solid = solidTable[id] === 1;
+          if (!solid && !(includeSupportsPlayer && supportTable[id] === 1)) continue;
+          const boxes = collisionBoxesOf(w.registry.geometryNameOf(id));
+          if (boxes === null) {
+            // 满格：与旧整格口径逐位等价
+            if (aMinX < bx + 1 && aMaxX > bx && aMinY < by + 1 && aMaxY > by
+              && aMinZ < bz + 1 && aMaxZ > bz) {
+              const o = poolBox(pool, n++);
+              o.minX = bx; o.maxX = bx + 1;
+              o.minY = by; o.maxY = by + 1;
+              o.minZ = bz; o.maxZ = bz + 1;
+            }
+            continue;
+          }
+          const oriented = rotateCollisionBoxes(boxes, w.getBlockMeta(bx, by, bz) & 3);
+          for (let i = 0; i < oriented.length; i++) {
+            const b = oriented[i];
+            const minX = bx + b[0], maxX = bx + b[3];
+            const minY = by + b[1], maxY = by + b[4];
+            const minZ = bz + b[2], maxZ = bz + b[5];
+            if (aMinX < maxX && aMaxX > minX && aMinY < maxY && aMaxY > minY
+              && aMinZ < maxZ && aMaxZ > minZ) {
+              const o = poolBox(pool, n++);
+              o.minX = minX; o.maxX = maxX;
+              o.minY = minY; o.maxY = maxY;
+              o.minZ = minZ; o.maxZ = maxZ;
+            }
+          }
+        }
+      }
+    }
+    pool.n = n;
+    return n;
+  }
+
+  /**
+   * AABB 0.6×1.8×0.6 与方块**真实占据空间**的相交检测（2026-11-30 亚体素）。
    * @param {boolean} [includeSupportsPlayer=false] 为 true 时 supportsPlayer（云）也计碰撞
    *        （M2-7：仅 Y 轴向下使用，云可站立但非墙）
    */
@@ -365,43 +609,33 @@ export class PlayerPhysics {
     //⇒ 玩家直接走进守卫身体盒，然后被 `_ejectFromBoss` 每帧往外推一点、下一步又走回来
     //⇒ 净效果是「停在盒内 0.12 格深处」而不是盒外（实测踩到）。
     if (this.guardians && this.guardians.overlapsAabb(this.aabb())) return true;
-    const w = this.world;
-    const hw = PLAYER_WIDTH / 2;
-    const x0 = Math.floor(this.pos.x - hw), x1 = Math.floor(this.pos.x + hw);
-    const y0 = Math.floor(this.pos.y), y1 = Math.floor(this.pos.y + PLAYER_HEIGHT - EPSILON);
-    const z0 = Math.floor(this.pos.z - hw), z1 = Math.floor(this.pos.z + hw);
-    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
-      if (w.isSolid(x, y, z)) return true;
-      if (includeSupportsPlayer && w.supportsPlayer(x, y, z)) return true;
-      // 矿车占据格视为实心（mc-lite `Physics.isSolid` 的 MinecartManager 分支）。
-      // cell-based 与 mc-lite 同口径；车高 0.9 与整格 1.0 的 0.1 差由乘坐绑定容差吸收。
-      if (this.minecarts && this.minecarts.carAt(x, y, z)) return true;
+    if (this._collectBoxes(this.pos.x, this.pos.y, this.pos.z, _tmpPool, includeSupportsPlayer) > 0) return true;
+    // 矿车占据格视为实心（mc-lite `Physics.isSolid` 的 MinecartManager 分支）。
+    // cell-based 与 mc-lite 同口径；车高 0.9 与整格 1.0 的 0.1 差由乘坐绑定容差吸收。
+    // ⚠️ **本轮亚体素改动不碰矿车**：它不是方块、没有几何，仍按整格。
+    if (this.minecarts) {
+      const hw = PLAYER_WIDTH / 2;
+      const x0 = Math.floor(this.pos.x - hw), x1 = Math.floor(this.pos.x + hw);
+      const y0 = Math.floor(this.pos.y), y1 = Math.floor(this.pos.y + PLAYER_HEIGHT - EPSILON);
+      const z0 = Math.floor(this.pos.z - hw), z1 = Math.floor(this.pos.z + hw);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+        if (this.minecarts.carAt(x, y, z)) return true;
+      }
     }
     return false;
   }
 
   /**
-   * 指定位置的玩家 AABB 是否与实心方块重叠（乘坐跟随的分轴障碍检测用）。
-   * ⚠️ 与 `_collides()` 同判据（`world.isSolid` + PLAYER_WIDTH/PLAYER_HEIGHT），但
+   * 指定位置的玩家 AABB 是否与方块真实占据空间重叠（乘坐跟随 / Boss 推出出口校验用）。
+   * ⚠️ 与 `_collides()` **共用 `_collectBoxes`**（同一份尺寸与形状权威），但
    * **不读 `this.pos`** —— 乘坐跟随要「先试探再决定写不写」，不能先改 pos 再回滚。
    * 设计文档 §4.4：「分轴，各轴单独做障碍检测」。
+   * ⚠️ 仍**只查方块、不查矿车**（站在矿车上不得被误判成「卡住」）。
    * @param {number} x @param {number} y @param {number} z 候选脚底中心
    * @returns {boolean}
    */
   collidesAt(x, y, z) {
-    const w = this.world;
-    const hw = PLAYER_WIDTH / 2;
-    const x0 = Math.floor(x - hw), x1 = Math.floor(x + hw);
-    const y0 = Math.floor(y), y1 = Math.floor(y + PLAYER_HEIGHT - EPSILON);
-    const z0 = Math.floor(z - hw), z1 = Math.floor(z + hw);
-    for (let bx = x0; bx <= x1; bx++) {
-      for (let by = y0; by <= y1; by++) {
-        for (let bz = z0; bz <= z1; bz++) {
-          if (w.isSolid(bx, by, bz)) return true;
-        }
-      }
-    }
-    return false;
+    return this._collectBoxes(x, y, z, _tmpPool) > 0;
   }
 
   /**

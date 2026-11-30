@@ -232,6 +232,9 @@ test('stone-bricks: 新方块追加在 BLOCKS 末尾，既有 155 个 id 逐位�
   for (const [name, id] of Object.entries(FROZEN_IDS)) {
     assertEqual(BLOCKS.findIndex((b) => b.name === name), id, `${name} 的 id 必须恒为 ${id}`);
   }
-  assertEqual(BLOCKS.length, 159, '155 既有 + 4 新增');
-  assertDeepEqual(BLOCKS.slice(155).map((b) => b.name), NEW_BLOCKS, '新增 4 项按序追加在末尾');
+  // 批次一（2026-11-29）：native_ 20 项再追加在石砖之后 ⇒ 159 → 179
+  // 同日追加 3 档云杉变体叶色（用户要求针叶颜色有变化）⇒ 179 → 182。
+  // **末尾追加，既有 id 逐位不变**（上面的 FROZEN_IDS 与下面的 slice 断言仍钉住）。
+  assertEqual(BLOCKS.length, 182, '155 既有 + 4 石砖 + 20 native_ + 3 云杉变体叶');
+  assertDeepEqual(BLOCKS.slice(155, 159).map((b) => b.name), NEW_BLOCKS, '石砖 4 项按序在 155..158');
 });

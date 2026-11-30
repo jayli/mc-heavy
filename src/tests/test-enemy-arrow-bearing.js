@@ -364,7 +364,8 @@ test('箭头方位: 退化输入不产 NaN（零向量/正上方/非法值）', 
 test('箭头方位: soldier 箭头是纯白（用户 2026-11-26 追加裁定）', () => {
   assertEqual(ARROW_COLORS.soldier, '#ffffff',
     '用户：「把 soldier 的灰色箭头改为纯白色」');
-  assertEqual(new Set(Object.values(ARROW_COLORS)).size, 5, '五色仍须互不相同');
+  // 生成入口 Epic（2026-11-30）：追加苦力怕深绿 ⇒ 六色。
+  assertEqual(new Set(Object.values(ARROW_COLORS)).size, 6, '六色仍须互不相同');
 });
 
 test('箭头方位: 装配结构门 —— 方位走 player.yaw，不得回到含 pitch 的相机空间', async () => {

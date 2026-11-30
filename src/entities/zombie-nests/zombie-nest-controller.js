@@ -21,7 +21,7 @@ export class ZombieNestController {
    *        引用 —— 与本仓库既有惯例一致（`isModal` / `onSpawnZombie` / `damage` 都是注入），
    *        且让 controller 可独立单测（不必造完整 service fixture）。缺省 null → 只上报不删锚点。
    */
-  constructor({ world, zombies, editor, anchor, onInvalidated = null, soldiers = null }) {
+  constructor({ world, zombies, editor, anchor, onInvalidated = null, soldiers = null, creepers = null }) {
     this.world = world;
     this.zombies = zombies;
     /**
@@ -29,6 +29,11 @@ export class ZombieNestController {
      * ⚠️ 既有 20 余条单测的 fake 只有 `zombies`，不传 soldiers 必须逐位回到旧行为。
      */
     this.soldiers = soldiers;
+    /**
+     * 苦力怕服务（生成入口 Epic，2026-11-30）。**可选**：缺省 null ⇒ 逐位回到旧行为。
+     * ⚠️ 既有交替用例的 fake 不传它，必须零回归（同 `soldiers` 手法）。
+     */
+    this.creepers = creepers;
     this.editor = editor;
     this.anchor = anchor;
     this._onInvalidated = onInvalidated;
@@ -37,6 +42,15 @@ export class ZombieNestController {
      * column 卸载后从 0 重开可接受；写进存档会让 anchor 多一个字段且要迁移旧档。
      */
     this._spawnIndex = 0;
+    /**
+     * 自上一只苦力怕以来已产出的**丧尸**数（生成入口 Epic）。
+     *
+     * ⚠️ **旁路计数器，不影响 `_spawnIndex`**：士兵产出不推进它，
+     *   苦力怕产出成功才清零；满额回落时**不清零**（下次再试）。
+     * ⚠️ **派生节奏，不入 blockEntity**（照 `_spawnIndex` 口径：column 卸载后从 0 重开可接受，
+     *   写进存档会让 anchor 多一个字段且要迁移旧档）。
+     */
+    this._zombieSinceCreeper = 0;
     /** 最近一次刷怪尝试时刻（ms，performance 基准）。与 anchor.lastSpawnAt 同源同步。 */
     this.lastSpawnAt = anchor?.lastSpawnAt ?? 0;
     this.id = anchor?.id ?? null;
@@ -107,6 +121,15 @@ export class ZombieNestController {
    * @param {number[]} position @returns {boolean}
    */
   _spawnAlternating(position) {
+    // 旁路（生成入口 Epic）：已攒够 N 只丧尸 ⇒ 本拍先试苦力怕。
+    // ⚠️ 满额/拒收时**不清零**，并继续走下方既有交替 —— 否则这一拍会被「吃掉」
+    //   （既不产苦力怕也不产丧尸）。`_spawnIndex` 在本分支里一字不动。
+    if (this.creepers && this._zombieSinceCreeper >= NEST.creeperEveryNZombies) {
+      if (this.creepers.spawn(position, { source: this.id }) !== null) {
+        this._zombieSinceCreeper = 0;
+        return true;
+      }
+    }
     const order = NEST.spawnOrder;
     const services = { soldier: this.soldiers, zombie: this.zombies };
     // 未注入 soldiers ⇒ 只留 zombie（退化为旧行为）
@@ -118,6 +141,8 @@ export class ZombieNestController {
       // M6 口径：spawn 返回 `string | null`（满额/落点非法 → null），不是 false
       if (services[kind].spawn(position, { source: this.id }) !== null) {
         this._spawnIndex = (this._spawnIndex + 1) % usable.length;
+        // 只有**丧尸**推进 5:1 计数（士兵不算）。
+        if (kind === 'zombie') this._zombieSinceCreeper++;
         return true;
       }
     }

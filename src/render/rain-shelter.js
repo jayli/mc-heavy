@@ -201,13 +201,27 @@ export function rainWetGround(world, registry, x, y, z) {
   const ix = Math.floor(x);
   const iz = Math.floor(z);
   /**
-   * 支撑块 = 脚底所在格的**下一格**。
+   * 支撑块：**脚底所在格 ∪ 下一格**两点取样（2026-11-30 亚体素碰撞）。
+   *
    * ⚠️ 不能写 `floor(y - 1e-4) - 1`：玩家站稳时 `pos.y` 恰等于支撑块顶面（y=21 对 block y=20），
    * 那式会得到 19（空气）⇒ 所有露天草地都被判干（实测：9 例中 4 例当场红）。
-   * `floor(y) - 1` 对「顶面共面」（21.0）与「格内任意高度」（21.42）两种口径都对。
+   *
+   * ☠️ **为何从单点改成两点**（本轮实测，30 组中 6 组翻转）：
+   *   亚体素碰撞后玩家站在半砖/薄雪层上时 `pos.y = blockY + 0.5 / + 0.125`，
+   *   `floor(y) - 1` 指向支撑块的**下一格**（而不是支撑块本身）。
+   *   实测：基底 glowstone / cloud / glass_block（wetClass=NONE）上放半砖时，
+   *   旧口径 true（读到半砖）、新口径 false（读到基底）⇒ 雨天脚步声选错路。
+   *   两点取样对「顶面共面」（y=21.0）与「格内任意高度」（y=21.42）两种口径都对。
+   *
+   * ⚠️ **取「会湿的那一个」而不是「优先脚底格」**：脚底格是半砖/薄雪层时它本身就是
+   *   支撑面（玩家就踩在它上）；脚底格是空气时（站在整格顶面）才看下一格。
+   * ⚠️ **不改 `blocksRain` / `isUnderRoof`**：它们服务雨幕与室内判据，语义不同。
    */
-  const support = world.getBlockId(ix, Math.floor(y) - 1, iz);
-  if (!Number.isInteger(support) || support <= 0) return false;
-  if (registry.wetClassTable[support] === WET_CLASS.NONE) return false;
+  const fy = Math.floor(y);
+  const here = world.getBlockId(ix, fy, iz);
+  const below = world.getBlockId(ix, fy - 1, iz);
+  const wetHere = Number.isInteger(here) && here > 0 && registry.wetClassTable[here] !== WET_CLASS.NONE;
+  const wetBelow = Number.isInteger(below) && below > 0 && registry.wetClassTable[below] !== WET_CLASS.NONE;
+  if (!wetHere && !wetBelow) return false;
   return !isUnderRoof(world, registry, x, y, z);
 }

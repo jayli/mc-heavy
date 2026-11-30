@@ -40,6 +40,7 @@ import { DRAGON_TYPE } from '../entities/dragons/dragon-config.js';
 import { GUARDIAN_TYPE } from '../entities/guardian/guardian-config.js';
 import { IGNIS_TYPE } from '../entities/ignis/ignis-config.js';
 import { SOLDIER_TYPE } from '../entities/soldiers/soldier-config.js';
+import { CREEPER_TYPE } from '../entities/creeper/creeper-config.js';
 
 /** 元素 id（E2E 的 DOM 契约） */
 export const ENEMY_COUNTS_ID = 'mc-enemy-counts';
@@ -85,6 +86,9 @@ export const ENEMY_COUNT_ROWS = Object.freeze([
   Object.freeze({ key: 'dragon', label: '龙', type: DRAGON_TYPE }),
   Object.freeze({ key: 'guardian', label: '守', type: GUARDIAN_TYPE }),
   Object.freeze({ key: 'ignis', label: '焰', type: IGNIS_TYPE }),
+  // 生成入口 Epic（2026-11-30）。**追加在末尾** —— spec 用 `read()[4]` 索引取焰魔，
+  // 插中间会让那条断言静默错位。
+  Object.freeze({ key: 'creeper', label: '苦', type: CREEPER_TYPE }),
 ]);
 
 /**
@@ -120,6 +124,13 @@ export function readEnemyCounts(game) {
     dragon: count(DRAGON_TYPE),
     guardian: count(GUARDIAN_TYPE),
     ignis: count(IGNIS_TYPE),
+    /**
+     * 苦力怕：致死立即 despawn（`deadLingerSeconds = 0`）⇒ 不需像士兵那样过滤 `dead`。
+     * ⚠️ **但必须过滤 `exploded`**：自爆置位后要等 `CreeperService.update()` 消费才 despawn，
+     *   那一帧内它仍在集合里 ⇒ 不过滤则「自爆了计数不掉」（与士兵过滤 dead 同类的坑）。
+     */
+    creeper: (game?.creepers?.activeEntities?.() ?? [])
+      .filter((e) => e.state?.exploded !== true && e.state?.dead !== true).length,
   };
 }
 

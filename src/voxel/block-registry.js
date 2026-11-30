@@ -15,6 +15,13 @@ export function createRegistry() {
   const emissiveTable = new Uint8Array(MAX_BLOCKS);
   const geometryTable = new Uint8Array(MAX_BLOCKS);
   const orientationModesTable = new Uint8Array(MAX_BLOCKS);
+  /**
+   * 攀爬表（2026-11-29）：默认 0，仅声明 `climb:true` 的方块为 1（当前只有 native_ladder）。
+   * 唯一消费方是 `player/physics.js` 的攀爬分支。**唯一权威在 blocks-data 的声明**，
+   * physics 不得另写一份「哪些方块能爬」的名字清单（红线 1）。
+   * ⚠️ 既有 `vine` 刻意不给 climb —— 用户 2026-11-29 裁定本轮只做梯子。
+   */
+  const climbTable = new Uint8Array(MAX_BLOCKS);
   /** 向下 Y 碰撞支撑表（M2-7）：默认 0，仅 cloud=1（可站立、非实心） */
   const supportsPlayerTable = new Uint8Array(MAX_BLOCKS);
   /** 不可破坏表（M8）：徒手挖块 / 枪械破坏 / 爆炸过滤三个消费者共用单一权威 */
@@ -53,7 +60,7 @@ export function createRegistry() {
 
   return {
     get count() { return count; },
-    solidTable, opaqueTable, cullTable, emissiveTable, geometryTable, orientationModesTable,
+    solidTable, opaqueTable, cullTable, emissiveTable, geometryTable, orientationModesTable, climbTable,
     supportsPlayerTable, indestructibleTable, shadowCastTable, hollowOccluderTable, wetClassTable,
 
     /**
@@ -70,6 +77,7 @@ export function createRegistry() {
       nameToId.set(name, id);
       idToName[id] = name;
       solidTable[id] = def.solid ? 1 : 0;
+      climbTable[id] = def.climb ? 1 : 0;
       opaqueTable[id] = (def.opaque ?? (def.cullMode === 'opaque')) ? 1 : 0;
       // 镂空遮挡体：cutout 通道（拿到 alphaTest，贴图孔洞生效）+ 参与邻居面剔除。
       // 派生而非声明：任何“镂空但对 opaqueTable 贡献了 1”的方块自动落入本表，

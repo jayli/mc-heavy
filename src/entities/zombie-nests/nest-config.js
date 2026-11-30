@@ -31,6 +31,19 @@ export const NEST = Object.freeze({
    * ⚠️ controller 未注入 `soldiers` 时退化为只产丧尸（既有 fixture 零回归）。
    */
   spawnOrder: Object.freeze(['soldier', 'zombie']),
+  /**
+   * 每产出 N 只**丧尸**后，下一拍插一只苦力怕（用户 2026-11-30：
+   * 「丧尸巢穴里，平均每生成五个丧尸，就生成一个苦力怕」）。
+   *
+   * ⚠️ **实现是旁路计数器，不是把 creeper 加进 `spawnOrder`**：
+   *   后者是严格轮转，加第三项会把士兵/丧尸各自的产出频率**稀释成 2/3**，
+   *   而上方 `spawnOrder` 的顺序是载荷性的（既有 spec 钉着）。旁路只在「第 N+1 次产出」
+   *   这一个点替换类型，**士兵的每一次产出逐位不变**。
+   *
+   * ⚠️ **只数丧尸，不数士兵**；苦力怕满额时回落产丧尸且**计数不清零**
+   *   （照 `_spawnIndex` 的「只在真产出后推进」口径）。
+   */
+  creeperEveryNZombies: 5,
 });
 
 /** 受控创造模式选择入口的物品名（M7 规格 §2：不扩展 Hotbar/Inventory Epic） */

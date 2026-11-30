@@ -4,6 +4,7 @@
 // 树木/植被 M2-3 追加。Worker 同构：本文件不得 import three。
 import { generateHeight, generateHeightForBiome } from '../terrain.js';
 import { getBiome, seededRandom } from '../noise.js';
+import { nativeBiomeOf, nativeHeightOf } from '../native-biome.js';
 import {
   getPyramidInfo, generatePyramid, makeColumnSetter,
   getSnowLandInfo, generateSnowLand, snowLandSurfaceY,
@@ -379,8 +380,13 @@ function pointContext(wx, wz, layouts, cityLayout, seed) {
       return { kind: 'fm', core: fmInfo.zone === 'core', belowSea: sy <= SEA_Y - 1, surfaceY: sy };
     }
   }
-  const biome = getBiome(wx, wz, seed);
-  const h = generateHeight(wx, wz, seed);
+  // 批次一（2026-11-29）：改读 native 判定与高度。
+  // ⚠️ **这一行是载荷性的**：不改它，rollVegetation 里新增的四个 native_ 分支
+  //   永远不会被触发（ctx.biome 恒为既有 5 档）—— 单测全绿而世界里看不到新植被。
+  // ⚠️ 地表高度必须与 fillColumn 同口径（都用 nativeHeightOf），否则植被会长在
+  //   悬空半格或埋进土里（山地 +16 抬升后尤甚）。
+  const biome = nativeBiomeOf(wx, wz, seed);
+  const h = nativeHeightOf(wx, wz, seed);
   if (h < SEA_Y) return { kind: 'water', biome, h };
   return { kind: 'normal', biome, h };
 }
