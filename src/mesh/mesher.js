@@ -491,6 +491,120 @@ const ATTACH_ORIENT = Object.freeze({
   ladder: Object.freeze([0, 2, 3, 1]),
 });
 
+// ---------------------------------------------------------------------------
+// 亚体素碰撞形状（2026-11-30）—— **玩家碰撞的几何权威，与渲染同一份**
+//
+// 设计稿：docs/superpowers/specs/2026-11-30-player-subvoxel-collision-design.md
+// 用户：「碰撞的发生可以以实际方块内占据实心空间的部分为准」。
+//
+// ☠️ **为什么从 TEMPLATES 派生而不是在 blocks-data 加 `box` 字段**（上游 MineJS 的做法）：
+//   那会立第二份几何权威（红线 1）。改了 TEMPLATES 而 box 没跟上时，「盒 == 声明」类
+//   断言仍全绿，而玩家撞到的与看到的已经不一致 —— 方块层面看不出因果。
+//   台阶族**直接复用 STEP_BOXES**（它已经喂着 quad 与亚体素 AO 掩码两个消费者）。
+//
+// ⚠️ **本函数不改任何几何数值**：TEMPLATES / STEP_BOXES / rotateOffset / FACE_* 一个数不动
+//   ⇒ 图标与图集指纹不变，不需要重烘任何产物。
+// ---------------------------------------------------------------------------
+
+/**
+ * 一组 quad 的顶点 bbox → 单个碰撞盒 `[x0,y0,z0,x1,y1,z1]`（与 `STEP_BOXES` 同形）。
+ * 零厚度的轴（cross / 单片）会得到 min === max，调用方按需处理。
+ */
+function bboxOfQuads(quads) {
+  const out = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const q of quads) {
+    for (const v of q.v) {
+      for (let a = 0; a < 3; a++) {
+        if (v[a] < out[a]) out[a] = v[a];
+        if (v[a] > out[a + 3]) out[a + 3] = v[a];
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * 模板 quad 列表 → 子盒列表。
+ *
+ * `boxQuads()` 每次产出**恰好 6 个 quad、face 序 0..5**（见其实现）——
+ * 据此切分子盒，仙人掌 5 盒 / 栏杆 3 盒 / 台阶 2 盒都能逐个还原，
+ * **不需要第二份盒声明**。非 `boxQuads` 产的（棱柱 chimney / 吊灯绳、cross 植被、
+ * 单片 lilypad）face 序不满足该模式 ⇒ 整体取一个 bbox（保守但正确：
+ * 棱柱的外接盒略大于真实圆柱，差 ≤ 0.044 格，远小于玩家半宽 0.3）。
+ */
+function boxesFromTemplate(quads) {
+  const isBoxRun = (i) => {
+    if (i + 6 > quads.length) return false;
+    for (let f = 0; f < 6; f++) if (quads[i + f].face !== f) return false;
+    return true;
+  };
+  const boxes = [];
+  let i = 0;
+  while (i < quads.length) {
+    if (isBoxRun(i)) {
+      boxes.push(bboxOfQuads(quads.slice(i, i + 6)));
+      i += 6;
+    } else {
+      // 非立方体段：整体一个 bbox（棱柱/cross/单片）
+      return [bboxOfQuads(quads)];
+    }
+  }
+  return boxes;
+}
+
+/** 几何名 → 盒列表（null = 整格）。按几何名缓存，构造一次。 */
+const COLLISION_BOX_CACHE = new Map();
+
+/**
+ * 该几何的**碰撞子盒**（格内局部坐标 0..1，可越界）。
+ *
+ * @param {string|undefined} geometry `registry.geometryNameOf(id)` 的返回值
+ * @returns {Array<[number,number,number,number,number,number]>|null}
+ *   `null` = **整格**（`box` / `cube` / 未声明 / 无模板的几何）⇒ 调用方走既有整格快路径，
+ *   逐位零回归。非 null = 该几何真实占据的子盒列表，**未经 orient 旋转**
+ *   （旋转由调用方用 `rotateOffset` 施加 —— 朝向权威只有一份）。
+ *
+ * ⚠️ **返回值是共享缓存，调用方不得改写**（改写会污染所有后续查询）。
+ * ⚠️ **越界是真实语义**：cactus 到 1.05、handrail 到 1.125、chimney y ∈ [−0.5, 1.5]
+ *   （实测）⇒ 碰撞扫描必须向外多扫一格，否则站在烟囱中段会漏判。
+ */
+export function collisionBoxesOf(geometry) {
+  if (!geometry || geometry === 'box' || geometry === 'cube') return null;
+  if (COLLISION_BOX_CACHE.has(geometry)) return COLLISION_BOX_CACHE.get(geometry);
+  const template = TEMPLATES[geometry];
+  let boxes = null;
+  if (template) {
+    // 台阶族：直接用既有声明（与 quad / AO 掩码同源）
+    boxes = STEP_BOXES[geometry] ? STEP_BOXES[geometry].map((b) => [...b]) : boxesFromTemplate(template);
+    for (const box of boxes) Object.freeze(box);
+    Object.freeze(boxes);
+  }
+  COLLISION_BOX_CACHE.set(geometry, boxes);
+  return boxes;
+}
+
+/**
+ * 把格内盒按 orient 旋转（**复用 `rotateOffset`**，不写第二份旋转公式）。
+ *
+ * ⚠️ 旋转后端点会互换（如 x0=0,x1=0.5 转 180° 后成 x0=0.5,x1=1 的**反序**），
+ * 故必须逐轴重新取 min/max —— 直接搬端点会得到 min>max 的非法盒（静默不碰撞）。
+ *
+ * @param {Array} boxes `collisionBoxesOf` 的返回值
+ * @param {number} orient 0..3
+ * @returns {Array} 新数组（orient=0 时原样返回，不分配）
+ */
+export function rotateCollisionBoxes(boxes, orient) {
+  if (!boxes || !orient) return boxes;
+  return boxes.map((b) => {
+    const p0 = rotateOffset(b[0] - 0.5, b[1] - 0.5, b[2] - 0.5, orient);
+    const p1 = rotateOffset(b[3] - 0.5, b[4] - 0.5, b[5] - 0.5, orient);
+    return [
+      Math.min(p0[0], p1[0]) + 0.5, b[1], Math.min(p0[2], p1[2]) + 0.5,
+      Math.max(p0[0], p1[0]) + 0.5, b[4], Math.max(p0[2], p1[2]) + 0.5,
+    ];
+  });
+}
+
 // mc-lite 材质为 DoubleSide 的立方体方块（MaterialManager 注册 side 字段）：
 // 原本唯一成员是 realistic_oak_leaves。
 //

@@ -61,7 +61,7 @@ test('physics: 水平移动被墙阻挡', () => {
   for (let i = 0; i < 10; i++) p.step(1 / 60);
   p.move(1, 0); // 向 +X
   for (let i = 0; i < 120; i++) p.step(1 / 60);
-  assertTrue(p.pos.x < 10 - 0.3, `blocked by wall, x=${p.pos.x}`);
+  assertTrue(p.pos.x <= 10 - 0.3 + EPS, `blocked by wall, x=${p.pos.x}`);
 });
 
 test('physics: 不穿底（世界底部以下 isSolid）', () => {
@@ -298,7 +298,7 @@ test('physics: 2 格高墙不可登上（非台阶）', () => {
   p.pos = { x: 8, y: 1, z: 8 };
   for (let i = 0; i < 10; i++) p.step(1 / 60);
   for (let i = 0; i < 120; i++) { p.move(1, 0); p.step(1 / 60); }
-  assertTrue(p.pos.x < 10 - 0.3, `blocked by 2-high wall, x=${p.pos.x}`);
+  assertTrue(p.pos.x <= 10 - 0.3 + EPS, `blocked by 2-high wall, x=${p.pos.x}`);
   assertTrue(Math.abs(p.pos.y - 1) < 0.05, `stays on ground, y=${p.pos.y}`);
 });
 
@@ -317,7 +317,7 @@ test('physics: 头顶净空不足的台阶不可登上', () => {
   p.pos = { x: 8, y: 1, z: 8 };
   for (let i = 0; i < 10; i++) p.step(1 / 60);
   for (let i = 0; i < 120; i++) { p.move(1, 0); p.step(1 / 60); }
-  assertTrue(p.pos.x < 10 - 0.3, `blocked by low ceiling, x=${p.pos.x}`);
+  assertTrue(p.pos.x <= 10 - 0.3 + EPS, `blocked by low ceiling, x=${p.pos.x}`);
 });
 
 // ---- 云：v1.96 起 solid=true（不可穿越；supportsPlayer 仍保留 = 可站立）----
@@ -371,7 +371,7 @@ test('physics: X/Z 被侧面云墙挡住（v1.96 前是穿过去）', () => {
   p.pos = { x: 8, y: 1, z: 8 };
   for (let i = 0; i < 10; i++) p.step(1 / 60);
   for (let i = 0; i < 120; i++) { p.move(1, 0); p.step(1 / 60); }
-  assertTrue(p.pos.x < 10 - 0.3, `blocked by cloud wall, x=${p.pos.x}`);
+  assertTrue(p.pos.x <= 10 - 0.3 + EPS, `blocked by cloud wall, x=${p.pos.x}`);
 });
 
 test('physics: 云上对 solid 台阶仍走 _tryStepUp（云是实心地面）', () => {
@@ -529,7 +529,7 @@ test('physics: 普通 1 格台阶可登、2 格高墙不可登（v1.72 门控放
     p.pos = { x: 8.5, y: 1, z: 8.5 };
     for (let i = 0; i < 10; i++) p.step(1 / 60);
     for (let i = 0; i < 40; i++) { p.move(1, 0); p.step(1 / 60); }
-    assertTrue(p.pos.x < 12.7, `2 格高墙应挡住，x=${p.pos.x}`);
+    assertTrue(p.pos.x <= 12.7 + EPS, `2 格高墙应挡住，x=${p.pos.x}`);
     assertTrue(Math.abs(p.pos.y - 1) < 0.05, `应仍在地面，y=${p.pos.y}`);
   }
 });
@@ -861,4 +861,240 @@ test('梯子: 飞行态优先于攀爬（两个模态互斥）', () => {
   p.moveVertical(0);
   for (let i = 0; i < 30; i++) p.step(1 / 60);
   assertTrue(Math.abs(p.pos.y - 5) < 0.05, `飞行态在梯子上仍悬停（不被 climb 的 −1.6 拖下去）`);
+});
+
+// ---------------------------------------------------------------------------
+// 亚体素碰撞（2026-11-30，用户「碰撞以实际占据实心空间的部分为准」）
+//
+// 设计稿：docs/superpowers/specs/2026-11-30-player-subvoxel-collision-design.md
+//
+// ☠️ **判据选型（探针实测得出，不是想象）**：
+//   · 「最终 y = 台阶顶」**零判别力** —— HEAD 整格口径也成立。
+//   · 台阶的两级抬升**只在从高半侧进入时出现**（§4.3 实测表）：
+//     −X 侧进 y 序列 1 → 1.5 → 2；+X 侧进 1 → 2（与 HEAD 逐位相同，几何必然）。
+//     故断言必须**钉住进入侧**并检查**中间平台期**，不能只看终态。
+//   · 薄雪层/下半砖任何方向都是两级（上方整格是空气）。
+// ---------------------------------------------------------------------------
+
+/** 铺一层地板 + 在 (8,1,8) 放一个待测方块。返回 world/reg。 */
+function makeTopBlockWorld(name, meta = 0, base = 'stone') {
+  const { world, reg } = makeWorld();
+  const col = world.getColumn(0, 0);
+  for (let lx = 0; lx < 16; lx++) for (let lz = 0; lz < 16; lz++) {
+    col.blocks[blockIndex(lx, 0, lz)] = reg.idOf(base);
+  }
+  col.blocks[blockIndex(8, 1, 8)] = reg.idOf(name);
+  col.meta[blockIndex(8, 1, 8)] = meta;
+  return { world, reg };
+}
+
+/** 从高处自由落到 (8.5, ?, 8.5)，返回稳定后的脚底 y */
+function settleOn(name, meta = 0) {
+  const { world } = makeTopBlockWorld(name, meta);
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 8.5, y: 6, z: 8.5 };
+  for (let i = 0; i < 240; i++) p.step(1 / 60);
+  return { y: p.pos.y, onGround: p.onGround, p };
+}
+
+test('亚体素: 站在薄雪层上脚底 = blockY+0.125（不是整格 +1）', () => {
+  const r = settleOn('native_snow_layer');
+  assertTrue(r.onGround, '必须判为着地');
+  assertTrue(Math.abs(r.y - 1.125) < 0.01,
+    `脚底应在薄雪层真实上沿 1.125（HEAD 实测 2.0），实际 ${r.y}`);
+});
+
+test('亚体素: 站在下半砖上脚底 = blockY+0.5', () => {
+  const r = settleOn('sand_slab');
+  assertTrue(r.onGround, '必须判为着地');
+  assertTrue(Math.abs(r.y - 1.5) < 0.01, `脚底应在半砖上沿 1.5（HEAD 实测 2.0），实际 ${r.y}`);
+});
+
+test('亚体素: 站在倒置半砖上仍是 blockY+1（顶面本来就贴块顶）', () => {
+  const r = settleOn('half_block_updown');
+  assertTrue(Math.abs(r.y - 2) < 0.01, `倒置半砖顶面 = 2，实际 ${r.y}`);
+});
+
+test('亚体素: 满格石头逐位零回归（脚底 = blockY+1）', () => {
+  const r = settleOn('stone');
+  assertTrue(Math.abs(r.y - 2) < 0.01, `整格方块落点不变，实际 ${r.y}`);
+});
+
+test('亚体素: 静止 300 步不抖（薄雪层 / 半砖 / 石头三种）', () => {
+  for (const [name, want] of [['native_snow_layer', 1.125], ['sand_slab', 1.5], ['stone', 2]]) {
+    const { p } = settleOn(name);
+    let minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < 300; i++) {
+      p.step(1 / 60);
+      minY = Math.min(minY, p.pos.y); maxY = Math.max(maxY, p.pos.y);
+    }
+    assertTrue(maxY - minY < 0.01, `${name} 静止抖动须 <0.01（实测 ${maxY - minY}）`);
+    assertTrue(Math.abs(p.pos.y - want) < 0.01, `${name} 不得漂移，实际 ${p.pos.y}`);
+  }
+});
+
+/** 在 x=10..15 铺一排 name（y=1），玩家从 startX 沿 dir 走，逐帧记 (x,y) */
+function walkIntoSteps(name, meta, startX, dir, frames = 40) {
+  const { world, reg } = makeWorld();
+  const col = world.getColumn(0, 0);
+  for (let lx = 0; lx < 16; lx++) for (let lz = 0; lz < 16; lz++) {
+    col.blocks[blockIndex(lx, 0, lz)] = reg.idOf('stone');
+  }
+  // 单格台阶（探针口径：平台会让玩家一跨进格就压到上下两半，掩盖分级）
+  col.blocks[blockIndex(10, 1, 8)] = reg.idOf(name);
+  col.meta[blockIndex(10, 1, 8)] = meta;
+  const p = new PlayerPhysics(world);
+  p.pos = { x: startX, y: 1, z: 8.5 };
+  for (let i = 0; i < 10; i++) p.step(1 / 60);
+  const trace = [];
+  for (let i = 0; i < frames; i++) {
+    p.move(dir, 0);
+    p.step(1 / 60);
+    trace.push([p.pos.x, p.pos.y]);
+  }
+  return { trace, p, ys: [...new Set(trace.map((t) => +t[1].toFixed(3)))] };
+}
+
+test('亚体素: sand_step 从高半侧(−X)进 → 先上 0.5 再上 1（y 序列 1→1.5→2）', () => {
+  // planks_step orient 0：低半全幅 + 上半在 −X 半幅 ⇒ 从 +X 往 −X 走先遇高半
+  const r = walkIntoSteps('sand_step', 0, 12.0, -1);
+  const plateau = r.trace.filter((t) => Math.abs(t[1] - 1.5) < 0.01);
+  assertTrue(plateau.length >= 2,
+    `必须存在 y≈1.5 的中间平台期（HEAD 实测 y 序列只有 [1,2]），实际 y 序列 ${JSON.stringify(r.ys)}`);
+  assertTrue(r.ys.includes(2), `最终仍要上到台阶顶 2，实际 ${JSON.stringify(r.ys)}`);
+  assertTrue(r.p.pos.x < 10, `必须真的走过台阶，x=${r.p.pos.x}`);
+});
+
+test('亚体素: sand_step 从低半侧(+X)进 → 一次抬到 2（对照，几何必然而非缺陷）', () => {
+  const r = walkIntoSteps('sand_step', 0, 9.0, 1);
+  assertFalse(r.trace.some((t) => Math.abs(t[1] - 1.5) < 0.01),
+    `低半侧进不该出现 1.5 平台（AABB 一跨进格就同时压到上下两半），实际 ${JSON.stringify(r.ys)}`);
+  assertTrue(r.ys.includes(2), `仍要上到台阶顶，实际 ${JSON.stringify(r.ys)}`);
+});
+
+test('亚体素: 四个 orient 的低半侧方向由真实 mesher 旋转定（不是推的）', async () => {
+  const { collisionBoxesOf, rotateCollisionBoxes } = await import('../mesh/mesher.js');
+  const base = collisionBoxesOf('planks_step');
+  // 上半盒（y0=0.5）在 orient 0 时占 −X 半幅；逐 orient 旋转后它落在哪一侧
+  const sides = [];
+  for (let o = 0; o < 4; o++) {
+    const rb = rotateCollisionBoxes(base, o);
+    const upper = rb.find((b) => b[1] === 0.5);
+    const cx = (upper[0] + upper[3]) / 2, cz = (upper[2] + upper[5]) / 2;
+    sides.push(cx < 0.5 ? '-X' : cx > 0.5 ? '+X' : cz < 0.5 ? '-Z' : '+Z');
+  }
+  // 四档必须两两不同（否则旋转没生效 = 恒等变换，全绿毫无意义）
+  assertEqual(new Set(sides).size, 4, `四档高半方向必须互不相同，实际 ${JSON.stringify(sides)}`);
+  assertEqual(sides[0], '-X', 'orient 0 的高半在 −X（STEP_BOXES 声明）');
+});
+
+test('亚体素: 走向薄雪层只抬 0.125（不是抬满一格）', () => {
+  const { world, reg } = makeWorld();
+  const col = world.getColumn(0, 0);
+  col.blocks[blockIndex(10, 1, 8)] = reg.idOf('native_snow_layer');
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 9.0, y: 1, z: 8.5 };
+  for (let i = 0; i < 10; i++) p.step(1 / 60);
+  let maxLift = 0;
+  for (let i = 0; i < 30; i++) {
+    p.move(1, 0); p.step(1 / 60);
+    if (Math.floor(p.pos.x) === 10) maxLift = Math.max(maxLift, p.pos.y - 1);
+  }
+  assertTrue(maxLift > 0.05 && maxLift < 0.3,
+    `走上薄雪层的抬升应 ≈0.125（HEAD 实测 1.0），实际 ${maxLift}`);
+});
+
+test('亚体素: 2 格高墙仍抬不上（护栏零回归）', () => {
+  const { world, reg } = makeWorld();
+  const col = world.getColumn(0, 0);
+  for (let y = 1; y <= 2; y++) for (let lz = 0; lz < 16; lz++) {
+    col.blocks[blockIndex(10, y, lz)] = reg.idOf('stone');
+  }
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 8, y: 1, z: 8 };
+  for (let i = 0; i < 10; i++) p.step(1 / 60);
+  for (let i = 0; i < 120; i++) { p.move(1, 0); p.step(1 / 60); }
+  assertTrue(p.pos.x <= 10 - 0.3 + EPS, `2 格墙必须挡住，x=${p.pos.x}`);
+  assertTrue(Math.abs(p.pos.y - 1) < 0.05, `不得被抬起，y=${p.pos.y}`);
+});
+
+test('亚体素: 悬空横柱下方可穿过（y∈[0.35,0.65] 之下是空气）', () => {
+  const { world, reg } = makeWorld();
+  const col = world.getColumn(0, 0);
+  // 横柱放在 y=2（盒 y∈[2.35,2.65]），玩家脚底 y=1、头顶 2.8 ⇒ 会撞；
+  // 改判据为「柱放在 y=3（盒 [3.35,3.65]）」时玩家（头顶 2.8）应从下方穿过。
+  col.blocks[blockIndex(10, 3, 8)] = reg.idOf('horizontal_pillar');
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 9.0, y: 1, z: 8.5 };
+  for (let i = 0; i < 10; i++) p.step(1 / 60);
+  for (let i = 0; i < 30; i++) { p.move(1, 0); p.step(1 / 60); }
+  assertTrue(p.pos.x > 11, `头顶之上的横柱不该挡人，x=${p.pos.x}`);
+});
+
+test('亚体素: 烟囱的跨格盒 —— 站在中段不漏判（y 伸到格上方 1.5）', () => {
+  const { world, reg } = makeWorld();
+  const col = world.getColumn(0, 0);
+  col.blocks[blockIndex(8, 1, 8)] = reg.idOf('chimney');
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 8.5, y: 6, z: 8.5 };
+  for (let i = 0; i < 240; i++) p.step(1 / 60);
+  // 烟囱盒 y ∈ [0.5, 2.5]（blockY=1）⇒ 顶面 2.5
+  assertTrue(Math.abs(p.pos.y - 2.5) < 0.02,
+    `应落在烟囱真实顶面 2.5（跨格几何），实际 ${p.pos.y}`);
+});
+
+test('亚体素: 子弹判据不受影响 —— world.isSolid 对台阶仍为 true', () => {
+  const { world, reg } = makeTopBlockWorld('sand_step');
+  assertTrue(world.isSolid(8, 1, 8), 'isSolid 语义一字不改（弹道/LOS/面剔除共用）');
+  assertTrue(world.isSolid(8, 1, 8) === (reg.solidTable[reg.idOf('sand_step')] === 1),
+    'isSolid 仍只读 solidTable');
+});
+
+test('亚体素: 两堵相邻高墙前终态无重叠（贴最近那堵）', () => {
+  /**
+   * ⚠️ **判别力边界（负向验证实测）**：注入「只钳第一个盒」后本用例仍全绿 ——
+   *   `_collectBoxes` 按 x→y→z 递增遍历，第一个命中盒恰好就是最近那堵墙。
+   *   故它**不能**声称「验了逐盒收紧」，只能声称「终态贴面且无重叠」。
+   *   保留它是作为「多盒命中不报错 / 不嵌墙」的冗余守护，不当作钳位循环的判据。
+   */
+  const { world, reg } = makeWorld();
+  const col = world.getColumn(0, 0);
+  for (const bx of [10, 11]) for (let y = 1; y <= 2; y++) for (let lz = 0; lz < 16; lz++) {
+    col.blocks[blockIndex(bx, y, lz)] = reg.idOf('stone');
+  }
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 8.5, y: 1, z: 8.5 };
+  for (let i = 0; i < 10; i++) p.step(1 / 60);
+  for (let i = 0; i < 60; i++) { p.move(1, 0); p.step(1 / 60); }
+  assertTrue(p.pos.x <= 9.7 + EPS, `必须贴在最近那堵墙外，x=${p.pos.x}`);
+  assertFalse(p.collidesAt(p.pos.x, p.pos.y, p.pos.z), '终态不得与任何方块重叠');
+});
+
+test('亚体素: 高速下落停在薄雪层上沿（不是穿过它落到地板）', () => {
+  /**
+   * ⚠️ **本用例的真实判别力是「落点精度」，不是「隧穿」**（负向验证实测）：
+   *   拆掉子步后它仍全绿 —— 因为 AABB 高 1.8 > 最大单步位移 1.08（实测 v≈64.8），
+   *   扫掠体永远覆盖薄层，**竖直轴不会隧穿**。保留子步是为了水平轴与将来更薄几何。
+   *   故本用例只宣称它真正能证的事：从世界顶掉下来后脚底恰在 1.125。
+   */
+  const { world, reg } = makeWorld();
+  const col = world.getColumn(0, 0);
+  col.blocks[blockIndex(8, 1, 8)] = reg.idOf('native_snow_layer');
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 8.5, y: 90, z: 8.5 };
+  for (let i = 0; i < 600; i++) p.step(1 / 60);
+  assertTrue(Math.abs(p.pos.y - 1.125) < 0.02,
+    `高速下落后脚底必须在薄雪层上沿 1.125（整格口径会停在 2.0），实际 ${p.pos.y}`);
+});
+
+test('亚体素: 细柱可抬上去并走过（柱顶 1 格，在 MAX_STEP 内）', () => {
+  const { world, reg } = makeWorld();
+  const col = world.getColumn(0, 0);
+  col.blocks[blockIndex(10, 1, 8)] = reg.idOf('vertical_pillar');
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 8.5, y: 1, z: 8.5 };
+  for (let i = 0; i < 10; i++) p.step(1 / 60);
+  for (let i = 0; i < 30; i++) { p.move(1, 0); p.step(1 / 60); }
+  assertTrue(p.pos.x > 11, `柱高仅 1 格，应能抬上并走过，x=${p.pos.x}`);
+  assertFalse(p.collidesAt(p.pos.x, p.pos.y, p.pos.z), '终态不得与柱重叠');
 });

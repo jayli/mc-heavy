@@ -1281,3 +1281,106 @@ test('mesher: 水面下沉——非水方块顶面不受影响', () => {
   const { yMax } = yExtent(result.opaque);
   assertEqual(yMax, 6, 'stone 顶面保持块顶不动');
 });
+
+// ---------------------------------------------------------------------------
+// 亚体素碰撞形状权威（2026-11-30，用户「碰撞以实际占据实心空间的部分为准」）
+//
+// 设计稿：docs/superpowers/specs/2026-11-30-player-subvoxel-collision-design.md §4.1
+//
+// ☠️ **为什么判据必须是「与 TEMPLATES 同源」而不是「盒等于某组字面量」**：
+//   写字面量就是第二份几何权威（红线 1）—— 改了 TEMPLATES 而盒表没跟上时，
+//   「盒 == 字面量」仍然全绿，而玩家撞到的与看到的已经不一致。
+//   故这里逐几何断言「盒并集的 bbox ≡ quad 顶点的 bbox」，让漂移必然被抓。
+// ---------------------------------------------------------------------------
+
+/** 一组 quad 的顶点 bbox（独立于被测代码重算，判据真值不来自 collisionBoxesOf） */
+function quadsBBox(quads) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (const q of quads) for (const v of q.v) for (let a = 0; a < 3; a++) {
+    if (v[a] < min[a]) min[a] = v[a];
+    if (v[a] > max[a]) max[a] = v[a];
+  }
+  return { min, max };
+}
+
+/** 盒列表的并集 bbox。盒形状 = [x0,y0,z0,x1,y1,z1]（与 STEP_BOXES 同形） */
+function boxesBBox(boxes) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (const b of boxes) for (let a = 0; a < 3; a++) {
+    if (b[a] < min[a]) min[a] = b[a];
+    if (b[a + 3] > max[a]) max[a] = b[a + 3];
+  }
+  return { min, max };
+}
+
+test('碰撞形状: collisionBoxesOf 已导出，满格方块返回 null（走整格快路径）', async () => {
+  const { collisionBoxesOf } = await import('../mesh/mesher.js');
+  assertTrue(typeof collisionBoxesOf === 'function', 'mesher 必须导出 collisionBoxesOf');
+  // box / cube / 未知名 = 单位立方体 ⇒ null（调用方沿用整格判据，逐位零回归）
+  assertNull(collisionBoxesOf('box'), 'box 是整格');
+  assertNull(collisionBoxesOf('cube'), 'cube 是整格');
+  assertNull(collisionBoxesOf(undefined), '未声明 geometry 视作整格');
+  assertNull(collisionBoxesOf('不存在的几何名'), '未知几何不得凭空造盒');
+});
+
+test('碰撞形状: 每个非满格几何的盒并集 bbox ≡ TEMPLATES 顶点 bbox（同源，防第二份权威）', async () => {
+  const { collisionBoxesOf, TEMPLATES } = await import('../mesh/mesher.js');
+  const geoms = Object.keys(TEMPLATES);
+  let checked = 0;
+  for (const g of geoms) {
+    const boxes = collisionBoxesOf(g);
+    if (boxes === null) continue;   // 满格几何不参与
+    assertTrue(Array.isArray(boxes) && boxes.length > 0, `${g} 的盒列表非空`);
+    const a = boxesBBox(boxes), b = quadsBBox(TEMPLATES[g]);
+    for (let k = 0; k < 3; k++) {
+      assertTrue(Math.abs(a.min[k] - b.min[k]) < 1e-9,
+        `${g} 轴${k} 下界：盒 ${a.min[k]} vs 几何 ${b.min[k]}`);
+      assertTrue(Math.abs(a.max[k] - b.max[k]) < 1e-9,
+        `${g} 轴${k} 上界：盒 ${a.max[k]} vs 几何 ${b.max[k]}`);
+    }
+    checked++;
+  }
+  // 防空转：本仓实测 20 个非满格模板几何（含植被/装饰）。若一个都没检到，判据恒真。
+  assertTrue(checked >= 15, `必须真的检到多个几何（实际 ${checked}）`);
+});
+
+test('碰撞形状: 台阶族逐盒复用 STEP_BOXES（两盒，低半全幅 + 上半 −X 半幅）', async () => {
+  const { collisionBoxesOf } = await import('../mesh/mesher.js');
+  // planks_step 的真实几何（mesher STEP_BOXES）：下半全幅 + 上半 −X 半幅
+  const boxes = collisionBoxesOf('planks_step');
+  assertEqual(boxes.length, 2, 'planks_step 是两个子盒');
+  const lower = boxes.find((b) => b[4] === 0.5 && b[0] === 0 && b[3] === 1);
+  const upper = boxes.find((b) => b[1] === 0.5 && b[3] === 0.5);
+  assertTrue(lower !== undefined, '低半必须是全幅 [0,0,0,1,0.5,1]');
+  assertTrue(upper !== undefined, '上半必须是 −X 半幅 [0,0.5,0,0.5,1,1]');
+  // cobblestone_step_updown 的下半在 +X（与 planks_step_updown 刻意不同，见 mesher 注释）
+  const cu = collisionBoxesOf('cobblestone_step_updown');
+  assertTrue(cu.some((b) => b[0] === 0.5 && b[4] === 0.5), 'cobblestone_step_updown 下半在 +X');
+  const pu = collisionBoxesOf('planks_step_updown');
+  assertTrue(pu.some((b) => b[0] === 0 && b[3] === 0.5 && b[4] === 0.5), 'planks_step_updown 下半在 −X');
+});
+
+test('碰撞形状: 薄雪层 1/8 高、半砖半高、倒置半砖贴顶（用户点名的三种）', async () => {
+  const { collisionBoxesOf } = await import('../mesh/mesher.js');
+  const snow = collisionBoxesOf('snow_layer');
+  assertEqual(snow.length, 1, '薄雪层单盒');
+  assertEqual(snow[0][4], 0.125, '薄雪层顶面 = 0.125（不是 1.0）');
+  const half = collisionBoxesOf('half_block');
+  assertEqual(half[0][4], 0.5, '下半砖顶面 = 0.5');
+  assertEqual(half[0][1], 0, '下半砖贴块底');
+  const up = collisionBoxesOf('half_block_updown');
+  assertEqual(up[0][1], 0.5, '倒置半砖底面 = 0.5');
+  assertEqual(up[0][4], 1, '倒置半砖顶面 = 1');
+});
+
+test('碰撞形状: 三个跨格几何的盒真的越出 [0,1]（扫描余量的依据）', async () => {
+  const { collisionBoxesOf } = await import('../mesh/mesher.js');
+  // 实测（tools 探针）：cactus y 到 1.05、handrail x/z 到 1.125、chimney y ∈ [−0.5,1.5]
+  const chimney = boxesBBox(collisionBoxesOf('chimney'));
+  assertTrue(chimney.min[1] < 0, `烟囱盒必须伸到格下方（实测 ${chimney.min[1]}）`);
+  assertTrue(chimney.max[1] > 1, `烟囱盒必须伸到格上方（实测 ${chimney.max[1]}）`);
+  const rail = boxesBBox(collisionBoxesOf('handrail'));
+  assertTrue(rail.max[0] > 1 || rail.max[2] > 1, '栏杆把手伸出格外');
+  const cactus = boxesBBox(collisionBoxesOf('cactus'));
+  assertTrue(cactus.min[0] < 0 || cactus.max[1] > 1, '仙人掌侧枝伸出格外');
+});
