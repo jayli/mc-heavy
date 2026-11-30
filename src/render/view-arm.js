@@ -17,7 +17,7 @@
 //   · 皮肤：`src/textures/skin.ts` 的 `steveSkin()`（本仓离线烘焙，见 `tools/bake-player-skin.mjs`）。
 //   · 步态：`VIEW_BOB`（`render/view-bob-config.js`，three-free 共享配置）。
 //
-// ## 三条有意偏离（完整表见设计稿 §2）
+// ## 四条有意偏离（完整表见设计稿 §2）
 //
 //  ① **材质 unlit**（`MeshBasicMaterial({ map })`）而非上游的 lightmap 受光：
 //     本仓全场景 unlit，受光材质会让肤色随日夜漂移、且比同屏方块亮一档
@@ -29,10 +29,16 @@
 //     合并保住「camera 只增 1 个节点」的既有断言。
 //  ③ **挥动时长固定 6 tick = 0.1s**：上游 `swingDuration()` 受 haste/挖掘疲劳影响，
 //     本仓无药水效果系统。
+//  ④ **视图缩放 0.35**（v3.60，用户 2026-11-30）：整条相机空间链绕眼睛均匀缩小。
+//     上游口径手臂最远端离眼睛 **1.209 格**，而玩家 AABB 半宽只有 0.3
+//     ⇒ 贴墙时 0.909 格埋在墙里，真实游戏页实测**整条手臂被墙面裁没（0 px）**。
+//     透视对绕眼睛的均匀缩放恒等 ⇒ **屏幕逐像素不变**（实测偏差 8.2e-13 px）。
+//     取值依据与档位表见 `view-arm-data.js` 的 `ARM_VIEW_SCALE`。
 //
 // ## 已实测：上游常数在本仓相机下可直接用（不需缩放重标定）
 //
-// 复刻变换链投影手臂盒 8 角（fov 70 / near 0.1 / 1280×720）：
+// 复刻变换链投影手臂盒 8 角（fov 70 / near 0.1 / 1280×720）——
+// ⚠️ **下表是未缩放（s=1）口径**，v3.60 起实际世界坐标要再乘 0.35（屏幕 bbox 不变）：
 //   swing=0     近平面内 0/8，z ∈ [−1.185, −0.438]，屏幕 bbox x[902,1378] y[506,1322]
 //   swing=0.25  近平面内 0/8，z ∈ [−1.360, −0.660]
 //   swing=0.5   近平面内 0/8，z ∈ [−1.533, −0.750]（手端最远）
@@ -46,7 +52,7 @@ import { resourceUrl } from '../core/resource-url.js';
 import { VIEW_BOB } from './view-bob-config.js';
 import {
   PLAYER_SKIN_SIZE, PLAYER_SKIN_UV, ARM_CUBE, ARM_PIVOT, ARM_SLEEVE_INFLATE,
-  ARM_REST_ROLL, ARM_SWING_DURATION, ARM_POSE,
+  ARM_REST_ROLL, ARM_SWING_DURATION, ARM_POSE, ARM_VIEW_SCALE,
 } from './view-arm-data.js';
 
 // re-export：数据层的唯一权威在 `view-arm-data.js`（three-free，烘焙脚本与门禁读那份）。
@@ -63,6 +69,11 @@ export const VIEW_ARM = Object.freeze({
   pivot: ARM_PIVOT,
   /** 袖子外扩（像素，上游 `inflate: 0.25`） */
   sleeveInflate: ARM_SLEEVE_INFLATE,
+  /**
+   * 视图缩放（v3.60，**有意偏离上游**）—— 整条相机空间链绕眼睛均匀缩到 0.35。
+   * 屏幕呈现逐像素不变，世界占位降 65% ⇒ 贴墙不再被墙面裁掉。取值依据见数据层注释。
+   */
+  viewScale: ARM_VIEW_SCALE,
   /** 静止时手臂绕 Z 的外张角（**弧度**，上游 `drawArm` 的 `arm.zRot = 0.1`） */
   restRoll: ARM_REST_ROLL,
   /** 挥动总时长（秒）—— 上游 6 tick @60Hz */
@@ -403,10 +414,17 @@ export class ViewArm {
       _tmp.makeRotationZ(Math.sin(ph) * VIEW_ARM.bobRoll * amp);
       _m.premultiply(_tmp);
     }
+    // 视图缩放（v3.60）：**在相机空间最外层**均匀缩放，等价于 `M ← S(s)·M`。
+    // 透视下 `proj(S·M·v) ≡ proj(M·v)` ⇒ 屏幕逐像素不变，而世界占位按 s 缩小。
+    // ⚠️ **位置与 scale 必须同乘 s、旋转不动**：只乘 scale 会让手臂跑位（实测 556.8px），
+    // 只乘 position 会让它 giant 化（实测 46874px）。decompose 后同乘即 S·M 的精确分解
+    //（均匀缩放与旋转可交换，实测矩阵逐元差 2.8e-17）。
+    // ⚠️ **bob 已在上面叠进 _m**，故这里一并缩到 —— 漏掉 bob 会让跑动时手臂漂移。
+    const s = VIEW_ARM.viewScale;
     _m.decompose(_pos, _quat, _scale);
-    this.mesh.position.copy(_pos);
+    this.mesh.position.copy(_pos).multiplyScalar(s);
     this.mesh.quaternion.copy(_quat);
-    this.mesh.scale.copy(_scale);
+    this.mesh.scale.copy(_scale).multiplyScalar(s);
   }
 
   /** 只读状态（测试 / 调试用）。 */

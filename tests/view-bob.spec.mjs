@@ -26,8 +26,12 @@ import { test, expect } from 'playwright/test';
  */
 // 手臂长轴（手端→肩端）在挥动中的夹角峰：实测 **58.5°**（上游主摆动 70°）
 const SWING_AXIS_PEAK_DEG = 58.5;
-// 手端向前探的最大位移（相机 −Z）：实测 **0.308 格**
-const SWING_FORWARD_MIN = 0.15;
+// 手端向前探的最大位移（相机 −Z）：缩放前实测 **0.308 格**；
+// v3.60 视图缩放 0.35 后实测 **0.1082 格**（= 0.308 × 0.35，逐位自洽）。
+// ☠️ **不得为了让新实现过门而放宽阀值**：这里改的是**口径**（世界量按 s 缩），
+// 而不是松紧度 —— 新阀 0.05 ≈ 新实测值的 46%，与旧阀/旧实测值的 49% 同档。
+// 屏幕上的挥动幅度本身**逐像素不变**（透视对绕眼睛均匀缩放恒等）。
+const SWING_FORWARD_MIN = 0.05;
 const INTENSITY = 0.15;     // v1.57：用户「晃动幅度还不够大，可以稍微大一些」（原版上限 0.1）
 // ⚠️ 标称值 ≠ 实际幅度：一阶平滑在 1.35Hz 处通过率 ≈ 0.916，故实际 y 峰 ≈ 0.1375、x 峰 ≈ 0.0687。
 // v1.51：旋转全部归零（用户要求「跑动时镜头始终水平，不要歪头」）→ 相机 roll/pitch 必须恒为 0。
@@ -543,6 +547,274 @@ test('手臂皮肤 Tier 4：整条手臂全肤色，朝前远端不得是异色�
   expect(result.peakSeparation,
     `须有两个分离的亮度峰（面间差 > 10%），实测 ${(result.peakSeparation * 100).toFixed(1)}%`)
     .toBeGreaterThan(0.10);
+});
+
+test('手臂缩放后屏幕呈现逐像素不变（v3.60 Tier 4：单变量 A/B）', async ({ page }) => {
+  /**
+   * 用户 2026-11-30：「让玩家在第一视角的呈现中跟原来是完全一样的……手臂的各种动作
+   * 都看起来依旧一样保持一样」。
+   *
+   * ## 判据：同一页面、同一姿态，**只改 mesh 的 position/scale**
+   *
+   * A = 缩放态（s=0.35）；B = 还原成 s=1（position ÷ s、scale=1，旋转不动）。
+   * 两侧各取「有手臂 / 藏手臂」差分得手臂掩膜，比 IoU 与重心。
+   *
+   * ☠️☠️ **噪声底必须先量，否则这条没判别力**（本轮实测踩到）：
+   * 只按「setVisualStyle + 冻海面 + 钉 physics.pos」冻三源时，**同一姿态连拍两次**
+   * 的 IoU 就只有 **0.83~0.93**（背景残余差分 1281 px）—— 而 A/B 的 IoU 也在同区间，
+   * 两者完全重叠 ⇒ 零判别力。改成仓库已验证的全套冻结后才干净：
+   *   · URL 带 `ambient=0&weather=clear&shadows=0&reflect=0&skybox=0&stats=0`（关落叶/雨/阴影/倒影）；
+   *   · `setInterval` 钉 `physics.pos` + yaw/pitch（不只写一次）；
+   *   · 冻 `viewBob.update` / `_stepLift.update`（相机 y 还在叠它们）；
+   *   · 海面喂 dt=0、昼夜 update 空转。
+   * 全套后实测：**背景噪声 0 px、同姿态重复 IoU = 1.000000**，
+   * A/B 实测 IoU **1.000000 / 0.999835 / 0.999782**（静止 / 挥动中段 / 跑动 bob），
+   * 差异像素 **0 / 2 / 5** 个（边缘 MSAA 量子），重心偏差 **0 / 0.016 / 0.023 px**。
+   *
+   * 阀取 IoU > 0.999 与重心 < 0.1px：实测两侧都不贴线，而两种半吊子实现
+   *（只缩几何 556.8px / 只缩位移 46874px）会把它打到 IoU < 0.5。
+   */
+  test.setTimeout(180_000);
+  await page.goto('/?seed=12345&vd=2&shadows=0&reflect=0&ambient=0&weather=clear&stats=0&skybox=0');
+  await page.waitForFunction(() => window.__MC_GAME__?.worldReady === true, null, { timeout: 90_000 });
+  await page.waitForFunction(() => {
+    const s = window.__MC_GAME__.scheduler.stats();
+    return s.meshInflight === 0 && s.meshQueued === 0 && s.uploadQueue === 0;
+  }, null, { timeout: 60_000, polling: 300 });
+  await page.waitForTimeout(800);
+
+  const r = await page.evaluate(async () => {
+    const g = window.__MC_GAME__;
+    const arm = g.viewArm;
+    const pl = g.player;
+    g.setVisualStyle('noon');
+    for (const el of document.querySelectorAll('#hud-root > *, #crosshair, #settings-btn')) el.style.display = 'none';
+    // 钉玩家（interval，同 ignis-spike 口径）—— 只写一次会被物理重新推进
+    const p = pl.physics.pos;
+    const px = p.x; const py = p.y; const pz = p.z;
+    clearInterval(window.__ARM_PIN__);
+    window.__ARM_PIN__ = setInterval(() => {
+      pl.physics.pos.x = px; pl.physics.pos.y = py; pl.physics.pos.z = pz;
+      pl.physics.vel.x = 0; pl.physics.vel.y = 0; pl.physics.vel.z = 0;
+      pl.yaw = 0; pl.pitch = -0.2;
+    }, 16);
+    const froze = {};
+    if (pl.viewBob?.update) { pl.viewBob.update = () => {}; froze.bob = true; }
+    if (pl._stepLift?.update) { pl._stepLift.update = () => {}; froze.step = true; }
+    if (g.ocean?.update) { const o = g.ocean.update.bind(g.ocean); g.ocean.update = (c, dt) => o(c, 0); froze.ocean = true; }
+    if (g.dayNight?.update) { g.dayNight.update = () => {}; froze.day = true; }
+    pl.keys.clear();
+    await new Promise((res) => setTimeout(res, 1200));
+    const frame = () => new Promise((res) => requestAnimationFrame(res));
+    const grab = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const cv = g.renderer.domElement;
+      const c = document.createElement('canvas');
+      c.width = cv.width; c.height = cv.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(cv, 0, 0);
+      res({ w: c.width, h: c.height, d: ctx.getImageData(0, 0, c.width, c.height).data });
+    })));
+    const maskOf = (on, off) => {
+      const m = new Uint8Array(on.w * on.h);
+      let n = 0; let sx = 0; let sy = 0;
+      for (let y = 0; y < on.h; y++) {
+        for (let x = 0; x < on.w; x++) {
+          const i = (on.w * y + x) * 4;
+          const d = Math.abs(on.d[i] - off.d[i]) + Math.abs(on.d[i + 1] - off.d[i + 1])
+            + Math.abs(on.d[i + 2] - off.d[i + 2]);
+          if (d > 8) { m[on.w * y + x] = 1; n++; sx += x; sy += y; }
+        }
+      }
+      return { m, n, cx: n ? sx / n : 0, cy: n ? sy / n : 0 };
+    };
+    const cmp = (A, B) => {
+      let inter = 0; let onlyA = 0; let onlyB = 0;
+      for (let k = 0; k < A.m.length; k++) {
+        if (A.m[k] && B.m[k]) inter++;
+        else if (A.m[k]) onlyA++;
+        else if (B.m[k]) onlyB++;
+      }
+      const union = inter + onlyA + onlyB;
+      return {
+        // 两侧都空 ⇒ IoU 记 0（不是 1）：「没手臂」不得被读成「完全一致」
+        iou: union ? inter / union : 0,
+        centroidGap: Math.hypot(A.cx - B.cx, A.cy - B.cy),
+        nA: A.n, nB: B.n, diffPx: onlyA + onlyB,
+      };
+    };
+    // 背景噪声底：藏手臂后连拍两张整帧
+    arm.mesh.visible = false;
+    for (let i = 0; i < 3; i++) await frame();
+    const bg1 = await grab();
+    const bg2 = await grab();
+    let bgDiff = 0;
+    for (let i = 0; i < bg1.d.length; i += 4) {
+      const d = Math.abs(bg1.d[i] - bg2.d[i]) + Math.abs(bg1.d[i + 1] - bg2.d[i + 1])
+        + Math.abs(bg1.d[i + 2] - bg2.d[i + 2]);
+      if (d > 8) bgDiff++;
+    }
+    arm.mesh.visible = true;
+    for (let i = 0; i < 3; i++) await frame();
+    const armMask = async () => {
+      const on = await grab();
+      arm.mesh.visible = false;
+      for (let i = 0; i < 3; i++) await frame();
+      const off = await grab();
+      arm.mesh.visible = true;
+      for (let i = 0; i < 3; i++) await frame();
+      return maskOf(on, off);
+    };
+    const S = arm.mesh.scale.x;
+    const out = [];
+    const origApply = arm._apply.bind(arm);
+    for (const pose of [
+      { name: 'rest', swing: 1, ph: 0, amp: 0 },
+      { name: 'swing0.3', swing: 0.3, ph: 0, amp: 0 },
+      { name: 'bob', swing: 1, ph: 1.1, amp: 1 },
+    ]) {
+      arm.drawProgress = 1;
+      arm.swingElapsed = pose.swing * 0.1;
+      arm.update(0, { bobPhase: pose.ph, bobAmp: pose.amp });
+      // 冻住姿态写入（**不停帧循环** —— 停了 Worker 重网格不发布）
+      arm._apply = () => {};
+      const sp = arm.mesh.position.clone(); const ss = arm.mesh.scale.clone();
+      const noise = cmp(await armMask(), await armMask());
+      const A = await armMask();
+      arm.mesh.position.copy(sp).multiplyScalar(1 / S);
+      arm.mesh.scale.set(1, 1, 1);
+      arm.mesh.updateMatrix(); arm.mesh.updateMatrixWorld(true);
+      for (let i = 0; i < 3; i++) await frame();
+      const B = await armMask();
+      arm.mesh.position.copy(sp); arm.mesh.scale.copy(ss);
+      arm.mesh.updateMatrix(); arm.mesh.updateMatrixWorld(true);
+      for (let i = 0; i < 3; i++) await frame();
+      const A2 = await armMask();
+      arm._apply = origApply;
+      out.push({ name: pose.name, noise, ab: cmp(A, B), ab2: cmp(A2, B) });
+    }
+    clearInterval(window.__ARM_PIN__);
+    return { S, froze, bgDiff, out };
+  });
+
+  expect(r.S, '视图缩放须已生效').toBeCloseTo(0.35, 6);
+  expect(r.froze.bob && r.froze.step && r.froze.ocean && r.froze.day,
+    '前提：四个动态源须都冻上').toBe(true);
+  // 噪声底守卫：背景不干净时本条零判别力，必须先报出来
+  expect(r.bgDiff, `背景噪声底须为 0（否则 A/B 不可信），实测 ${r.bgDiff} px`).toBe(0);
+  for (const p of r.out) {
+    expect(p.noise.iou, `${p.name} 噪声底：同姿态重复取样须 IoU=1`).toBe(1);
+    expect(p.ab.nA, `${p.name} 前提：须有手臂像素`).toBeGreaterThan(2000);
+    expect(p.ab.iou, `${p.name} 缩放前后掩膜 IoU 须 >0.999，实测 ${p.ab.iou}`).toBeGreaterThan(0.999);
+    expect(p.ab.centroidGap, `${p.name} 重心偏差须 <0.1px，实测 ${p.ab.centroidGap}`).toBeLessThan(0.1);
+    // 交替对照（A→B→A）：排除顺序效应
+    expect(p.ab2.iou, `${p.name} 交替回到 A 后 IoU 仍须 >0.999，实测 ${p.ab2.iou}`).toBeGreaterThan(0.999);
+  }
+});
+
+test('手臂贴墙不被墙面裁掉（v3.60 视图缩放：真游戏页差分像素）', async ({ page }) => {
+  /**
+   * 用户 2026-11-30：「玩家向前靠近前面的方块，手臂就会埋进去……穿模前面的方块了」。
+   *
+   * ## 为什么必须在真游戏页测
+   *
+   * 穿模是**手臂与场景深度缓冲**的关系，Node 侧只能算几何、算不到「谁遮住谁」。
+   * 判据 = **同一姿态下只改玩家离墙远近**，数手臂的差分像素（on=有手臂 / off=藏手臂）。
+   *
+   * ## 缩放前的实测（本仓缺陷态，seed 12345 石墙）
+   *
+   * | 离墙 | 手臂像素 |
+   * |---|---|
+   * | 3.0 格 | 41446 |
+   * | 0.5 格 | 9450 |
+   * | 0.2 格 | **0**（整条手臂消失）|
+   * | 0（贴墙）| **0** |
+   *
+   * 缩放后实测：3.0/1.0/0.5/0.2 格均 **41199**（与远处逐像素同量），贴墙 **17815**。
+   *
+   * ⚠️ **阈取「离墙 0.2 格仍保留远处的一半以上」**：缺陷态是 0，缩放后是 100%；
+   * 取 50% 两侧都不贴线，且能抓「只缩了一点（s≥0.6）」的部分修复。
+   * ⚠️ **不能只判「贴墙时 > 0」**：那对「只缩到 s=0.9」也绿（残留 0.6 格穿模）。
+   */
+  test.setTimeout(180_000);
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    const g = window.__MC_GAME__;
+    const pl = g.player;
+    // 冻住动态源（同 Tier 4 口径）：日夜漂移 + 海面波纹 + HUD
+    g.setVisualStyle('noon');
+    g.ocean.update = () => {};
+    for (const el of document.querySelectorAll('#hud-root > *, #crosshair, #settings-btn')) el.style.display = 'none';
+    const frame = () => new Promise((res) => requestAnimationFrame(res));
+    const grab = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const cv = g.renderer.domElement;
+      const c = document.createElement('canvas');
+      c.width = cv.width; c.height = cv.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(cv, 0, 0);
+      res(ctx.getImageData(0, 0, c.width, c.height).data);
+    })));
+
+    // 造一面石墙（玩家朝 −Z）
+    pl.setTestAim([0, 0, -1]);
+    await frame();
+    const p0 = pl.physics.pos;
+    const bx = Math.floor(p0.x);
+    const by = Math.floor(p0.y);
+    const wallZ = Math.floor(p0.z) - 3;
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dy = -1; dy <= 4; dy++) {
+        g.editor.setBlock({ x: bx + dx, y: by + dy, z: wallZ, id: g.registry.idOf('stone') });
+      }
+    }
+    await new Promise((res) => setTimeout(res, 900));
+    const wallFace = wallZ + 1;
+    const setGap = (gap) => {
+      pl.physics.pos.z = wallFace + 0.3 + gap;   // 0.3 = 玩家 AABB 半宽
+      pl.physics.vel.x = 0; pl.physics.vel.y = 0; pl.physics.vel.z = 0;
+      pl.setTestAim([0, 0, -1]);
+    };
+    const arm = g.viewArm;
+    const countArm = async () => {
+      const on = await grab();
+      arm.mesh.visible = false;
+      await new Promise((res) => setTimeout(res, 200));
+      const off = await grab();
+      arm.mesh.visible = true;
+      let n = 0;
+      for (let i = 0; i < on.length; i += 4) {
+        const d = Math.abs(on[i] - off[i]) + Math.abs(on[i + 1] - off[i + 1]) + Math.abs(on[i + 2] - off[i + 2]);
+        if (d > 8) n++;
+      }
+      return n;
+    };
+    const measure = async (gap) => {
+      setGap(gap);
+      for (let i = 0; i < 20; i++) await frame();
+      return countArm();
+    };
+    const far = await measure(3.0);
+    const mid = await measure(0.5);
+    const near = await measure(0.2);
+    const touch = await measure(0.0);
+    return { far, mid, near, touch, wallFace, scale: arm.mesh.scale.x };
+  });
+
+  // 前提：远处确实有手臂（防「根本没画」使下面的比值恒真）
+  expect(r.far, `远处须测到手臂像素，实测 ${r.far}`).toBeGreaterThan(2000);
+  expect(r.scale, '视图缩放须已生效（mesh.scale = 0.35）').toBeCloseTo(0.35, 6);
+  // ① 离墙 0.5 格：缩放前实测 9450/41446 = 22.8%，缩放后 100%
+  expect(r.mid / r.far,
+    `离墙 0.5 格时手臂须几乎完整（>90%），实测 ${(r.mid / r.far * 100).toFixed(1)}%（缩放前 22.8%）`)
+    .toBeGreaterThan(0.9);
+  // ② 离墙 0.2 格：缩放前实测 **0**（整条消失），缩放后 100%
+  expect(r.near / r.far,
+    `离墙 0.2 格时手臂须保留一半以上（>50%），实测 ${(r.near / r.far * 100).toFixed(1)}%（缩放前 0%）`)
+    .toBeGreaterThan(0.5);
+  // ③ 真正贴墙：仍有可辨的手臂（缩放前 0）。
+  // 实测 17815/41199 = 43.2%；阀 20% 两侧不贴线。残留的 0.123 格穿模只吃掉远端一小截。
+  expect(r.touch / r.far,
+    `贴墙时手臂仍须可辨（>20%），实测 ${(r.touch / r.far * 100).toFixed(1)}%（缩放前 0%）`)
+    .toBeGreaterThan(0.2);
 });
 
 test('手臂不投影（castShadow=false），且只给 camera 增 1 个节点', async ({ page }) => {
