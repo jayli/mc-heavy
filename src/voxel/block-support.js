@@ -24,7 +24,8 @@
 import { WORLD_MIN_Y, WORLD_MAX_Y } from './constants.js';
 
 /** 贴墙方向表（meta 索引 → [dx, dz]）。火把 meta−1、梯子 meta&3 共用。 */
-const WALL_DIRS = Object.freeze([[1, 0], [-1, 0], [0, 1], [0, -1]]);
+/** 附着方向表（meta 索引）。**mesher 的 ladder 基准档与本表 [0] 必须同口径**（+x）。 */
+export const WALL_DIRS = Object.freeze([[1, 0], [-1, 0], [0, 1], [0, -1]]);
 
 /**
  * 方块名 → 支撑类型。**唯一权威**（消费方：WorldEditor 的邻居传播）。

@@ -780,3 +780,85 @@ test('flight: 顶到天花板不退出飞行（撞头 ≠ 落地）', () => {
   assertTrue(p.flying, '顶到天花板仍须保持飞行态');
   assertTrue(p.pos.y < 6 - 1.7, `被天花板挡住（脚底 + 1.8 ≤ 6），y=${p.pos.y}`);
 });
+
+// ---------------------------------------------------------------------------
+// 梯子攀爬（2026-11-29，用户实玩报告「上下移动的逻辑你没有迁移过来」）
+// ---------------------------------------------------------------------------
+
+/** 造一根梯子柱：墙在 x=7，梯子贴在其 +x 面（x=8），y=1..8 */
+function makeLadderWorld() {
+  const { world, reg } = makeWorld();
+  const col = world.getColumn(0, 0);
+  const ladder = reg.idOf('native_ladder');
+  const stone = reg.idOf('stone');
+  for (let y = 1; y <= 8; y++) {
+    col.blocks[blockIndex(7, y, 8)] = stone;
+    col.blocks[blockIndex(8, y, 8)] = ladder;
+    col.meta[blockIndex(8, y, 8)] = 1;   // meta 1 = 贴 −x 墙（墙在 x=7）
+  }
+  return { world, reg, ladder };
+}
+
+test('梯子: climbTable 由 blocks-data 派生（唯一权威，不在 physics 写第二份清单）', () => {
+  const { reg, ladder } = makeLadderWorld();
+  assertNotNull(reg.climbTable, 'registry 必须派生 climbTable');
+  assertEqual(reg.climbTable[ladder], 1, 'native_ladder 必须可爬');
+  assertEqual(reg.climbTable[reg.idOf('vine')], 0, '既有 vine 本轮不改（用户裁定只做梯子）');
+  assertEqual(reg.climbTable[reg.idOf('stone')], 0, '石头不可爬');
+});
+
+test('梯子: 无输入时缓慢下滑（上游 cv = −1.6），不是自由落体', () => {
+  const { world } = makeLadderWorld();
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 8.5, y: 6, z: 8.5 };
+  p.climbInput = 0;          // 什么都不按
+  p.vel.y = 0;
+  const y0 = p.pos.y;
+  for (let i = 0; i < 30; i++) p.step(1 / 60);   // 0.5s
+  const dy = p.pos.y - y0;
+  // 上游：−1.6 格/秒 ⇒ 0.5s 约 −0.8；自由落体（GRAVITY≈−30）会是 −3.75 左右
+  assertTrue(dy < -0.5 && dy > -1.1, `0.5s 应下滑约 0.8 格（实测 ${dy.toFixed(3)}）`);
+  assertTrue(Math.abs(p.vel.y - (-1.6)) < 0.05, `下滑速度须钳在 −1.6（实测 ${p.vel.y}）`);
+});
+
+test('梯子: 上爬输入 +2.3 格/秒（W 或空格）', () => {
+  const { world } = makeLadderWorld();
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 8.5, y: 3, z: 8.5 };
+  p.climbInput = 1;
+  const y0 = p.pos.y;
+  for (let i = 0; i < 30; i++) p.step(1 / 60);
+  const dy = p.pos.y - y0;
+  assertTrue(dy > 0.9 && dy < 1.4, `0.5s 应上爬约 1.15 格（实测 ${dy.toFixed(3)}）`);
+});
+
+test('梯子: 悬停输入 0 位移（Shift 抓稳，不是往下推）', () => {
+  const { world } = makeLadderWorld();
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 8.5, y: 5, z: 8.5 };
+  p.climbInput = null;       // null = 悬停（区别于 0 = 无输入下滑）
+  for (let i = 0; i < 60; i++) p.step(1 / 60);
+  assertTrue(Math.abs(p.pos.y - 5) < EPS, `悬停必须原地不动（实测 y=${p.pos.y}）`);
+});
+
+test('梯子: 离开梯子格立刻恢复重力（攀爬态不得粘住玩家）', () => {
+  const { world } = makeLadderWorld();
+  const p = new PlayerPhysics(world);
+  // 梯子只到 y=8；放到 y=12 的空中（同 x/z，但无梯子）
+  p.pos = { x: 8.5, y: 12, z: 8.5 };
+  p.climbInput = 1;          // 即便仍按着上爬
+  const y0 = p.pos.y;
+  for (let i = 0; i < 30; i++) p.step(1 / 60);
+  assertTrue(p.pos.y < y0 - 1, `无梯子处必须自由落体（实测 dy=${(p.pos.y - y0).toFixed(3)}）`);
+});
+
+test('梯子: 飞行态优先于攀爬（两个模态互斥）', () => {
+  const { world } = makeLadderWorld();
+  const p = new PlayerPhysics(world);
+  p.pos = { x: 8.5, y: 5, z: 8.5 };
+  p.flying = true;
+  p.climbInput = 0;
+  p.moveVertical(0);
+  for (let i = 0; i < 30; i++) p.step(1 / 60);
+  assertTrue(Math.abs(p.pos.y - 5) < 0.05, `飞行态在梯子上仍悬停（不被 climb 的 −1.6 拖下去）`);
+});

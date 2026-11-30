@@ -274,3 +274,87 @@ test('放置朝向: 算出的 meta 与支撑判据自洽（同一份方向表）
       `${name} 放置算出的 meta=${m} 必须与支撑判据自洽（否则放下去立刻掉）`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// 梯子：贴墙几何 + 攀爬（2026-11-29，用户实玩报告）
+// ---------------------------------------------------------------------------
+
+test('梯子: 几何必须是贴墙单片，不是居中交叉草片（用户报告「像枯草」）', async () => {
+  // ☠️ 用户 2026-11-29：「你把梯子方块实现成类似枯草方块一样的非实心方块了」。
+  // 实测根因：blocks-data 声明 geometry:'vine'，而 TEMPLATES.vine = crossQuads(0.8,0,1)
+  //   ⇒ **2 片交叉、x/z ∈ [0.1,0.9] 居中**，与 flower（crossQuads(0.7,…)）同族。
+  // 判据取真实模板顶点，不看截图 —— 「像不像草」屏幕像素零判别力。
+  const { TEMPLATES } = await import('../mesh/mesher.js');
+  const reg = makeRegistry();
+  const def = BLOCKS.find((b) => b.name === 'native_ladder');
+  const t = TEMPLATES[def.geometry];
+  assertTrue(!!t, `梯子的 geometry '${def.geometry}' 必须有模板`);
+  assertEqual(t.length, 1, '梯子必须是单片 quad（vine 是 2 片交叉）');
+  // 单片必须**贴墙**：某一水平轴恒为 1/16 或 15/16（距墙 1/16），而不是居中
+  const flat = t[0].v.flat();
+  const xs = [], zs = [];
+  for (let i = 0; i < flat.length; i += 3) { xs.push(flat[i]); zs.push(flat[i + 2]); }
+  const spanX = Math.max(...xs) - Math.min(...xs);
+  const spanZ = Math.max(...zs) - Math.min(...zs);
+  const flushX = spanX < 1e-6, flushZ = spanZ < 1e-6;
+  assertTrue(flushX || flushZ, `必须有一轴厚度为 0（单片贴墙）；实测 spanX=${spanX} spanZ=${spanZ}`);
+  const plane = flushX ? xs[0] : zs[0];
+  assertTrue(Math.abs(plane - 1 / 16) < 1e-6 || Math.abs(plane - 15 / 16) < 1e-6,
+    `片面必须距墙 1/16（实测 ${plane}）—— 居中的 0.1/0.9 是草片`);
+});
+
+test('梯子: 四档 meta 各自贴对应墙面（朝向只能实测定，不能推）', async () => {
+  const { TEMPLATES } = await import('../mesh/mesher.js');
+  const { WALL_DIRS } = await import('../voxel/block-support.js');
+  const def = BLOCKS.find((b) => b.name === 'native_ladder');
+  const base = TEMPLATES[def.geometry];
+  assertTrue(!!base, '梯子模板存在');
+  // 基准档（meta 0）贴 +x 墙 ⇒ 片面 x = 15/16；其余三档由 orientation 旋转产出。
+  // 这里钉住「基准档贴 +x」与 WALL_DIRS[0] 一致 —— 两者必须是同一张表。
+  assertEqual(WALL_DIRS[0].join(','), '1,0', 'WALL_DIRS[0] 必须是 +x（与几何基准档同口径）');
+  const flat = base[0].v.flat();
+  const xs = [];
+  for (let i = 0; i < flat.length; i += 3) xs.push(flat[i]);
+  assertTrue(Math.max(...xs) - Math.min(...xs) < 1e-6, '基准档必须是 x 恒定（贴 +x 墙）');
+  assertTrue(Math.abs(xs[0] - 15 / 16) < 1e-6, `基准档 x 必须 15/16（实测 ${xs[0]}）`);
+});
+
+test('梯子: 四档 meta 用真实 mesher 实测，各贴对应墙面（不是推的）', async () => {
+  // ☠️ 实测抓到的真缺陷：WALL_DIRS 是 [+x,−x,+z,−z]，而 mesher 的 rotateOffset
+  // 把基准 +x 依次转到 [+x,−z,−x,+z] —— **两套顺序不同**。直接用 meta&3 当 orient
+  // 会让 meta1 的片面跑到 z=8.063 而非 x=8.063（贴错墙）。
+  // 火把是中心对称细柱所以没暴露；梯子是单片，方向错立刻可见。
+  // 判据必须走**真实 buildSectionMesh**，不能只查模板（模板只有基准档）。
+  const { buildSectionMesh } = await import('../mesh/mesher.js');
+  const { WALL_DIRS } = await import('../voxel/block-support.js');
+  const reg = makeRegistry();
+  const lid = reg.idOf('native_ladder'), stone = reg.idOf('stone');
+  const vIdx = (dx, dy, dz) => dx + dz * 18 + dy * 324;
+  for (let meta = 0; meta < 4; meta++) {
+    const data = new Uint16Array(18 * 18 * 18);
+    const light = new Uint8Array(18 * 18 * 18).fill(0xF0);
+    const m = new Uint8Array(18 * 18 * 18);
+    const d = WALL_DIRS[meta];
+    data[vIdx(9 + d[0], 2, 9 + d[1])] = stone;
+    data[vIdx(9, 2, 9)] = lid;
+    m[vIdx(9, 2, 9)] = meta;
+    const r = buildSectionMesh({ data, light, missing: false, meta: m }, reg, {}, 0, 0, 0);
+    const c = r.cutout;
+    assertEqual(c.vertexCount, 4, `meta${meta} 梯子必须是单片 4 顶点`);
+    const pos = c.positions;
+    const xs = [], zs = [];
+    for (let i = 0; i < pos.length; i += 3) { xs.push(pos[i]); zs.push(pos[i + 2]); }
+    const spanX = Math.max(...xs) - Math.min(...xs);
+    const spanZ = Math.max(...zs) - Math.min(...zs);
+    // 墙在 +x/−x ⇒ 片面 x 恒定；墙在 +z/−z ⇒ 片面 z 恒定
+    if (d[0] !== 0) {
+      assertTrue(spanX < 1e-6, `meta${meta} 墙在 x 侧，片面必须 x 恒定（实测 spanX=${spanX}）`);
+      const want = d[0] > 0 ? 8 + 15 / 16 : 8 + 1 / 16;
+      assertTrue(Math.abs(xs[0] - want) < 1e-6, `meta${meta} 片面 x 须 ${want}（实测 ${xs[0]}）`);
+    } else {
+      assertTrue(spanZ < 1e-6, `meta${meta} 墙在 z 侧，片面必须 z 恒定（实测 spanZ=${spanZ}）`);
+      const want = d[1] > 0 ? 8 + 15 / 16 : 8 + 1 / 16;
+      assertTrue(Math.abs(zs[0] - want) < 1e-6, `meta${meta} 片面 z 须 ${want}（实测 ${zs[0]}）`);
+    }
+  }
+});

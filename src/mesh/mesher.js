@@ -456,6 +456,41 @@ const SNOW_SIDE_REGION = [0, 1 - 16 / 16, 1, 1 - 14 / 16];
 TEMPLATES.snow_layer = boxQuads(0, 0, 0, 1, 0.125, 1)
   .map((q) => ({ ...q, uvRegion: (q.face === 2 || q.face === 3) ? undefined : SNOW_SIDE_REGION }));
 
+// 梯子：**单片贴墙**，距墙 1/16（上游 mesher.js case 'ladder' 的 `off = 1/16`）。
+//
+// ☠️ **为什么不能用 `vine`**（用户 2026-11-29 实玩报告「实现成类似枯草方块」）：
+//   `vine = crossQuads(0.8,0,1)` 是 **2 片交叉、x/z ∈ [0.1,0.9] 居中**，与 flower 同族。
+//   实测：quad 数 2、spanX=0.8、spanZ=0.8 ⇒ 根本不贴任何墙面。
+//   支撑规则 `native_ladder:'wall'` 本就是对的，**错的是渲染几何没跟着 meta 走**。
+//
+// 只定义 **meta 0（贴 +x 墙）** 一档基准，其余三档由既有 orientation 旋转路径产出
+// （与台阶/栏杆同手法，不写第二份旋转公式 —— 红线 1）。
+// ⚠️ 顶点序照 `FACE_VERTICES[0]`（+X 面）：(y,z) 序 (0,0),(1,0),(1,1),(0,1)，
+//   否则贴图横躺（crossQuads 注释里记的同一条坑）。x 恒为 15/16。
+// ⚠️ `ds:true` 双面：玩家从墙外侧看过来也要可见（上游 emitQuad 末参 true 同口径）。
+TEMPLATES.ladder = [
+  { v: [[15 / 16, 0, 0], [15 / 16, 1, 0], [15 / 16, 1, 1], [15 / 16, 0, 1]], face: 0, ds: true },
+];
+
+/**
+ * 附着类几何的 **meta → orient 重映射**（2026-11-29）。
+ *
+ * ☠️ **为什么必须有这张表**：`block-support.js` 的 `WALL_DIRS` 是
+ * `[[1,0],[-1,0],[0,1],[0,-1]]`（+x, −x, +z, −z），而本文件的 `rotateOffset`
+ * 把基准 +x 依次转到 **[+x, −z, −x, +z]** —— **两套顺序不同**。
+ * 直接用 `meta & 3` 当 orient 会让梯子贴错墙（实测 meta1 的片面跑到 z=8.063 而非 x=8.063）。
+ *
+ * ⚠️ **火把为什么没暴露这个问题**：它的几何是**中心对称细柱**，转到哪一面看起来都一样；
+ * 梯子是**单片**，方向错了立刻可见。这就是「朝向映射只能实测定」那条红线的又一例。
+ *
+ * 值由 `rotateOffset` 实测反解（不是推导）：meta0→o0 / meta1→o2 / meta2→o3 / meta3→o1。
+ * ⚠️ 不改 `rotateOffset` 本体 —— 它是台阶/栏杆/床等**全部**既有朝向的唯一权威，
+ * 改它会静默旋转世界里所有既有建筑。
+ */
+const ATTACH_ORIENT = Object.freeze({
+  ladder: Object.freeze([0, 2, 3, 1]),
+});
+
 // mc-lite 材质为 DoubleSide 的立方体方块（MaterialManager 注册 side 字段）：
 // 原本唯一成员是 realistic_oak_leaves。
 //
@@ -625,7 +660,9 @@ export function buildSectionMesh(view, registry, atlasMeta, _cx, _sy, _cz) {
         const geom = registry.geometryNameOf(id);
         const template = TEMPLATES[geom];
         // 朝向：meta 低 2 位（view 未打包 meta 时兜底 0——旧调用方/单测）
-        const orient = meta ? (meta[viewIdx(vx, vy, vz)] & 3) : 0;
+        // ⚠️ **附着类几何需 meta→orient 重映射**，见 ATTACH_ORIENT 注释。
+        const rawOrient = meta ? (meta[viewIdx(vx, vy, vz)] & 3) : 0;
+        const orient = ATTACH_ORIENT[geom] ? ATTACH_ORIENT[geom][rawOrient] : rawOrient;
         if (template) {
           const selfLight = light[viewIdx(vx, vy, vz)];
           let emitted = 0;

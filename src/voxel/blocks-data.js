@@ -314,7 +314,13 @@ export const BLOCKS = [
   //   ladder：meta &3 索引同一张表（0..3，无「地上」档）
   //   两者 `orientationModes:0` —— 不由玩家朝向派生，而由命中面法线定。
   {"name":"native_torch","solid":false,"opaque":false,"cullMode":"cutout","emissive":14,"orientationModes":0,"geometry":"torch","shadowCast":false},
-  {"name":"native_ladder","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"vine","shadowCast":false},
+  // ⚠️ **geometry 是 `ladder` 不是 `vine`**（用户 2026-11-29：「实现成类似枯草方块」）：
+  //   vine 是居中交叉双片（像草），ladder 是距墙 1/16 的单片。支撑规则 'wall' 本就对。
+  // ⚠️ **`solid:false` 保持不变**：梯子本就该非实心（玩家要能站进去）——
+  //   用户抱怨的是「几何形状像草」，不是 solid 标志位。上游也是 solid:false + climb:true。
+  // ⚠️ **`climb:true`**：物理侧的唯一攀爬权威（registry 派生 climbTable）。
+  //   既有 `vine` 本轮**不动**（用户裁定只做梯子）。
+  {"name":"native_ladder","solid":false,"opaque":false,"climb":true,"cullMode":"cutout","orientationModes":0,"geometry":"ladder","shadowCast":false},
   {"name":"native_furnace","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
   {"name":"native_furnace_lit","solid":true,"cullMode":"opaque","emissive":13,"orientationModes":4,"geometry":"box"},
   {"name":"native_crafting_table","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},

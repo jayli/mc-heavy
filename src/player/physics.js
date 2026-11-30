@@ -4,6 +4,15 @@ import { WORLD_HEIGHT } from '../voxel/constants.js';
 const PLAYER_WIDTH = 0.6;
 const PLAYER_HEIGHT = 1.8;
 const GRAVITY = -24.0;
+/**
+ * 攀爬速度（2026-11-29，上游 MineJS `js/player.js:131-136` 逐位值）。
+ * ⚠️ 三档语义**互不相同**，不要合并：
+ *   上爬 2.3（W 或空格）· 悬停 0（Shift 抓稳）· 无输入 −1.6（缓慢下滑，不是自由落体）。
+ * ⚠️ Shift 在梯子上是「抓稳」而**不是**飞行态的「下降」—— 两个模态互斥，
+ *   `flying` 分支在攀爬之前早退（上游同序）。
+ */
+const CLIMB_UP = 2.3;
+const CLIMB_DOWN = -1.6;
 const JUMP_FORCE = 10.0;
 const SPEED = 8.0;
 /**
@@ -100,6 +109,15 @@ export class PlayerPhysics {
     this.vel = { x: 0, y: 0, z: 0 };
     this.onGround = false;
     this.inWater = false;
+    /**
+     * 攀爬输入（由 `Player._applyInput` 每帧喂）：
+     *   `1` = 上爬（W/空格）· `null` = 悬停（Shift）· `0` = 无输入（缓慢下滑）。
+     * ⚠️ **`null` 与 `0` 语义不同**，不得用 `|| 0` 归一 —— 那会把「抓稳」变成「下滑」。
+     * 不在梯子格上时本字段被忽略。
+     */
+    this.climbInput = 0;
+    /** 本步是否处于攀爬态（诊断/测试可读；唯一权威在 step 内逐帧重算） */
+    this.climbing = false;
     /**
      * 飞行态（spec §4.1：**唯一权威在本类**，`Player` 不复制一份）。`true` 时 `step()` 走
      * `_stepFlying()`（零重力 + 恒定垂直速度），并且飞行中 `onGround` 恒为 false。
@@ -232,12 +250,25 @@ export class PlayerPhysics {
   step(dt) {
     // 先把玩家从 Boss 身体盒里推出来（若被罩住）：否则下面的移动会因 `_collides()` 恒真而四轴冻结
     this._ejectFromBoss(dt);
-    if (this.flying) { this._stepFlying(dt); return; }
+    if (this.flying) { this._stepFlying(dt); this.climbing = false; return; }
     const w = this.world;
     this.inWater = w.getBlockId(Math.floor(this.pos.x), Math.floor(this.pos.y + 0.5), Math.floor(this.pos.z)) === w.registry.idOf('water');
-    const gravity = this.inWater ? GRAVITY * 0.4 : GRAVITY;
-    this.vel.y += gravity * dt;
-    if (this.inWater) { this.vel.y = Math.max(this.vel.y, -4); }
+    // 攀爬判定（上游 player.js:90）：**脚部 y+0.1 与中部 y+0.9 两点取样**，不是只看脚。
+    // 只看脚会让「头已进梯子格但脚还在下面」时爬不动（半格错位）。
+    // ⚠️ 权威是 registry.climbTable（由 blocks-data 的 `climb:true` 派生），
+    //    这里**不写方块名清单**（红线 1）。
+    const ct = w.registry.climbTable;
+    const fx = Math.floor(this.pos.x), fz = Math.floor(this.pos.z);
+    this.climbing = !!(ct && (ct[w.getBlockId(fx, Math.floor(this.pos.y + 0.1), fz)]
+      || ct[w.getBlockId(fx, Math.floor(this.pos.y + 0.9), fz)]));
+    if (this.climbing) {
+      // 竖直速度由输入直接给，**跳过重力**（上游 `P.vel[1] = cv`）。
+      this.vel.y = this.climbInput === null ? 0 : (this.climbInput > 0 ? CLIMB_UP : CLIMB_DOWN);
+    } else {
+      const gravity = this.inWater ? GRAVITY * 0.4 : GRAVITY;
+      this.vel.y += gravity * dt;
+      if (this.inWater) { this.vel.y = Math.max(this.vel.y, -4); }
+    }
     const drag = this.horizontalDrag;
     // 分轴移动 + 碰撞
     this._moveAxis(this.vel.x * dt * drag, 0);

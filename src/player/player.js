@@ -1047,7 +1047,20 @@ export class Player {
       const up = k.has('Space') ? 1 : 0;
       const down = (k.has('ShiftLeft') || k.has('ShiftRight')) ? 1 : 0;
       this.physics.moveVertical(up - down);
-    } else if (k.has('Space')) this.physics.jump();
+    } else if (this.physics.climbing) {
+      // 梯子攀爬（上游 player.js:131-136 逐位口径）：
+      //   W 或空格 = 上爬 · Shift = 抓稳悬停 · 什么都不按 = 缓慢下滑。
+      // ⚠️ **Shift 在这里是「悬停」而不是飞行态的「下降」** —— 两个模态互斥。
+      // ⚠️ **悬停用 `null` 而不是 0**：physics 侧 `0` 是「无输入→下滑」，
+      //   写 0 会让按住 Shift 的玩家持续下滑（判据会红）。
+      // ⚠️ W 同时仍用于上面的 `move()`（水平）—— 上游也是 `keys['KeyW'] || keys['Space']`，
+      //   贴墙时水平分量被碰撞挡住，只剩上爬，这正是 MC 手感。
+      const shift = k.has('ShiftLeft') || k.has('ShiftRight');
+      this.physics.climbInput = shift ? null : ((k.has('KeyW') || k.has('Space')) ? 1 : 0);
+    } else {
+      this.physics.climbInput = 0;
+      if (k.has('Space')) this.physics.jump();
+    }
   }
 
   /**
