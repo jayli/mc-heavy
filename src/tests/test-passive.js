@@ -3,8 +3,9 @@
 // 判据选型：被动生物的核心是「被打会逃跑」与「不会走下悬崖」——
 // 两者都是**行为**，屏幕像素对此零判别力（一只猪站着和跑着在静帧里一样）。
 // 故断言落在 state（mode/fleeUntil/velocity）与位置增量上。
+import * as THREE from 'three';
 import { test } from './runner.js';
-import { assertEqual, assertTrue, assertNotNull } from './assert.js';
+import { assertEqual, assertTrue, assertNotNull, AssertionError } from './assert.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
@@ -14,6 +15,15 @@ import { blockIndex, WORLD_MIN_Y } from '../voxel/constants.js';
 import { PASSIVE, PASSIVE_SPECIES } from '../entities/passive/passive-config.js';
 import { passiveDefinition, PassiveService } from '../entities/passive/passive-system.js';
 import { passiveAgentUpdate } from '../entities/passive/passive-agent.js';
+import { PassiveRenderer } from '../render/passive-renderer.js';
+
+/** 浮点比较（缓动偏移经 exp 衰减后无法精确等于字面量） */
+function assertClose(actual, expected, tol, message = '') {
+  if (!(Math.abs(actual - expected) <= tol)) {
+    throw new AssertionError(
+      `${message ? message + ': ' : ''}Expected ~${expected} (±${tol}), got ${actual}`);
+  }
+}
 
 function makeRegistry() {
   const reg = createRegistry();
@@ -368,4 +378,180 @@ test('终审修复: despawnColumn 必须归还 slot（否则该列再加载后�
   }
   assertEqual(again, 10, 'slot 必须已归还 ⇒ 能再刷满 10 只');
   void first;
+});
+
+// ---------------------------------------------------------------------------
+// 上台阶视觉缓动（v3.61，用户 2026-11-30：「猪羊上台阶是瞬移的，下台阶是缓动的」）
+//
+// 根因与丧尸 v2.39 逐条相同：`physicsStepAabb → tryStepUpAabb` 把脚底**一帧**抬到上一格
+// 整数面（物理必须瞬时，AABB/射线/台阶净空全读 state.position），而渲染器把物理 y 原样
+// 发布成实例平移 ⇒ 画面上就是瞬移。下台阶靠重力天然逐帧下落，所以只有上台阶看着突兀。
+//
+// ☠️ 判据必须落在**实例矩阵**上：只断言 `liftOffsetOf` 时，注入「算对了但 _writeSlot 不加
+//    offset」（= 等价回退到瞬移）仍然全绿（v1.48 玩家晃动 / 丧尸 v2.39 都踩过）。
+// ---------------------------------------------------------------------------
+
+/** 造一个带渲染器的被动生物 fixture（走真实 service.spawn → renderer.sync 链路） */
+function makeLiftFixture(species = 'pig') {
+  const { svc, entities, world, reg, floorY } = makeService();
+  const renderer = new PassiveRenderer({ scene: new THREE.Scene() });
+  return { svc, entities, world, reg, floorY, renderer, species };
+}
+
+/** 取某 id 的 body 部件实例矩阵 y（真实发布值，不是内部量） */
+function matrixYOf(renderer, id, species = 'pig') {
+  const slot = renderer.slotOf(id);
+  const m = new THREE.Matrix4();
+  renderer.meshesBySpecies[species].body.getMatrixAt(slot, m);
+  return m.elements[13];
+}
+
+test('被动生物渲染: 上台阶那一帧渲染 y 滞后于物理 y（不是瞬移）', () => {
+  const { svc, entities, world, reg, floorY, renderer } = makeLiftFixture();
+  // x ≥ 12 做成一整段高台（顶面 floorY+1）—— 孤立一格会让动物登上后又掉回（丧尸侧实测）
+  const stone = reg.idOf('grass');
+  for (let x = 12; x < 40; x++) world.setBlock(x, floorY, 0, stone);
+  const id = svc.spawn([10.5, floorY, 0.5], { species: 'pig' });
+  assertNotNull(id, '前提：出生须成功');
+  // 直接下令往 +X 走（wander/flee 的随机性不该进这条判据）。
+  // ☠️ **yaw 必须同时设成 −π/2**：agent 每帧把水平速度朝 `yaw` 方向重建成
+  //    `(-sin yaw, -cos yaw) × speed` ⇒ 只写 velocity 不写 yaw 时它恒朝 −Z 走，
+  //    永远碰不到 +X 的台阶（本轮实测：400 帧 x 恒 10.5）。
+  const setIntent = () => {
+    const cur = svc.get(id);
+    cur.state = {
+      ...cur.state,
+      // ☠️ **必须给一个 +X 方向的 wanderTarget 且 wanderUntil 钉到未来**：
+      //    agent 每帧重算 `moveYaw = atan2(-dx,-dz)` 并把 yaw 转向它 ⇒ 只写 yaw/velocity
+      //    都会被它转回 −Z（本轮实测：400 帧 x 恒 10.5、速度恒 0）。
+      wanderUntil: 1e9, wanderTarget: [30.5, floorY, 0.5], yaw: -Math.PI / 2,
+      velocity: [PASSIVE_SPECIES.pig.speed, cur.state.velocity[1], 0],
+    };
+  };
+  setIntent();
+
+  let nowMs = 0;
+  renderer.sync(svc.activeEntities(), nowMs, 1 / 120);
+  const y0 = svc.get(id).state.position[1];
+  let stepFrame = -1;
+  for (let i = 0; i < 600 && stepFrame < 0; i++) {
+    setIntent();
+    entities.update(1 / 120, { world, nowMs });
+    nowMs += 1000 / 120;
+    renderer.sync(svc.activeEntities(), nowMs, 1 / 120);
+    if (svc.get(id).state.position[1] > y0 + 0.5) stepFrame = i;
+  }
+  assertTrue(stepFrame > 0, '前提：动物须在窗口内登上台阶（否则本用例无判别力）');
+
+  const physY = svc.get(id).state.position[1];
+  const renderY = renderer.renderYOf(id);
+  assertTrue(renderY < physY - 0.05,
+    `抬升帧渲染 y 须滞后于物理 y（渲染 ${renderY} / 物理 ${physY}）`);
+  assertTrue(renderY >= y0 - 1e-6, `渲染 y 不得落回旧高度以下（${renderY} < ${y0}）`);
+  // **矩阵级**：把 lift 清零后重写同一 slot，得到「无 lift」基准，两者必须拉开
+  const withLift = matrixYOf(renderer, id);
+  renderer._poses[renderer.slotOf(id)].lift.offset = 0;
+  renderer._writeSlot(renderer.slotOf(id), renderer._poses[renderer.slotOf(id)],
+    svc.get(id).state, nowMs, 1 / 120);
+  const noLift = matrixYOf(renderer, id);
+  assertTrue(withLift < noLift - 0.05,
+    `实例矩阵 y 必须含 lift 偏移（含 ${withLift} 须低于无 ${noLift}）`);
+});
+
+test('被动生物渲染: 上台阶后单调上升且 ~240ms 内追平 85%', () => {
+  const { svc, entities, floorY, renderer } = makeLiftFixture();
+  const id = svc.spawn([8.5, floorY, 8.5], { species: 'cow' });
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  // 物理瞬时抬一格（走 manager 的权威写入路径，与 step-up 的效果等价）
+  entities.applyAsyncPose({
+    id, generation: entities.get(id).generation, position: [8.5, floorY + 1, 8.5],
+  });
+  renderer.sync(svc.activeEntities(), 1000 / 120, 1 / 120);
+  let prev = -Infinity;
+  let last = 0;
+  for (let i = 2; i <= 30; i++) {   // 29 帧 @120Hz ≈ 242ms
+    renderer.sync(svc.activeEntities(), i * 1000 / 120, 1 / 120);
+    const y = renderer.renderYOf(id);
+    assertTrue(y >= prev - 1e-9, `须单调上升，第 ${i} 帧 ${y} < ${prev}`);
+    prev = y; last = y;
+  }
+  assertTrue(floorY + 1 - last <= 0.15,
+    `242ms 后残差须 ≤15%，实测还差 ${(floorY + 1 - last).toFixed(4)} 格`);
+  void entities;
+});
+
+test('被动生物渲染: 下台阶立即跟随物理（缓动必须清零，不得拖成悬空）', () => {
+  const { svc, entities, floorY, renderer } = makeLiftFixture();
+  const id = svc.spawn([8.5, floorY, 8.5], { species: 'sheep' });
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  entities.applyAsyncPose({
+    id, generation: entities.get(id).generation, position: [8.5, floorY + 1, 8.5],
+  });
+  renderer.sync(svc.activeEntities(), 100, 1 / 120);
+  assertTrue(renderer.liftOffsetOf(id) !== 0, '前提：上升后须留有滞后');
+  entities.applyAsyncPose({
+    id, generation: entities.get(id).generation, position: [8.5, floorY, 8.5],
+  });
+  renderer.sync(svc.activeEntities(), 200, 1 / 120);
+  assertEqual(renderer.liftOffsetOf(id), 0, '下落须立即清零缓动');
+  assertClose(renderer.renderYOf(id), floorY, 1e-9, '下落帧渲染 y 直接等于物理 y');
+});
+
+test('被动生物渲染: 首帧不做缓动（不出现「从地底升上来」）', () => {
+  const { svc, floorY, renderer } = makeLiftFixture();
+  const id = svc.spawn([8.5, floorY, 8.5], { species: 'pig' });
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  assertEqual(renderer.liftOffsetOf(id), 0, '首帧 lift offset 须为 0');
+  assertClose(renderer.renderYOf(id), floorY, 1e-9, '首帧渲染 y 直接等于物理 y');
+});
+
+test('被动生物渲染: 多只动物的缓动互不干扰（逐 slot 独立 StepLift）', () => {
+  const { svc, entities, floorY, renderer } = makeLiftFixture();
+  const a = svc.spawn([8.5, floorY, 8.5], { species: 'pig' });
+  const b = svc.spawn([10.5, floorY, 8.5], { species: 'cow' });
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  entities.applyAsyncPose({
+    id: a, generation: entities.get(a).generation, position: [8.5, floorY + 1, 8.5],
+  });
+  renderer.sync(svc.activeEntities(), 100, 1 / 120);
+  assertTrue(renderer.liftOffsetOf(a) !== 0, 'A 爬台阶须有滞后');
+  assertEqual(renderer.liftOffsetOf(b), 0, 'B 未动，offset 须恒 0（共享一份会互相打断）');
+  assertClose(renderer.renderYOf(b), floorY, 1e-9, 'B 渲染 y 恒等于物理 y');
+});
+
+test('被动生物渲染: slot 复用不继承上一只的缓动', () => {
+  const { svc, entities, floorY, renderer } = makeLiftFixture();
+  const a = svc.spawn([8.5, floorY, 8.5], { species: 'pig' });
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  // ⚠️ slot 必须在**首次 sync 之后**取：渲染器是差集驱动，spawn 当刻 slotOf 读 −1
+  const slot = renderer.slotOf(a);
+  assertTrue(slot >= 0, '前提：首次 sync 后必须已分配 slot');
+  entities.applyAsyncPose({
+    id: a, generation: entities.get(a).generation, position: [8.5, floorY + 1, 8.5],
+  });
+  renderer.sync(svc.activeEntities(), 100, 1 / 120);
+  assertTrue(renderer.liftOffsetOf(a) !== 0, '前提：旧实例留有滞后');
+  // ☠️ **必须走 svc.despawnColumn 而不是 entities.despawn**：后者绕过服务层，
+  //    svc._slots 里旧 id 不归还 ⇒ 新实例拿到的是另一个 slot，复用根本不会发生
+  //    （本轮实测：slotOf(b) 读成 1 而非 0）。游戏里的回收三条路径全经 service。
+  svc.despawnColumn('0,0');
+  renderer.sync(svc.activeEntities(), 150, 1 / 120);   // 差集回收该 slot
+  const b = svc.spawn([12.5, floorY, 8.5], { species: 'pig' });
+  assertNotNull(b, '前提：slot 已归还 ⇒ 能再生成');
+  renderer.sync(svc.activeEntities(), 200, 1 / 120);
+  assertEqual(renderer.slotOf(b), slot, '前提：slot 被复用（低位优先）');
+  assertEqual(renderer.liftOffsetOf(b), 0, '新实例不得继承上一只的 lift offset');
+  assertClose(renderer.renderYOf(b), floorY, 1e-9, '新实例渲染 y 直接等于物理 y');
+});
+
+test('被动生物渲染: 缓动不改物理（权威 y 仍是整数台阶面）', () => {
+  const { svc, entities, floorY, renderer } = makeLiftFixture();
+  const id = svc.spawn([8.5, floorY, 8.5], { species: 'pig' });
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  entities.applyAsyncPose({
+    id, generation: entities.get(id).generation, position: [8.5, floorY + 1, 8.5],
+  });
+  renderer.sync(svc.activeEntities(), 16, 1 / 120);
+  assertTrue(renderer.liftOffsetOf(id) < 0, '前提：渲染层欠下负偏移');
+  assertEqual(svc.get(id).state.position[1], floorY + 1, '物理 y 不得被缓动污染');
 });

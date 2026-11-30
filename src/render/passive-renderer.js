@@ -19,6 +19,7 @@
 //   · 时间基准 performance.now()
 import * as THREE from 'three';
 import { PASSIVE } from '../entities/passive/passive-config.js';
+import { StepLift, STEP_LIFT_EPSILON } from '../player/step-lift.js';
 import {
   PASSIVE_PARTS, PASSIVE_MODEL, PASSIVE_LEG_PHASE, buildPassiveGeometries,
 } from './passive-geometry.js';
@@ -94,6 +95,19 @@ export class PassiveRenderer {
     /** 逐 slot 渲染态（species 决定写哪一组池） */
     this._poses = new Array(maxActive).fill(null).map(() => ({
       entityId: null, walkPhase: 0, species: 'pig',
+      /**
+       * 上台阶视觉缓动（v3.61，用户：「猪羊上台阶是瞬移的」）。
+       *
+       * 物理 `tryStepUpAabb` 把脚底**一帧**抬到上一格整数面（必须瞬时 —— AABB /
+       * 实体射线 / 台阶净空全读 `state.position`），渲染层若原样发布就是瞬移。
+       * 与玩家相机 / 丧尸 v2.39 / 士兵 / 焰魔 / 守卫同一分工：**只滞后渲染 y**。
+       *
+       * ⚠️ **逐 slot 一份**（共享会让多只互相打断）；衰减参数不写第二份 ——
+       * 全在 `StepLift` 里（红线 1）。`maxLag` 传 `PASSIVE.maxStep`，不靠缺省值。
+       */
+      lift: new StepLift(PASSIVE.maxStep),
+      /** 上一帧物理 y（null = 未对齐）。首帧必须不触发缓动 */
+      prevY: null,
     }));
     /** 全局 slot 池跨 species 共享：一个 slot 同时只属于一只动物 */
   }
@@ -112,11 +126,17 @@ export class PassiveRenderer {
         if (this._freeSlots.length === 0) continue;   // 池满：本帧不画（不得抢占）
         slot = this._freeSlots.pop();
         this._slots.set(e.id, slot);
-        this._poses[slot].entityId = e.id;
-        this._poses[slot].walkPhase = 0;
       }
-      this._poses[slot].species = PASSIVE_MODEL[e.state.species] ? e.state.species : 'pig';
-      this._writeSlot(slot, this._poses[slot], e.state, nowMs, dt);
+      const pose = this._poses[slot];
+      // 实例复用给新实体：重置全部逐 slot 态（否则继承上一只的缓动与步态相位）
+      if (pose.entityId !== e.id) {
+        pose.entityId = e.id;
+        pose.walkPhase = 0;
+        pose.prevY = null;
+        pose.lift.offset = 0;
+      }
+      pose.species = PASSIVE_MODEL[e.state.species] ? e.state.species : 'pig';
+      this._writeSlot(slot, pose, e.state, nowMs, dt);
     }
     for (const [id, slot] of [...this._slots]) {
       if (live.has(id)) continue;
@@ -130,7 +150,13 @@ export class PassiveRenderer {
       }
       this._poses[slot].entityId = null;
       this._slots.delete(id);
-      if (!this._freeSlots.includes(slot)) this._freeSlots.push(slot);
+      if (!this._freeSlots.includes(slot)) {
+        this._freeSlots.push(slot);
+        // 保持**低位优先**（与 `PassiveService._releaseSlot` 同口径）。
+        // 不排序时归还的 slot 落在栈顶 ⇒ 下一只拿到的是刚用过的那个，
+        // 「逐 slot 重置」就成了唯一防线；排序后空闲栈行为可预测、与服务层一致。
+        this._freeSlots.sort((a, b) => b - a);
+      }
     }
     // 逐 species 判是否有活实例 ⇒ 只点亮用到的那组（空载 draw call 回基线）
     const used = new Set();
@@ -148,6 +174,9 @@ export class PassiveRenderer {
     const speed = Math.hypot(state.velocity[0], state.velocity[2]);
     if (speed > 1e-3) pose.walkPhase += speed * dt * GAIT_PHASE_PER_BLOCK;
     else pose.walkPhase = 0;
+
+    // 上台阶缓动（三分支与丧尸/士兵/焰魔/守卫逐条同义，见 `_advanceLift`）
+    this._advanceLift(pose, state.position[1], dt);
 
     // 死亡：侧倒（照士兵 0.55s smoothstep）+ 末段缩零
     let tilt = 0, drop = 0, shrink = 1;
@@ -167,7 +196,7 @@ export class PassiveRenderer {
 
     const flash = !state.dead && nowMs < state.flashedUntil;
 
-    _root.position.set(state.position[0], state.position[1] + drop, state.position[2]);
+    _root.position.set(state.position[0], state.position[1] + pose.lift.offset + drop, state.position[2]);
     _root.rotation.set(tilt, state.yaw, 0);
     _root.scale.set(shrink, shrink, shrink);
     _root.updateMatrix();
@@ -200,8 +229,45 @@ export class PassiveRenderer {
     }
   }
 
+  /**
+   * 推进一只动物的 y 缓动（v3.61）。三分支都是**载荷性的**，与丧尸 `_advanceLift` 同义：
+   * ① `prevY === null`（首帧 / slot 刚分配）→ **对齐不触发**。初值 0 会让每只动物
+   *    出生时从 y=0 升上来；
+   * ② `dy > epsilon`（上台阶）→ `trigger(dy)` 欠下一段负偏移，渲染 y 从旧高度 ease-out 追平；
+   * ③ `dy < 0`（下落）→ **立即清零**。下台阶的「动画」本来就来自重力，再叠一层缓动
+   *    会让模型短暂陷进台阶下方。
+   */
+  _advanceLift(pose, physY, dt) {
+    const prev = pose.prevY;
+    pose.prevY = physY;
+    if (prev === null) pose.lift.offset = 0;
+    else {
+      const dy = physY - prev;
+      if (dy > STEP_LIFT_EPSILON) pose.lift.trigger(dy);
+      else if (dy < 0) pose.lift.offset = 0;
+    }
+    pose.lift.update(dt);
+  }
+
   /** 只读诊断（测试用）：某 id 的 slot */
   slotOf(id) { return this._slots.get(id) ?? -1; }
+
+  /** @param {string} id @returns {number} 只读测试接口：当前 y 缓动偏移（格，≤ 0） */
+  liftOffsetOf(id) {
+    const slot = this._slots.get(id);
+    return slot === undefined ? 0 : this._poses[slot].lift.offset;
+  }
+
+  /**
+   * @param {string} id @returns {number} 只读测试接口：**实际发布到实例矩阵**的 y
+   *   = 物理 y + 缓动偏移（不含死亡下沉）。只断言 `liftOffsetOf` 会漏掉「测对了但没写进矩阵」。
+   */
+  renderYOf(id) {
+    const slot = this._slots.get(id);
+    if (slot === undefined) return 0;
+    const pose = this._poses[slot];
+    return (pose.prevY ?? 0) + pose.lift.offset;
+  }
 
   dispose() {
     for (const sp of Object.keys(this.meshesBySpecies)) {

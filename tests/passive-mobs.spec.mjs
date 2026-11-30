@@ -248,3 +248,83 @@ test('被动生物: 部件几何衔接（头不脱开身体、腿落地）', asy
     expect(v.legBottom, `${sp} 腿底必须落地（y=0）`).toBeCloseTo(0, 3);
   }
 });
+
+// ============ 上台阶视觉缓动（v3.61，2026-11-30）============
+//
+// 用户实玩报告：「猪羊上台阶是瞬移的，下台阶是缓动的」。根因与丧尸 v2.39 逐条相同：
+// 物理 step-up 一帧抬满一格（AABB 必须精确），渲染器原样发布 ⇒ 瞬移；下台阶靠重力
+// 天然逐帧下落。修法只在渲染层（复用 `player/step-lift.js`）。
+//
+// ☠️ 判据落在**实例矩阵**：只断言 `liftOffsetOf` 时，注入「算对了但 _writeSlot 不加
+//   offset」（= 等价回退到瞬移）仍全绿。故同时取「清零 lift 后重写」的对照读数。
+
+test('被动生物: 真实台阶上渲染 y 滞后于物理 y（三 species 逐一，读实例矩阵）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    const g = window.__MC_GAME__;
+    const mod = await import('/src/entities/passive/passive-spawner.js');
+    const THREE = await import('three');
+    const m = new THREE.Matrix4();
+    const out = [];
+    for (const species of ['pig', 'cow', 'sheep']) {
+      // 找真实草格落点（照本 spec 既有口径，不用绝对坐标）
+      let one = null;
+      for (let a = 0; a < 200 && !one; a++) {
+        const pos = mod.findPassiveSpawnPosition(g.world, g.registry, [322, 6, 48.5], g.seed, a);
+        if (!pos) continue;
+        const id = g.passives.spawn(pos, { species });
+        if (id) one = { id, pos };
+      }
+      if (!one) { out.push({ species, skip: true }); continue; }
+      const [x, y, z] = one.pos;
+      const bx = Math.floor(x), by = Math.floor(y), bz = Math.floor(z);
+      // 玩家挪到附近（否则远距 despawn 会在取样间隙回收它 —— 本 spec 已记的坑）
+      g.player.physics.pos.x = x; g.player.physics.pos.y = y; g.player.physics.pos.z = z - 3;
+      const stone = g.registry.idOf('stone');
+      for (let k = 2; k < 12; k++) g.editor.setBlock({ x: bx + k, y: by, z: bz, id: stone });
+      const mesh = () => g.passiveRenderer.meshesBySpecies[species].body;
+      const matrixY = () => {
+        mesh().getMatrixAt(g.passiveRenderer.slotOf(one.id), m);
+        return m.elements[13];
+      };
+      let nowMs = performance.now();
+      g.passiveRenderer.sync(g.passives.activeEntities(), nowMs, 1 / 120);
+      let stepped = -1, phys = 0, render = 0, withLift = 0;
+      for (let i = 0; i < 1200 && stepped < 0; i++) {
+        const e = g.passives.get(one.id);
+        if (!e) break;
+        // 钉住 wander 意图往 +X（agent 每帧按 wanderTarget 重算 yaw，只写 velocity 无效）
+        e.state = { ...e.state, wanderUntil: 1e9, wanderTarget: [bx + 11.5, by, bz + 0.5],
+          yaw: -Math.PI / 2, mode: 'wander', fleeUntil: 0 };
+        g.entities.update(1 / 120, { world: g.world, registry: g.registry, nowMs });
+        nowMs += 1000 / 120;
+        g.passiveRenderer.sync(g.passives.activeEntities(), nowMs, 1 / 120);
+        const st = g.passives.get(one.id).state;
+        if (st.position[1] > by + 0.5) {
+          stepped = i; phys = st.position[1];
+          render = g.passiveRenderer.renderYOf(one.id);
+          withLift = matrixY();
+        }
+      }
+      if (stepped < 0) { out.push({ species, skip: true, reason: 'never stepped' }); continue; }
+      const slot = g.passiveRenderer.slotOf(one.id);
+      g.passiveRenderer._poses[slot].lift.offset = 0;
+      g.passiveRenderer._writeSlot(slot, g.passiveRenderer._poses[slot],
+        g.passives.get(one.id).state, nowMs, 1 / 120);
+      const noLift = matrixY();
+      out.push({ species, skip: false, stepped, y0: by, phys, render, withLift, noLift });
+      // 清掉这只与它的高台，避免影响下一 species 的落点扫描
+      g.passives.damage(one.id, 999, nowMs);
+      for (let k = 2; k < 12; k++) g.editor.setBlock({ x: bx + k, y: by, z: bz, id: 0 });
+    }
+    return out;
+  });
+  const measured = r.filter((x) => !x.skip);
+  expect(measured.length, '至少要有一个 species 真的登上了台阶（否则本用例无判别力）')
+    .toBeGreaterThan(0);
+  for (const x of measured) {
+    expect(x.render, `${x.species} 抬升帧渲染 y 须滞后于物理 y`).toBeLessThan(x.phys - 0.05);
+    expect(x.render, `${x.species} 渲染 y 不得落回旧高度以下`).toBeGreaterThanOrEqual(x.y0 - 1e-6);
+    expect(x.withLift, `${x.species} 实例矩阵 y 必须含 lift 偏移`).toBeLessThan(x.noLift - 0.05);
+  }
+});

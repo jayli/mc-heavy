@@ -1751,6 +1751,11 @@ export class Game {
       this.ignises?.update(dt, { playerPosition: [pp.x, pp.y, pp.z], nowMs });
       // 守卫的寻路拍（同帧序、同节流口径）
       this.guardians?.update(dt, { playerPosition: [pp.x, pp.y, pp.z], nowMs });
+      // v3.61：苦力怕的寻路拍（复用丧尸的 A* + 8 向决策），同帧序 ——
+      // **必须在 entities.update 之前**，那样 Agent 本帧的移动意图才读得到本帧的 navDir。
+      // ⚠️ 它与下面 `creepers.update()`（消费 exploded ⇒ 爆炸）**刻意分成两个方法**：
+      //   导航必须在前、爆炸消费必须在后（本帧新生的实体不该在未跑物理时被判定）。
+      this.creepers?.stepNavigation(dt, { playerPosition: [pp.x, pp.y, pp.z], nowMs });
       // ⚠️ **v2.43 起龙不再每帧自动 spawn**（原 `this.dragons.ensure()` 已删）：
       // 龙只在按 B 时召唤（`summonBoss()`）。保留自动生成的形态是「Boss1 已在 → 召唤 Boss2」
       // 永远命中「已在」，而高台地带没有 Boss2 ⇒ B 键对高台地带毫无作用。
