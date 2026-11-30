@@ -72,7 +72,11 @@ test('支撑: 火把 meta=1..4 需对应方向墙 opaque', () => {
   }
 });
 
-test('支撑: 梯子 meta&3 指向的墙必须 opaque', () => {
+test('支撑: 梯子 meta&3 指向的墙必须**实心**（玻璃算墙，藤蔓/梯子不算）', () => {
+  // ☠️ 判据翻转（2026-11-30 用户）：「这里的方块要求是实心方块，非实心方块（比如干草、
+  //   藤蔓等）的表面是不应该附着梯子的」。旧判据是 `isOpaque`，它把**实心玻璃**判成不算墙，
+  //   于是「玻璃墙上放梯子」放下去就掉 —— 那不是用户要的语义。
+  //   ⚠️ 火把的贴墙档**仍是 opaque**（下方另一条用例钉住）：两者刻意不同，别一起改。
   const { world, col, reg, id, Y } = makeWorld();
   const x = 8, z = 8;
   col.blocks[blockIndex(x, Y, z)] = id('native_ladder');
@@ -82,11 +86,26 @@ test('支撑: 梯子 meta&3 指向的墙必须 opaque', () => {
     const [dx, dz] = DIRS[m];
     col.blocks[blockIndex(x + dx, Y, z + dz)] = id('stone');
     assertEqual(supportSatisfied(world, reg, x, Y, z, id('native_ladder'), m), true, `meta=${m} 有墙`);
-    // 玻璃不透明=false ⇒ 不算墙（与火把的「地上」档不同）
+    // 玻璃：solid=true / opaque=false ⇒ **算墙**（用户口径 = 实心）
     col.blocks[blockIndex(x + dx, Y, z + dz)] = id('glass_block');
-    assertEqual(supportSatisfied(world, reg, x, Y, z, id('native_ladder'), m), false, `meta=${m} 玻璃不算墙`);
+    assertEqual(supportSatisfied(world, reg, x, Y, z, id('native_ladder'), m), true, `meta=${m} 玻璃是实心 ⇒ 算墙`);
+    // 非实心的一律不算墙：藤蔓 / 花草 / 梯子自己 / 火把 / 水
+    for (const bad of ['vine', 'short_grass', 'native_ladder', 'native_torch', 'water']) {
+      col.blocks[blockIndex(x + dx, Y, z + dz)] = id(bad);
+      assertEqual(supportSatisfied(world, reg, x, Y, z, id('native_ladder'), m), false, `meta=${m} ${bad} 非实心 ⇒ 不算墙`);
+    }
     col.blocks[blockIndex(x + dx, Y, z + dz)] = 0;
   }
+});
+
+test('支撑: 火把贴墙档仍要 opaque（玻璃不算）—— 与梯子刻意不同，不得一起改', () => {
+  const { world, col, reg, id, Y } = makeWorld();
+  col.blocks[blockIndex(8, Y, 8)] = id('native_torch');
+  col.blocks[blockIndex(9, Y, 8)] = id('glass_block');
+  assertEqual(supportSatisfied(world, reg, 8, Y, 8, id('native_torch'), 1), false,
+    '火把 meta=1（墙在 +x）遇玻璃仍失支撑 —— 上游「贴得牢吗」口径本轮不动');
+  col.blocks[blockIndex(9, Y, 8)] = id('stone');
+  assertEqual(supportSatisfied(world, reg, 8, Y, 8, id('native_torch'), 1), true);
 });
 
 test('支撑: 小麦只认 native_farmland（不是任意土）', () => {

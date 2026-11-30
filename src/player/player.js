@@ -2,13 +2,14 @@
 import * as THREE from 'three';
 import { raycastVoxel } from './raycast.js';
 import { scanPlaceCells } from './place-ray.js';
+import { findAttachmentCell } from './attach-ray.js';
 import { PlayerPhysics } from './physics.js';
 import { StepLift } from './step-lift.js';
 import { ViewBob, BOB } from './view-bob.js';
 import { HOTBAR_ITEMS as HOTBAR } from './hotbar-items.js';
 import { createCreativeInventory } from './inventory.js';
 import { getPlacementOrientation, recordRemovedBlock } from './orientation.js';
-import { attachmentMeta } from '../voxel/block-support.js';
+import { attachmentMeta, SUPPORT_RULES } from '../voxel/block-support.js';
 import { PLAYER_MAX_HEALTH } from './health.js';
 import { WeaponController } from './weapons/weapon-controller.js';
 import { WEAPON_IDS, WEAPONS } from './weapons/weapon-catalog.js';
@@ -1294,12 +1295,27 @@ export class Player {
    *
    * - 候选判据与「头格出局」只在 `place-ray.js` 的 `scanPlaceCells` 一处（红线 1）；
    *   身体守卫与写入只在 `_placeSingle()` 一处。
+   * - **例外：附着类中的梯子（`SUPPORT_RULES === 'wall'`）走 `attach-ray.js`**（2026-11-30）：
+   *   它要的是「第一个**实心**方块的侧面」，与本函数的两条路径语义都不同（见该文件头）。
    * - 回调里放成功即中止遍历，不存在「写后读」；扫描 ≤ 15 格、仅右键触发，开销 ≤ 5 µs 量级。
    * @param {number} id 方块 id
    * @param {object | null} hit 主射线命中（`this.target`）；打空传 null
    * @returns {boolean} 是否真的放下了一块
    */
   _placeNearest(id, hit) {
+    // 附着类中的**梯子**走专用扫描（2026-11-30 用户）：沿视线找**第一个实心方块的侧面**，
+    // 非实心方块（藤蔓/花草/另一架梯子）既不终止扫描也不提供附着面。
+    // ☠️ 不能走下面的 `hit.prevPos`：主射线的判据是「非空气且非水即命中」，墙前长藤蔓时
+    //   命中的是**藤蔓格**，prevPos 于是把梯子放到离墙两格的空中（实测悬空）。
+    // ⚠️ **只改梯子**：火把仍走既有 A 路径（它的贴墙档仍是 opaque，且可立在地上）。
+    if (SUPPORT_RULES[this.registry.nameOf(id)] === 'wall') {
+      const cp = this.camera.position;
+      this.camera.getWorldDirection(_forward);
+      const a = findAttachmentCell(this.world, this.registry,
+        [cp.x, cp.y, cp.z], [_forward.x, _forward.y, _forward.z], id);
+      if (!a.hit) return false;
+      return this._placeSingle(a.placeCell[0], a.placeCell[1], a.placeCell[2], id, a.normal);
+    }
     // 命中一律优先：直接放命中面前，不看沿途候选。
     // ⚠️ 不再判 `hit.dist`：v2.25 的 `typeof hit.dist === 'number'` 守卫是为了让「缺 dist 的手塞
     // target」退回扫描路径；现在命中与距离无关，手塞 target（多个既有 spec 用）与真实 target 同路。
@@ -1325,9 +1341,13 @@ export class Player {
    * 返回 false 有两种原因（被 AABB 守卫拒绝 / 编辑无变化），调用方一律当作「这格放不下」。
    * @param {number} x @param {number} y @param {number} z 放置格
    * @param {number} id 方块 id
+   * @param {number[]} [faceNormal] 命中面法线。**附着类扫描路径必须传它**：
+   *        那条路径的落点来自 `findAttachmentCell` 而不是 `this.target`，后者的法线
+   *        属于另一个（可能非实心的）命中格 —— 读它会把梯子贴错面。
+   *        缺省回落 `this.target.normal`（既有 A 路径 / 打空扫描路径逐位不变）。
    * @returns {boolean} 是否真的放下了一块
    */
-  _placeSingle(x, y, z, id) {
+  _placeSingle(x, y, z, id, faceNormal = undefined) {
     // 不与玩家自身 AABB 重叠（v2.22）。
     //
     // **必须是真实 AABB，不得退回格近似**：旧实现是
@@ -1346,8 +1366,8 @@ export class Player {
     // 批次二：附着类（火把/梯子）**优先走命中面法线**而不是 orientation 记忆 ——
     // 它们的朝向由「贴在哪面墙」定，与玩家朝向/上次挖块记忆无关。
     // ⚠️ null = 拒放（火把倒挂 / 梯子贴顶底面），必须在写世界之前早退。
-    const attach = this.target?.normal
-      ? attachmentMeta(id, this.registry, this.target.normal) : undefined;
+    const normal = faceNormal ?? this.target?.normal;
+    const attach = normal ? attachmentMeta(id, this.registry, normal) : undefined;
     if (attach === null) return false;
     const meta = attach !== undefined ? attach
       : getPlacementOrientation(x, y, z, id, this.registry.orientationModesTable,

@@ -245,6 +245,7 @@ npm run validate:weapon-assets
 | **丧尸行为层（犹豫/后退/徘徊/包络/限速）** | `specs/2026-11-16-zombie-behavior-realism-design.md` + roadmap v3.11 + `pitfalls.md` 丧尸行为层节 |
 | 矿车 / 装置（巢穴、炮塔、创造台） | `specs/2026-09-30-minecart-design.md`、M7/M8/M9 spec + roadmap「方块锚定装置」段 |
 | 放置 / 交互 / 玩家物理 | `specs/2026-10-30-place-nearest-first-design.md`、`specs/2026-10-25-player-flight-design.md` |
+| **梯子 / 附着类方块的放置** | `pitfalls.md`「附着类方块的放置」节 + roadmap v3.58 + `src/player/attach-ray.js` 文件头。⚠️ 梯子要的是「沿视线第一个**实心**方块的侧面」，**不能复用主射线 `target.prevPos`**（它会命中藤蔓）也不能复用 `scanPlaceCells`；梯子的墙判据是 `isSolid`、**火把仍是 `isOpaque`**，两处刻意不同 |
 | **KV-9 卡宾枪 / 曳光 / 换弹 / 弹壳** | `specs/2026-11-22-kv9-carbine-and-storm-lighting-design.md` + `pitfalls.md` 短命特效节 + 上游 `~/jaylli/bj-shooting-game/night-heron-src/src/game/weapon.js` |
 | **第一人称手臂 / 挖块碎片 / 奔跑晃动** | `specs/2026-11-27-opuscraft-dig-fx-and-view-arm-design.md` + `pitfalls.md`「第一人称视图模型」节 + 上游 `~/jaylli/OpusCraft`（`render/handRenderer.ts` / `textures/skin.ts`）。⚠️ 三个视图模型的步态幅度唯一权威在 `render/view-bob-config.js`；手臂几何/UV 在 three-free 的 `render/view-arm-data.js` |
 | **地形多样性（OpusCraft 候选）** | `docs/opuscraft-terrain-migration-survey.md`（2026-11-27，含成本/形态/选址/可走性实测）—— 与 Tectonic 那份是同一 Epic 的两个候选上游 |

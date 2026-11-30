@@ -19,8 +19,15 @@
 //
 // ⚠️ **玻璃的两副面孔**（上游口径，不是笔误）：
 //   · 火把「地上」档：下方 solid 即可，**玻璃算支撑**（glass_block 是 solid）；
-//   · 火把「贴墙」档 / 梯子：墙必须 **opaque**，玻璃不算。
-// 两处故意不同 —— 前者问「踩得住吗」，后者问「贴得牢吗」。
+//   · 火把「贴墙」档：墙必须 **opaque**，玻璃不算。
+//   两处故意不同 —— 前者问「踩得住吗」，后者问「贴得牢吗」。
+//
+// ⚠️ **梯子是第三副面孔（2026-11-30 用户裁定，有意偏离上游）**：墙只要 **solid**。
+//   用户原话：「这里的方块要求是实心方块，非实心方块（比如干草、藤蔓等）的表面是不应该
+//   附着梯子的，梯子方块本身也是非实心方块」。实心玻璃/台阶/薄雪层都算墙，
+//   藤蔓/花草/火把/**另一架梯子**都不算。
+//   ☠️ 旧判据是 `isOpaque`，它把**实心玻璃与台阶**判成不算墙 ⇒ 那些墙上放梯子放下去就掉。
+//   **只改梯子这一档**：火把的 opaque 口径与 plants/crop/mushroom 一字未动。
 import { WORLD_MIN_Y, WORLD_MAX_Y } from './constants.js';
 
 /** 贴墙方向表（meta 索引 → [dx, dz]）。火把 meta−1、梯子 meta&3 共用。 */
@@ -83,7 +90,8 @@ export function supportSatisfied(world, registry, x, y, z, id, meta) {
   }
   if (rule === 'wall') {
     const d = WALL_DIRS[meta & 3];
-    return world.isOpaque(x + d[0], y, z + d[1]);
+    // 实心即可（2026-11-30 用户裁定）—— 不是 opaque，见文件头「梯子是第三副面孔」。
+    return world.isSolid(x + d[0], y, z + d[1]);
   }
   if (y - 1 < WORLD_MIN_Y) return false;
   const belowName = registry.nameOf(world.getBlockId(x, y - 1, z));
