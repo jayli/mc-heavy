@@ -9,6 +9,7 @@ import {
 } from 'three/tsl';
 import {
   OCEAN_MASK_THRESHOLD, OCEAN_MASK_OFFSET, OCEAN_MASK_NO_CITY, OCEAN_MASK_NO_LAKE,
+  OCEAN_FOG_FALLBACK,
 } from './ocean-mask.js';
 import {
   REFLECT_RESOLUTION_SCALE, REFLECT_MIP_LEVEL, REFLECT_STRENGTH, REFLECT_DISTORT,
@@ -82,13 +83,21 @@ const WATER_OPACITY = 0.92;
 const WATER_VISIBLE_DISTANCE = 80;
 const WATER_EDGE_FADE_BAND = 15;
 /**
- * 远距离雾色（v1.84 再调）。
- * `fogNear=20 / fogFar=70` → 远处海面几乎全是这个颜色，所以它就是「远处那片海」的观感。
- * 五个版本的屏幕值：mc-lite `0xa7d1e2` → `192/217/223`（白）；v1.82 `0x8aacbe` → `166/196/207`（仍偏亮）；
- * v1.83 `0x556e7e` → `93/131/152`（对得上参照图，但那图是阴天）；v1.84 `0x7aa4c4`；
- * 现行 `0x6b9cc0` → 与 v1.85 的深蓝水面同色系 —— 远景不再比近景暗一档（那正是「脏」的来源之一）。
+ * 远距离雾色 —— **已不再是水面自有常量**（2026-12-01 统一到 `setupFog`）。
+ *
+ * 历史（保留作下一轮排查的入口）：水面曾自带 `fogNear=20 / fogFar=70` 与本色，
+ * 远处海面几乎全由它决定。五个版本的屏幕值：mc-lite `0xa7d1e2` → `192/217/223`（白）；
+ * v1.82 `0x8aacbe` → `166/196/207`（仍偏亮）；v1.83 `0x556e7e` → `93/131/152`
+ *（对得上参照图，但那图是阴天）；v1.84 `0x7aa4c4`；v1.85~v3.61 `0x6b9cc0`。
+ *
+ * ☠️ **为何删掉它**：体素水吃的是 `setupFog` 的场景雾（vd=8 时 96/152、色 0x87ceeb，
+ * 屏幕 luma 205），而水面平面自带 20/70 + `0x6b9cc0`（luma 173）—— 两套参数互不知情，
+ * 交接处必然出现亮度台阶：实测 76 格 luma **131**（平面淡出、露出还未进雾的体素水）
+ * → 108 格 **176**（只剩体素水、刚开始上雾）。用户读作「水面边缘一圈奇怪的亮蓝」。
+ * 现在雾距与雾色均由 `setupFog` 注入（见 `setupOcean` 的 `fog` 参），两层同距离淡入同色。
+ * 未接线时的回落值在 `ocean-mask.js` 的 `OCEAN_FOG_FALLBACK`（three-free，单测可断言）。
  */
-const WATER_FOG_COLOR = 0x6b9cc0;
+export { OCEAN_FOG_FALLBACK };
 
 /**
  * 波纹场的**唯一公式**（红线 1）—— 水面高光与倒影扰动共用它。
@@ -127,9 +136,13 @@ function waveField(pos, dist, uTime) {
 /**
  * 创建海面并挂到场景。
  * @param {THREE.Scene} scene
+ * @param {{fogNear: Object, fogFar: Object, fogColorNode: Object}|null} [fog]
+ *   `setupFog()` 交出的雾句柄（**同一份权威**，红线 1）。缺省时回落
+ *   `OCEAN_FOG_FALLBACK`（fixture / 单测 / 尚未装配）—— 与 `uWaterTint` / `uLakeCircle`
+ *   同一容错口径：未接线时逐位等于改动前，而不是退化成「水面无雾」。
  * @returns {{update: (camera: THREE.Camera, dt: number) => void, plane: THREE.Mesh}}
  */
-export function setupOcean(scene) {
+export function setupOcean(scene, fog = null) {
   const waterGeo = new THREE.PlaneGeometry(800, 800);
 
   const uTime = uniform(0.0);
@@ -137,9 +150,18 @@ export function setupOcean(scene) {
   const uSunDirection = uniform(new THREE.Vector3(0, 0.8, 0.6).normalize());
   const uOpacity = uniform(WATER_OPACITY);
   const uSeed = uniform(0.0);
-  const uFogColor = uniform(new THREE.Color(WATER_FOG_COLOR));
-  const uFogNear = uniform(20.0);
-  const uFogFar = uniform(70.0);
+  /**
+   * 雾距与雾色 —— **接 `setupFog` 的节点/uniform 实例本身**。
+   *
+   * ⚠️ **不得取 `.value` 快照**（如 `uniform(fog.fogNear.value)`）：`DayNight._apply`
+   * 每次切风格/日夜循环都写 `fogColor` / `fogNear` / `fogFar`，快照会让水面停在旧值 ——
+   * 而所有「uniform 值对不对」的数值判据全绿，只有画面错。
+   * ⚠️ `fogColorNode` 而不是 `fogColor`：前者含「雾色融入天空」的 `uFogColorMix` 混合。
+   * 只拿固定色时，`?fog=1` 下方块淡入天空地平线色而水面淡入 0x87ceeb ⇒ 又撕开。
+   */
+  const fogNearNode = fog?.fogNear ?? uniform(OCEAN_FOG_FALLBACK.near);
+  const fogFarNode = fog?.fogFar ?? uniform(OCEAN_FOG_FALLBACK.far);
+  const fogColorNode = fog?.fogColorNode ?? uniform(new THREE.Color(OCEAN_FOG_FALLBACK.color));
   /**
    * 水面环境亮度乘数（v2.1）—— 由 `DayNight._apply` 按视觉风格写入（`skyUniforms.uWaterTint`）。
    *
@@ -422,16 +444,18 @@ export function setupOcean(scene) {
     const reflStrength = uReflectStrength.mul(uReflectHeightFade).mul(grazeTerm);
 
     const depth = length(cameraPosition.sub(positionWorld));
-    const fogFactor = smoothstep(uFogNear, uFogFar, depth);
+    const fogFactor = smoothstep(fogNearNode, fogFarNode, depth);
 
     // ⚠️⚠️ **水色与倒影各自上雾、各自吃 tint，最后才混 —— 顺序是载荷性的**。
     //
-    // 水色支：`mix(litColor, fogColor, fogFactor) × uWaterTint` —— **逐字即 v3.16 原式**。
+    // 水色支：`mix(litColor, fogColorNode, fogFactor) × uWaterTint`。
     // ⚠️ tint 必须在雾混合**之后**（v2.2 修的根因，用户 2026-10-28：「傍晚和夜晚依然过于明亮」）：
-    // `WATER_FOG_COLOR` 是正午口径常量、fogNear=20/fogFar=70，中远景海面几乎全由雾色决定。
-    // 乘在 mix 之前时雾色不吃乘数 —— 实测夜晚远处 **182 比正午 156 还亮**（「像发光」的大头）；
+    // 当时水面自带一套正午口径的雾（常量 0x6b9cc0、fogNear/far=20/70），中远景海面几乎全由
+    // 雾色决定。乘在 mix 之前时雾色不吃乘数 —— 实测夜晚远处 **182 比正午 156 还亮**（「像发光」的大头）；
     // 判别性证据：tint 0.62→0.34 时近处 114→76，而远处那一带恒定 182 一点没变。
-    // 倒影支：`mix(reflLit, fogColor × uWaterTint, fogFactor)` —— **不乘 uWaterTint**。
+    // ⚠️ **2026-12-01：雾已统一到 `setupFog`**（距离与颜色同一份权威，且雾色已是 per-style）。
+    // 上面那段历史保留作排查入口；顺序本轮**一字未动**（它是两轮标定的结果，不随权威换位置而变）。
+    // 倒影支：`mix(reflLit, fogColorNode × uWaterTint, fogFactor)` —— **不乘 uWaterTint**。
     //
     // 为什么倒影不能再乘一次 tint（实测根因）：
     // `uWaterTint` 存在的理由是「水面基色是写死的常量、不跟环境亮度」（见上方 v2.1 注释），
@@ -439,12 +463,11 @@ export function setupOcean(scene) {
     // 背景是 night 立方图 ⇒ 再乘 0.39 就是**双重压暗**。实测：固定反射率 0.30 时
     // noon 113 ✓ / dusk 84 ✓ / **night 65 ✗**（冻结下界 70）；改为本口径后四风格全入带。
     //
-    // 远景倒影仍要淡入**水面的**雾色（同样吃 tint），否则远处会出现一块
-    // 比周围亮的「镜面斑」—— RT 自带的场景雾与水面雾是两套参数，不能直接沿用。
+    // 远景倒影仍要淡入**同一份**雾色（同样吃 tint），否则远处会出现一块比周围亮的「镜面斑」。
     //
     // `reflStrength = 0` 时外层 mix 取左端 ⇒ **逐位回到 v3.16**（零回归锚点）。
-    const waterLit = mix(litColor, uFogColor, fogFactor).mul(uWaterTint);
-    const reflFogged = mix(reflLit, uFogColor.mul(uWaterTint), fogFactor);
+    const waterLit = mix(litColor, fogColorNode, fogFactor).mul(uWaterTint);
+    const reflFogged = mix(reflLit, fogColorNode.mul(uWaterTint), fogFactor);
     return mix(waterLit, reflFogged, reflStrength);
   })();
 

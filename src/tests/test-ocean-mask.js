@@ -15,6 +15,7 @@ import { test } from './runner.js';
 import { assertEqual, assertTrue, assertFalse, assertNotNull } from './assert.js';
 import {
   OCEAN_MASK_THRESHOLD, OCEAN_MASK_OFFSET, OCEAN_MASK_NO_CITY, OCEAN_MASK_NO_LAKE,
+  OCEAN_FOG_FALLBACK,
   maskTerrainHeight, isOceanMasked, inCityBounds, inLakeCircle,
 } from '../render/ocean-mask.js';
 import { generateHeight, TERRAIN_HEIGHT_PARAMS } from '../gen/terrain.js';
@@ -384,4 +385,58 @@ test('ocean-mask: 未接线湖区时门控关闭（不误伤任何点）', () =>
       `(${x},${z}) 默认参数与显式哨兵必须一致`,
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// 雾参数的单一权威（水面边缘亮蓝环修复，2026-12-01）
+//
+// 钉的失效形态：水面平面自带一套雾（near/far=20/70、色 0x6b9cc0），与体素水吃的
+// 场景雾（vd=8 时 96/152、色 0x87ceeb）互不知情 ⇒ 交接处亮度台阶
+//（实测 76 格 luma 131 → 108 格 176，用户读作「水面边缘一圈奇怪的亮蓝」）。
+//
+// ⚠️ `ocean.js` 依赖 three 与 TSL，Node 侧 import 不动它 ⇒ 下面钉**源码契约**；
+// 真实渲染侧的连续性由 Tier 4 的 water-fog-continuity 兜住。
+// ---------------------------------------------------------------------------
+
+/** 读源码并只保留代码行（滤掉 `*` / `//` / `/*` 开头的行） */
+async function codeOf(relPath) {
+  // ⚠️ 两侧读源码（Node 走 fs / 浏览器走 fetch）。无条件 `import('node:fs')`
+  // 会让本文件在 unit-fast.spec（日常门）里全红 —— 提交 255467b 刚修过这个坑。
+  const url = new URL(relPath, import.meta.url);
+  const src = typeof window === 'undefined'
+    ? (await import('node:fs')).readFileSync(url, 'utf8')
+    : await (await fetch(url)).text();
+  return src.split('\n')
+    .filter((l) => { const t = l.trim(); return t && !t.startsWith('*') && !t.startsWith('//') && !t.startsWith('/*'); })
+    .join('\n');
+}
+
+test('ocean: 雾参数有单一回落权威，且 setupOcean 接收雾句柄', async () => {
+  const src = await codeOf('../render/ocean.js');
+  assertTrue(/export function setupOcean\(\s*scene\s*,\s*fog/.test(src),
+    'setupOcean 必须接收第二参 fog（统一雾权威的接线入口）');
+  assertTrue(/export \{ OCEAN_FOG_FALLBACK \}|export const OCEAN_FOG_FALLBACK/.test(src),
+    '回落值必须导出成常量 —— 单测与排查读同一份，不各写一遍 20/70/0x6b9cc0');
+  // 负向：自带的三个 uniform 必须已删除（它们是第二份权威）
+  assertFalse(/const uFogNear = uniform\(/.test(src),
+    'uFogNear 必须删除 —— 水面不得再持自己的雾距');
+  assertFalse(/const uFogFar = uniform\(/.test(src),
+    'uFogFar 必须删除');
+  assertFalse(/const uFogColor = uniform\(/.test(src),
+    'uFogColor 必须删除 —— 雾色权威在 setupFog');
+});
+
+test('ocean: 雾句柄必须接 uniform 实例本身，不得取 .value 快照', async () => {
+  // 快照写法会让 DayNight._apply 写 fogColor/fogNear/fogFar 时水面停在旧值：
+  // 所有「uniform 值对不对」的数值判据全绿，只有切风格/日夜循环时画面错。
+  const src = await codeOf('../render/ocean.js');
+  assertFalse(/uniform\(\s*fog\.\w+\.value\s*\)/.test(src),
+    '雾句柄必须接 uniform 实例本身，取 .value 快照会让 DayNight 改 fogScale 时水面不跟随');
+});
+
+test('ocean: 回落值等于改动前的实测口径（未接线时逐位零回归）', () => {
+  // 这三个数字是 v2.3 标定时的口径，改它们等于偷偷改变未装配路径的表现
+  assertEqual(OCEAN_FOG_FALLBACK.near, 20.0);
+  assertEqual(OCEAN_FOG_FALLBACK.far, 70.0);
+  assertEqual(OCEAN_FOG_FALLBACK.color, 0x6b9cc0);
 });
