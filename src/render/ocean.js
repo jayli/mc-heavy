@@ -96,8 +96,8 @@ const WATER_OPACITY = 0.92;
  * ⇒ 锚到雾 far 后凹陷消失，且**随视距自动缩放**（vd=2 → 60.8，vd=16 → 273.6），
  * 不引入第二份距离常量（红线 1）。
  * ⚠️ 雾距远于它时平面已完全被雾同化，再画也看不出差异 ⇒ 淡出点取 fogFar 恰好。
+ * ⚠️ **未接线时的回落**在 `OCEAN_FOG_FALLBACK.far`（= 70）—— 不在本文件再写一份 80。
  */
-const WATER_VISIBLE_DISTANCE_FALLBACK = 80;
 const WATER_EDGE_FADE_BAND = 15;
 /**
  * 远距离雾色 —— **已不再是水面自有常量**（2026-12-01 统一到 `setupFog`）。
@@ -226,12 +226,15 @@ export function setupOcean(scene, fog = null) {
   /**
    * 淡出带锚到**场景雾 far**（派生，不是新魔数）—— 让平面的几何 cutoff 与
    * 「雾已把两层差异吃掉」的距离重合，否则 cutoff 处留下亮度凹陷（见上方实测表）。
-   * ⚠️ 读 `fog.fogFar.value`（**CPU 侧标量**，与 `fadeStart/fadeEnd` 既有口径一致）；
-   * 雾距由 `DayNight` 按 `baseFogFar × fogScale` 写，四风格 fogScale 恒 1 ⇒ 构造期取值即可。
-   * ⚠️ 未接线时回落 80（fixture / 单测逐位零回归）。
+   *
+   * ⚠️⚠️ **必须把节点传进 TSL，不得取 `.value` 快照**（自审修正）：
+   * `DayNight._apply` 每次切风格都写 `fogFar = baseFogFar × p.fogScale`，而 `paramsAtHour`
+   * 会**插值** fogScale。取构造期标量 ⇒ 将来任一档改 fogScale 就静默失效，
+   * 而所有「uniform 值对不对」的数值判据全绿（与上方雾句柄同一条不变式）。
+   * ⇒ 这里只算**带宽**（常量），端点在片元里由 `fogFarNode` 减出来。
+   * ⚠️ 未接线时 `fogFarNode` 已是回落 uniform（70）⇒ fixture / 单测逐位零回归。
    */
-  const fadeEnd = fog?.fogFar?.value ?? WATER_VISIBLE_DISTANCE_FALLBACK;
-  const fadeStart = fadeEnd - WATER_EDGE_FADE_BAND;
+  const fadeBand = WATER_EDGE_FADE_BAND;
 
   // ==================== 水面倒影（v3.17） ====================
   //
@@ -336,7 +339,7 @@ export function setupOcean(scene, fog = null) {
   const colorNode = Fn(() => {
     const pos = positionWorld.xz;
     const dist = length(pos.sub(cameraPosition.xz));
-    const waterFade = float(1.0).sub(smoothstep(float(fadeStart), float(fadeEnd), dist));
+    const waterFade = float(1.0).sub(smoothstep(fogFarNode.sub(fadeBand), fogFarNode, dist));
 
     // 远距离淡出裁剪
     Discard(waterFade.lessThanEqual(0.001));
@@ -512,7 +515,7 @@ export function setupOcean(scene, fog = null) {
   const opacityNode = Fn(() => {
     const pos = positionWorld.xz;
     const dist = length(pos.sub(cameraPosition.xz));
-    const waterFade = float(1.0).sub(smoothstep(float(fadeStart), float(fadeEnd), dist));
+    const waterFade = float(1.0).sub(smoothstep(fogFarNode.sub(fadeBand), fogFarNode, dist));
     return uOpacity.mul(waterFade);
   })();
 

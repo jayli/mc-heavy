@@ -432,6 +432,12 @@ test('ocean: 雾句柄必须接 uniform 实例本身，不得取 .value 快照',
   const src = await codeOf('../render/ocean.js');
   assertFalse(/uniform\(\s*fog\.\w+\.value\s*\)/.test(src),
     '雾句柄必须接 uniform 实例本身，取 .value 快照会让 DayNight 改 fogScale 时水面不跟随');
+  // ⚠️ **淡出带也在内**（自审补盲区）：上一版正则只查 `uniform(fog.X.value)`，
+  // 查不到 `const fadeEnd = fog.fogFar.value` 这类**标量快照** —— 而它同样会被
+  // `DayNight._apply` 的 `fogFar = baseFogFar × fogScale` 写新值后失效。
+  // 今天四风格 fogScale 恒 1 ⇒ 无可观测差异，但 paramsAtHour 会插值它，属静默失效陷阱。
+  assertFalse(/=\s*fog\?\.\w+\?\.value|=\s*fog\.\w+\.value/.test(src),
+    '淡出带等标量也不得取 fog 句柄的 .value 快照 —— 必须把节点传进 TSL，让 GPU 每帧读当前值');
 });
 
 test('ocean: 回落值等于改动前的实测口径（未接线时逐位零回归）', () => {
