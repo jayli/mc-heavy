@@ -7,6 +7,7 @@ import { assertEqual, assertTrue } from './assert.js';
 import {
   ENCLAVE_RADIUS, ENCLAVE_MIN_CITY_DIST, ENCLAVE_INNER_RADIUS, ENCLAVE_FLOOR_Y,
   ENCLAVE_ET_K, ENCLAVE_ET_GAIN, ENCLAVE_CONT_LO, ENCLAVE_CONT_HI, ENCLAVE_MIN_SPAN,
+  ENCLAVE_SHORE_NOISE_AMP,
 } from '../gen/structures/enclave-config.js';
 import { isEnclaveZone, computeEnclaveZone, inEnclaveRadius } from '../gen/structures/enclave-zone.js';
 import { etContinents, etRawY, etAnchor } from '../gen/et-terrain.js';
@@ -125,18 +126,22 @@ test('enclave-zone: isEnclaveZone 与 computeEnclaveZone 同源', () => {
   for (let rx = rx0 - 1; rx <= rx1 + 1; rx++) {
     for (let rz = rz0 - 1; rz <= rz1 + 1; rz++) {
       const rect = { minX: rx * REGION_SIZE, maxX: (rx + 1) * REGION_SIZE, minZ: rz * REGION_SIZE, maxZ: (rz + 1) * REGION_SIZE };
-      const intersects = circleRectGap(z.cx, z.cz, ENCLAVE_RADIUS, rect) <= 0;
+      const intersects = circleRectGap(z.cx, z.cz, ENCLAVE_RADIUS + ENCLAVE_SHORE_NOISE_AMP, rect) <= 0;
       assertEqual(isEnclaveZone(rx, rz, seed), intersects,
         `region(${rx},${rz}) 的 isEnclaveZone 必须等于「AABB 与飞地圆相交」`);
     }
   }
 });
 
-test('enclave-zone: inEnclaveRadius 判据与半径常量同源', () => {
+test('enclave-zone: inEnclaveRadius 判据与半径常量同源（含岸线扰动包络）', () => {
   const z = computeEnclaveZone(12345);
-  assertTrue(inEnclaveRadius(z.cx, z.cz, z), '圆心在圆内');
-  assertTrue(inEnclaveRadius(z.cx + ENCLAVE_RADIUS - 1, z.cz, z), 'R-1 在圆内');
-  assertTrue(!inEnclaveRadius(z.cx + ENCLAVE_RADIUS + 1, z.cz, z), 'R+1 在圆外');
+  assertTrue(inEnclaveRadius(z.cx, z.cz, z), '圆心在内');
+  // ☠️ 用户 2026-12-01 要求去掉正圆 ⇒ 边界不再是 R，而是 R±AMP 的**包络**。
+  // 旧断言「R±1 内外」钉的是正圆，已按新口径改（不是放宽，是判据对象变了）。
+  assertTrue(inEnclaveRadius(z.cx + ENCLAVE_RADIUS - ENCLAVE_SHORE_NOISE_AMP - 1, z.cz, z),
+    'R−AMP−1 必在内（包络下界）');
+  assertTrue(!inEnclaveRadius(z.cx + ENCLAVE_RADIUS + ENCLAVE_SHORE_NOISE_AMP + 1, z.cz, z),
+    'R+AMP+1 必在外（包络上界）');
   assertTrue(!inEnclaveRadius(z.cx, z.cz, null), 'null 哨兵不得误伤');
 });
 
@@ -144,5 +149,41 @@ test('enclave-zone: anchor 与 etAnchor 同源（不得另算一份）', () => {
   for (const seed of SEEDS) {
     const z = computeEnclaveZone(seed);
     assertEqual(z.anchor, etAnchor(seed), `seed ${seed} 的 zone.anchor 必须 === etAnchor(seed)`);
+  }
+});
+test('enclave-zone: 岸线半径按方位起伏（不再是正圆）', async () => {
+  const { enclaveRadiusAt } = await import('../gen/structures/enclave-zone.js');
+  const { ENCLAVE_RADIUS, ENCLAVE_SHORE_NOISE_AMP } = await import('../gen/structures/enclave-config.js');
+  const z = computeEnclaveZone(12345);
+  const rs = [];
+  for (let i = 0; i < 360; i++) rs.push(enclaveRadiusAt(z, i / 360 * 2 * Math.PI));
+  const lo = Math.min(...rs), hi = Math.max(...rs);
+  // ① 必须真有起伏（正圆时 hi-lo === 0）
+  assertTrue(hi - lo > ENCLAVE_SHORE_NOISE_AMP * 0.8,
+    `岸线半径起伏 ${(hi - lo).toFixed(1)} 必须 > ${(ENCLAVE_SHORE_NOISE_AMP * 0.8).toFixed(1)}（否则还是正圆）`);
+  // ② 不得超出 R±AMP（选址与净空前提）
+  assertTrue(lo >= ENCLAVE_RADIUS - ENCLAVE_SHORE_NOISE_AMP - 1e-6,
+    `最小半径 ${lo.toFixed(2)} 不得小于 R−AMP`);
+  assertTrue(hi <= ENCLAVE_RADIUS + ENCLAVE_SHORE_NOISE_AMP + 1e-6,
+    `最大半径 ${hi.toFixed(2)} 不得大于 R+AMP`);
+  // ③ 方位连续（相邻 1° 不得突跳 ⇒ 岸线是缓弯不是锯齿）
+  let maxJump = 0;
+  for (let i = 1; i < rs.length; i++) maxJump = Math.max(maxJump, Math.abs(rs[i] - rs[i - 1]));
+  assertTrue(maxJump < 3, `相邻 1° 的半径跳变 ${maxJump.toFixed(3)} 必须 < 3 格（缓弯）`);
+});
+
+test('enclave-zone: inEnclaveRadius 与 enclaveRadiusAt 同源（不规则岸线）', async () => {
+  const { enclaveRadiusAt, inEnclaveRadius } = await import('../gen/structures/enclave-zone.js');
+  const z = computeEnclaveZone(12345);
+  // 沿 24 个方位，在「局部半径」内外各 3 格取样，判据必须与局部半径一致
+  for (let i = 0; i < 24; i++) {
+    const th = i / 24 * 2 * Math.PI;
+    const rLocal = enclaveRadiusAt(z, th);
+    for (const [dr, want] of [[-3, true], [3, false]]) {
+      const wx = Math.round(z.cx + Math.cos(th) * (rLocal + dr));
+      const wz = Math.round(z.cz + Math.sin(th) * (rLocal + dr));
+      assertEqual(inEnclaveRadius(wx, wz, z), want,
+        `方位 ${i} 局部半径 ${rLocal.toFixed(1)} ${dr > 0 ? '外' : '内'} 3 格必须是 ${want}`);
+    }
   }
 });

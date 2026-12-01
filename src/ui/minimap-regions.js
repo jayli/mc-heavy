@@ -33,7 +33,7 @@ import {
   isTarnZone, tarnZoneCenter, TARN_ZONE_RADIUS, snowLandSuppressedByTarn,
 } from '../gen/structures/tarn-zone.js';
 import { computeEnclaveZone } from '../gen/structures/enclave-zone.js';
-import { ENCLAVE_RADIUS } from '../gen/structures/enclave-config.js';
+import { inEnclaveRadius } from '../gen/structures/enclave-config.js';
 import { getRegionSeededCenter } from '../gen/structures/region-center.js';
 import {
   REGION_SIZE, LANDMARK_OFFSET, CENTER_OFFSET, SNOW_LAND_SIZE, TRANSITION_SIZE,
@@ -183,7 +183,9 @@ export function minimapRegionContext(seed, cx, cz, city = null) {
   // 山地飞地：全世界一个（照 city 的手法直接算，不必扫 region）。
   // ⚠️ 圆心/半径走唯一权威，不在本文件另写（红线 1）。
   const ez = computeEnclaveZone(seed);
-  const enclave = ez ? { cx: ez.cx, cz: ez.cz, r: ENCLAVE_RADIUS } : null;
+  // ☠️ 存**整个 zone**（含岸线谐波系数）而不是只存半径 ——
+  // 岸线不规则后，光有 r 无法判边界（红线 1：必须调 inEnclaveRadius）。
+  const enclave = ez || null;
 
   const tarns = [];
   for (let rx = trx0; rx <= trx1; rx++) {
@@ -254,15 +256,14 @@ export function minimapContextCacheSize() {
 export function kindAt(wx, wz, seed, ctx) {
   if (ctx) {
     if (ctx.city && inCityBounds(wx, wz, ctx.city)) return 'CITY';
+    // ☠️ **ENCLAVE 必须先于 TARN**（2026-12-01）：飞地内的高台已被压制
+    //（structure-layout 的 `(tarn || enclave) ? null : …`），小地图却仍画 TARN
+    // ⇒ 与实际地形不一致（实测 seed 999 岸线内 5 格报 TARN）。
+    if (ctx.enclave && inEnclaveRadius(wx, wz, ctx.enclave)) return 'ENCLAVE';
     for (let i = 0; i < ctx.tarns.length; i++) {
       const t = ctx.tarns[i];
       const dx = wx - t.cx, dz = wz - t.cz;
       if (dx * dx + dz * dz < t.r * t.r) return 'TARN';
-    }
-    if (ctx.enclave) {
-      const e = ctx.enclave;
-      const dx = wx - e.cx, dz = wz - e.cz;
-      if (dx * dx + dz * dz < e.r * e.r) return 'ENCLAVE';
     }
     for (let i = 0; i < ctx.snows.length; i++) {
       const s = ctx.snows[i];

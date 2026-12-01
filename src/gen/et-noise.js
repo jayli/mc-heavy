@@ -97,20 +97,36 @@ function makePerlinSet(seed, firstOctave, amplitudes) {
   const r = javaRandom(seed);
   const len = amplitudes.length;
   const built = new Map();
-  // ⚠️ 从 len-1 往 0 建：每个 octave 都消耗一次 nextLong（即使 amplitude=0 也消耗）
+  // ⚠️ MC 的非 legacy 分支用 forkPositional().fromHashOf("octave_"+level) 派生，
+  // 与本仓的 nextLong 序列不同 —— 本仓不追求与 MC **逐位**一致（只要形态口径一致）。
+  // 从 len-1 往 0 建：每个 octave 都消耗一次 nextLong（即使 amplitude=0 也消耗）。
   for (let i = len - 1; i >= 0; i--) {
     const n = makeImproved(Number(BigInt.asIntN(64, r.nextLong())));
     if (amplitudes[i] !== 0) built.set(i, n);
   }
   const lowestFreqValueFactor = Math.pow(2, len - 1) / (Math.pow(2, len) - 1);
   const octs = [];
+  // ☠️☠️ **索引序按 MC PerlinNoise.getValue 逐字对齐**（2026-12-01 用户实玩截图抓出）。
+  // 权威源码（PerlinNoise.java，已逐行核对）：
+  //   d1 = lowestFreqInputFactor = 2^firstOctave;  d2 = lowestFreqValueFactor;
+  //   for (i = 0; i < len; i++) {
+  //     d0 += amplitudes[i] * noise_i(x*d1, y*d1, z*d1) * d2;
+  //     d1 *= 2;  d2 /= 2;
+  //   }
+  // ⇒ 索引 i 的输入因子 = 2^(firstOctave+i)（**升序**），权重 = amp_i × lvf / 2^i。
+  //
+  // 旧实现写成 `level = firstOctave + (len-1-j)` + `outF = lvf × 2^(len-1-j)`，
+  // 把「大振幅配低频」错成了「大振幅配高频」，且权重多乘一次 2 的幂
+  // ⇒ continentalness 实测值域 ±7.21（MC 量级应 ±1.6）、lag512 自相关 −0.02（应 >0.9）。
+  // 后果是**静默的**：值域超出样条断点区间 [-1.2,1.3] ⇒ 绝大多数格走端点线性外插
+  // ⇒ 地形是「平顶台地 + 垂直条纹墙」，相邻格差 max 119 格、24.7% 完全平坦。
+  // ⚠️ 旧用例「lag64 自相关 < 0.35」是**错判据**（它把错误实现钉成了正确），已按源码改。
   for (let j = 0; j < len; j++) {
     if (amplitudes[j] === 0) continue;
-    const level = firstOctave + (len - 1 - j);
     octs.push({
       n: built.get(j),
-      inF: Math.pow(2, level),
-      outF: lowestFreqValueFactor * Math.pow(2, len - 1 - j),
+      inF: Math.pow(2, firstOctave + j),
+      outF: lowestFreqValueFactor / Math.pow(2, j),
       amp: amplitudes[j],
     });
   }
@@ -130,7 +146,18 @@ const _cache = new Map();
 
 /**
  * NormalNoise = 两套 PerlinNoise（seed, seed+1），第一套输入 ×INPUT_FACTOR，
- * 输出 ×1/(6×mean|amplitudes|) ⇒ 量级 ±1，与 DF 样条断点区间匹配。
+ * 输出 ×valueFactor ⇒ 量级 ±1，与 DF 样条断点区间匹配。
+ *
+ * ☠️☠️ **valueFactor 不是 1/(6×meanAbs)**（2026-12-01 修正，三源交叉核对）。
+ * MC 真实公式（NormalNoise.java 的 expectedDeviation / createAmplitude）：
+ *   minIdx / maxIdx = amplitudes 中**非零项**的最小 / 最大**索引**
+ *   expectedDeviation(span) = 0.1 × (1 + 1/(span + 1))
+ *   valueFactor = (1/6) / expectedDeviation(maxIdx − minIdx)
+ * 出处：PerlinNoise.java 逐字源码 + tungsten_mc_compile/noise.rs + CoreSwap/noise.h
+ * （后两者都写 `0.16666666666666666 / createAmplitude(k - j)`，与上式等价）。
+ *
+ * 旧写法用 meanAbs ⇒ continentalness 归一偏小 ~6.4 倍（实测值域 ±0.045，应 ±0.29）
+ * ⇒ 样条全程命中中段 ⇒ 地形又是一片平地。**两种错法都静默**，故用例同时钉上下界。
  *
  * ⚠️ **按 seed 缓存**：热路径重建会让 GEN p95 假涨 221%（native-biome.js 实测）。
  * @param {number} seed
@@ -144,8 +171,14 @@ export function makeNormalNoise(seed, firstOctave, amplitudes) {
   if (hit) return hit;
   const a = makePerlinSet(seed, firstOctave, amplitudes);
   const b = makePerlinSet(seed + 1, firstOctave, amplitudes);
-  const meanAbs = amplitudes.reduce((s, x) => s + Math.abs(x), 0) / amplitudes.length;
-  const norm = 1.0 / (6 * (meanAbs || 1));
+  // 非零项的索引跨度（不是 len！中间或两端的 0 不计入）
+  let minIdx = Infinity, maxIdx = -Infinity;
+  for (let i = 0; i < amplitudes.length; i++) {
+    if (amplitudes[i] !== 0) { if (i < minIdx) minIdx = i; if (i > maxIdx) maxIdx = i; }
+  }
+  const span = maxIdx >= minIdx ? maxIdx - minIdx : 0;
+  const expectedDeviation = 0.1 * (1 + 1 / (span + 1));
+  const norm = (1 / 6) / expectedDeviation;
   const fn = (x, y, z) => (
     samplePerlin(a, x * INPUT_FACTOR, y * INPUT_FACTOR, z * INPUT_FACTOR)
     + samplePerlin(b, x, y, z)

@@ -5,12 +5,13 @@ import * as THREE from 'three';
 import {
   uniform, Fn, float, vec2, vec3, sin, cos, max, pow, dot, normalize, length, floor,
   smoothstep, mix, positionWorld, cameraPosition, Discard, and, select,
-  reflector, screenUV,
+  reflector, screenUV, atan, sign,
 } from 'three/tsl';
 import {
   OCEAN_MASK_THRESHOLD, OCEAN_MASK_OFFSET, OCEAN_MASK_NO_CITY, OCEAN_MASK_NO_LAKE, OCEAN_MASK_NO_ENCLAVE,
   OCEAN_FOG_FALLBACK,
 } from './ocean-mask.js';
+import { ENCLAVE_SHORE_NOISE_AMP } from '../gen/structures/enclave-config.js';
 import {
   REFLECT_RESOLUTION_SCALE, REFLECT_MIP_LEVEL, REFLECT_STRENGTH, REFLECT_DISTORT,
   REFLECT_DISTORT_NEAR, REFLECT_DISTORT_FAR, REFLECT_GRAZE, REFLECT_TINT,
@@ -234,6 +235,17 @@ export function setupOcean(scene, fog = null) {
   ));
 
   /**
+   * 飞地**岸线谐波系数**（2026-12-01 用户要求不规则岸线）。
+   *
+   * ☠️ GPU 必须与 CPU 的 `enclaveRadiusAt` **逐字同构**，否则水面与陆地错开（红线 1）：
+   *   r(th) = R + (a1·sin(th+φ1) + a2·sin(2th+φ2) + a3·sin(3th+φ3)) / 1.75 × AMP
+   * 两个 vec4 装 6 个系数（amp1,φ1,amp2,φ2）+（amp3,φ3,AMP,0）。
+   * ⚠️ AMP 也走 uniform，不在 shader 里写字面量。
+   */
+  const uEnclaveShore = uniform(new THREE.Vector4(1, 0, 0.5, 0));
+  const uEnclaveShore2 = uniform(new THREE.Vector4(0.25, 0, 0, 0));
+
+  /**
    * 淡出带锚到**场景雾 far**（派生，不是新魔数）—— 让平面的几何 cutoff 与
    * 「雾已把两层差异吃掉」的距离重合，否则 cutoff 处留下亮度凹陷（见上方实测表）。
    *
@@ -397,9 +409,26 @@ export function setupOcean(scene, fog = null) {
     // ⚠️ 必须用 `max` 而不是把 `inLake` 掺进 `nearOceanMask`：后者会被 `inRangeMask`
     // 在 99~100 格外淡到 1，而湖区需要「全屏强制」。
     // 山地飞地强制渲：与 inLake 同位置（mix 之后），否则会被距离淡出压掉。
-    const encR = uEnclaveCircle.z.add(float(OCEAN_MASK_OFFSET));
     const encDx = pos.x.sub(uEnclaveCircle.x);
     const encDz = pos.y.sub(uEnclaveCircle.y);
+    // ☠️ 岸线不规则：局部半径 = R + 三谐波/1.75 × AMP（与 CPU enclaveRadiusAt 逐字同构）
+    // ⚠️⚠️ **TSL 没有导出 atan2**（只有 atan / atanh / mx_atan2，已核 vendor/three.tsl.js）。
+    // import atan2 会让整个 ocean 模块崩掉 ⇒ 页面 boot 超时（实测）。
+    // 用 atan(dz/dx) + 象限修正等价实现 atan2：dx<0 时 ±π。
+    // ⚠️ dx=0 的奇点用 sign 保底（该方位上 sin 谐波仍连续，不影响岸线形状）。
+    const encDxSafe = select(encDx.abs().lessThan(float(1e-6)), float(1e-6), encDx);
+    const encTh0 = atan(encDz.div(encDxSafe));
+    const encTh = select(
+      encDx.lessThan(float(0.0)),
+      encTh0.add(float(Math.PI).mul(sign(encDz.add(float(1e-9))))),
+      encTh0,
+    );
+    const encWave = uEnclaveShore.x.mul(sin(encTh.add(uEnclaveShore.y)))
+      .add(uEnclaveShore.z.mul(sin(encTh.mul(float(2.0)).add(uEnclaveShore.w))))
+      .add(uEnclaveShore2.x.mul(sin(encTh.mul(float(3.0)).add(uEnclaveShore2.y))));
+    const encR = uEnclaveCircle.z
+      .add(encWave.div(float(1.75)).mul(uEnclaveShore2.z))
+      .add(float(OCEAN_MASK_OFFSET));
     const inEnclave = and(
       uEnclaveCircle.z.greaterThan(float(0.0)),
       encDx.mul(encDx).add(encDz.mul(encDz)).lessThanEqual(encR.mul(encR)),
@@ -589,6 +618,9 @@ export function setupOcean(scene, fog = null) {
     uLakeCircle,
     /** 飞地门控句柄（供测试直接读；`setEnclaveCircle` 写入） */
     uEnclaveCircle,
+    /** 岸线谐波句柄（不规则岸线，与 CPU enclaveRadiusAt 同构） */
+    uEnclaveShore,
+    uEnclaveShore2,
     /**
      * 跑一次反射 pass。**只能由 `Game` 在主 `renderer.render()` 之前调**
      * （原因见上方反射段：后置会把主画面的天空撕碎）。
@@ -716,6 +748,15 @@ export function setupOcean(scene, fog = null) {
     setEnclaveCircle(e) {
       const b = e || OCEAN_MASK_NO_ENCLAVE;
       uEnclaveCircle.value.set(b.cx, b.cz, b.radius, 0);
+      // 岸线谐波：未接线时用 amp=0 ⇒ 退化为正圆（安全值，不影响任何点）
+      const s = b.shore;
+      if (s && b.radius > 0) {
+        uEnclaveShore.value.set(s[0], s[1], s[2], s[3]);
+        uEnclaveShore2.value.set(s[4], s[5], ENCLAVE_SHORE_NOISE_AMP, 0);
+      } else {
+        uEnclaveShore.value.set(0, 0, 0, 0);
+        uEnclaveShore2.value.set(0, 0, 0, 0);
+      }
     },
 
     setLakeCircle(lake) {

@@ -31,6 +31,7 @@
 // 修完后 bounds 内零暴露水体 → 门控零误伤。
 import { SEA_Y } from '../voxel/constants.js';
 import { generateHeight } from '../gen/terrain.js';
+import { enclaveRadiusAt } from '../gen/structures/enclave-config.js';
 
 /** 遮罩阈值（= SEA_Y；等价于水体方块判据 `h <= SEA_Y-1`，推导见文件头注释） */
 export const OCEAN_MASK_THRESHOLD = SEA_Y;
@@ -126,7 +127,10 @@ export function inLakeCircle(x, z, lake, margin = 0) {
 export function inEnclaveCircle(x, z, enclave, margin = 0) {
   if (!enclave || !(enclave.radius > 0)) return false;
   const dx = x - enclave.cx, dz = z - enclave.cz;
-  const r = enclave.radius + margin;
+  // ☠️ **岸线不规则：必须走局部半径**（用户 2026-12-01，红线 1）。
+  // 旧实现用正圆 radius ⇒ 与陆地错开（外凸段无水面、内凹段水面盖陆）。
+  // 权威在 enclaveRadiusAt（gen/structures/enclave-config.js），GPU 侧逐字同构。
+  const r = enclaveRadiusAt(enclave, Math.atan2(dz, dx)) + margin;
   return dx * dx + dz * dz <= r * r;
 }
 

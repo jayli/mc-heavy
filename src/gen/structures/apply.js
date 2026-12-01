@@ -693,7 +693,8 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   // 先后不影响结果，但放前面与「地基级内容优先」的既有层序一致。
   //
   // ⚠️ **必须遍历全部 layout**：飞地半径 300 跨多个 region，3×3 邻域里可能有多个携带它。
-  // ⚠️ fillEnclave 内部只扫「本 column 与圆外接方形的交集」⇒ 圆外一格都不碰。
+  // ⚠️ fillEnclave 内部只扫「本 column 与**岸线包络**（R+SHORE_NOISE_AMP）外接方形的交集」，
+  // 且逐格走 inEnclaveRadius（局部半径）⇒ 岸线外一格都不碰。
   for (const layout of layouts) {
     if (layout.enclave) fillEnclave(column, seed, registry, layout.enclave);
   }

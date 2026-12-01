@@ -14,6 +14,7 @@
 // 故加第三道形态门（大陆度 ∈ 山地+河谷支）与第四道落差门（≥20 格）。
 // ⚠️ 光判分支也不够：④ 高大陆度支的内层是河谷掩码，多数取值在样条平坦段，仍可能是平地。
 import { etContinents, etRawY, etAnchor } from '../et-terrain.js';
+import { seededRandom } from '../noise.js';
 import { enclaveSurfaceY } from './enclave-terrain.js';
 import { SEA_Y } from '../../voxel/constants.js';
 import { REGION_SIZE, LANDMARK_OFFSET, SNOW_LAND_SIZE, TRANSITION_SIZE } from './region-config.js';
@@ -31,6 +32,7 @@ import {
   ENCLAVE_RADIUS, ENCLAVE_MIN_CITY_DIST, ENCLAVE_INNER_RADIUS, ENCLAVE_FLOOR_Y,
   ENCLAVE_ET_K, ENCLAVE_ET_GAIN, ENCLAVE_CONT_LO, ENCLAVE_CONT_HI,
   ENCLAVE_MIN_SPAN, ENCLAVE_SEARCH_HALF, ENCLAVE_SEARCH_STEP, ENCLAVE_SPAN_STEP,
+  ENCLAVE_SHORE_NOISE_AMP, enclaveRadiusAt,
 } from './enclave-config.js';
 
 /**
@@ -75,6 +77,20 @@ function innerSpan(cx, cz, seed, anchor) {
 const _cache = new Map();
 
 /**
+ * 岸线谐波系数 [a1,φ1, a2,φ2, a3,φ3]。
+ * ⚠️ 用既有 seededRandom（与本仓其他生成同口径），不另引 RNG。
+ * 幅值固定 1/0.5/0.25（归一分母 1.75），只相位随机 ⇒ 起伏幅度恒定可控。
+ */
+function shoreCoeffs(seed) {
+  const TAU = Math.PI * 2;
+  return [
+    1, seededRandom(seed, 11, 7717) * TAU,
+    0.5, seededRandom(seed, 23, 7717) * TAU,
+    0.25, seededRandom(seed, 37, 7717) * TAU,
+  ];
+}
+
+/**
  * 飞地布局（每 seed 至多一个）。四道门顺序 = 廉价在前。
  * @param {number} seed
  * @returns {{cx:number, cz:number, radius:number, innerRadius:number, anchor:number}|null}
@@ -94,7 +110,7 @@ export function computeEnclaveZone(seed) {
       // ② 避六个唯一地标
       let blocked = false;
       for (const b of blockers) {
-        if (circleRectGap(cx, cz, ENCLAVE_RADIUS, b) <= 0) { blocked = true; break; }
+        if (circleRectGap(cx, cz, ENCLAVE_RADIUS + ENCLAVE_SHORE_NOISE_AMP, b) <= 0) { blocked = true; break; }
       }
       if (blocked) continue;
       // ③ 形态门：山地+河谷支
@@ -107,6 +123,9 @@ export function computeEnclaveZone(seed) {
         radius: ENCLAVE_RADIUS,
         innerRadius: ENCLAVE_INNER_RADIUS,
         anchor,
+        // 岸线谐波系数（由 seed 定 ⇒ 同 seed 逐位可复现，存档不漂移）。
+        // 幅值 1 / 0.5 / 0.25 ⇒ 大湾为主、小湾点缀；相位错开避免对称感。
+        shore: Object.freeze(shoreCoeffs(seed)),
       });
       break outer;
     }
@@ -126,15 +145,11 @@ export function isEnclaveZone(regionX, regionZ, seed) {
     minX: regionX * REGION_SIZE, maxX: (regionX + 1) * REGION_SIZE,
     minZ: regionZ * REGION_SIZE, maxZ: (regionZ + 1) * REGION_SIZE,
   };
-  return circleRectGap(z.cx, z.cz, z.radius, rect) <= 0;
+  return circleRectGap(z.cx, z.cz, z.radius + ENCLAVE_SHORE_NOISE_AMP, rect) <= 0;
 }
 
-/** 点是否在飞地圆内（null 哨兵不误伤，照 `inLakeCircle` 手法）。 */
-export function inEnclaveRadius(wx, wz, zone) {
-  if (!zone) return false;
-  const dx = wx - zone.cx, dz = wz - zone.cz;
-  return dx * dx + dz * dz <= zone.radius * zone.radius;
-}
+export { enclaveRadiusAt, inEnclaveRadius } from './enclave-config.js';
+
 /**
  * 该 region 的雪原是否被飞地压制（照 `snowLandSuppressedByTarn` 手法）。
  *
@@ -181,12 +196,14 @@ export function enclaveTeleportPoint(seed) {
   if (!z) return null;
   // 朝 City 的方位（City 在原点附近）
   const baseTh = Math.atan2(-z.cz, -z.cx);
-  const r = z.radius - 8;      // 岸带内侧，避开最外圈的台阶末端
   let fallback = null;
   for (let k = 0; k < ENCLAVE_TELEPORT_PROBES; k++) {
     // 0, +1, -1, +2, -2 … 对称扫
     const step = Math.ceil(k / 2) * (k % 2 === 1 ? 1 : -1);
     const th = baseTh + step * (2 * Math.PI / ENCLAVE_TELEPORT_PROBES);
+    // ☠️ **半径必须按方位取局部值**（2026-12-01 岸线不规则后）：
+    // 写死 z.radius−8 在内凹方位会落到飞地**外**（实测 seed 20240101 落点 inEnclave=false）。
+    const r = enclaveRadiusAt(z, th) - 8;   // 岸带内侧，避开最外圈的台阶末端
     const x = Math.round(z.cx + Math.cos(th) * r);
     const zz = Math.round(z.cz + Math.sin(th) * r);
     const surf = enclaveSurfaceY(x, zz, seed, z);

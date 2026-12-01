@@ -7,7 +7,7 @@ import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import { minimapRegionContext, kindAt, AREA_KINDS, AREA_COLORS } from '../ui/minimap-regions.js';
 import { computeEnclaveZone } from '../gen/structures/enclave-zone.js';
-import { ENCLAVE_RADIUS } from '../gen/structures/enclave-config.js';
+import { ENCLAVE_RADIUS, enclaveRadiusAt } from '../gen/structures/enclave-config.js';
 
 const SEEDS = [12345, 1, 88, 20240101, 424242, 7, 999, 31337, 13344380, 11726175];
 
@@ -32,9 +32,11 @@ test('enclave-minimap: 飞地圆内返回 ENCLAVE', () => {
     const ctx = minimapRegionContext(seed, z.cx, z.cz, null);
     assertEqual(kindAt(z.cx, z.cz, seed, ctx), 'ENCLAVE',
       `seed ${seed} 圆心必须画成 ENCLAVE`);
-    // 圆内边缘（R-5）
-    assertEqual(kindAt(z.cx + ENCLAVE_RADIUS - 5, z.cz, seed, ctx), 'ENCLAVE',
-      `seed ${seed} R-5 处仍应是 ENCLAVE`);
+    // 岸线内侧（局部半径−5）—— ☠️ 岸线不规则后不能用正圆 R−5
+    //（实测 seed 20240101 的 +x 方位是内凹段，R−5 已在飞地外）
+    const rLocal = enclaveRadiusAt(z, 0);
+    assertEqual(kindAt(Math.round(z.cx + rLocal - 5), z.cz, seed, ctx), 'ENCLAVE',
+      `seed ${seed} 局部岸线内 5 格仍应是 ENCLAVE`);
   }
 });
 
@@ -55,15 +57,18 @@ test('enclave-minimap: 圆心判据与 computeEnclaveZone 同源（不另写半�
   const seed = 12345;
   const z = computeEnclaveZone(seed);
   const ctx = minimapRegionContext(seed, z.cx, z.cz, null);
-  // 沿 x 扫过边界，找 kind 翻转点，必须落在 R 附近（±2 格容差：采样步长 1）
+  // 沿 +x 扫过边界，找 kind 翻转点，必须紧贴**局部岸线半径**（±2 格）
+  // ☠️ 不是 ENCLAVE_RADIUS —— 岸线按方位噪声扰动（用户 2026-12-01 要求去正圆）。
+  // 本例仍钉住「小地图不得另写一份几何」：它必须与 enclaveRadiusAt 逐格一致。
+  const rLocal = enclaveRadiusAt(z, 0);
   let flip = null;
-  for (let d = ENCLAVE_RADIUS - 6; d <= ENCLAVE_RADIUS + 6; d++) {
+  for (let d = Math.floor(rLocal) - 6; d <= Math.ceil(rLocal) + 6; d++) {
     const k = kindAt(z.cx + d, z.cz, seed, ctx);
     if (k !== 'ENCLAVE') { flip = d; break; }
   }
   assertTrue(flip !== null, '必须找到 ENCLAVE 的边界翻转点');
-  assertTrue(Math.abs(flip - ENCLAVE_RADIUS) <= 2,
-    `翻转点 ${flip} 必须紧贴 ENCLAVE_RADIUS(${ENCLAVE_RADIUS})，否则小地图另写了一份半径`);
+  assertTrue(Math.abs(flip - rLocal) <= 2,
+    `翻转点 ${flip} 必须紧贴局部岸线半径 ${rLocal.toFixed(2)}，否则小地图另写了一份几何`);
 });
 test('enclave-minimap: HUD 的 biomeAt 在飞地内报 ENCLAVE（源码级判据）', () => {
   // ☠️ 实测截图抓到的真缺陷：飞地圆心 HUD 显示 "biome DESERT"，而那里根本没有沙漠。

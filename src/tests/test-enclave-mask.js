@@ -111,3 +111,34 @@ test('enclave-mask: version 1 的旧包不被拒（无飞地字段也合法）',
   assertTrue(r.ok, `version 1 的旧包必须仍可解码（实测 ${JSON.stringify(r).slice(0, 120)}）`);
   assertEqual(r.seed, 7, '旧包 seed 保真');
 });
+test('enclave-mask: 水面遮罩与不规则岸线同源（CPU 侧）', async () => {
+  const { inEnclaveCircle } = await import('../render/ocean-mask.js');
+  const { enclaveRadiusAt, ENCLAVE_SHORE_NOISE_AMP } = await import('../gen/structures/enclave-config.js');
+  const z = computeEnclaveZone(12345);
+  // ☠️ 岸线不规则后，遮罩若还用正圆 R 会与陆地错开（红线 1）。
+  // 沿 24 方位在局部半径内/外 6 格取样（margin=0），判据必须跟局部半径。
+  for (let i = 0; i < 24; i++) {
+    const th = i / 24 * 2 * Math.PI;
+    const rL = enclaveRadiusAt(z, th);
+    for (const [dr, want] of [[-6, true], [6, false]]) {
+      const x = z.cx + Math.cos(th) * (rL + dr);
+      const zz = z.cz + Math.sin(th) * (rL + dr);
+      assertEqual(inEnclaveCircle(x, zz, z, 0), want,
+        `方位 ${i} 局部半径 ${rL.toFixed(1)} ${dr > 0 ? '外' : '内'} 6 格遮罩应为 ${want}`);
+    }
+  }
+  // 包络外必假（便宜粗门）
+  assertTrue(!inEnclaveCircle(z.cx + 300 + ENCLAVE_SHORE_NOISE_AMP + 10, z.cz, z, 0),
+    '包络外必须不遮罩');
+});
+
+test('enclave-mask: GPU uniform 必须带岸线谐波系数（否则 GPU 与 CPU 判据不同源）', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../render/ocean.js', import.meta.url), 'utf8');
+  // 源码级判据：GPU 侧必须有第二组 uniform 承载 6 个谐波系数，且用 atan2 求方位
+  assertTrue(/uEnclaveShore/.test(src), 'ocean.js 必须有 uEnclaveShore（岸线谐波）');
+  assertTrue(/atan2/.test(src), 'GPU 侧必须用 atan2 求方位（与 CPU 的 enclaveRadiusAt 同构）');
+  const g = fs.readFileSync(new URL('../core/game.js', import.meta.url), 'utf8');
+  assertTrue(/shore/.test(g.match(/setEnclaveCircle[\s\S]{0,220}/)?.[0] || ''),
+    'game.js 必须把 zone.shore 喂给 setEnclaveCircle');
+});

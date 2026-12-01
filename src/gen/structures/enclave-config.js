@@ -27,15 +27,26 @@ export const ENCLAVE_INNER_RADIUS = 250;
  */
 export const ENCLAVE_FLOOR_Y = SEA_Y - 1;
 
-/** ET 水平缩放。§14.5 A 档（用户 2026-12-01 批准「内部有真陡崖」）。 */
-export const ENCLAVE_ET_K = 3;
+/**
+ * ET 水平缩放。
+ *
+ * ☠️☠️ **K=1：不得横向压缩**（用户 2026-12-01 实玩推翻：「严格按照原始地形的样子生成」）。
+ * 旧值 K=3 把 ET 横向÷3 ⇒ 600 格飞地只覆盖 200 原生格（山的一小片坡面），
+ * 叠上 GAIN=0.2 的纵向÷5 ⇒ 完全不像原版。实测修噪声后 K=3 的内部落差只剩 0~8 格。
+ */
+export const ENCLAVE_ET_K = 1;
 
 /**
- * ET 高度系数。§14.5 A 档。
- * ⚠️ **内部陡坎 5.080% / max37 是用户明知代价的批准，不是缺陷** ——
- * 不得为了「让判据变绿」把它压小（那会让落差塌回平地，§14.2 已踩过）。
+ * ET 高度系数（保形压高）。
+ *
+ * 用户 2026-12-01 选定「保形压高 K1/G0.5」：严格保留 ET 的水平形态与坡面走向，
+ * 只把高度压一半以适配本仓可用山高（WORLD_MAX_Y 96 − SEA_Y(−2) = 98 格）。
+ * 严格 1:1（GAIN=1）实测峰 y 到 278、**23.8% 的格触顶被削平** ⇒ 山顶出现大片平台。
+ *
+ * 实测本档（8 seed）：落差 6~102 格、陆上≥3格崖 1.17%/max10、触顶 8.6%。
+ * ⚠️ 此前 A 档「5.080%/max37」的批准已作废 —— 那批数字是**错误噪声下的产物**。
  */
-export const ENCLAVE_ET_GAIN = 0.20;
+export const ENCLAVE_ET_GAIN = 0.5;
 
 /**
  * 形态门：圆心大陆度必须落在 ET offset 的「山地+河谷」支。
@@ -55,6 +66,32 @@ export const ENCLAVE_MIN_SPAN = 20;
 /** 台阶用的自然高度平滑半径（照 tarn-terrain.js 的 SLOPE_SMOOTH_RADIUS）。 */
 export const ENCLAVE_SMOOTH_RADIUS = 8;
 
+/**
+ * 岸线噪声扰动的最大幅度（格）。
+ *
+ * 用户 2026-12-01：「这个平整的圆圈不要太规整，要有一些高低起伏的随机感」。
+ * 半径按方位做低频噪声扰动 ⇒ 海岸线不再是正圆。
+ * 实测取 40：岸线在 R±40 内起伏（约 ±13%），胉眼可辨但不破坏「飞地远离 City」的选址前提。
+ * ⚠️ **扰动后的半径才是唯一权威**（enclaveRadiusAt）—— 地形/水面遮罩/小地图/瞬移
+ * 四处必须调同一个函数，否则会出现「水面与陆地错开」（红线 1）。
+ */
+export const ENCLAVE_SHORE_NOISE_AMP = 40;
+
+/** 岸线噪声的水平波长（格）。越大 ⇒ 岸线弯曲越缓。实测 180 格给出 3~5 个大湾。 */
+export const ENCLAVE_SHORE_NOISE_SCALE = 180;
+
+/**
+ * 台阶宽度的下限与噪声幅度。
+ *
+ * 用户：「悬崖到圆圈里也要有随机缓坡的过渡」。
+ * 旧实现 W = ceil(hNat − SEA_Y) 是**刚好 45°** 的坡 ⇒ 看着像被圆切的墙。
+ * 新实现：W = max(MIN, ceil(落差 × SLOPE_FACTOR) + 噪声) ⇒ 更缓且逐方位不同。
+ * SLOPE_FACTOR=2 ⇒ 平均坡度约 26°（比 45° 缓）；MIN=12 保证低岸也有缓坡。
+ */
+export const ENCLAVE_STAIR_MIN_WIDTH = 12;
+export const ENCLAVE_STAIR_SLOPE_FACTOR = 2;
+export const ENCLAVE_STAIR_NOISE_AMP = 6;
+
 /** 选址搜索半径（世界格）。§14.3 实测 ±6000 步长 200 时 10 seed 全部有解。 */
 export const ENCLAVE_SEARCH_HALF = 6000;
 
@@ -63,3 +100,44 @@ export const ENCLAVE_SEARCH_STEP = 200;
 
 /** 落差门的粗采样步长（廉价筛；精检在 Task 4 的逐格用例）。 */
 export const ENCLAVE_SPAN_STEP = 8;
+
+/**
+ * 飞地在方位 th 处的**局部半径**（不规则岸线的唯一权威，红线 1）。
+ *
+ * 用户 2026-12-01 实玩：「这个平整的圆圈不要太规整，要有一些高低起伏的随机感，
+ * 不要有明显被圆圈切割的悬崖」⇒ 半径叠低频噪声，海岸线不再是正圆。
+ *
+ * ## 为何用三角函数而不是 Perlin
+ *
+ * 岸线噪声必须是**方位的周期函数**（th=0 与 2π 必须接上）—— 用 2D Perlin 沿圆周采样
+ * 虽然也连续，但它的波长与半径无关，R 变了弯曲数就变。三个谐波的和天然周期，
+ * 且系数由 seed 定 ⇒ 同 seed 逐位可复现（存档不漂移）。
+ * ⚠️ **四个消费方必须调本函数**：地形 enclaveSurfaceY / 水面遮罩 / 小地图 / 瞬移落点。
+ * 另写一份「半径比较」会让水面与陆地错开。
+ *
+ * @param {{cx:number,cz:number,radius:number,shore?:number[]}|null} zone
+ * @param {number} th 方位（弧度）
+ * @returns {number}
+ */
+export function enclaveRadiusAt(zone, th) {
+  if (!zone) return 0;
+  const s = zone.shore;
+  if (!s) return zone.radius;
+  // 三个谐波（波长 2π/1, 2π/2, 2π/3）⇒ 3~5 个大湾，相邻 1° 跳变 < 3 格
+  const d = s[0] * Math.sin(th + s[1])
+    + s[2] * Math.sin(2 * th + s[3])
+    + s[4] * Math.sin(3 * th + s[5]);
+  // 归一到 ±AMP：三谐波幅值和最大为 1+0.5+0.25=1.75
+  return zone.radius + (d / 1.75) * ENCLAVE_SHORE_NOISE_AMP;
+}
+
+/** 点是否在飞地内（按**局部半径**判，null 哨兵不误伤）。 */
+export function inEnclaveRadius(wx, wz, zone) {
+  if (!zone) return false;
+  const dx = wx - zone.cx, dz = wz - zone.cz;
+  const d = Math.hypot(dx, dz);
+  // ⚠️ 先过 R+AMP 的粗门（便宜）：绝大多数格在飞地外，不必算三角函数
+  if (d > zone.radius + ENCLAVE_SHORE_NOISE_AMP) return false;
+  if (d < zone.radius - ENCLAVE_SHORE_NOISE_AMP) return true;
+  return d <= enclaveRadiusAt(zone, Math.atan2(dz, dx));
+}

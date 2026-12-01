@@ -1275,8 +1275,10 @@ export class Game {
     // 山地飞地：圆内是海，同样无条件渲染水面平面（复用湖圆门控，不需高度图纹理）。
     // ⚠️ 半径走 zone.radius（= ENCLAVE_RADIUS），不写字面量（红线 1）。
     const enclaveZone = computeEnclaveZone(this.seed);
+    // ⚠️ 必须带 shore（岸线谐波）—— 岸线不规则后 GPU 侧要用它算局部半径，
+    // 只喂 radius 会让水面按正圆判而陆地按不规则岸线 ⇒ 两者错开（红线 1）。
     this.ocean.setEnclaveCircle(enclaveZone
-      ? { cx: enclaveZone.cx, cz: enclaveZone.cz, radius: enclaveZone.radius }
+      ? { cx: enclaveZone.cx, cz: enclaveZone.cz, radius: enclaveZone.radius, shore: enclaveZone.shore }
       : null);
     const citySpawn = getCitySpawnPoint(regionLayout.city);
     this.spawnX = citySpawn.x; this.spawnZ = citySpawn.z;

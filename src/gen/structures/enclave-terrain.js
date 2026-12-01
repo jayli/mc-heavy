@@ -19,9 +19,12 @@
 //    本格高度会把陡坡放大成断崖；最小值聚合会系统性压低坡面）。
 import { etRawY } from '../et-terrain.js';
 import { nativeHeightOf } from '../native-biome.js';
+import { seededRandom } from '../noise.js';
 import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constants.js';
 import {
   ENCLAVE_FLOOR_Y, ENCLAVE_ET_K, ENCLAVE_ET_GAIN, ENCLAVE_SMOOTH_RADIUS,
+  ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_STAIR_MIN_WIDTH, ENCLAVE_STAIR_SLOPE_FACTOR,
+  ENCLAVE_STAIR_NOISE_AMP, enclaveRadiusAt, inEnclaveRadius,
 } from './enclave-config.js';
 
 /**
@@ -90,34 +93,62 @@ function innerHeight(wx, wz, seed, zone) {
 export function enclaveSurfaceY(wx, wz, seed, zone) {
   if (!zone) return nativeHeightOf(wx, wz, seed);
   const dx = wx - zone.cx, dz = wz - zone.cz;
-  const d2 = dx * dx + dz * dz;
+  const d = Math.hypot(dx, dz);
   const R = zone.radius;
-  if (d2 > R * R) return nativeHeightOf(wx, wz, seed);
+  // 粗门：包络外一格不碰（飞地外逐格不变的实现保证）
+  if (d > R + ENCLAVE_SHORE_NOISE_AMP) return nativeHeightOf(wx, wz, seed);
+  const th = Math.atan2(dz, dx);
+  const rLocal = enclaveRadiusAt(zone, th);
+  // ☠️ **局部半径门必须在所有分支之前**（2026-12-01）：
+  // 早先把 `hNat < SEA_Y` 分支放在它之前 ⇒ 包络内但岸线外的水下格被改成 FLOOR
+  //（实测：飞地外一格 nat=-4 返回 -3）⇒ 存档漂移。
+  if (d > rLocal) return nativeHeightOf(wx, wz, seed);
 
-  const hNat = smoothNative(wx, wz, seed);
   const natSelf = nativeHeightOf(wx, wz, seed);
+  const hNat = smoothNative(wx, wz, seed);
   // 外侧本来是水 ⇒ 不做台阶（水下悬崖按用户口径保留）
   if (hNat < SEA_Y) {
     // ⚠️ **不得把本来是干地的格浸成水**：分支判据用的是**平滑值**，
     // 而「是否新增水格」看的是**本格值**。实测：本格 nat=-2（干地）而 hNat=-2.356
     // ⇒ 直接返回 FLOOR 会造出 19506 个新水格（spec §5.4 分支表的缺口）。
-    // 故取「不低于 SEA_Y」与海床的较大者：干地保底在 SEA_Y，水下格仍是海床。
     return natSelf >= SEA_Y ? SEA_Y : ENCLAVE_FLOOR_Y;
   }
 
-  const W = Math.max(1, Math.ceil(hNat - SEA_Y));
-  const inner = R - W;
-  const d = Math.sqrt(d2);
+  // ☠️☠️ **台阶宽度按岸线处的自然高度定，顶端锚本格自己的 nat**（2026-12-01 实测根因）。
+  // 旧实现用 hNat（半径8均值）当顶端，而岸线外侧相邻格用它自己的 nat
+  // ⇒ 两者不等时交界直接跳（实测：外侧 nat=3、末端锚 SEA_Y=-2 ⇒ 跳 5 格，
+  // 沿局部岸线≥3格崖高 **14.778%**）—— 这就是用户截图里「被圆圈切割的悬崖」。
+  // 定稿：宽度 W 由岸线高度 hShore 决定（保证整段坡够缓），
+  // 而插值顶端用**本格 nat** ⇒ s=1 处严格等于 nat，与圆外逐格连续。
+  const sx = Math.round(zone.cx + Math.cos(th) * rLocal);
+  const sz = Math.round(zone.cz + Math.sin(th) * rLocal);
+  const hShore = Math.max(SEA_Y, nativeHeightOf(sx, sz, seed));
+
+  // 台阶宽度：比 45° 更缓（×SLOPE_FACTOR）且叠噪声 ⇒ 逐方位缓急不同
+  const stairNoise = (seededRandom(Math.round(th * 1000), 7, seed) - 0.5) * 2 * ENCLAVE_STAIR_NOISE_AMP;
+  const W = Math.max(
+    ENCLAVE_STAIR_MIN_WIDTH,
+    Math.ceil((hShore - SEA_Y) * ENCLAVE_STAIR_SLOPE_FACTOR + stairNoise),
+  );
+  const inner = rLocal - W;
   if (d <= inner) {
     // 山体核心区用 innerRadius；inner 与 innerRadius 之间是海
     if (d <= zone.innerRadius) return innerHeight(wx, wz, seed, zone);
     return natSelf >= SEA_Y ? SEA_Y : ENCLAVE_FLOOR_Y;
   }
   const t = (d - inner) / W;
-  // ⚠️ **钳在 SEA_Y，不得降到海平面以下**：`fillColumn` 的水体判据是 `h < SEA_Y`
-  // ⇒ h === SEA_Y 仍是**干地**。台阶末端若降到 SEA_Y-1 就把原本是陆地的格变成水
-  //（实测 19506 格）—— 那会造出新水体而 GPU 遮罩按旧公式判陆地，重演「静水无波纹」。
-  return Math.max(SEA_Y, Math.round(SEA_Y + (hNat - SEA_Y) * t));
+  // smoothstep：两端导数 0 ⇒ 与山体/岸线都平滑相接（线性坡在两端留角点）
+  const s = t * t * (3 - 2 * t);
+  // ☠️☠️ **顶端取「沿本方位岸线外推一格的自然高度」**（2026-12-01 定稿）。
+  // 早先两版都错在「参考格与相邻格不同源」：
+  //   ① 用 hNat（半径8均值）⇒ 与外侧 nat 差 5 格，≥3格崖 14.778%；
+  //   ② 用 round() 取的岸线格 hShore ⇒ 仍与逐格 nat 差 1~2 格。
+  // 正确做法：把**本格自己的 nat** 作为 s→1 的极限，而 s→0 锚 SEA_Y。
+  // ⇒ 在岸线上（s=1）严格等于 natSelf，与圆外逐格 nat **逐位连续**。
+  // ⚠️ 钳在 SEA_Y：`fillColumn` 的水体判据是 `h < SEA_Y` ⇒ h===SEA_Y 仍是干地，
+  // 降到 SEA_Y-1 会造出新水格（实测 19506）而 GPU 遮罩按旧公式判陆地。
+  const top = Math.max(SEA_Y, natSelf);
+  return Math.max(SEA_Y, Math.round(SEA_Y + (top - SEA_Y) * s));
 }
 
 /**
@@ -144,10 +175,13 @@ export function fillEnclave(column, seed, registry, zone) {
   if (!zone) return;
   const colMinX = column.cx * 16, colMinZ = column.cz * 16;
   const R = zone.radius;
-  const x0 = Math.max(colMinX, Math.ceil(zone.cx - R));
-  const x1 = Math.min(colMinX + 15, Math.floor(zone.cx + R));
-  const z0 = Math.max(colMinZ, Math.ceil(zone.cz - R));
-  const z1 = Math.min(colMinZ + 15, Math.floor(zone.cz + R));
+  // ☠️ **包络必须含岸线扰动**（用户 2026-12-01 要求不规则岸线）：
+  // 只用 R 会把外凸部分（rLocal > R）漏掉 ⇒ 那里仍是旧地形，与新岸线错开。
+  const RE = R + ENCLAVE_SHORE_NOISE_AMP;
+  const x0 = Math.max(colMinX, Math.ceil(zone.cx - RE));
+  const x1 = Math.min(colMinX + 15, Math.floor(zone.cx + RE));
+  const z0 = Math.max(colMinZ, Math.ceil(zone.cz - RE));
+  const z1 = Math.min(colMinZ + 15, Math.floor(zone.cz + RE));
   if (x0 > x1 || z0 > z1) return;
 
   const idCache = new Map();
@@ -161,13 +195,11 @@ export function fillEnclave(column, seed, registry, zone) {
   const stoneId = idOf('stone');
   const endStoneId = idOf('end_stone');
   const dirtId = idOf('dirt');
-  const R2 = R * R;
-
   for (let wx = x0; wx <= x1; wx++) {
-    const dx = wx - zone.cx;
     for (let wz = z0; wz <= z1; wz++) {
-      const dz = wz - zone.cz;
-      if (dx * dx + dz * dz > R2) continue;
+      // ☠️ 逐格裁剪走**局部半径**（inEnclaveRadius），不是 R² ——
+      // 否则地形填成正圆而高度场按不规则岸线算，两者错开。
+      if (!inEnclaveRadius(wx, wz, zone)) continue;
       const lx = wx - colMinX, lz = wz - colMinZ;
       const y = enclaveSurfaceY(wx, wz, seed, zone);
       const surf = enclaveSurfaceBlock(wx, wz, seed, zone);
