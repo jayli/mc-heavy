@@ -571,7 +571,7 @@ export class Game {
     this.fog = fogUniforms; // v1.59：雾色模式开关的 uniform 句柄（setFogColorEnabled）
     // ⚠️ 海面必须先于 DayNight 创建：它的 `uWaterTint`（v2.1 环境亮度乘数）由 DayNight._apply
     // 写入，而构造器末尾就会立即 apply 一次 —— 晚于构造就接不到启动那一帧。
-    this.ocean = setupOcean(this.scene);
+    this.ocean = setupOcean(this.scene, fogUniforms);
     // 反射 pass 需要 renderer 句柄（此时 `renderer.init()` 已 await 完）。
     this.ocean.setRenderer(this.renderer);
     /**

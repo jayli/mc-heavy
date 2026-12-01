@@ -223,7 +223,8 @@ export function reflectHeightFade(cameraY, waterY, full = REFLECT_HEIGHT_FULL, z
  *
  * ⚠️ **这是「省 draw call」的正确旋钮**（不是分辨率）：反射 pass 的成本正比于
  * 它视锥内的 section 数。倒影只在水面近处可见（水面自身 80 格外就淡出了，
- * 见 `ocean.js` 的 `WATER_VISIBLE_DISTANCE`），所以反射相机不需要看到主相机那么远。
+ * 见 `ocean.js` 的淡出带 —— 2026-12-01 起它锚到场景雾 `fogFar`，不再是写死的 80），
+ * 所以反射相机不需要看到主相机那么远。
  *
  * 取 1.0 = 不收缩（零行为改变的安全默认）。真要压成本时下调它，
  * 但必须同步重测倒影边缘有没有「远处的山在水里缺一截」。

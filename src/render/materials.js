@@ -463,5 +463,20 @@ export function setupFog(scene, viewDistance, sky = null) {
   }
 
   scene.fogNode = fog(colorNode, rangeFogFactor(fogNear, fogFar));
-  return { fogNear, fogFar, fogColor, uFogColorMix };
+  /**
+   * `fogColorNode` = **真正上屏的那个雾色节点**（不是 `fogColor` 固定色 uniform）。
+   *
+   * ⚠️ **为什么必须把它交出去**：消费方是 `render/ocean.js` 的水面平面。水面原先自带
+   * 一套雾（near/far=20/70、色 0x6b9cc0），与本函数的场景雾（vd=8 时 96/152、色 0x87ceeb）
+   * 互不知情 ⇒ 两层交接处出现亮度台阶（实测 76 格 luma 131 → 108 格 176，用户读作
+   * 「水面边缘一圈奇怪的亮蓝」）。统一后两层同距离淡入同色，台阶在结构上不可能存在。
+   *
+   * ⚠️ **只交 `fogColor` 是不够的**：开着「雾色融入天空」（`?fog=1`）时，方块淡入的是
+   * 按视线方向采样的**天空地平线色**，而固定色仍是 0x87ceeb ⇒ 水面与远处方块又撕开，
+   * 等于同一缺陷换个位置复发。故交出的是含 `uFogColorMix` 混合的 `colorNode` 本身。
+   *
+   * ⚠️ 消费方必须**接节点/uniform 实例本身**，不得取 `.value` 快照 —— `DayNight._apply`
+   * 每次切风格都会写 `fogColor` / `fogNear` / `fogFar`，快照会让水面停在旧值。
+   */
+  return { fogNear, fogFar, fogColor, uFogColorMix, fogColorNode: colorNode };
 }

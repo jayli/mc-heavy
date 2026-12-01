@@ -55,6 +55,24 @@ export const OCEAN_MASK_NO_CITY = Object.freeze({ minX: 1, maxX: 0, minZ: 1, max
 export const OCEAN_MASK_NO_LAKE = Object.freeze({ cx: 0, cz: 0, radius: 0 });
 
 /**
+ * 水面雾的**未接线回落值**（fixture / 单测 / 尚未装配）。
+ *
+ * ⚠️ **它不是水面的雾权威** —— 真实权威在 `render/materials.js` 的 `setupFog`
+ *（由 `DayNight._apply` 每风格写 `fogColor` / `fogNear` / `fogFar`）。
+ * 水面平面曾经自带这三个值，与体素水吃的场景雾互不知情 ⇒ 交接处亮度台阶
+ *（实测 76 格 luma 131 → 108 格 176，用户读作「水面边缘一圈奇怪的亮蓝」）。
+ *
+ * ⚠️ **为何放本文件**：本文件 three-free，Node 单测可直接断言这三个数字；
+ * `ocean.js` 依赖 three 与 TSL，Node 侧 import 不动。`ocean.js` **re-export** 本常量，
+ * 不写第二份字面量（与 `TERRAIN_HEIGHT_PARAMS` 从 `terrain-params.js` 提级、
+ * `terrain.js` re-export 完全同一手法，红线 1 的既有先例）。
+ *
+ * ⚠️ **三个值不得随意改**：它们是 v2.3 标定时的口径，改它等于偷偷改变
+ * 未装配路径（fixture / 旧调用方）的表现，而那类回归没任何真实玩家路径能拓到。
+ */
+export const OCEAN_FOG_FALLBACK = Object.freeze({ color: 0x6b9cc0, near: 20.0, far: 70.0 });
+
+/**
  * 点是否落在**浅水高台的整形区**内（含 `margin` 格外延）。
  *
  * ## 为什么需要这个门控（v2.14，用户报告「水面的波纹并没有覆盖全部」）

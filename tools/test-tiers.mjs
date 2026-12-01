@@ -164,6 +164,7 @@ const PIXEL = [
   'water-visual',
   'water-order',
   'water-reflect',
+  'water-fog-continuity', // 2026-12-01 水面与体素水共用一份雾权威：65~110 格剖面不得有亮度台阶
   'lake-ripple',
   'm3-rain',
   'storm-rain-visual',  // v3.31 雨丝上屏 + 主画面不撕碎 + 关闭零回归（旧三条守的层已删）

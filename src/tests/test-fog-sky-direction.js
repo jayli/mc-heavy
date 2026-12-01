@@ -66,3 +66,30 @@ test('fog-sky-direction: ε 是导出常量且为正（着色器侧须 import �
   assertTrue(FOG_SKY_Y_FLOOR_EPS > 0, 'ε 必须为正，否则归一化会除零');
   assertTrue(FOG_SKY_Y_FLOOR_EPS < 1e-3, 'ε 须足够小，否则水平视线会被明显抬离地平线');
 });
+
+// ---- 雾色节点的对外契约（水面统一雾权威的消费入口）----
+//
+// 为什么钉源码而不是求值：`materials.js` 依赖 three 与 TSL，Node 侧 import 不动它；
+// 而「有没有把这个节点交出去」是接口契约，读源码即可判定。
+// 真实渲染侧的正确性由 Tier 4 的 water-fog-continuity / fog-color 兜住。
+
+/** 读源码并只保留代码行（滤掉 `*` / `//` / `/*` 开头的行） */
+async function codeOf(relPath) {
+  // ⚠️ 两侧读源码（Node 走 fs / 浏览器走 fetch）。无条件 `import('node:fs')`
+  // 会让本文件在 unit-fast.spec（日常门）里全红 —— 提交 255467b 刚修过这个坑。
+  const url = new URL(relPath, import.meta.url);
+  const src = typeof window === 'undefined'
+    ? (await import('node:fs')).readFileSync(url, 'utf8')
+    : await (await fetch(url)).text();
+  return src.split('\n')
+    .filter((l) => { const t = l.trim(); return t && !t.startsWith('*') && !t.startsWith('//') && !t.startsWith('/*'); })
+    .join('\n');
+}
+
+test('setupFog 必须交出 fogColorNode（水面统一雾权威的消费入口）', async () => {
+  const code = await codeOf('../render/materials.js');
+  const body = code.slice(code.indexOf('export function setupFog'));
+  // 只匹配 return { … } 内的字段名，不用固定字符窗口（注释长度变化不得误伤）
+  assertTrue(/return\s*\{[^}]*\bfogColorNode\b/.test(body),
+    'setupFog 的返回对象必须含 fogColorNode —— 只给 fogColor 会让水面在 ?fog=1 下与方块撕开');
+});
