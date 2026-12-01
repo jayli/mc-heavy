@@ -22,6 +22,7 @@ import { getGiantTreesSync, GIANT_FAMILY_ORDER, giantTreeRotation, rotateCell as
 import { SEA_Y } from '../../voxel/constants.js';
 import { resourceUrl } from '../../core/resource-url.js';
 import { inTarnRadius } from './tarn-zone.js';
+import { inEnclaveRadius } from './enclave-zone.js';
 import { rollVegetation } from './vegetation.js';
 
 /** 候选数组的 stride：[wx, wy, wz, sizeIdx] */
@@ -723,7 +724,7 @@ function azaleaCellProbe(i, j, k, seed, path) {
  * @param {{cx: number, cz: number}|null} [tarn] 本 region 的地带布局（null = 不是地带）
  * @returns {Int32Array} stride = AZALEA_STRIDE
  */
-export function computeAzaleaTreeCandidates(regionX, regionZ, seed, path = AZALEA_TREE_PATH, tarn = null) {
+export function computeAzaleaTreeCandidates(regionX, regionZ, seed, path = AZALEA_TREE_PATH, tarn = null, enclave = null) {
   const C = path.spacing + path.jitter;
   const x0 = regionX * REGION_SIZE, z0 = regionZ * REGION_SIZE;
   const x1 = x0 + REGION_SIZE, z1 = z0 + REGION_SIZE;
@@ -750,6 +751,8 @@ export function computeAzaleaTreeCandidates(regionX, regionZ, seed, path = AZALE
         // 白白占掉这个 cell，而圆外的第三次探测本可落树。
         // 判据与 apply.js 的 `kind:'tarn'` 分支同源（红线 1：`inTarnRadius`）。
         if (inTarnRadius(wx, wz, tarn)) continue;
+        // 山地飞地：同 tarn 手法**逐次探测**判定，只剔圆内（整块清空会留大片纯草地，v2.3 教训）
+        if (inEnclaveRadius(wx, wz, enclave)) continue;
         const h = azaleaEligible(wx, wz, seed);
         if (h === null) continue;
         // 档位下标 ∈ [0, AZALEA_VARIANT_COUNT)。**走 azaleaStaggeredSizeIdx 做高矮相间**，

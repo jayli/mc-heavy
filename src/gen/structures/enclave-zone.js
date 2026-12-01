@@ -15,7 +15,8 @@
 // ⚠️ 光判分支也不够：④ 高大陆度支的内层是河谷掩码，多数取值在样条平坦段，仍可能是平地。
 import { etContinents, etRawY, etAnchor } from '../et-terrain.js';
 import { SEA_Y } from '../../voxel/constants.js';
-import { REGION_SIZE } from './region-config.js';
+import { REGION_SIZE, LANDMARK_OFFSET, SNOW_LAND_SIZE, TRANSITION_SIZE } from './region-config.js';
+import { getRegionSeededCenter } from './region-center.js';
 import { getCityBoundsForSeed } from './city-layout.js';
 import { computeArenaAnchor, ARENA_HALF_X, ARENA_HALF_Z } from './arena.js';
 import { computeBurningArenaAnchor } from './burning-arena.js';
@@ -132,4 +133,26 @@ export function inEnclaveRadius(wx, wz, zone) {
   if (!zone) return false;
   const dx = wx - zone.cx, dz = wz - zone.cz;
   return dx * dx + dz * dz <= zone.radius * zone.radius;
+}
+/**
+ * 该 region 的雪原是否被飞地压制（照 `snowLandSuppressedByTarn` 手法）。
+ *
+ * ⚠️ **雪原不在 structure-layout 里置 null** —— 6 处消费方直接解引用 `.snowLand.cx`，
+ * 置 null 会抛 TypeError。压制走 apply.js 阶段 1 的跳过门（与地带同一手法）。
+ * @param {number} regionX @param {number} regionZ @param {number} seed
+ * @returns {boolean}
+ */
+export function snowLandSuppressedByEnclave(regionX, regionZ, seed) {
+  const z = computeEnclaveZone(seed);
+  if (!z) return false;
+  // ⚠️ **判据是「雪原盒与飞地圆相交」，不是「雪原中心在圆内」** ——
+  // 照 snowLandSuppressedByTarn 的既有口径（雪原有半宽 SNOW_HALF_EXTENT，可跨 region 溢出）。
+  // 实测：圆心 region 的雪原中心距飞地圆心 444.5 > R=300，但它的盒仍与圆相交。
+  const raw = getRegionSeededCenter(regionX, regionZ, seed);
+  const sx = raw.centerX + LANDMARK_OFFSET.SNOW_LAND_X;
+  const sz = raw.centerZ + LANDMARK_OFFSET.SNOW_LAND_Z;
+  const half = Math.floor(SNOW_LAND_SIZE / 2) + TRANSITION_SIZE.SNOW_LAND;
+  const gapX = Math.max(0, Math.abs(sx - z.cx) - half);
+  const gapZ = Math.max(0, Math.abs(sz - z.cz) - half);
+  return Math.hypot(gapX, gapZ) < z.radius;
 }

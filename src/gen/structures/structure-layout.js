@@ -30,6 +30,7 @@ import {
   snowLandSuppressedByJungleFortress,
 } from './jungle-fortress.js';
 import { isTarnZone, computeTarnZone, inTarnRadius } from './tarn-zone.js';
+import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
 
 /**
  * 计算单个 region 的确定性布局（纯函数，无缓存——缓存由调用方 StructureIndex 管）。
@@ -58,6 +59,12 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // 地带是「地基级」内容 —— 它整形整个 region 的地表（台地 + 水池 + 巨型云），
   // 与其他地标互斥，故把这些地标整条压成 null（雪原例外，见下方 snowLand 注释）。
   const tarn = isTarnZone(regionX, regionZ, seed) ? computeTarnZone(regionX, regionZ, seed) : null;
+
+  // 山地飞地（2026-12-01）：与地带同属「地基级」内容 —— 圆内不生成任何既有 biome/地标/植被。
+  // ⚠️ 压制写法与 tarn 完全同构（`cond ? null : 原表达式`），**保留原表达式求值位置与顺序**
+  // ⇒ 非飞地 region 的每个字段与 HEAD 逐位相同，既有结构断言不需重标。
+  // ⚠️ snowLand 例外：不置 null（6 处消费方解引用 .cx），走 apply 阶段1 跳过门。
+  const enclave = isEnclaveZone(regionX, regionZ, seed) ? computeEnclaveZone(seed) : null;
 
   const raw = getRegionSeededCenter(regionX, regionZ, seed);
   const pyramidRaw = { cx: raw.centerX, cz: raw.centerZ };
@@ -144,8 +151,8 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // ⚠️ 压制一律写成 `cond ? null : <原表达式>`，**保留原表达式的求值位置与顺序** ——
   // 原值仍会被算出来（多花几次纯函数调用），换来的是零回归：非地带 region 的每个字段
   // 与 v1.x 逐位相同，不需要重新标定任何既有断言。
-  const pyramid = (tarn || suppressPyramid) ? null : getPyramidCenterInRegion(regionX, regionZ, seed);
-  const frozenMountain = (tarn || suppressFrozenMountain) ? null : getFrozenMountainCenterInRegion(regionX, regionZ, seed);
+  const pyramid = (tarn || enclave || suppressPyramid) ? null : getPyramidCenterInRegion(regionX, regionZ, seed);
+  const frozenMountain = (tarn || enclave || suppressFrozenMountain) ? null : getFrozenMountainCenterInRegion(regionX, regionZ, seed);
 
   // snowLand 与 mc-lite 一致：未 clamp 的原始中心 + 偏移（可跨 region，由邻区查询吸收）。
   //
@@ -177,11 +184,11 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   const plainLandRaw = isPlainLandValid(plainLandCenter.cx, plainLandCenter.cz, seed)
     ? { ...plainLandCenter, baseHeight: estimatePlainLandBaseHeight(plainLandCenter.cx, plainLandCenter.cz, seed) }
     : null;
-  const plainLand = (tarn || suppressPlainLand) ? null : plainLandRaw;
+  const plainLand = (tarn || enclave || suppressPlainLand) ? null : plainLandRaw;
 
   const { islandCx, islandCz } = getIslandCenterInRegion(regionX, regionZ, seed);
   const islandRaw = isIslandValid(islandCx, islandCz, seed) ? { cx: islandCx, cz: islandCz } : null;
-  const island = (tarn || suppressIsland) ? null : islandRaw;
+  const island = (tarn || enclave || suppressIsland) ? null : islandRaw;
 
   // City 全世界唯一，固定在 region [0,0]（mc-lite CITY_REGION 语义）。
   // `isTarnZone` 对 CITY_REGION 恒 false（tarn-zone.js），故这里 `tarn` 恒 null、城市永不被压制 ——
@@ -198,7 +205,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // 大竞技场占地上空同样清空空岛（`suppressSkyIslands`，理由见上方注释）。
   // ⚠️ **`cloudClusters` 两种情况都必须保留**：云簇是既有小云，与空岛是两套内容；
   //    一并清掉会让地带/竞技场上空的云消失（地带那条的既有口径就是只清空岛）。
-  const sky = (tarn || suppressSkyIslands)
+  const sky = (tarn || enclave || suppressSkyIslands)
     ? { skyIslands: new Int32Array(0), cloudClusters: skyFull.cloudClusters }
     : skyFull;
 
@@ -206,7 +213,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // 城市候选只在持有 city 布局的 region 算（见 computeScatterCandidates 的口径差异①）。
   const scatterRaw = computeScatterCandidates(regionX, regionZ, seed, city);
   // 地带里不留撒布结构（house / ship / flower_bed …）：台地与水池要干净。
-  const scatter = tarn
+  const scatter = (tarn || enclave)
     ? { cityScatter: new Int32Array(0), outsideScatter: new Int32Array(0) }
     : scatterRaw;
 
@@ -214,7 +221,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // 城市/地标/撒布的排除在 GEN 侧（apply.js 阶段 2.8）用邻域 layouts 判定。
   const giantTreesRaw = computeGiantTreeCandidates(regionX, regionZ, seed);
   // 地带里没有旧植被（台地/水池要干净），故三条路径全空。
-  const giantTrees = tarn
+  const giantTrees = (tarn || enclave)
     ? { forest: new Int32Array(0), beach: new Int32Array(0), banyan: new Int32Array(0) }
     : giantTreesRaw;
 
@@ -230,14 +237,14 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   //
   // ⚠️ 撒布 / 巨树 / 空岛的整块清空是**刻意保留**的：spec DR-6 明写「地带 region 内不出现
   // 撒布结构 / 巨树 / 空岛」，且 `test-tarn-zone.js` 钉住了那几项（不要顺手"修"它们）。
-  const azaleaTrees = computeAzaleaTreeCandidates(regionX, regionZ, seed, undefined, tarn);
+  const azaleaTrees = computeAzaleaTreeCandidates(regionX, regionZ, seed, undefined, tarn, enclave);
 
   // ⚠️ v1.80：沙漠孤立高台系统已整体删除（DR-11，由「高台地带」取代），`mesa` 字段不再存在。
 
   // 巨型金字塔（Giant Pyramid Epic）：region 级候选，与高台同构。
   // 城市/地标/空岛/高台的排除都已在候选层（`giant-pyramid.js` 拿得到 `getCityBoundsForSeed`
   // 与 `computeRegionLocalAnchor`）；撒布结构的剔除在 GEN 侧阶段 2.7（那里拿得到布局）。
-  const giantPyramid = (tarn || suppressGiantPyramid) ? null : computeGiantPyramidAnchor(regionX, regionZ, seed);
+  const giantPyramid = (tarn || enclave || suppressGiantPyramid) ? null : computeGiantPyramidAnchor(regionX, regionZ, seed);
 
   // 城门竞技场（Arena，2026-10-29）：城南门外**一个**（每个 seed 一个）。
   //
@@ -257,7 +264,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
 
   return {
     regionX, regionZ, pyramidRaw, pyramid, frozenMountain, snowLand, plainLand,
-    island, city, sky, scatter, giantTrees, azaleaTrees, giantPyramid, arena, tarn, shallowTarn,
+    island, city, sky, scatter, giantTrees, azaleaTrees, giantPyramid, arena, tarn, shallowTarn, enclave,
     burningArena, ruinedCitadel, jungleFortress,
   };
 }
