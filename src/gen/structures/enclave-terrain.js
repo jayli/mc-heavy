@@ -39,6 +39,18 @@ import {
  */
 const _rowCache = new Map();   // seed -> Map<`${wz},${x0}`, number>
 
+/**
+ * 行和缓存的每-seed 上限。
+ *
+ * ☠️ **必须有上限**（整分支自审拓出）：键是 (wz, x0) 对，玩家绕飞地走一圈
+ * 就会新增 ~18 万条（实测约 **6.9 MiB/seed**）且永不释放。
+ * 飞地直径 601 格 ⇒ 一个完整列窗口的行和最多 601×617 ≈ 37 万条；
+ * 取 4096 条（约 160 KiB）足够覆盖「连续扫一片 column」的局部性，
+ * 超出则整桶清空（照 blockerCache 的 LRU 手法，但行和是纯派生数据，清空零代价）。
+ * ⚠️ 清空只影响成本不影响值 —— 行和是 nativeHeightOf 的纯函数。
+ */
+const ROW_CACHE_MAX = 4096;
+
 function rowSum(seed, wz, cx) {
   let bySeed = _rowCache.get(seed);
   if (!bySeed) { bySeed = new Map(); _rowCache.set(seed, bySeed); }
@@ -49,6 +61,8 @@ function rowSum(seed, wz, cx) {
   if (v !== undefined) return v;
   let s = 0;
   for (let dx = -r; dx <= r; dx++) s += nativeHeightOf(cx + dx, wz, seed);
+  // 超上限整桶清空（纯派生数据，重算只是成本，不影响正确性）
+  if (bySeed.size >= ROW_CACHE_MAX) bySeed.clear();
   bySeed.set(key, s);
   return s;
 }

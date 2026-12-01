@@ -219,3 +219,37 @@ test('enclave-terrain: 单格成本在 GEN 预算内', () => {
 test('enclave-terrain: 平滑半径常量与 tarn 同口径', () => {
   assertEqual(ENCLAVE_SMOOTH_RADIUS, 8, '平滑半径冻结 8（tarn-terrain 实测：均值聚合、半径8 时 >1 占比 0.000%）');
 });
+test('enclave-terrain: 行缓存有上限且清空不改值（防无界增长）', () => {
+  // ☠️ 整分支自审抓出：键是 (wz,x0) 对，绕飞地走一圈新增 ~18 万条 ≈ 6.9 MiB/seed 且永不释放。
+  // 本例扫远超上限的点数，验①不抛错②值仍与朴素均值逐位相同（清空只影响成本）。
+  const seed = 12345;
+  const z = computeEnclaveZone(seed);
+  const naive = (wx, wz) => {
+    let s = 0, n = 0;
+    const r = ENCLAVE_SMOOTH_RADIUS;
+    for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) { s += nativeHeightOf(wx + dx, wz + dz, seed); n++; }
+    return s / n;
+  };
+  let checked = 0;
+  // ⚠️ 台阶带在 d∈[282,300] 的**环**上 ⇒ 必须沿半径扫，方形小窗口采不到（本轮踩过三次）。
+  // 扫 360 方位 × 21 半径 = 7560 点，每点 17 行 ⇒ 远超 4096 上限，必然触发多次清空。
+  for (let i = 0; i < 360; i++) {
+    const th = i / 360 * 2 * Math.PI;
+    for (let rr = ENCLAVE_RADIUS - 20; rr <= ENCLAVE_RADIUS; rr++) {
+    const wx = Math.round(z.cx + Math.cos(th) * rr), wz = Math.round(z.cz + Math.sin(th) * rr);
+    const d = Math.hypot(wx - z.cx, wz - z.cz);
+    if (d > ENCLAVE_RADIUS) continue;
+    const hNat = naive(wx, wz);
+    if (hNat < SEA_Y) continue;
+    const W = Math.max(1, Math.ceil(hNat - SEA_Y));
+    const inner = ENCLAVE_RADIUS - W;
+    if (d <= inner) continue;
+    const t = (d - inner) / W;
+    const expect = Math.max(SEA_Y, Math.round(SEA_Y + (hNat - SEA_Y) * t));
+    assertEqual(enclaveSurfaceY(wx, wz, seed, z), expect,
+      `清空后 (${wx},${wz}) 的值必须仍等于朴素均值 ${expect}`);
+    checked++;
+    }
+  }
+  assertTrue(checked > 100, `必须至少验 100 个台阶带点（实测 ${checked}）`);
+});
