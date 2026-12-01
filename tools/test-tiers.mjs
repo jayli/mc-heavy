@@ -230,7 +230,7 @@ export const UNIT_NODE_SAFE = [
   'test-mesher.js', 'test-minimap.js', 'test-molang.js', 'test-moonlight.js', 'test-storm-lance.js',
   // 批次一：native_ biome 斑块场（three-free 纯函数 + Perlin，Node 可跑）
   'test-native-biome.js', 'test-terrain-height-parity.js',
-  'test-et-noise.js', 'test-et-terrain.js', 'test-enclave-zone.js', 'test-enclave-terrain.js', 'test-enclave-suppress.js',
+  'test-et-noise.js', 'test-et-terrain.js', 'test-enclave-zone.js', 'test-enclave-terrain.js', 'test-enclave-suppress.js', 'test-enclave-gen.js',
   'test-block-support.js', 'test-passive.js', 'test-creeper.js',
   // v3.44：「普通」环境风格（ASHLAR 光影移植）—— 纯数据/纯函数，Node 可跑
   'test-normal-style.js',

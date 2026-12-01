@@ -45,6 +45,8 @@ import { TARN_ZONE_RADIUS, snowLandSuppressedByTarn, TARN_CLOUD_MIN_Y } from './
 import { fillTarnPlateau, tarnSnowCap, tarnPlantAt } from './tarn-terrain.js';
 import { rasterizeAltar, ALTAR_ARM_LENGTH } from './tarn-altar.js';
 import { inShallowTarnFootprint } from './shallow-water-tarns.js';
+import { inEnclaveRadius, snowLandSuppressedByEnclave } from './enclave-zone.js';
+import { fillEnclave } from './enclave-terrain.js';
 import { rasterizeShallowTarnBridge } from './shallow-water-bridge.js';
 import { rasterizeMedievalShip } from './medieval-ship.js';
 import { MEDIEVAL_SHIP_VARIANTS } from './medieval-ship-data.js';
@@ -288,6 +290,14 @@ function pointContext(wx, wz, layouts, cityLayout, seed) {
   if (inShallowTarnFootprint(wx, wz, layouts.map((l) => l.shallowTarn))) {
     return { kind: 'shallowTarn' };
   }
+  // 山地飞地：整片让路（`kind: 'enclave'`），与 tarn / shallowTarn 同手法 ——
+  // 一个分支同时覆盖五个下游消费者（阶段 2.7 撒布剔除 / 巨树 allowedAt / 城市树 / 普通树 / 单格植物）。
+  // ⚠️ 判据走 inEnclaveRadius（唯一权威），不另写半径比较。
+  for (const layout of layouts) {
+    if (layout.enclave && inEnclaveRadius(wx, wz, layout.enclave)) {
+      return { kind: 'enclave', enclave: layout.enclave };
+    }
+  }
   // 巨型金字塔占地：让路给塔。
   //
   // `kind: 'none'` 一个分支就同时覆盖五个下游消费者（**不要为每一处各写一份判据**）：
@@ -448,7 +458,8 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   // （逐点调用等于同一换算做 256 × layouts 遍）。
   // ⚠️ 入参是 **region 坐标**（`layout.regionX/regionZ`），不是 `column.cx/cz` —— 后者是
   // column 坐标（16 格一格），两者差 25 倍。
-  const snowSuppressed = layouts.map((l) => snowLandSuppressedByTarn(l.regionX, l.regionZ, seed));
+  const snowSuppressed = layouts.map((l) => snowLandSuppressedByTarn(l.regionX, l.regionZ, seed)
+    || snowLandSuppressedByEnclave(l.regionX, l.regionZ, seed));
 
   // 大竞技场 / 废弃堡垒占地内的雪原（v2.94，用户 2026-11-11 实玩报告）。
   //
@@ -672,6 +683,19 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     // 朝向与落点全是 seed 的纯函数（`computeMedievalShipPlacement`，带缓存），
     // 任意 column 算出的结论恒一致 ⇒ 跨 column 接缝无缝拼接。
     rasterizeMedievalShip(column, st, seed, registry, setBlock);
+  }
+
+  // ---- 阶段 2.46：山地飞地（Mountain Enclave，2026-12-01）----
+  //
+  // 层序理由：与浅水高台(2.45)/高台地带(2.4)同属「地基级」内容 ——
+  // 它整形整个圆的地表（填海床 + 中心放 ET 山地），必须在阶段 1 的 fillColumn 之后。
+  // 放在 2.4 之前：三者锚点层已保证互不重叠（飞地选址避开唯一地标，循环地标被压制），
+  // 先后不影响结果，但放前面与「地基级内容优先」的既有层序一致。
+  //
+  // ⚠️ **必须遍历全部 layout**：飞地半径 300 跨多个 region，3×3 邻域里可能有多个携带它。
+  // ⚠️ fillEnclave 内部只扫「本 column 与圆外接方形的交集」⇒ 圆外一格都不碰。
+  for (const layout of layouts) {
+    if (layout.enclave) fillEnclave(column, seed, registry, layout.enclave);
   }
 
   // ---- 阶段 2.4：高台地带（Cloudland Tarn Zone）----
