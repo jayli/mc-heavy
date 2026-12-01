@@ -20,7 +20,35 @@ import { test, expect } from 'playwright/test';
  */
 async function installHelpers(page) {
   await page.evaluate(() => {
+    /**
+     * 「等判据达成就早退」的轮询（**必须定义在浏览器上下文**：`page.evaluate` 里看不到
+     * Node 侧的闭包 —— 实测第一次改把轮询写在 Node 侧，直接 ReferenceError）。
+     *
+     * ⚠️ **为什么必须早退**（2026-12-01 实测）：六条行为用例原先把固定 `setTimeout(12000)` /
+     * `while (performance.now() - t0 < 12000)` 写死。丧尸 AI 由 `renderer.setAnimationLoop`
+     * 的 `nowMs` 驱动（`core/game.js`），`ZombieService.update` 里 `_navAccum` 累计到
+     * `aiPeriod = 0.05s` 才跑一拍。整档跑到第 300 例时 Chrome 已积累大量状态，定时器与
+     * `performance.now()` 的推进被拖慢 ⇒ 固定 12 秒窗口被拉长到超过 180s 的 test 超时
+     * （实测：整档 6 条各吃 180s 超时 = 18 分钟；同一批单跑只要 38.9s 全绿）。
+     *
+     * 判据一旦达成，再睡下去没有任何收益 ⇒ 按 `intervalMs` 轮询，达成即返回，`budgetMs` 仍作
+     * 上限。**断言不变**：本函数只决定「什么时候停止等待」，不参与任何判据。
+     *
+     * @param {number} budgetMs 上限（原固定等待时长）
+     * @param {() => boolean} done 判据已达成（回调里可以顺做逐拍采样）
+     * @param {number} [intervalMs]
+     * @returns {Promise<boolean>} 是否由 `done()` 判定结束
+     */
+    const waitUntil = async (budgetMs, done, intervalMs = 100) => {
+      const t0 = performance.now();
+      while (performance.now() - t0 < budgetMs) {
+        await new Promise((r) => setTimeout(r, intervalMs));
+        if (done()) return true;
+      }
+      return done();
+    };
     window.__ZT__ = {
+      waitUntil,
       /**
        * 在玩家附近找一个合法丧尸落点（脚格/头格 air + 脚下 solid）。
        * **不用绝对坐标** —— 真世界地形随 seed 变化，硬编码落点在别的 seed 上恒失败。
@@ -917,8 +945,12 @@ test('v2.40：丧尸绕开 3 格高短墙追上玩家（真游戏页）', async 
     const id = g.zombies.spawn(pos, { source: 'test' });
     if (!id) return { error: 'spawn rejected', pos };
     const startDist = Math.hypot(pos[0] - p.x, pos[2] - p.z);
-    // 12 秒：1.2 格/秒 × 12 = 14.4 格行程；绕 5 格宽墙约需 7~9 格
-    await new Promise((r) => setTimeout(r, 12000));
+    // 12 秒上限；一旦真的绕到墙的玩家这一侧就立即返回（见 `waitUntil` 注释）
+    const crossedOf = (now) => (alongX ? (now[0] - mx) * (p.x - mx) > 0 : (now[2] - mz) * (p.z - mz) > 0);
+    const done = await window.__ZT__.waitUntil(12000, () => {
+      const st = g.zombies.get(id);
+      return st ? crossedOf(st.position) : true;
+    });
     const st = g.zombies.get(id);
     const now = st.position;
     return {
@@ -926,6 +958,7 @@ test('v2.40：丧尸绕开 3 格高短墙追上玩家（真游戏页）', async 
       endDist: Math.hypot(now[0] - p.x, now[2] - p.z),
       // 「跨过墙所在直线、到了玩家这一侧」—— 未接线时永远 false（贴着墙不动）
       crossed: alongX ? (now[0] - mx) * (p.x - mx) > 0 : (now[2] - mz) * (p.z - mz) > 0,
+      doneInTime: done,
       mode: st.mode,
       count: g.zombies.count(),
       trace: [pos.map((v) => +v.toFixed(2)), now.map((v) => +v.toFixed(2))],
@@ -960,7 +993,12 @@ test('v2.40：四面围死时原地站住（blocked），不消失', async ({ pa
     const id = g.zombies.spawn(pos, { source: 'test' });
     if (!id) return { error: 'spawn rejected', pos };
     const before = [...g.zombies.get(id).position];
-    await new Promise((r) => setTimeout(r, 8000));
+    // 8 秒上限；围死时位移不会变，故这里只等「确实站住了」的前 N 个采样即可早退。
+    // （原先固定睡 8 秒；整档高负载下定时器被饿死会拖过 180s test 超时）
+    await window.__ZT__.waitUntil(8000, () => {
+      const st = g.zombies.get(id);
+      return !st || st.mode === 'blocked';
+    }, 200);
     const st = g.zombies.get(id);
     return {
       moved: Math.hypot(st.position[0] - before[0], st.position[2] - before[2]),
@@ -1029,12 +1067,13 @@ test('v3.11：走不动时真的会犹豫 + 后退（不再全程贴墙 chasing�
     const modes = new Set();
     let sawAwayDisp = false;
     let prev = [...g.zombies.get(id).position];
-    // 20 秒：足够跑完 hesitate(0.6~1.2s) + backoff(1~2格) + replan 若干轮
-    const t0 = performance.now();
-    while (performance.now() - t0 < 20000) {
-      await new Promise((r) => setTimeout(r, 100));
+    // 上限 20 秒（原本固定睡满）：足够跑完 hesitate(0.6~1.2s) + backoff(1~2格) + replan 若干轮。
+    // 三个判据都达成即早退（replan 还须发生过背离位移）—— 高负载下不再堆积成超时。
+    // ⚠️ mode 集合与背离位移**必须在等待期间逐拍采样**（不是只采末帧）：原先的
+    // while 循环同时承担「等」与「采」两件事，拆开后采集必须在 waitUntil 的回调里做。
+    const sample = () => {
       const st = g.zombies.get(id);
-      if (!st) break;
+      if (!st) return;
       modes.add(st.mode);
       // 「背离玩家的位移」：本段位移与「朝玩家方向」点积 < 0
       const dx = p.x - st.position[0], dz = p.z - st.position[2];
@@ -1042,7 +1081,13 @@ test('v3.11：走不动时真的会犹豫 + 后退（不再全程贴墙 chasing�
       const mx = st.position[0] - prev[0], mz = st.position[2] - prev[2];
       if ((mx * dx + mz * dz) / d < -0.02) sawAwayDisp = true;
       prev = [...st.position];
-    }
+    };
+    await window.__ZT__.waitUntil(20000, () => {
+      sample();
+      const nav = g.zombies.debugNavigator().behaviorPhases;
+      return nav.hesitate > 0 && nav.backoff > 0 && sawAwayDisp;
+    }, 100);
+    sample();
     const after = g.zombies.debugNavigator().behaviorPhases;
     return {
       id, before, after,
@@ -1074,15 +1119,15 @@ test('v3.11：速度不再是二值（现状恰好 {0,1.2} 两个值）', async 
     if (!id) return { error: 'spawn rejected' };
     const speeds = new Set();
     let maxSpeed = 0;
-    const t0 = performance.now();
-    while (performance.now() - t0 < 12000) {
-      await new Promise((r) => setTimeout(r, 50));
+    // 上限 12 秒；集满 6 种取值即早退（判据就是 `>5`，到 6 已无额外信息可采）
+    await window.__ZT__.waitUntil(12000, () => {
       const st = g.zombies.get(id);
-      if (!st) break;
+      if (!st) return true;
       const sp = Math.hypot(st.velocity[0], st.velocity[2]);
       speeds.add(Math.round(sp * 1000) / 1000);
       maxSpeed = Math.max(maxSpeed, sp);
-    }
+      return speeds.size > 5;
+    }, 50);
     return { distinct: speeds.size, maxSpeed, sample: [...speeds].slice(0, 12) };
   });
   expect(result.error, JSON.stringify(result)).toBeUndefined();
@@ -1157,9 +1202,14 @@ test('v3.11：徘徊中拆墙 ⇒ 恢复追逐并靠近玩家（不是永久站�
     }
     const id = g.zombies.spawn([pos[0], pos[1], wallZ + 3.5], { source: 'test' });
     if (!id) return { error: 'spawn rejected' };
-    // 跑 14 秒让它失败若干轮（wanderAfterAttempts=3）
-    const t0 = performance.now();
-    while (performance.now() - t0 < 14000) await new Promise((r) => setTimeout(r, 100));
+    await window.__ZT__.waitUntil(14000, () => {
+      const nav = g.zombies.debugNavigator().behaviorPhases;
+      // ⚠️ 早退条件必须对应「已失败若干轮（wanderAfterAttempts=3）」—— 只等 `hesitate > 0`
+      // 就退出的话，丧尸可能才刚开始犹豫，拆墙后它本来就该继续靠近 ⇒ 实测 distBefore 4.12
+      // 却 distAfter 5.75（把「还来不及退回」误判成缺陷）。故要求 `replan >= 1`：
+      // 那正是「已撞墙 → 重算 → 仍不可达」的完整一轮。
+      return nav.replan >= 1 && g.zombies.get(id).mode !== 'chasing';
+    });
     const phasesBefore = g.zombies.debugNavigator().behaviorPhases;
     const distBefore = Math.hypot(
       g.zombies.get(id).position[0] - p.x, g.zombies.get(id).position[2] - p.z,
@@ -1169,17 +1219,20 @@ test('v3.11：徘徊中拆墙 ⇒ 恢复追逐并靠近玩家（不是永久站�
     for (let x = gapX - 1; x <= gapX + 1; x++) {
       for (let dy = 0; dy < 3; dy++) g.editor.setBlock({ x, y: y0 + dy, z: wallZ, id: 0 });
     }
-    // 恢复窗口：wanderRetrySeconds=2 ⇒ 最迟 2s 重试；给 6s 余量
-    const t1 = performance.now();
+    // 恢复窗口：wanderRetrySeconds=2 ⇒ 最迟 2s 重试；给 6s 余量。
+    // ⚠️ **早退条件是「两个判据都达成」而不是「刚恢复 chasing」**：实测只等 recoveredChasing
+    // 就退出时 dist 反而变大（刚退完还没开始靠近）⇒ 读到 5.21 → 6.79 的假红。
     let recoveredChasing = false;
-    while (performance.now() - t1 < 6000) {
-      await new Promise((r) => setTimeout(r, 100));
-      const st = g.zombies.get(id);
-      if (!st) break;
-      if (st.mode === 'chasing') recoveredChasing = true;
-    }
+    let distAfter = Infinity;
+    await window.__ZT__.waitUntil(6000, () => {
+      const s = g.zombies.get(id);
+      if (!s) return true;
+      if (s.mode === 'chasing') recoveredChasing = true;
+      distAfter = Math.hypot(s.position[0] - p.x, s.position[2] - p.z);
+      return recoveredChasing && distAfter < distBefore;
+    });
     const st = g.zombies.get(id);
-    const distAfter = st ? Math.hypot(st.position[0] - p.x, st.position[2] - p.z) : Infinity;
+    if (st) distAfter = Math.hypot(st.position[0] - p.x, st.position[2] - p.z);
     return {
       phasesBefore, recoveredChasing,
       distBefore: +distBefore.toFixed(2), distAfter: +distAfter.toFixed(2),
@@ -1214,13 +1267,13 @@ test('v3.11：贴脸隔墙时也会犹豫（不是立刻全速沿墙跑）', asy
     if (!id) return { error: 'spawn rejected', spawnPos };
     const startDist = Math.hypot(spawnPos[0] - p.x, spawnPos[2] - p.z);
     const modes = new Set();
-    const t0 = performance.now();
-    while (performance.now() - t0 < 12000) {
-      await new Promise((r) => setTimeout(r, 100));
+    // 上限 12 秒；一旦出现 hesitating 就早退（判据就是「含 hesitating」）
+    await window.__ZT__.waitUntil(12000, () => {
       const st = g.zombies.get(id);
-      if (!st) break;
+      if (!st) return true;
       modes.add(st.mode);
-    }
+      return st.mode === 'hesitating';
+    });
     return {
       startDist: +startDist.toFixed(2),
       phases: g.zombies.debugNavigator().behaviorPhases,
@@ -1270,9 +1323,8 @@ test('v3.11b：死胡同里的一群丧尸必须退出来并重新寻路（用�
     const p = g.player.physics.pos;
     let maxBackoffSec = 0, sawWander = false, facingAwayTicks = 0, backoffTicks = 0;
     const runLen = new Map();
-    const t0 = performance.now();
-    while (performance.now() - t0 < 30000) {
-      await new Promise((r) => setTimeout(r, 100));
+    /** 逐拍采样（至少跑一拍，保证 backoffTicks 的前提断言有意义） */
+    const tick = () => {
       for (const id of ids) {
         const st = g.zombies.get(id);
         if (!st) continue;
@@ -1293,7 +1345,15 @@ test('v3.11b：死胡同里的一群丧尸必须退出来并重新寻路（用�
           runLen.set(id, 0);
         }
       }
-    }
+    };
+    // 上限 30 秒（原本固定睡满）：三个判据都达成就早退 —— 等到「已见过 wander + 已退过后
+    // + backoff 时长已经够判 ≤6s」之后，剩余时间对本用例零信息。
+    // ⚠️ maxBackoffSec 不能无限等：它有个上界判据，故只要「退过且不超 6s」就够。
+    await window.__ZT__.waitUntil(30000, () => {
+      tick();
+      return sawWander && backoffTicks > 0 && maxBackoffSec > 0.5 && maxBackoffSec <= 6;
+    }, 100);
+    tick();
     const phases = g.zombies.debugNavigator().behaviorPhases;
     return {
       spawned: ids.length, maxBackoffSec: +maxBackoffSec.toFixed(2),

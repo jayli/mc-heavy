@@ -380,6 +380,81 @@ cutout（`opaqueTable=0`）下跳过省 6 面/格，opaque（`opaqueTable=1`）�
 判据：**断言钉的是「值」还是「不变式」**？钉值 → 随载体存亡（载体删了就删，别为死代码留断言）；
 钉不变式 → Tier 1，载体变了要迁移而不是删除。
 
+### 4.3 v3.62 清理：12 条表层 E2E + 4 条钉值单测（用户 2026-12-01 裁定）
+
+用户诉求：「文案性的测试用例完全没有必要测」。清理前先量了成本，结论与直觉不同：
+那批用例**只吃 26 秒**（15 条 E2E 实测 32.5s 全绿），真正拖住回归的是别的东西
+（见 §4.4 与 §4.5）。删除仍按「钉值 vs 钉不变式」逐条判，不是按标题关键词批删。
+
+**删除的 12 条 E2E**（改坏了肉眼立刻可见，且无静默失效路径）：
+
+| 用例 | 原位置 |
+|---|---|
+| 准心屏幕正中 20×20 十字 | `crosshair.spec` |
+| 瞬移九个按钮同一行不换行 | `teleport.spec` |
+| 创造台/进度管理方块各行、五按钮不折行 | `progress.spec` |
+| 三列同一大方块、六按钮不折行 | `settings-resolution.spec` |
+| 三个页签等宽等高、切 Tab 尺寸不变 | `light-tuning.spec` |
+| 六项都在一行 / 窄视口省略号 / 宽视口不缺省 | `enemy-counts.spec`（3 条） |
+| 窄屏不换行不压快捷栏 | `boss-hint.spec` |
+| 操作说明不撑宽面板 | `player-flight.spec` |
+| z-index = 56 落在 55 与 60 之间 | `damage-flash.spec` |
+| 绿边 z-index = 56 | `castle-heal.spec` |
+| favicon 指向 assets/ui/icon.png | `loading-overlay.spec` |
+
+**保留的 3 条**（同轮筛出但**不删**，删了会丢真判据）：
+`m3-hud` 的「HUD 元素可见」（整个 HUD 不显示时无其它判据会红）、`inventory-tooltip` 的
+「浮层画在背包之上」（纯像素判据，`toBeVisible()` 结构上拓不到，v1.93 实测缺陷态全绿）、
+`enemy-arrows` 的「装配与层级」（同文件其余 13 条都依赖那五个槽位存在）。
+
+**删除的 4 条 Node 单测**（`src/tests/test-ui.js`，只删**钉字面值**的）：
+创造台按钮文案、瞬移八按钮文案、环境特效行文案、创造台/进度管理行标题与进度按钮文案。
+
+**同轮保留并改造的**：`分辨率行` 那条删掉字面值、**保留长度等式**
+（`RESOLUTION_LABELS.length === PIXEL_RATIO_MODE_OPTIONS.length` —— 面板按下标取文案，
+少一条就显示 `undefined`，这个漂移是静默的）；z-index 三条全留（层级不等式是硬约束，
+且它们能抓「CSS 里另写一份字面量」）；`pointer-events:none` 那条留（缺了 hover 会循环闪烁）。
+把 `PLAYGROUND_ERRORS` / `PROGRESS_ERRORS` 的**覆盖性检查**合并成一条
+（保留「每个 reason 都有非空文案」，删除具体字面值）。
+
+⚠️ **这些没有全部变成零保障**：`check:data` 仍钉文件级分档集合；z-index 不等式仍在单测里；
+布局类缺陷（不换行/不溢出）改坏了是「打开面板就看见」，属 Tier 3 的正常代价。
+
+### 4.4 `@slow` 标签：慢用例与负向对照不进日常档（不删）
+
+`tools/run-spec-tier.mjs` 默认附加 `--grep-invert @slow`，`--all`（即 `npm run test:X:all`）
+恢复全量。**`npm test` 走裸 playwright，不受影响** ⇒ 提交前门仍跑全部判据。
+
+已打标（15 条，实测省约 4.5 分钟）：
+- `loading-overlay`：慢网络 250KB/s 启动（**138s**）、真卡住诊断与自救（**60s**）；
+- **负向对照**：`ambient-fx` 5 条、`cloud-softness` 4 条、`wet-surface` 3 条、`puddle-reflect` 1 条。
+
+⚠️ **不得把 `@slow` 做成 `test.skip`**：skip 会让判据被默默关掉；grep 掉的只是「日常不跑」，
+`--all` 一行恢复。
+
+### 4.5 固定墙钟等待 ⇒ 「判据达成即早退」
+
+**实测缺陷**（2026-12-01）：`zombies.spec` 六条行为用例用固定 `setTimeout(12000)` /
+`while (performance.now() - t0 < 12000)` 推进真实 AI。整档跑到第 300 例时 Chrome 已积累状态，
+定时器与 `performance.now()` 被拖慢 ⇒ 固定 12 秒窗口拉长到超过 180s 的 test 超时：
+**6 条各吃 180s 超时 = 18 分钟纯等待，且报告看起来像功能坏了**。同一批单跑只要 38.9s 全绿。
+
+修法：`window.__ZT__.waitUntil(budgetMs, done)` 按 100ms 轮询，判据达成即返回，`budgetMs` 仍作上限。
+**断言一字不改**（早退只决定「什么时候停止等待」，不参与判据）。实测 8 条从超时降到 **77.5s 全绿**。
+
+⚠️ **两条实施坑**（本次踩到）：
+1. 轮询函数必须注入**浏览器上下文**（`page.evaluate` 里看不到 Node 侧闭包）——
+   第一次写在 Node 侧 → 7 条全 `ReferenceError: waitUntil is not defined`。
+2. `done()` 的条件必须覆盖**全部**被等待的语义，不能只覆盖一半：
+   - 「拆墙恢复」那条原本只等 `hesitate > 0` 就退，等于没等够「失败若干轮」→ 拆墙后 dist 反而变大；
+     改成等 `replan >= 1`。
+   - 恢复 chasing 后又只等 `recoveredChasing` 就退 → 读距离时还没走近（5.21 → 6.79 假红）；
+     改成等 `recoveredChasing && distAfter < distBefore`。
+
+**负向验证**（必须做，否则不知道早退有没有放松）：把 `steerIntentAabb` 的局部转向整体降级为
+「不可通行 ⇒ 停住」→ `v2.40 绕开短墙` 必须**真红**（实测红）。注意另两条
+（`v3.11 犹豫`/`转身`）在该注入下仍绿 —— 它们不靠转向也能满足自己的判据，属正常分工。
+
 ---
 
 ## 5. Tier 4 — 视觉验证（GPU 渲染结果）
@@ -471,6 +546,10 @@ cutout（`opaqueTable=0`）下跳过省 6 面/格，opaque（`opaqueTable=1`）�
 | 改热路径（mesher/materials/render/scheduler/physics） | 上述 + `npm run bench -- --check` |
 | 改 GPU 材质效果（Tier 4） | 上述 + `npm run test:pixel`（像素级实测） |
 | 改分档清单 / runner / 门禁脚本 | `npm run check` + `node tools/test-unit-node-runner.mjs` + `test-runner-tiers.js` |
+
+⚠️ **五个档位入口默认不含 `@slow`**（v3.62）。改动命中某个 `@slow` 用例所守的路径时
+（慢启动 / 光栅注入对照），必须用 `npm run test:X:all` 跑那一档的全量 ——
+`npm test` 也含它。判据见 §4.4。
 
 **不要**：为了改一个贴图地址而跑 5 分钟 bench 或全量 E2E。
 **也不要**：改了 mesher 几何却只跑 `check`（热路径必须跑 bench）。
