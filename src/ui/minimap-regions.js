@@ -32,6 +32,8 @@ import { inCityBounds } from '../gen/structures/scatter.js';
 import {
   isTarnZone, tarnZoneCenter, TARN_ZONE_RADIUS, snowLandSuppressedByTarn,
 } from '../gen/structures/tarn-zone.js';
+import { computeEnclaveZone } from '../gen/structures/enclave-zone.js';
+import { ENCLAVE_RADIUS } from '../gen/structures/enclave-config.js';
 import { getRegionSeededCenter } from '../gen/structures/region-center.js';
 import {
   REGION_SIZE, LANDMARK_OFFSET, CENTER_OFFSET, SNOW_LAND_SIZE, TRANSITION_SIZE,
@@ -56,7 +58,7 @@ export const MINIMAP_SPAN = (MINIMAP_SAMPLES - 1) * MINIMAP_STEP;
  * 就会在城里显示一片「海」（`ocean-mask.js` 的城市门控是同一个道理的渲染侧版本）。
  */
 export const AREA_KINDS = Object.freeze([
-  'CITY', 'TARN', 'SNOW', 'WATER', 'PLAINS', 'FOREST', 'AZALEA', 'SWAMP', 'DESERT',
+  'CITY', 'TARN', 'ENCLAVE', 'SNOW', 'WATER', 'PLAINS', 'FOREST', 'AZALEA', 'SWAMP', 'DESERT',
 ]);
 
 /**
@@ -70,6 +72,9 @@ export const AREA_KINDS = Object.freeze([
 export const AREA_COLORS = Object.freeze({
   CITY: Object.freeze([150, 146, 140]),
   TARN: Object.freeze([176, 124, 62]),
+  // 山地飞地（2026-12-01）：冷灰蓝紫（岩石+雪顶观感）。
+  // 与全部既有色的 RGB 距离 >= 55（最近 CITY 64.8），满足上方配色口径。
+  ENCLAVE: Object.freeze([110, 96, 150]),
   SNOW: Object.freeze([230, 238, 244]),
   WATER: Object.freeze([35, 78, 124]),
   PLAINS: Object.freeze([124, 176, 74]),
@@ -175,6 +180,11 @@ export function minimapRegionContext(seed, cx, cz, city = null) {
   const hit = contextCache.get(key);
   if (hit) return hit;
 
+  // 山地飞地：全世界一个（照 city 的手法直接算，不必扫 region）。
+  // ⚠️ 圆心/半径走唯一权威，不在本文件另写（红线 1）。
+  const ez = computeEnclaveZone(seed);
+  const enclave = ez ? { cx: ez.cx, cz: ez.cz, r: ENCLAVE_RADIUS } : null;
+
   const tarns = [];
   for (let rx = trx0; rx <= trx1; rx++) {
     for (let rz = trz0; rz <= trz1; rz++) {
@@ -207,7 +217,7 @@ export function minimapRegionContext(seed, cx, cz, city = null) {
     }
   }
 
-  const ctx = { city: city || null, tarns, snows };
+  const ctx = { city: city || null, tarns, snows, enclave };
   if (contextCache.size >= CONTEXT_CACHE_MAX) {
     contextCache.delete(contextCache.keys().next().value);
   }
@@ -248,6 +258,11 @@ export function kindAt(wx, wz, seed, ctx) {
       const t = ctx.tarns[i];
       const dx = wx - t.cx, dz = wz - t.cz;
       if (dx * dx + dz * dz < t.r * t.r) return 'TARN';
+    }
+    if (ctx.enclave) {
+      const e = ctx.enclave;
+      const dx = wx - e.cx, dz = wz - e.cz;
+      if (dx * dx + dz * dz < e.r * e.r) return 'ENCLAVE';
     }
     for (let i = 0; i < ctx.snows.length; i++) {
       const s = ctx.snows[i];

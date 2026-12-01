@@ -171,7 +171,7 @@ import {
   computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS,
   BEACH_WIDTH, SLOPE_WIDTH, shallowTarnShapePhase, shallowTarnLakeRadiusAt,
 } from '../gen/structures/shallow-water-tarns.js';
-import { computeEnclaveZone, enclaveTeleportPoint } from '../gen/structures/enclave-zone.js';
+import { computeEnclaveZone, enclaveTeleportPoint, inEnclaveRadius } from '../gen/structures/enclave-zone.js';
 import { shallowTarnSurfaceYAt } from '../gen/structures/shallow-water-terrain.js';
 import { tarnSurfaceYAt } from '../gen/structures/tarn-terrain.js';
 import { WORLD_MAX_Y, WORLD_MIN_Y, SEA_Y } from '../voxel/constants.js';
@@ -3149,6 +3149,11 @@ export class Game {
   biomeAt(x, z) {
     const city = this.cityLayout();
     if (city && getCityInfo(Math.floor(x), Math.floor(z), city)) return 'CITY';
+    // 山地飞地（2026-12-01）：圆内不生成任何既有 biome，报 DESERT/PLAINS 是错的
+    //（实测截图：飞地圆心 HUD 显示 "biome DESERT"，而那里根本没有沙漠）。
+    // 判据走 inEnclaveRadius（唯一权威），与 apply 的 kind:'enclave' 同源。
+    const ez = computeEnclaveZone(this.seed);
+    if (ez && inEnclaveRadius(Math.floor(x), Math.floor(z), ez)) return 'ENCLAVE';
     return nativeBiomeOf(Math.floor(x), Math.floor(z), this.seed);
   }
 
