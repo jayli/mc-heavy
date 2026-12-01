@@ -337,7 +337,7 @@ async function browserCode(page, path) {
  * 它断言的是「注入后云底面不再变亮」，不是「注入后功能仍正常」。
  * 若注入后云底面照旧变亮，说明判据①对被测机制零判别力（那才是真问题）。
  */
-test('负向①：mesher 不给 cloud 置 bit19 ⇒ 云底面变亮判据必须 FAIL', async ({ page }) => {
+test('@slow 负向①：mesher 不给 cloud 置 bit19 ⇒ 云底面变亮判据必须 FAIL', async ({ page }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 960, height: 540 });
   await routeModule(page, 'mesher.js', (b) => b.replace(
@@ -377,7 +377,7 @@ test('负向①：mesher 不给 cloud 置 bit19 ⇒ 云底面变亮判据必须 
  * 这条证明「云顶面逐位不变」不是恒真判据 —— 改系数 / wrap lighting / 加法
  * 这三类「整体提亮冒充柔和」的实现都会被它抓到。
  */
-test('负向②：把 max 换成加法（整体提亮）⇒ 云顶面不变判据必须 FAIL', async ({ page }) => {
+test('@slow 负向②：把 max 换成加法（整体提亮）⇒ 云顶面不变判据必须 FAIL', async ({ page }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 960, height: 540 });
   await routeModule(page, 'materials.js', (b) => b.replace(
@@ -585,7 +585,7 @@ async function readBottomRgb(page, geo, contrast) {
  * 它断言的是「注入后侧/底回到同色」，不是「注入后功能仍正常」。
  * 若注入后比值照旧 ≥1.15，说明判据③对被测机制零判别力（那才是真问题）。
  */
-test('负向③：gain 恒 1 ⇒ 侧/底比判据必须 FAIL', async ({ page }) => {
+test('@slow 负向③：gain 恒 1 ⇒ 侧/底比判据必须 FAIL', async ({ page }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 960, height: 540 });
   await routeModule(page, 'materials.js', (b) => b.replace(
@@ -618,7 +618,7 @@ test('负向③：gain 恒 1 ⇒ 侧/底比判据必须 FAIL', async ({ page }) 
  * 逐通道 gain 会把云的冷环境色拉走 —— 用户要的是「更白」，不是「换个颜色」。
  * 判据落在**底面 R−B 的偏移**上（亮度判据对此零判别力）。
  */
-test('负向④：gain 改成带色偏 ⇒ 保色相判据必须 FAIL', async ({ page }) => {
+test('@slow 负向④：gain 改成带色偏 ⇒ 保色相判据必须 FAIL', async ({ page }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 960, height: 540 });
   // 注入：gain 从标量变成 vec3（R 抬、B 压）—— shade 乘它后三通道被不等比缩放

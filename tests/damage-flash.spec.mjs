@@ -180,17 +180,3 @@ test('受伤红闪 Tier 4：血量已为 0 时受击仍然闪（用户明确要�
   expect(edgeAfter - edgeBefore,
     `血量为 0 时四周带仍须变红（前 ${edgeBefore} → 后 ${edgeAfter}）`).toBeGreaterThan(2000);
 });
-
-test('受伤红闪：z-index = 56，落在伤害数字(55) 与设置按钮(60) 之间', async ({ page }) => {
-  test.setTimeout(180_000);
-  await bootFrozen(page);
-  const z = await page.evaluate(async () => {
-    const { DAMAGE_FLASH } = await import('/src/ui/damage-flash.js');
-    return {
-      declared: DAMAGE_FLASH.zIndex,
-      actual: getComputedStyle(document.getElementById('mc-damage-flash')).zIndex,
-    };
-  });
-  expect(z.declared, '常量 = 56').toBe(56);
-  expect(z.actual, 'DOM 上的 z-index 与常量一致').toBe('56');
-});

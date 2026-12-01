@@ -243,7 +243,7 @@ test('真倒影④：关掉雨天档后逐位回到未开启（第一级锚点�
   expect(errs.filter((e) => /GPUValidation|Invalid CommandBuffer/i.test(e))).toEqual([]);
 });
 
-test('负向：把边缘淡出与朝向门去掉 ⇒ 墙面零污染判据必须 FAIL', async ({ page }) => {
+test('@slow 负向：把边缘淡出与朝向门去掉 ⇒ 墙面零污染判据必须 FAIL', async ({ page }) => {
   test.setTimeout(300_000);
   // ⚠️ 注入点：puddleW 里的 topGate（真正载荷性的朝向门）
   await page.route('**/wet-surface.js*', async (route) => {

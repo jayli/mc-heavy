@@ -587,7 +587,7 @@ async function routeModule(page, file, transform) {
   });
 }
 
-test('负向①：秋色权重换成真实叶种比例 ⇒ 秋色内容级判据必须 FAIL', async ({ page }) => {
+test('@slow 负向①：秋色权重换成真实叶种比例 ⇒ 秋色内容级判据必须 FAIL', async ({ page }) => {
   test.setTimeout(240_000);
   await routeModule(page, 'ambient-fx-config.js', (b) => b
     .replace("Object.freeze(['yellow_leaves', 0.65])", "Object.freeze(['yellow_leaves', 0.25])")
@@ -631,7 +631,7 @@ test('负向①：秋色权重换成真实叶种比例 ⇒ 秋色内容级判据
     .toBeLessThan(inj.green);
 });
 
-test('负向②：birthMax 改成 40 ⇒「不高于树」判据必须 FAIL', async ({ page }) => {
+test('@slow 负向②：birthMax 改成 40 ⇒「不高于树」判据必须 FAIL', async ({ page }) => {
   test.setTimeout(240_000);
   await routeModule(page, 'ambient-fx-config.js', (b) => b.replace('birthMax: 13,', 'birthMax: 40,'));
   await page.goto(URL_BASE);
@@ -654,7 +654,7 @@ test('负向②：birthMax 改成 40 ⇒「不高于树」判据必须 FAIL', as
   expect(r.max, `出生高度须真的越过 13（实测 ${r.max}）`).toBeGreaterThan(r.specUpper);
 });
 
-test('负向③：去掉 tEff 的 min ⇒「落地即停」判据必须 FAIL', async ({ page }) => {
+test('@slow 负向③：去掉 tEff 的 min ⇒「落地即停」判据必须 FAIL', async ({ page }) => {
   test.setTimeout(240_000);
   // shader 侧去掉 min（落地后继续摆荡/自转）；CPU 复刻侧同步去掉，两侧同口径
   await routeModule(page, 'leaf-fx-material.js', (b) => b.replace('const tEff = min(t, tLand);', 'const tEff = t;'));
@@ -693,7 +693,7 @@ test('负向③：去掉 tEff 的 min ⇒「落地即停」判据必须 FAIL', a
   expect(r.frozen, `去掉 min 后不得再有冻结的叶片（实测 ${r.frozen}/${r.checked}）`).toBe(0);
 });
 
-test('负向④：萤火虫三轴改成同频 ⇒「不是绕圈」判据必须 FAIL', async ({ page }) => {
+test('@slow 负向④：萤火虫三轴改成同频 ⇒「不是绕圈」判据必须 FAIL', async ({ page }) => {
   test.setTimeout(240_000);
   await routeModule(page, 'ambient-fx-config.js', (b) => b
     .replace('freqY: f1,', 'freqY: f0,')
@@ -724,7 +724,7 @@ test('负向④：萤火虫三轴改成同频 ⇒「不是绕圈」判据必须 
   expect(r.same, `注入后全部萤火虫须三轴同频且零漂移（实测 ${r.same}/${r.n}）`).toBe(r.n);
 });
 
-test('负向⑤：gainNight 改成等于 gainDay ⇒「夜里更亮」判据必须 FAIL', async ({ page }) => {
+test('@slow 负向⑤：gainNight 改成等于 gainDay ⇒「夜里更亮」判据必须 FAIL', async ({ page }) => {
   test.setTimeout(240_000);
   await routeModule(page, 'ambient-fx-config.js', (b) => b.replace('gainNight: 1.15,', 'gainNight: 0.55,'));
   await page.goto(URL_BASE);

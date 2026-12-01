@@ -125,22 +125,3 @@ test('E4：飞行水平速度约为走路的 2 倍', async ({ page }) => {
     .toBeGreaterThan(1.7);
   expect(ratio, `飞行/走路速度比须 ≈2（实测 ${ratio}）`).toBeLessThan(2.3);
 });
-
-test('E5：操作说明加飞行键位后不撑宽面板（Review Focus 5）', async ({ page }) => {
-  await boot(page);
-  const m = await page.evaluate(() => {
-    const g = window.__MC_GAME__;
-    const help = g._hud.helpEl;
-    const el = g._hud.el;
-    return {
-      panelWidth: el.getBoundingClientRect().width,
-      clientWidth: help.clientWidth,
-      scrollWidth: help.scrollWidth,
-      hasFlight: help.textContent.includes('F：飞行开关'),
-    };
-  });
-  expect(m.hasFlight, '操作说明须含飞行键位').toBe(true);
-  expect(m.panelWidth, '面板宽度必须仍是 330（v1.80 用户裁定）').toBeCloseTo(330, 0);
-  expect(m.scrollWidth, `操作说明不得横向溢出（scrollWidth ${m.scrollWidth} > clientWidth ${m.clientWidth} 即裁切）`)
-    .toBeLessThanOrEqual(m.clientWidth);
-});

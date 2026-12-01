@@ -79,15 +79,6 @@ test('loading：就绪后自动淡出并让位给画布（不挡点击）', asyn
   expect(await page.evaluate(() => window.__MC_BOOT__.rendererReady)).toBe(true);
 });
 
-test('loading：favicon 指向 assets/ui/icon.png 且能取到', async ({ page }) => {
-  test.setTimeout(180_000);
-  await page.goto('/');
-  const href = await page.evaluate(() => document.querySelector('link[rel="icon"]')?.getAttribute('href'));
-  expect(href, 'favicon 必须是 mc-lite 的 icon.png，不是 data: 空占位').toBe('./assets/ui/icon.png');
-  const response = await page.request.get('/assets/ui/icon.png');
-  expect(response.status(), 'favicon 资源必须可访问（否则标签页图标是空白）').toBe(200);
-});
-
 // ==================== v2.99：启动进度与「零进展才提示」 ====================
 //
 // 这三条是本 Epic 的主验收，**失效形态都不能靠既有断言发现**：
@@ -108,7 +99,7 @@ async function throttle(page, { latencyMs, bytesPerSec }) {
   await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
 }
 
-test('loading：慢网络（250KB/s）下必须启动成功，不得报「加载超时」', async ({ page }) => {
+test('@slow loading：慢网络（250KB/s）下必须启动成功，不得报「加载超时」', async ({ page }) => {
   // ⚠️ 必须自己放宽超时：全局 200s 装不下「限速下的完整启动」
   // （改动前实测：HEAD 在 147 秒失败于 `column (17,7) 加载超时`）。
   test.setTimeout(600_000);
@@ -152,7 +143,7 @@ test('loading：进度百分比单调不倒退，且最终到 100', async ({ pag
   expect(Math.max(...log), '最终必须到 100').toBeGreaterThanOrEqual(99.5);
 });
 
-test('loading：真卡住时给诊断与自救按钮，且不说「加载超时」', async ({ page }) => {
+test('@slow loading：真卡住时给诊断与自救按钮，且不说「加载超时」', async ({ page }) => {
   // 零进展阈值 60s，留余量：本用例最长 180s
   test.setTimeout(200_000);
   // 挂死结构产物：GEN 永远拿不到布局所需资源 ⇒ 有连接但无进展

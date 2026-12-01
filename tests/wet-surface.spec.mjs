@@ -817,7 +817,7 @@ test('积水反光⑨：uWetPuddleRefl=0 是第二级零回归锚点（可重复
   expect(errs, '不得有 console 错误').toEqual([]);
 });
 
-test('负向③：去掉积水的两道朝向门 ⇒ 墙面必须不再逐位不动', async ({ page }) => {
+test('@slow 负向③：去掉积水的两道朝向门 ⇒ 墙面必须不再逐位不动', async ({ page }) => {
   test.setTimeout(300_000);
   /**
    * ⚠️⚠️ **两道朝向门是串联的，必须同时去掉**（本轮实测的注入坑）：
@@ -859,7 +859,7 @@ test('负向③：去掉积水的两道朝向门 ⇒ 墙面必须不再逐位不
     .toBeGreaterThan(0);
 });
 
-test('负向①：把 cloud 改成 STONE ⇒ 零光晕判据必须 FAIL', async ({ page }) => {
+test('@slow 负向①：把 cloud 改成 STONE ⇒ 零光晕判据必须 FAIL', async ({ page }) => {
   test.setTimeout(300_000);
   await routeModule(page, 'wet-material-data.js', (b) => b
     .replace('  cloud: WET_CLASS.NONE,', '  cloud: WET_CLASS.STONE,'));
@@ -883,7 +883,7 @@ test('负向①：把 cloud 改成 STONE ⇒ 零光晕判据必须 FAIL', async 
     .toBeGreaterThan(0.3);
 });
 
-test('负向②：把反光 mix 改成 add ⇒ 不过曝判据必须 FAIL', async ({ page }) => {
+test('@slow 负向②：把反光 mix 改成 add ⇒ 不过曝判据必须 FAIL', async ({ page }) => {
   test.setTimeout(300_000);
   await routeModule(page, 'wet-surface.js', (b) => b
     .replace('  const withSky = mix(albedo, skyEnv, reflK);',

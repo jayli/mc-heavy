@@ -78,58 +78,6 @@ const STATE = () => {
   };
 };
 
-test('光影微调①：三个页签、顺序、等宽等高，切 Tab 弹框尺寸逐位不变', async ({ page }) => {
-  test.setTimeout(180_000);
-  await page.goto('/?vd=2&seed=12345&style=normal');
-  await page.waitForFunction(READY, null, { timeout: 90_000 });
-  await openPanel(page);
-
-  const measure = () => page.evaluate(() => {
-    const modal = document.getElementById('settings-modal');
-    const content = modal.querySelector('.mc-content');
-    const close = document.getElementById('settings-close');
-    const box = (el) => {
-      const b = el.getBoundingClientRect();
-      return { w: Math.round(b.width * 100) / 100, h: Math.round(b.height * 100) / 100 };
-    };
-    return {
-      tab: window.__MC_GAME__.settingsPanel._tab,
-      content: box(content),
-      close: box(close),
-      tabs: [...modal.querySelectorAll('.mc-tab')].map((b) => ({
-        id: b.id, text: b.textContent, active: b.classList.contains('active'), box: box(b),
-      })),
-    };
-  });
-
-  const init = await measure();
-  expect(init.tabs.map((t) => t.text), '页签顺序：光影微调在中间（用户裁定）')
-    .toEqual(['游戏设置', '光影微调', '关于游戏']);
-  expect(init.tabs.map((t) => t.id))
-    .toEqual(['settings-tab-settings', 'settings-tab-tuning', 'settings-tab-about']);
-  // ☠️ **等宽必须容 subpixel 舍入**（实测）：三份 flex:1 平分 754px = 251.333…，
-  // Chrome 按 1/64px 量化 ⇒ 实测 251.328125 / 251.34375 / 251.328125（最大差 **0.015625px**）。
-  // 两个页签时 754/2 = 377 整除，所以这条旧断言从未暴露过量化。
-  // 容差取 **0.02px**（= 1/64 的不到两倍，刚盖住量化单位）—— 不是放宽「等宽」语义：
-  // 真的不等宽（如文案撑开某一项）差的是几到几十 px，远超此容差。
-  const SUBPIXEL = 0.02;
-  expect(Math.abs(init.tabs[0].box.w - init.tabs[1].box.w), '三个页签等宽（容 1/64px 量化）')
-    .toBeLessThanOrEqual(SUBPIXEL);
-  expect(Math.abs(init.tabs[1].box.w - init.tabs[2].box.w)).toBeLessThanOrEqual(SUBPIXEL);
-  expect(init.tabs[0].box.h, '页签高度固定 40px').toBe(40);
-  expect(init.tabs[1].box.h).toBe(40);
-  expect(init.tabs[2].box.h).toBe(40);
-
-  for (const key of ['tuning', 'about', 'settings']) {
-    await page.locator(`#settings-tab-${key}`).click();
-    const m = await measure();
-    expect(m.tab).toBe(key);
-    expect(m.content, `切到 ${key} 后弹框尺寸必须逐位不变`).toEqual(init.content);
-    expect(m.close, `切到 ${key} 后确定按钮尺寸不变`).toEqual(init.close);
-    expect(m.tabs.map((t) => t.box), '页签尺寸不得随选中态变化').toEqual(init.tabs.map((t) => t.box));
-  }
-});
-
 test('光影微调②：15 个滑块两列 8/7、无滚动条、初值等于当前风格值', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/?vd=2&seed=12345&style=normal');

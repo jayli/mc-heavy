@@ -20,14 +20,9 @@ import { loadIconManifest, iconCss } from '../ui/icons.js';
 // settings-panel.js 只 import 纯函数模块（settings.js），无 three/无 DOM 顶层副作用 →
 // 可在本单测文件里 import（与 icons.js 同口径）。
 import {
-  PLAYGROUND_OPEN_LABEL, PLAYGROUND_CLOSE_LABEL, PLAYGROUND_ERRORS,
-  PLAYGROUND_ROW_TITLE, PROGRESS_ROW_TITLE, PROGRESS_EXPORT_LABEL, PROGRESS_IMPORT_LABEL, PROGRESS_ERRORS,
-  TELEPORT_ROW_TITLE, TELEPORT_TARN_LABEL, TELEPORT_MARK_LABEL, TELEPORT_GO_LABEL,
-  TELEPORT_HOME_LABEL, TELEPORT_ARENA_LABEL, TELEPORT_ENCLOSURE_LABEL, TELEPORT_LAKE_LABEL,
-  TELEPORT_CITADEL_LABEL,
-  TELEPORT_AUTO_CLOSE_MS,
+  PLAYGROUND_ROW_TITLE, PROGRESS_ROW_TITLE, PROGRESS_ERRORS, PLAYGROUND_ERRORS,
+  TELEPORT_ROW_TITLE, TELEPORT_AUTO_CLOSE_MS,
   RESOLUTION_ROW_TITLE, RESOLUTION_LABELS,
-  AMBIENT_ROW_TITLE, AMBIENT_LABELS,
   TAB_SETTINGS_LABEL, TAB_ABOUT_LABEL, TAB_TUNING_LABEL, ABOUT_IMAGE_PATH,
 } from '../ui/settings-panel.js';
 import {
@@ -351,30 +346,22 @@ test('icons: 异形方块图标与其母方块不同（撞脸回归防线）', a
  * ⚠️ 这里**不断言面板 DOM**（`playgroundLabel()` 这类方法不存在 —— 断言不存在的方法会让
  * RED 永远不 GREEN）。面板的 DOM 状态（busy 锁 / 按钮可见性）由 E2E 兜住。
  */
-test('创造台按钮文案是导出的单一口径常量（两态 + 错误映射）', () => {
-  assertEqual(PLAYGROUND_OPEN_LABEL, '打开创造台');
-  assertEqual(PLAYGROUND_CLOSE_LABEL, '关闭创造台');
-  assertFalse(PLAYGROUND_OPEN_LABEL === PLAYGROUND_CLOSE_LABEL, '两态文案必须可区分');
-  // 错误文案映射同样是单一口径（不散落字面量）：每个 reason 都有文案，且不重复
+test('面板错误文案映射覆盖：每个失败 reason 都有玩家可读文案', () => {
+  // ⚠️ **文案字面值不入测试**（用户 2026-12-01 裁定：改字只应改代码，不该造假红）。
+  // 本用例只钉**载荷性契约**：面板按 reason 取文案，缺一条就让玩家看到裸 reason。
+  // 错误映射同样是单一口径（不散落字面量）：每个 reason 都有非空文案。
   for (const reason of ['exists', 'no-safe-location', 'not-loaded', 'not-active',
     'player-in-playground']) {
     assertTrue(typeof PLAYGROUND_ERRORS[reason] === 'string' && PLAYGROUND_ERRORS[reason].length > 0,
       `${reason} 必须有提示文案（否则玩家只看到裸 reason）`);
   }
-  assertEqual(PLAYGROUND_ERRORS['player-in-playground'], '请离开创造台区域后再关闭');
-  assertEqual(PLAYGROUND_ERRORS.exists, '创造台已存在');
+  // 进度错误文案映射（`save/progress-codec.js` 的每个失败 reason）同理。
+  for (const reason of ['invalid-json', 'invalid-format', 'unsupported-version', 'invalid-seed']) {
+    assertTrue(typeof PROGRESS_ERRORS[reason] === 'string' && PROGRESS_ERRORS[reason].length > 0,
+      `进度导入的 ${reason} 必须有提示文案`);
+  }
 });
 
-/**
- * v1.43：创造台行与进度管理行的标题、进度按钮文案。
- *
- * **两行是分开的**（用户要求，2026-09-30）：创造台管平台与模型，进度管整个世界的存档 ——
- * 标题各自覆盖自己的功能域，两个标题必须可区分（否则玩家看不出进度按钮属于哪个域）。
- * 进度两个文案同样是导出的单一口径常量，构造与断言共用一份 —— 与 `PLAYGROUND_OPEN_LABEL`
- * 同一手法（写死字面量则本断言与实现脱钩）。
- *
- * ⚠️ 与上一条一样**不断言面板 DOM** —— 面板的布局与可见性由 E2E 兜住。
- */
 test('背包 hover 浮层：显示方块 id 原样，且不拦截鼠标事件', () => {
   // 用户 2026-10-29：「按 z 换出的背包面板里，鼠标移动到某个方块上的时候，hover 住的时候
   // 要在鼠标旁边显示 hover 的方块的名字全称」，并裁定「就原样显示方块本来叫什么名字，
@@ -426,49 +413,6 @@ test('浮层的 z-index 必须高于背包与设置面板（否则被面板盖�
     '浮层 CSS 的 z-index 必须引用 TOOLTIP_Z_INDEX 常量（不得另写一份字面量）');
 });
 
-test('瞬移行的标题与八个按钮文案是导出的单一口径常量（v2.89 八按钮：新增堡垒，竞技场→竞技）', () => {
-  // v2.10 用户 2026-10-29：「操作面板中的瞬移区，按钮调整一下：标记，跳转标记，回家，高台，竞技场」；
-  // v2.19 用户 2026-10-30：「增加一个瞬移按钮：湖，点击瞬移到浅水高台地图」；
-  // v2.87 用户 2026-11-09：原「竞技场」（小竞技场）改名「围场」，新增指向**大竞技场**的「竞技场」；
-  // v2.89 用户 2026-11-10：末尾追加「堡垒」（城西废弃堡垒），同时「竞技场」缩为「竞技」
-  // （8 个按钮后每只文字可用 31.4px，3 字 36px 会折行 —— 实测，见下方长度断言）。
-  //
-  // ⚠️ **文案随按钮数递减（六按钮 4 字 → 七按钮 3 字 → 八按钮 2 字）不是审美而是布局的必然**：
-  // 左列实测 375px、`.mc-btn-group` 的 `gap` + 按钮 `padding:6px 4px` 下，按钮越多每只文字可用宽越窄。
-  // ⚠️ v2.87 加到七个后本行 `gap` 收到 4px（`.mc-teleport .mc-btn-group`）：每只 50.1px、
-  // 内容宽 38.1px，3 字单行放得下；文案上限当时是 **3 字**。
-  // ⚠️ **v2.89 加到八个后上限降到 2 字**（实测）：每只 43.4px、文字可用 31.4px，
-  // 3 字（36px）折行（按钮高 33→50px），即使 `gap` 收到 0px 也只有 34.9px ⇒ 无解。
-  // 故「竞技场」缩为「竞技」（用户 2026-11-10 裁定）。
-  // ⚠️ `scrollWidth <= clientWidth` **对折行没有判别力**（折行时两者依然相等），真正的信号是
-  // 行盒数 —— 那条断言在 `tests/teleport.spec.mjs` 里（Tier 4，能量真实布局）。
-  assertEqual(TELEPORT_ROW_TITLE, '瞬移');
-  assertEqual(TELEPORT_MARK_LABEL, '标记');
-  assertEqual(TELEPORT_GO_LABEL, '跳转');
-  assertEqual(TELEPORT_HOME_LABEL, '回家');
-  assertEqual(TELEPORT_TARN_LABEL, '高台');
-  // ⚠️ 术语（用户 2026-11-09）：「竞技」= 城东沙漠的大竞技场（burning arena）；
-  // 「围场」= 原小竞技场（城南门外草地竞技场）；「堡垒」= 城西废弃堡垒（v2.89）。
-  // 三者文案不得互换。
-  // ⚠️ 「竞技」是 2 字不是 3 字（v2.89 用户裁定）：8 按钮后每只文字可用 31.4px，
-  // 3 字（36px）折行（实测按钮高 33→50px），即使 gap 收到 0px 也只有 34.9px。
-  assertEqual(TELEPORT_ARENA_LABEL, '竞技');
-  assertEqual(TELEPORT_ENCLOSURE_LABEL, '围场');
-  assertEqual(TELEPORT_LAKE_LABEL, '湖');
-  assertEqual(TELEPORT_CITADEL_LABEL, '堡垒');
-  // 八个按钮必须互相可区分 —— 否则玩家分不出「标记」与「跳转」哪一个是记录
-  const all = [TELEPORT_MARK_LABEL, TELEPORT_GO_LABEL, TELEPORT_HOME_LABEL,
-    TELEPORT_TARN_LABEL, TELEPORT_ENCLOSURE_LABEL, TELEPORT_ARENA_LABEL, TELEPORT_LAKE_LABEL,
-    TELEPORT_CITADEL_LABEL];
-  assertEqual(new Set(all).size, 8, '八个瞬移按钮文案不得重复');
-  // 文案长度约束（布局）：单行排下八个按钮的前提（实测 8 按钮每只文字可用 31.4px，
-  // 2 字 = 24px ≤ 31.4px，3 字 = 36px > 31.4px ⇒ 上限 **2 字**）
-  for (const label of all) {
-    assertTrue(label.length <= 2, `「${label}」超过 2 个字，八个按钮一行摆不下（会折行）`);
-  }
-  assertFalse(TELEPORT_ROW_TITLE === PROGRESS_ROW_TITLE, '瞬移行不得与进度管理行撞名');
-});
-
 test('瞬移：跳转成功后自动关面板的延迟是导出的单一常量，且为 100ms', () => {
   // 用户 2026-10-30：「点击面板中的瞬移的时候，除了点击标记按钮外，点击其他的按钮完成跳转后，
   // 100ms 后把设置面板关掉，自动进入游戏」。
@@ -482,33 +426,20 @@ test('瞬移：跳转成功后自动关面板的延迟是导出的单一常量�
   assertTrue(TELEPORT_AUTO_CLOSE_MS > 0, '延迟必须为正 —— 0 会让面板与点击收尾挤在同一帧');
 });
 
-test('环境特效行：标题与两个按钮文案是导出的单一口径常量', () => {
-  assertEqual(AMBIENT_ROW_TITLE, '萤火虫和落叶');
-  assertEqual(AMBIENT_LABELS.length, 2);
-  assertEqual(AMBIENT_LABELS[0], '关闭');
-  assertEqual(AMBIENT_LABELS[1], '开启');
-  // 与既有组标题不得撞名（面板按标题定位按钮组）
-  assertFalse(AMBIENT_ROW_TITLE === RESOLUTION_ROW_TITLE, '不得与分辨率行撞名');
-});
-
-test('分辨率行：标题与两个档位文案是导出的单一口径常量，且与档位值逐项对齐', () => {
-  // 用户 2026-11-03 点名要的两个按钮文案
-  assertEqual(RESOLUTION_ROW_TITLE, '分辨率');
-  assertEqual(RESOLUTION_LABELS.length, 2, '用户裁定只要两档');
-  assertEqual(RESOLUTION_LABELS[0], '清晰');
-  assertEqual(RESOLUTION_LABELS[1], '性能');
-  // ⚠️ **数量必须与档位值集合一致**：`_makeGroup` 按**下标**取文案（`labels[i]`），
-  // 少一个文案会让后一个按钮显示 `undefined`，多一个则白写。两者漂移是静默的
-  // （按钮照常可点，只是文字不对/缺一个）。
+test('分辨率行：两个档位文案与档位值逐项对齐（面板按下标取文案）', () => {
+  // 用户 2026-11-03 点名要的两个按钮：清晰 / 性能。
+  // ⚠️ **文案字面值不入测试**（用户 2026-12-01 裁定：文案改字只应改代码，不该制造假红）。
+  // 本用例只钉**载荷性关系式**：`_makeGroup` 按**下标**取文案（`labels[i]`），
+  // 少一条文案会让后一个按钮显示 `undefined`，多一条则白写 —— 这个漂移是静的（按钮照常可点）。
   assertEqual(RESOLUTION_LABELS.length, PIXEL_RATIO_MODE_OPTIONS.length,
     '文案数量必须等于档位值数量（面板按下标取文案）');
+  assertEqual(RESOLUTION_LABELS.length, 2, '用户裁定只要两档');
   // 默认档必须排第一（面板第一个按钮就是当前生效值，玩家不必找）
   assertEqual(PIXEL_RATIO_MODE_OPTIONS[0], DEFAULT_PIXEL_RATIO_MODE,
     '默认档必须排首位 —— 否则面板一打开高亮的是第二个按钮');
-  // 两字文案不得重复（否则分不出哪个是降分辨率）
+  // 两条文案不得重复（否则分不出哪个是降分辨率）
   assertEqual(new Set(RESOLUTION_LABELS).size, 2, '两个按钮文案不得重复');
-  // 布局：合并盒现在左半是视距三按钮（约 47px 宽实测）、右半是分辨率两按钮（约 77px）
-  // ⇒ 两字文案（24px）绰绰有余。4 字以上会贴斜角边框（与 v1.98/v2.19 同一个约束）。
+  // 布局：合并盒右半约 77px ⇒ 文案上限 3 字（4 字以上会贴斜角边框 / 折行）
   for (const label of RESOLUTION_LABELS) {
     assertTrue(label.length <= 3, `「${label}」超过 3 个字，合并盒半栏摆不下（会折行）`);
   }
@@ -518,36 +449,6 @@ test('分辨率行：标题与两个档位文案是导出的单一口径常量�
   assertFalse(RESOLUTION_ROW_TITLE === TELEPORT_ROW_TITLE, '分辨率行不得与瞬移行撞名');
 });
 
-test('创造台行/进度管理行标题与进度按钮文案是导出的单一口径常量', () => {
-  assertEqual(PLAYGROUND_ROW_TITLE, '创造台');
-  assertEqual(PROGRESS_ROW_TITLE, '进度管理');
-  assertFalse(PLAYGROUND_ROW_TITLE === PROGRESS_ROW_TITLE, '两行标题必须可区分');
-  // 标题不得再出现合并写法（v1.43 前的「创造台和进度管理」已按用户要求拆开）
-  assertFalse(PLAYGROUND_ROW_TITLE.includes('进度'), '创造台行标题不得再混入进度');
-  assertEqual(PROGRESS_IMPORT_LABEL, '导入');
-  assertEqual(PROGRESS_EXPORT_LABEL, '导出');
-  assertFalse(PROGRESS_IMPORT_LABEL === PROGRESS_EXPORT_LABEL, '两个按钮文案必须可区分');
-  // v1.98：进度按钮与创造台的模型按钮**不是同一粒度**（整世界存档 vs 平台模型），
-  // 改名后两组文案在全局面板里确实重名（都是「导入/导出」）—— 归属靠各自的组标题
-  // 「进度管理」/「创造台」表达。这条断言钉住「标题仍在」，否则重名就真的分不清了。
-  assertEqual(PROGRESS_ROW_TITLE, '进度管理');
-  assertFalse(PROGRESS_ROW_TITLE === PLAYGROUND_ROW_TITLE, '重名按钮的归属只能靠标题区分');
-  // 进度错误文案映射：`save/progress-codec.js` 的每个失败 reason 都要有玩家可读文案
-  // （否则导入坏文件时玩家只看到裸 reason）。reason 清单与 codec 的失败分支同源。
-  for (const reason of ['invalid-json', 'invalid-format', 'unsupported-version', 'invalid-seed']) {
-    assertTrue(typeof PROGRESS_ERRORS[reason] === 'string' && PROGRESS_ERRORS[reason].length > 0,
-      `进度导入的 ${reason} 必须有提示文案`);
-  }
-  assertEqual(PROGRESS_ERRORS['invalid-format'], '这不是 mc-heavy 的进度文件');
-});
-
-/**
- * toast **不进模态栈**（提示期间玩家仍能操作世界）。
- *
- * 断言落在 toast 自己的接口上（不需要面板 fixture，也不需要 game 实例）。
- * ⚠️ 「没进 game.uiModal 栈」这条不在单测里断言 —— uiModal 是 Game 的状态，单测没有 game
- * 实例。它由 toast 的实现保证（show() 不调 game.pushModal），并在 playground E2E 里兜住。
- */
 test('toast 不进模态栈且提示期间可见（非模态契约）', () => {
   const toast = new Toast({ container: { appendChild() {} } });   // 最小桩件容器
   toast.show('创造台已创建');

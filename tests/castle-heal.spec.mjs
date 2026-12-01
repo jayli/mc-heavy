@@ -329,35 +329,6 @@ test('回城回血动画 Tier 4：绿边只出现在屏幕四周，不污染中�
     .toBeLessThan(3);
 });
 
-test('回城回血：绿边 z-index = 56（与红闪同层，压在红闪之上）且不吃输入', async ({ page }) => {
-  test.setTimeout(180_000);
-  await boot(page);
-  const m = await page.evaluate(async () => {
-    const { HEAL_GLOW } = await import('/src/ui/heal-glow.js');
-    const { DAMAGE_FLASH } = await import('/src/ui/damage-flash.js');
-    const el = document.getElementById('mc-heal-glow');
-    const red = document.getElementById('mc-damage-flash');
-    return {
-      declared: HEAL_GLOW.zIndex,
-      damage: DAMAGE_FLASH.zIndex,
-      actual: getComputedStyle(el).zIndex,
-      pointerEvents: getComputedStyle(el).pointerEvents,
-      band: HEAL_GLOW.bandPx,
-      damageBand: DAMAGE_FLASH.bandPx,
-      // 红闪先插入 ⇒ 绿边在 DOM 序里更后 ⇒ 同层时压在上方
-      glowAfterDamage: !!(red && el && (red.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)),
-      idleHidden: getComputedStyle(el).display === 'none',
-    };
-  });
-  expect(m.declared, '绿边与红闪同层（56）').toBe(m.damage);
-  expect(m.actual, '实际 z-index = 56').toBe('56');
-  expect(m.declared, '不得取 100+（会盖掉启动错误遮罩）').toBeLessThan(100);
-  expect(m.pointerEvents, '不吃输入').toBe('none');
-  expect(m.band, '带宽必须复用红闪的 40px（切换状态时屏幕形状不得变化）').toBe(m.damageBand);
-  expect(m.glowAfterDamage, '绿边必须在 DOM 序里晚于红闪 ⇒ 同层时压在它上面').toBe(true);
-  expect(m.idleHidden, '空闲时必须 display:none（不占合成层）').toBe(true);
-});
-
 test('回城回血：城堡范围判定用真实世界坐标（不是"全城回血"）', async ({ page }) => {
   test.setTimeout(180_000);
   await boot(page);

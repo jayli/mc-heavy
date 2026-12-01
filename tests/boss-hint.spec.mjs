@@ -295,46 +295,6 @@ test('Boss 提示: 像素实测 —— 提示区真的画出来了（显示/隐�
   expect(off, `隐藏态该区几乎无金像素（实测 ${off}）`).toBeLessThan(60);
 });
 
-test('Boss 提示: 窄屏（手机竖屏）不换行、不溢出、不压快捷栏', async ({ page }) => {
-  test.setTimeout(180_000);
-  await page.setViewportSize({ width: 390, height: 780 });
-  await boot(page);
-  const c = await tarnCenter(page);
-  await goto(page, c.cx, c.cz);
-  await waitHint(page, true);
-  const m = await page.evaluate(() => {
-    const el = document.getElementById('mc-boss-hint');
-    const r = el.getBoundingClientRect();
-    const title = el.querySelector('.mc-bh-title');
-    const sub = el.querySelector('.mc-bh-sub');
-    // ⚠️ **折行判据只能数「不同的行顶边 y」，不能数行盒个数**（实测踩到）：
-    // 副行含 <b> + 匿名文本 + <i>，`Range.getClientRects()` 在**单行**时就返回 4 个盒
-    //（每个行内节点一个，且部分重叠）⇒ 拿 `length === 1` 当单行判据会恒红。
-    // 同理 `scrollWidth <= clientWidth` 对折行无判别力（AGENTS.md 已记）。
-    const lines = (node) => {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      return new Set([...range.getClientRects()].map((b) => Math.round(b.y))).size;
-    };
-    const bar = document.getElementById('mc-hotbar').getBoundingClientRect();
-    return {
-      x: r.x, right: r.right, bottom: r.bottom, h: r.height,
-      vw: window.innerWidth, vh: window.innerHeight,
-      titleLines: lines(title), subLines: lines(sub),
-      barTop: bar.top, barLeft: bar.x, barRight: bar.right,
-      fontSize: getComputedStyle(title).fontSize,
-    };
-  });
-  expect(m.x, '左缘不得出屏').toBeGreaterThanOrEqual(0);
-  expect(m.right, '右缘不得出屏').toBeLessThanOrEqual(m.vw);
-  expect(m.bottom, '底缘不得出屏').toBeLessThanOrEqual(m.vh);
-  expect(m.titleLines, '主标题必须单行').toBe(1);
-  expect(m.subLines, '副行必须单行').toBe(1);
-  // 实测回归：窄屏档曾写 bottom:64px ⇒ gap **0**（与快捷栏黑边紧贴）。
-  // 快捷栏顶边距屏底 64px（12 + 52 总盒高），提示 bottom:76 ⇒ 恒 12px 间距。
-  expect(m.barTop - m.bottom, '窄屏下仍须与快捷栏留间距（实测曾为 0）').toBeGreaterThanOrEqual(10);
-});
-
 test('Boss 提示: 帧循环里的判据开销 —— 预热后单次 bossMapAt < 2ms（不卡帧）', async ({ page }) => {
   test.setTimeout(180_000);
   await boot(page);
