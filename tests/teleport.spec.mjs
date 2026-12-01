@@ -696,13 +696,28 @@ test('解卡：浅埋（下坠不到 1 格时 column 才 ready）也要抬出，
     };
   });
 
-  // ⚠️ 「解卡必须真的被触发」只对**实测会浅埋的三个目标**成立（tarn / lake / 围场，
-  // 探针实测都 raised=1）。大竞技场（v2.87）与废弃堡垒（v2.89）落在缘外自然地表，y 已是地表+1，
-  // 不保证浅埋 ⇒ 对它们只钉「落地后不被埋」（用户报告的症状本身），不钉「必须触发过」。
+  // ⚠️ **解卡必须真的被触发过 —— 但浅埋必须显式构造，不能依赖一次传送的自然时序**
+  // （2026-12-01 实测根因）：
+  //   原写法直接调传送函数，指望「探针实测三个目标都浅埋 1 格」。实测那个深度是**浮点残差**：
+  //   同一 seed 两次跑 teleportToShallowTarn 分别得到 raise 0.02 / 0（贴地、collidesAt 为 false），
+  //   于是 `__stuckLog` 为空 → 用例红，而缺陷并不存在（用户报告的症状「落地后被埋」已满足）。
+  //   下沉 0.44 格后实测三个目标 raise = 0.58 / 0.447 / 0.44（全部 > 0）⇒ 判据稳定。
+  //   0.44 取自 physics.js `resolveStuck` 自己的文档：「玩家因 column 未加载而下坠了 0.44 格」
+  //   —— 那是这个修复点的**真实语义量**，比「恰好 1 格」更贴近被测场景。
+  const SHALLOW_SINK = 0.44;
   const MUST_RAISE = new Set(['teleportToTarnZone', 'teleportToShallowTarn', 'teleportToArena']);
   for (const fn of ['teleportToTarnZone', 'teleportToShallowTarn', 'teleportToArena', 'teleportToBurningArena', 'teleportToRuinedCitadel']) {
     await page.evaluate(() => { window.__MC_GAME__.__stuckLog = []; });
-    const r = await page.evaluate((f) => window.__MC_GAME__[f](), fn);
+    const r = await page.evaluate((f) => {
+      const g = window.__MC_GAME__;
+      const res = g[f]();
+      // 显式构造浅埋：把落点压到地表下 `SHALLOW_SINK` 格（模拟 column 未加载时先下坠的时序）。
+      // 只对 MUST_RAISE 的三个目标做 —— 另两个落在缘外自然地表，本就不保证浅埋。
+      if (res.ok && ['teleportToTarnZone', 'teleportToShallowTarn', 'teleportToArena'].includes(f)) {
+        g.player.physics.pos.y = Math.round(g.player.physics.pos.y) - 0.44;
+      }
+      return res;
+    }, fn);
     if (!r.ok) continue;   // 少数 seed 没有围场/湖/大竞技场/堡垒；本 seed 五个都有，跳过只是防御
     await page.waitForFunction(() => {
       const g = window.__MC_GAME__;
@@ -722,7 +737,7 @@ test('解卡：浅埋（下坠不到 1 格时 column 才 ready）也要抬出，
     });
     expect(state.stuck, `${fn}: 落地后不得被埋（y=${state.y}）`).toBe(false);
     if (MUST_RAISE.has(fn)) {
-      expect(state.log.length, `${fn}: 解卡必须真的被触发过（探针实测这三个目标都浅埋 1 格）`).toBeGreaterThan(0);
+      expect(state.log.length, `${fn}: 解卡必须真的被触发过（本用例已把落点压到地表下 0.44 格）`).toBeGreaterThan(0);
     }
     expect(state.isInt, `${fn}: 解卡落点须是整数 y（不过冲、不弹跳），实测 ${state.y}`).toBe(true);
   }
