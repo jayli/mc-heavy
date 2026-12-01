@@ -171,7 +171,7 @@ import {
   computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS,
   BEACH_WIDTH, SLOPE_WIDTH, shallowTarnShapePhase, shallowTarnLakeRadiusAt,
 } from '../gen/structures/shallow-water-tarns.js';
-import { computeEnclaveZone } from '../gen/structures/enclave-zone.js';
+import { computeEnclaveZone, enclaveTeleportPoint } from '../gen/structures/enclave-zone.js';
 import { shallowTarnSurfaceYAt } from '../gen/structures/shallow-water-terrain.js';
 import { tarnSurfaceYAt } from '../gen/structures/tarn-terrain.js';
 import { WORLD_MAX_Y, WORLD_MIN_Y, SEA_Y } from '../voxel/constants.js';
@@ -3034,6 +3034,22 @@ export class Game {
    *
    * @returns {{ok: true, kind: 'jungle-fortress', x: number, y: number, z: number} | {ok: false, reason: string}}
    */
+  /**
+   * 瞬移到山地飞地（设置面板瞬移区**第二行**的「山地」按钮，2026-12-01）。
+   *
+   * 落点 = 飞地靠 City 那一侧的干燥岸上（唯一权威 `enclaveTeleportPoint`）。
+   * y 由 `enclaveSurfaceY + 1` 给出（与地形生成同一份公式，红线 1）。
+   * ⚠️ reason 用独立的 `no-mountain`（与「附近没有高台地带」的 not-found 是两种处境）。
+   * @returns {{ok:true, kind:'mountain', x:number,y:number,z:number}|{ok:false, reason:string}}
+   */
+  teleportToMountain() {
+    if (!this.player?.physics?.pos) return { ok: false, reason: 'no-player' };
+    const p = enclaveTeleportPoint(this.seed);
+    if (!p) return { ok: false, reason: 'no-mountain' };
+    this._teleportTo(p.x, p.y, p.z);
+    return { ok: true, kind: 'mountain', ...p };
+  }
+
   teleportToJungleFortress() {
     if (!this.player?.physics?.pos) return { ok: false, reason: 'no-player' };
     const p = jungleFortressTeleportPoint(this.seed);

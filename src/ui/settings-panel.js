@@ -181,6 +181,12 @@ export const PROGRESS_ROW_TITLE = '进度管理';
  * 必须看**行盒数**，见 `tests/teleport.spec.mjs`。
  */
 export const TELEPORT_ROW_TITLE = '瞬移';
+/**
+ * 「山地」= 山地飞地（Epic-Terrain 山地+河谷，2026-12-01）。
+ * ⚠️ **落在瞬移区第二行**（`_rowTeleport2`）：第一行已 9 个按钮，
+ * 实测每只约 38px、文字可用约 26px ⇒ 第 10 个无论几字都摆不下（用户 2026-12-01 要求第二行）。
+ */
+export const TELEPORT_MOUNTAIN_LABEL = '山地';
 export const TELEPORT_MARK_LABEL = '标记';
 export const TELEPORT_GO_LABEL = '跳转';
 export const TELEPORT_HOME_LABEL = '回家';
@@ -606,6 +612,7 @@ export class SettingsPanel {
     // 「氛围」，合并后左列少一行。v3.26：左半由「雾色」换成「萤火虫和落叶」（高度不变）。
     left.appendChild(this._combinedAmbientMusic());
     left.appendChild(this._rowTeleport());           // v1.92：瞬移（用户要求在背景音乐下面）
+    left.appendChild(this._rowTeleport2());          // 2026-12-01：瞬移第二行「山地」（用户要求）
     // v3.57（用户 2026-11-29）：「雨天光影」从本列搬到右列盒③ 作第三列
     // （与分辨率、画质并列）⇒ 左列少一行，左右列高差被拉平（搬运前左列 470 / 右列 448）。
     // 落位断言随之改写 —— 旧口径是「左列、瞬移行下方」。
@@ -1245,6 +1252,32 @@ export class SettingsPanel {
   }
 
   /**
+   * 瞬移区**第二行**（2026-12-01）：只含「山地」一个按钮。
+   *
+   * ⚠️ **为什么不塞进第一行**：`_rowTeleport` 已 9 个按钮，实测左列 375px + gap 4px
+   * ⇒ 每只约 38px、文字可用约 26px；8 按钮时上限已降到 2 字，第 10 个无论几字都折行。
+   * 用户明确要求「在瞬移部分的第二行增加一个按钮」，正好绕开这个约束。
+   *
+   * ⚠️ **标题留空**：第一行已有「瞬移」标题，重复会让玩家以为是两个功能区。
+   * ⚠️ 业务逻辑仍在 Game（`teleportToMountain`），本方法只做 DOM 与文案。
+   */
+  _rowTeleport2() {
+    const row = document.createElement('div');
+    row.className = 'mc-item mc-teleport mc-teleport2';
+    const group = document.createElement('div');
+    group.className = 'mc-btn-group';
+    row.appendChild(group);
+    const b = document.createElement('button');
+    b.id = 'btn-teleport-mountain';
+    b.textContent = TELEPORT_MOUNTAIN_LABEL;
+    b.addEventListener('click', () => {
+      this._teleportThenAutoClose(this.game.teleportToMountain());
+    });
+    group.appendChild(b);
+    return row;
+  }
+
+  /**
    * 瞬移按钮的统一收尾：先给 toast，**成功**则 `TELEPORT_AUTO_CLOSE_MS` 后自动关面板回游戏。
    *
    * ⚠️ **只有 `ok === true` 才关面板**：失败（`no-mark` / `no-arena` / `no-burning-arena` /
@@ -1298,6 +1331,7 @@ export class SettingsPanel {
         case 'burning-arena': return `已瞬移到竞技场：${r.x}, ${r.y}, ${r.z}`;
         case 'ruined-citadel': return `已瞬移到堡垒：${r.x}, ${r.y}, ${r.z}`;
         case 'jungle-fortress': return `已瞬移到丛林要塞：${r.x}, ${r.y}, ${r.z}`;
+        case 'mountain': return `已瞬移到山地：${r.x}, ${r.y}, ${r.z}`;
         case 'lake': return `已瞬移到浅水高台：${r.x}, ${r.y}, ${r.z}`;
         // 未打 kind 的返回值（将来新增入口忘了打）也不得静默变成空提示
         default: return `已完成：${r.x}, ${r.y}, ${r.z}`;
@@ -1311,6 +1345,7 @@ export class SettingsPanel {
       case 'no-burning-arena': return '这个世界里没有生成竞技场';
       case 'no-ruined-citadel': return '这个世界里没有生成堡垒';
       case 'no-jungle-fortress': return '这个世界里没有生成丛林要塞';
+      case 'no-mountain': return '这个世界里没有山地';
       case 'no-lake': return '这个世界里没有生成浅水高台';
       default: return '操作失败';
     }

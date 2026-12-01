@@ -14,6 +14,7 @@
 // 故加第三道形态门（大陆度 ∈ 山地+河谷支）与第四道落差门（≥20 格）。
 // ⚠️ 光判分支也不够：④ 高大陆度支的内层是河谷掩码，多数取值在样条平坦段，仍可能是平地。
 import { etContinents, etRawY, etAnchor } from '../et-terrain.js';
+import { enclaveSurfaceY } from './enclave-terrain.js';
 import { SEA_Y } from '../../voxel/constants.js';
 import { REGION_SIZE, LANDMARK_OFFSET, SNOW_LAND_SIZE, TRANSITION_SIZE } from './region-config.js';
 import { getRegionSeededCenter } from './region-center.js';
@@ -155,4 +156,43 @@ export function snowLandSuppressedByEnclave(regionX, regionZ, seed) {
   const gapX = Math.max(0, Math.abs(sx - z.cx) - half);
   const gapZ = Math.max(0, Math.abs(sz - z.cz) - half);
   return Math.hypot(gapX, gapZ) < z.radius;
+}
+
+/** 落点扫描的方位数（照 teleportToShallowTarn 的「不死钉一个方位」手法）。 */
+const ENCLAVE_TELEPORT_PROBES = 24;
+
+/**
+ * 瞬移「山地」的落点（设置面板第二行按钮）。
+ *
+ * 落点 = 飞地**靠 City 那一侧**的岸上（干燥），与既有「堡垒/要塞落点在东缘靠 City 一侧」
+ * 同口径 —— 玩家一落地就面朝整片山地。
+ *
+ * ⚠️ **不死钉一个方位**：飞地边缘的干湿由自然地形决定，死钉正南可能落在水下坡
+ * （`teleportToShallowTarn` 的注释记着同一教训）。故从「朝 City 方向」起向两侧对称扫，
+ * 取第一个地表 ≥ SEA_Y 的点；全湿时回落首个方位（按钮永远有反应）。
+ * ⚠️ **y 必须走 `enclaveSurfaceY + 1`**（与地形生成同一份公式，红线 1）——
+ * 另写一份会让玩家悬空或埋进土里。
+ *
+ * @param {number} seed
+ * @returns {{x:number, y:number, z:number}|null}
+ */
+export function enclaveTeleportPoint(seed) {
+  const z = computeEnclaveZone(seed);
+  if (!z) return null;
+  // 朝 City 的方位（City 在原点附近）
+  const baseTh = Math.atan2(-z.cz, -z.cx);
+  const r = z.radius - 8;      // 岸带内侧，避开最外圈的台阶末端
+  let fallback = null;
+  for (let k = 0; k < ENCLAVE_TELEPORT_PROBES; k++) {
+    // 0, +1, -1, +2, -2 … 对称扫
+    const step = Math.ceil(k / 2) * (k % 2 === 1 ? 1 : -1);
+    const th = baseTh + step * (2 * Math.PI / ENCLAVE_TELEPORT_PROBES);
+    const x = Math.round(z.cx + Math.cos(th) * r);
+    const zz = Math.round(z.cz + Math.sin(th) * r);
+    const surf = enclaveSurfaceY(x, zz, seed, z);
+    const p = { x, y: surf + 1, z: zz };
+    if (!fallback) fallback = p;
+    if (surf >= SEA_Y) return p;
+  }
+  return fallback;
 }
