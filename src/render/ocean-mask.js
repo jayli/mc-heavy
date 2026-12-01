@@ -55,6 +55,12 @@ export const OCEAN_MASK_NO_CITY = Object.freeze({ minX: 1, maxX: 0, minZ: 1, max
 export const OCEAN_MASK_NO_LAKE = Object.freeze({ cx: 0, cz: 0, radius: 0 });
 
 /**
+ * 门控哨兵：空飞地（`radius <= 0` → 判定恒假 → 门控关闭）。
+ * 与 `OCEAN_MASK_NO_LAKE` 同一手法，供未接线或被重置时报安全值。
+ */
+export const OCEAN_MASK_NO_ENCLAVE = Object.freeze({ cx: 0, cz: 0, radius: 0 });
+
+/**
  * 水面雾的**未接线回落值**（fixture / 单测 / 尚未装配）。
  *
  * ⚠️ **它不是水面的雾权威** —— 真实权威在 `render/materials.js` 的 `setupFog`
@@ -106,6 +112,25 @@ export function inLakeCircle(x, z, lake, margin = 0) {
 }
 
 /**
+ * 点是否落在山地飞地圆内（CPU 版；GPU 版见 `ocean.js` 的 `uEnclaveCircle`）。
+ *
+ * ⚠️ **与 `inLakeCircle` 逐字同构**：飞地内是海，必须无条件渲染水面平面，
+ * 否则只剩体素水的静态顶面（无波纹无高光）—— 那正是 v2.14 修过的缺陷形态。
+ * ⚠️ 半径由调用方从 `zone.radius`（= `ENCLAVE_RADIUS`）喂，**不在此写字面量**（红线 1）。
+ *
+ * @param {number} x @param {number} z
+ * @param {{cx:number, cz:number, radius:number}|null} enclave
+ * @param {number} [margin] 外延（与 OCEAN_MASK_OFFSET 同口径，让平面与岸带重叠）
+ * @returns {boolean}
+ */
+export function inEnclaveCircle(x, z, enclave, margin = 0) {
+  if (!enclave || !(enclave.radius > 0)) return false;
+  const dx = x - enclave.cx, dz = z - enclave.cz;
+  const r = enclave.radius + margin;
+  return dx * dx + dz * dz <= r * r;
+}
+
+/**
  * 遮罩用的地形高度 = 真实生成高度（与 `fillColumn` 同源，见文件头注释）。
  * @param {number} x @param {number} z @param {number} seed
  * @returns {number} 整数高度
@@ -128,12 +153,14 @@ export function inCityBounds(x, z, cityBounds) {
  * @param {{cx:number,cz:number,radius:number}} [lake] 浅水高台的湖盆圆（强制渲）
  * @returns {boolean}
  */
-export function isOceanMasked(x, z, seed, cityBounds = OCEAN_MASK_NO_CITY, lake = OCEAN_MASK_NO_LAKE) {
+export function isOceanMasked(x, z, seed, cityBounds = OCEAN_MASK_NO_CITY, lake = OCEAN_MASK_NO_LAKE, enclave = OCEAN_MASK_NO_ENCLAVE) {
   // 湖区门控**优先于一切**：湖底被整形压到 SEA_Y-1，而 `generateHeight` 看不到这件事
   // → 必须无条件渲染水面平面（否则只剩体素水的静态顶面，无波纹）。
   // ⚠️ 五点取样会把湖岸外一圈也拉进来 —— 那是**有意的**：让平面与沙滩带重叠，
   // 否则岸边会出现一圈「体素水顶面 / 平面」的硬边界（与 OCEAN_MASK_OFFSET 同一理由）。
   if (inLakeCircle(x, z, lake, OCEAN_MASK_OFFSET)) return true;
+  // 山地飞地：圆内是海，同样无条件渲染（与湖区门控同优先级、同外延口径）
+  if (inEnclaveCircle(x, z, enclave, OCEAN_MASK_OFFSET)) return true;
   // 城市门控：城市是被压平的陆地，一律不渲染（与阈值无关）
   if (inCityBounds(x, z, cityBounds)) return false;
   const off = OCEAN_MASK_OFFSET;

@@ -171,6 +171,7 @@ import {
   computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS,
   BEACH_WIDTH, SLOPE_WIDTH, shallowTarnShapePhase, shallowTarnLakeRadiusAt,
 } from '../gen/structures/shallow-water-tarns.js';
+import { computeEnclaveZone } from '../gen/structures/enclave-zone.js';
 import { shallowTarnSurfaceYAt } from '../gen/structures/shallow-water-terrain.js';
 import { tarnSurfaceYAt } from '../gen/structures/tarn-terrain.js';
 import { WORLD_MAX_Y, WORLD_MIN_Y, SEA_Y } from '../voxel/constants.js';
@@ -1270,6 +1271,12 @@ export class Game {
     const shallowTarn = computeShallowTarnAnchor(this.seed);
     this.ocean.setLakeCircle(shallowTarn
       ? { cx: shallowTarn.wx, cz: shallowTarn.wz, radius: SHALLOW_TARN_OUTER_RADIUS }
+      : null);
+    // 山地飞地：圆内是海，同样无条件渲染水面平面（复用湖圆门控，不需高度图纹理）。
+    // ⚠️ 半径走 zone.radius（= ENCLAVE_RADIUS），不写字面量（红线 1）。
+    const enclaveZone = computeEnclaveZone(this.seed);
+    this.ocean.setEnclaveCircle(enclaveZone
+      ? { cx: enclaveZone.cx, cz: enclaveZone.cz, radius: enclaveZone.radius }
       : null);
     const citySpawn = getCitySpawnPoint(regionLayout.city);
     this.spawnX = citySpawn.x; this.spawnZ = citySpawn.z;
