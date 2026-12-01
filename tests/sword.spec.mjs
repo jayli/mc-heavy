@@ -230,6 +230,139 @@ test.describe('近战剑（v2.65）', () => {
     expect(m.screenTip[1], '剑尖必须在屏幕上半（朝前上方）').toBeLessThan(720 * 0.5);
   });
 
+  /**
+   * 静止姿态的**观感判据**（v3.63）。两轮用户反馈：
+   *   · 2026-12-01：「剑刃过于朝前……剑是竖着持握的」⇒ 加宽面份额 + 剑身倾角
+   *   · 2026-12-01 同日（附 `~/ttt/bug/刀刃bug.png`）：「**刃口朝向了玩家自己，感觉像要砍自己
+   *     似的**……无论如何刀刃的位置应该朝向前方」⇒ 加刃口两条，并**删掉错的 faceN.z 代理量**
+   *
+   * ☠️☠️ **为何删掉 v3.62 写的 `faceN.z > 0.5`（它是错的代理量，也是缺陷成因）**：
+   * 刃口方向 E（模型 −Z）与宽面法线 F（模型 +X）**在几何上永远垂直**。把 F 钉向 +Z（镜头）
+   * 就逼着 E 躺进屏幕平面 ⇒ v3.62 实测刃口 E=(0.868,−0.363,0.340)、朝前分量 **−0.34**
+   * （朝屏幕右下）—— 就是用户报的「要砍自己」。**那条判据没拦住缺陷，它造成了缺陷。**
+   * 另：剑在屏幕右侧，指向相机的 toCam 实测 = (−0.616, 0.234, 0.752)，**不是纯 +Z**；
+   * 故「宽面朝向玩家」的正确度量是 **|F·toCam|**（即宽面投影份额），F.z 只是错代理。
+   * 实测：刃口精确朝前时 F.z 恒 **0**，但 |F·toCam| = **0.659** ⇒ 宽面仍占投影 **77.9%**
+   *（看到的是剑的左侧面）—— 两个目标不矛盾，只是不能用 F.z 表达。
+   *
+   * ## 刃口侧的定义（三条独立证据，不是目视）
+   * 刃口 = **模型 −Z**：① 剑尖收细时 zMin 恒 5.5、zMax 9.5→8.5→7.5→6.5 ⇒ 尖端落在 −Z；
+   * ② 两片零厚「刃光」薄片（el13/el14）全在 z 1.5~5.5，即主剑身 zMin 的**外侧**；
+   * ③ 宽面贴图两侧都亮、中间暗 ⇒ 贴图不能单独定刃侧，故以几何为准。
+   *
+   * ## 四条断言（均落在相机空间基向量与屏幕投影几何，非目视；另加 NaN 守卫）
+   *   ① **刃口朝前** `edgeForward = E·(0,0,−1) > 0.8` —— 用户硬要求的硬定义。
+   *   ② **刃口不朝玩家** `edgeToCam = E·toCam < 0` —— 与①互补（单钉①会漏掉斜向分量）。
+   *   ③ **宽面投影份额** `wideShare > 0.7`（面积 × |cos| 加权，宽:窄 = 4:1）。
+   *   ④ **可见剑身中轴倾角** ∈ [8°,16°]（参考图 `~/ttt/bug/持剑姿态.png` 实测 11.47°）。
+   *      ⚠️ 必须用「可见段中轴拟合」而不是模型空间欧拉角：透视除法让两者不等（实测差 0.4°）。
+   */
+  test('静止姿态：刃口朝前 + 宽面可见 + 剑身斜倾（v3.63）', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto('/?vd=4');
+    await waitWorldReady(page);
+    await page.evaluate(() => window.__MC_GAME__.selectWeapon('sword'));
+    await page.waitForFunction(() => window.__MC_GAME__.player.viewWeapon.node !== null, null, { timeout: 20_000 });
+    await page.waitForTimeout(1000); // 等举剑动画走完（_drawProgress → 1）
+
+    const m = await page.evaluate(async () => {
+      const g = window.__MC_GAME__;
+      const THREE = await import('three');
+      const node = g.player.viewWeapon.node;
+      let mesh = null; node.traverse((o) => { if (o.isMesh) mesh = o; });
+      const cam = g.camera;
+      g.scene.updateMatrixWorld(true);
+      cam.updateMatrixWorld(true);
+      const camInv = new THREE.Matrix4().copy(cam.matrixWorld).invert();
+      const toCamSpace = (v) => v.clone().applyMatrix4(mesh.matrixWorld).applyMatrix4(camInv);
+      const W = innerWidth, H = innerHeight;
+      const tan = Math.tan((cam.fov / 2) * Math.PI / 180);
+      const scr = (v) => [((v.x / (-v.z * tan * cam.aspect)) + 1) / 2 * W, (1 - v.y / (-v.z * tan)) / 2 * H];
+
+      // 基向量：节点 quaternion 已含 catalog rotation（静止帧无挥砍增量）
+      const q = new THREE.Quaternion();
+      node.getWorldQuaternion(q);
+      const camQ = new THREE.Quaternion();
+      cam.getWorldQuaternion(camQ);
+      q.premultiply(camQ.clone().invert());   // 世界 → 相机空间
+      const faceN = new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize();
+      const widthN = new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize();
+      // 刃口方向 = 模型 **−Z**（剑尖收细侧 + 零厚刃光薄片侧，证据见用例头）
+      const edgeN = widthN.clone().negate();
+
+      // el2 = 主剑身盒（sword.json 第 3 个 element），每盒 24 顶点
+      const pos = mesh.geometry.attributes.position;
+      const el = 2;
+      const corners = [];
+      for (let k = 0; k < 24; k++) {
+        corners.push(new THREE.Vector3(pos.getX(el * 24 + k), pos.getY(el * 24 + k), pos.getZ(el * 24 + k)));
+      }
+      const bb = new THREE.Box3().setFromPoints(corners);
+      const cLocal = bb.getCenter(new THREE.Vector3());
+      const size = bb.getSize(new THREE.Vector3());
+      // 宽面 = 法线 ±X 的面（面积 y×z）；窄边 = 法线 ±Z 的面（面积 y×x）
+      const wideArea = size.y * size.z, edgeArea = size.y * size.x;
+      const midCam = toCamSpace(cLocal);
+      const toCam = midCam.clone().negate().normalize();
+      const cw = Math.abs(faceN.dot(toCam)), ce = Math.abs(widthN.dot(toCam));
+      const wideShare = (wideArea * cw) / (wideArea * cw + edgeArea * ce);
+
+      // 可见段中轴拟合：沿局部 y 取 61 个截面，每截面 4 角
+      const hx = size.x / 2, hz = size.z / 2;
+      const rows = [];
+      for (let i = 0; i <= 60; i++) {
+        const t = -size.y / 2 + size.y * (i / 60);
+        const s = [[-hx, -hz], [hx, -hz], [-hx, hz], [hx, hz]].map(([dx, dz]) =>
+          scr(toCamSpace(cLocal.clone().add(new THREE.Vector3(dx, t, dz)))));
+        const xs = s.map((a) => a[0]), ys = s.map((a) => a[1]);
+        const ymid = (Math.min(...ys) + Math.max(...ys)) / 2;
+        if (ymid >= 0 && ymid <= H) rows.push({ ymid, xmid: (Math.min(...xs) + Math.max(...xs)) / 2, w: Math.max(...xs) - Math.min(...xs) });
+      }
+      const n = rows.length;
+      const sy = rows.reduce((a, r) => a + r.ymid, 0), sx = rows.reduce((a, r) => a + r.xmid, 0);
+      const syy = rows.reduce((a, r) => a + r.ymid * r.ymid, 0);
+      const sxy = rows.reduce((a, r) => a + r.ymid * r.xmid, 0);
+      const slope = (n * sxy - sx * sy) / (n * syy - sy * sy);
+      const bladeTiltDeg = Math.atan(-slope) * 180 / Math.PI;
+      const avgWidthPctW = 100 * (rows.reduce((a, r) => a + r.w, 0) / n) / W;
+      return {
+        faceN: faceN.toArray(), widthN: widthN.toArray(), edgeN: edgeN.toArray(),
+        edgeForward: -edgeN.z,          // 刃口·相机正前（−Z）
+        edgeToCam: edgeN.dot(toCam),    // 刃口·指向相机（>0 = 朝自己）
+        faceToCamAbs: Math.abs(faceN.dot(toCam)),
+        wideArea, edgeArea, wideShare, bladeTiltDeg, avgWidthPctW, visibleSections: n,
+      };
+    });
+
+    // ① 前提：剑身真的有可见截面，且两个量都是有限数。
+    // 剑完全出屏时 `rows` 为空 ⇒ slope/tilt 是 NaN。实测 Playwright 的
+    // `toBeGreaterThanOrEqual` / `toBeLessThanOrEqual` 对 NaN **会红**（不是静默放行），
+    // 但报文会是「received NaN」—— 读不出「剑根本没上屏」这个真因。
+    // 本条把失败语义钉在「可见截面数」上，诊断信息直接指向根因。
+    expect(m.visibleSections, '剑身必须有可见截面（为 0 = 剑完全出屏，后面两个量会是 NaN）')
+      .toBeGreaterThan(10);
+    expect(Number.isFinite(m.bladeTiltDeg), '倾角必须是有限数').toBe(true);
+    expect(Number.isFinite(m.wideShare), '宽面份额必须是有限数').toBe(true);
+    // ② 刃口朝前（用户：「无论如何刀刃的位置应该朝向前方」）。v3.62 实测 −0.34 ⇒ 真红。
+    expect(m.edgeForward, `刃口朝前分量 ${m.edgeForward.toFixed(3)} 必须 > 0.8`
+      + `（刃口 E=[${m.edgeN.map((v) => v.toFixed(3))}]，相机正前 = −Z）`)
+      .toBeGreaterThan(0.8);
+    // ③ 刃口不得朝玩家（用户：「感觉像要砍自己似的」）。
+    expect(m.edgeToCam, `刃口朝玩家分量 ${m.edgeToCam.toFixed(3)} 必须 < 0（正值 = 刃口指向自己）`)
+      .toBeLessThan(0);
+    // ④ 宽面投影份额（面积加权）。☠️ **不得改用 faceN.z 作代理** —— 见用例头。
+    expect(m.wideShare, `宽面投影份额 ${(m.wideShare * 100).toFixed(1)}% 必须 > 70%`
+      + `（宽面面积 ${m.wideArea.toFixed(4)} / 窄边 ${m.edgeArea.toFixed(4)}，比 ${(m.wideArea / m.edgeArea).toFixed(1)}:1；`
+      + `|F·toCam|=${m.faceToCamAbs.toFixed(3)}；faceN.z=${m.faceN[2].toFixed(3)} 仅供参考，不作判据）`)
+      .toBeGreaterThan(0.7);
+    // ⑤ 剑身斜倾（参考图实测 11.47°）。区间而非单点：留出调参余量，但排除「竖直」。
+    expect(m.bladeTiltDeg, `可见剑身中轴倾角 ${m.bladeTiltDeg.toFixed(2)}° 必须落在 [8,16]`
+      + `（参考图 11.47°；旧姿态 0.81° = 竖直持握）。可见截面 ${m.visibleSections} 个，`
+      + `平均宽度 ${m.avgWidthPctW.toFixed(2)}%W（参考图 10.22%W）`)
+      .toBeGreaterThanOrEqual(8);
+    expect(m.bladeTiltDeg, '倾角上界 16°（再斜会把剑尖甩出右缘）').toBeLessThanOrEqual(16);
+  });
+
   test('剑体尺寸与握持感（v2.68：剑要够大 + 剑柄藏到屏幕下方，不画手臂）', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/?vd=4');
