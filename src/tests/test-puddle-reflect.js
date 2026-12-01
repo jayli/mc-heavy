@@ -15,6 +15,23 @@ function assertClose(a, b, eps = 1e-9, msg = '') {
   if (!(Math.abs(a - b) <= eps)) throw new Error(`${msg ? msg + ': ' : ''}期望 ${b}±${eps}，实际 ${a}`);
 }
 
+/**
+ * 读源码文本：Node 走 `fs`，浏览器走 `fetch`（同源静态服务，200 + text/javascript）。
+ *
+ * ⚠️ **不得写成无条件的 `await import('node:fs')`**：`node:` 协议在浏览器里必然
+ * `Failed to fetch dynamically imported module` ⇒ 该用例在 `unit-fast.spec`（**日常门**）
+ * 里长期红，而 Node 侧（`npm run test:unit`）一直是绿的 —— 假绿掩盖了真红。
+ * 本仓先例：`test-carbine-fx.js:329` / `test-enemy-arrows.js:351` 同手法。
+ *
+ * @param {string} rel 相对本文件的路径，如 `'../core/game.js'`
+ * @returns {Promise<string>}
+ */
+async function readSource(rel) {
+  const url = new URL(rel, import.meta.url);
+  if (typeof window === 'undefined') return (await import('node:fs')).readFileSync(url, 'utf8');
+  return (await fetch(url)).text();
+}
+
 test('puddle reflect: 强度有界（mix 不钳白）', () => {
   assertTrue(PUDDLE_REFLECT_STRENGTH > 0 && PUDDLE_REFLECT_STRENGTH < 1,
     `强度 ${PUDDLE_REFLECT_STRENGTH} 须 ∈(0,1)`);
@@ -73,8 +90,9 @@ test('puddle reflect: 三条归零门（关档 / 无积水 / 强度 0）', () =>
 
 test('puddle reflect: 反射替身材质与主材质同构（只差 RT 采样）', async () => {
   // 守卫：替身必须由同一个 createVoxelMaterials 造，且不传 reflectTexture
-  const fs = await import('node:fs');
-  const src = fs.readFileSync(new URL('../render/render-world.js', import.meta.url), 'utf8');
+  // ⚠️ 两侧读源码（Node 走 fs / 浏览器走 fetch）—— 见 test-wet-surface.js 同名字段的注释：
+  // 无条件 `import('node:fs')` 会让浏览器侧（unit-fast.spec，日常门）长期红。
+  const src = await readSource('../render/render-world.js');
   const code = src.split('\n')
     .filter((l) => { const t = l.trim(); return t && !t.startsWith('*') && !t.startsWith('//') && !t.startsWith('/*'); })
     .join('\n');
@@ -84,8 +102,7 @@ test('puddle reflect: 反射替身材质与主材质同构（只差 RT 采样）
 });
 
 test('puddle reflect: 装配层在反射 pass 前后成对调用守卫与替身', async () => {
-  const fs = await import('node:fs');
-  const src = fs.readFileSync(new URL('../core/game.js', import.meta.url), 'utf8');
+  const src = await readSource('../core/game.js');
   const i = src.indexOf('beginReflectGuard()');
   // ⚠️ **窗口按「到 endReflectGuard() 为止」取，不用固定字符数**（v3.41 实测踩坑）：
   // 原写法 `slice(i, i + 900)` 在本段插入阴影刷新权隔离的注释后，`endReflectGuard()`

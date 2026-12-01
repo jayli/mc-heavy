@@ -357,8 +357,14 @@ test('wet class: 类位越界（9..15）时 CPU 侧安全回落，且与 GPU 钳
 });
 
 test('wet class: GPU 侧索引必须钳到表长 − 1（防越界读 uniform buffer）', async () => {
-  const fs = await import('node:fs');
-  const src = fs.readFileSync(new URL('../render/wet-surface.js', import.meta.url), 'utf8');
+  // 读源码文本：Node 走 fs，浏览器走 fetch（与 test-carbine-fx.js 同手法）。
+  // ⚠️ **不得写成无条件的 `await import('node:fs')`**：浏览器里 `node:` 协议必然
+  // `Failed to fetch dynamically imported module` —— 本文件在 Node 白名单里，
+  // Node 侧一直绿，浏览器侧（unit-fast.spec）长期红，而那才是日常门。
+  const url = new URL('../render/wet-surface.js', import.meta.url);
+  const src = typeof window === 'undefined'
+    ? (await import('node:fs')).readFileSync(url, 'utf8')
+    : await (await fetch(url)).text();
   const code = src.split('\n')
     .filter((l) => { const t = l.trim(); return t && !t.startsWith('*') && !t.startsWith('//') && !t.startsWith('/*'); })
     .join('\n');

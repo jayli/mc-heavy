@@ -204,8 +204,12 @@ test('cloud-shade: soften=0 与 sun-shade/hemi-shade 的既有公式交叉一致
 
 /** 读源码并只保留代码行（滤掉 `*` / `//` / `/*` 开头的行） */
 async function codeOf(relPath) {
-  const fs = await import('node:fs');
-  const src = fs.readFileSync(new URL(relPath, import.meta.url), 'utf8');
+  // ⚠️ 两侧读源码（Node 走 fs / 浏览器走 fetch）。无条件 `import('node:fs')`
+  // 会让本文件在 unit-fast.spec（日常门）里 6 例全红 —— 见 test-wet-surface.js 同名注释。
+  const url = new URL(relPath, import.meta.url);
+  const src = typeof window === 'undefined'
+    ? (await import('node:fs')).readFileSync(url, 'utf8')
+    : await (await fetch(url)).text();
   return src.split('\n')
     .filter((l) => { const t = l.trim(); return t && !t.startsWith('*') && !t.startsWith('//') && !t.startsWith('/*'); })
     .join('\n');
