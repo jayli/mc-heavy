@@ -22,10 +22,48 @@ import { nativeHeightOf } from '../native-biome.js';
 import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constants.js';
 import {
   ENCLAVE_ET_K, ENCLAVE_ET_GAIN,
-  ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_FADE_START, ENCLAVE_SHORE_BLEND,
+  ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_FADE_WIDTH, ENCLAVE_SHORE_JOIN,
   ENCLAVE_SOFT_KNEE, ENCLAVE_HEIGHT_CEIL,
+  ENCLAVE_SEA_RING, ENCLAVE_LAND_BASE, ENCLAVE_SEA_FLOOR_OFFSET,
   enclaveRadiusAt, inEnclaveRadius,
 } from './enclave-config.js';
+
+/**
+ * 飞地的 ET 趋势平面（最小二乘拟合，按 seed+圆心缓存）。
+ *
+ * ☠️ **为何要去趋势**：ET 原生场在飞地窗口内有强烈的大陆度倾斜
+ *（实测沿 x 斜率 −0.111 ⇒ 600 格贡献 66 格），它会把山形压成单一斜面。
+ * 减掉拟合平面后，relief 均值≈ 0 ⇒ 山脊与谷地对称分布，这才是用户要的「高低起伏」。
+ * ⚠️ 拟合只在飞地内采样（±250 步长 12），成本 ~1800 点，按 seed 缓存一次。
+ */
+const _trend = new Map();
+function enclaveTrend(seed, zone) {
+  const key = `${seed}|${zone.cx}|${zone.cz}`;
+  const hit = _trend.get(key);
+  if (hit) return hit;
+  let sx = 0, sz = 0, sy = 0, sxx = 0, szz = 0, sxy = 0, sxY = 0, szY = 0, n = 0;
+  const half = 250;
+  for (let dx = -half; dx <= half; dx += 12) {
+    for (let dz = -half; dz <= half; dz += 12) {
+      const y = etRawY((zone.cx + dx) / ENCLAVE_ET_K, (zone.cz + dz) / ENCLAVE_ET_K, seed);
+      sx += dx; sz += dz; sy += y;
+      sxx += dx * dx; szz += dz * dz; sxy += dx * dz;
+      sxY += dx * y; szY += dz * y; n++;
+    }
+  }
+  const mx = sx / n, mz = sz / n, my = sy / n;
+  const cxx = sxx / n - mx * mx, czz = szz / n - mz * mz, cxz = sxy / n - mx * mz;
+  const cxy = sxY / n - mx * my, czy = szY / n - mz * my;
+  const det = cxx * czz - cxz * cxz;
+  const out = {
+    a: det ? (cxy * czz - czy * cxz) / det : 0,
+    b: det ? (czy * cxx - cxy * cxz) / det : 0,
+    c: my,
+  };
+  if (_trend.size >= 16) _trend.clear();
+  _trend.set(key, out);
+  return out;
+}
 
 /**
  * 该格的地表 y（方块所在那一格）。
@@ -49,33 +87,36 @@ export function enclaveSurfaceY(wx, wz, seed, zone) {
 
   const natSelf = nativeHeightOf(wx, wz, seed);
 
-  // ☠️☠️ **不得有任何硬半径截断**（用户第三次实玩截图，2026-12-01 22:57）。
-  // 旧实现在 d<=innerRadius(250) 用 ET 山高、d>250 直接返回海床
-  // ⇒ 山高 45 格在那条圆上被一刀砍到 −2，形成 **47~113 格垂直墙**。
-  // 而当时的判据只算「跳界对」（一侧内一侧外）⇒ **结构上看不见这条墙**
-  //（墙的两端都在飞地内侧）。新判据统计整个岸带的全相邻对。
-  //
-  // 定稿架构：**山高按半径 smoothstep 衰减到 0**（从 FADE_START 起），
-  // 再在靠岸 SHORE_BLEND 格内 smoothstep 接回**真实自然地形**。
-  // 两段都是 C1 连续且无分支跳变 ⇒ 任何相邻格的差只由坡度决定。
-  // 实测（6 seed）：岸带最大相邻差 **47 → 13 格**、内部落差仍 37~120 格、触顶 0%。
-  const rel = (etRawY(wx / ENCLAVE_ET_K, wz / ENCLAVE_ET_K, seed) - zone.anchor) * ENCLAVE_ET_GAIN;
-  let w = 1;
-  if (d > ENCLAVE_FADE_START) {
-    const t = Math.min(1, (d - ENCLAVE_FADE_START) / Math.max(1, rLocal - ENCLAVE_FADE_START));
-    w = 1 - t * t * (3 - 2 * t);
+  // ☠️☠️ **去趋势：只搬山形，不搬大陆度整体倾斜**（用户第四次实玩，2026-12-01）。
+  // 用户：「起伏太规律…就是一个高山一侧陡坡一侧长缓坡，很枯燥」。
+  // 实测根因：ET 原生场在 600 格窗口内是**单调整体倾斜**（沿 x 斜率 −0.111，
+  // 600 格贡献 66 格），而真正的山形起伏只有去趋势后才显现。
+  // 减去拟合平面（最小二乘）⇒ 保留山脊、去掉倾斜。
+  const tr = enclaveTrend(seed, zone);
+  const rawEt = etRawY(wx / ENCLAVE_ET_K, wz / ENCLAVE_ET_K, seed);
+  const relief = (rawEt - (tr.a * dx + tr.b * dz + tr.c)) * ENCLAVE_ET_GAIN;
+
+  // ☠️ **海环：陆地半径 = 局部岸线半径 − SEA_RING**（用户：「海的间隔也不见了」）。
+  const rLand = rLocal - ENCLAVE_SEA_RING;
+  // 加性衰减：只把「超出部分」smoothstep 降到海床，**不乘性压缩山形**
+  //（乘性衰减会把山脊一起抹平 —— 实测山脊密度只剩 ET 原生的 7%）。
+  let sub = 0;
+  const fadeFrom = rLand - ENCLAVE_FADE_WIDTH;
+  if (d > fadeFrom) {
+    const t = Math.min(1, (d - fadeFrom) / Math.max(1, ENCLAVE_FADE_WIDTH));
+    sub = t * t * (3 - 2 * t);
   }
-  // ☠️ **软封顶而不是硬 clamp**（2026-12-01）：拉高山高后 seed 424242 有 11.1% 的格
-  // 超过 WORLD_MAX_Y−8，硬 clamp 会把山顶削成**平顶平台**（用户首轮就报过这个形态）。
-  // 改用 soft knee：超过 KNEE 后压缩增量（渐近到 CEIL），斜率连续变缓但不为零
-  // ⇒ 山顶仍是圆钝的峰而不是平台，且永不触顶。
-  const raw = SEA_Y + 1 + rel * w;
+  const landY = SEA_Y + ENCLAVE_LAND_BASE + relief;
+  const seaY = SEA_Y + ENCLAVE_SEA_FLOOR_OFFSET;
+  const raw = landY * (1 - sub) + seaY * sub;
+  // ☠️ **软封顶而不是硬 clamp**：硬 clamp 会把山顶削成**平顶平台**
+  //（用户首轮截图的缺陷形态）。指数渐近 ⇒ 峰顶圆钝、永不触顶。
   const etY = raw <= ENCLAVE_SOFT_KNEE
     ? raw
     : ENCLAVE_SOFT_KNEE + (ENCLAVE_HEIGHT_CEIL - ENCLAVE_SOFT_KNEE)
       * (1 - Math.exp(-(raw - ENCLAVE_SOFT_KNEE) / (ENCLAVE_HEIGHT_CEIL - ENCLAVE_SOFT_KNEE)));
-  // 靠岸接回真实地形（保证与飞地外逐格 nat 连续）
-  const tb = Math.max(0, Math.min(1, (d - (rLocal - ENCLAVE_SHORE_BLEND)) / ENCLAVE_SHORE_BLEND));
+  // 最外圈接回真实地形（保证与飞地外逐格 nat 连续）
+  const tb = Math.max(0, Math.min(1, (d - (rLocal - ENCLAVE_SHORE_JOIN)) / ENCLAVE_SHORE_JOIN));
   const blend = tb * tb * (3 - 2 * tb);
   // ☠️ 接回的目标必须是**未钳位的 nat**（2026-12-01）：
   // 早先钳到 SEA_Y 后再插值 ⇒ 水下格（nat=-13）被抬到 −2，与外侧差 11 格；

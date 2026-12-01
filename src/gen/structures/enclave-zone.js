@@ -32,7 +32,7 @@ import {
   ENCLAVE_RADIUS, ENCLAVE_MIN_CITY_DIST, ENCLAVE_INNER_RADIUS, ENCLAVE_FLOOR_Y,
   ENCLAVE_ET_K, ENCLAVE_ET_GAIN, ENCLAVE_CONT_LO, ENCLAVE_CONT_HI,
   ENCLAVE_MIN_SPAN, ENCLAVE_SEARCH_HALF, ENCLAVE_SEARCH_STEP, ENCLAVE_SPAN_STEP,
-  ENCLAVE_SHORE_NOISE_AMP, enclaveRadiusAt,
+  ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_LAND_BASE, enclaveRadiusAt,
 } from './enclave-config.js';
 
 /**
@@ -58,14 +58,38 @@ function uniqueBlockers(seed) {
 }
 
 /** 圆内重标高度的 p99−p1（粗采样，廉价筛）。 */
+/**
+ * 圆内重标高度的 p99−p1（粗采样，廉价筛）。
+ *
+ * ☠️☠️ **必须用与生成侧同一份公式（去趋势）**（2026-12-01）：
+ * 旧版用 `raw − anchor`（包含大陆度倾斜）⇒ 选中的圆心在**去趋势后可能是平的**
+ *（实测 seed 12345：沿 +x 从 −1 单调升到 14，零个山峰）。
+ * 选址判据与生成公式不同源 = 「选出的地方不符合自己的验收标准」。
+ */
 function innerSpan(cx, cz, seed, anchor) {
   const hs = [];
   const R = ENCLAVE_INNER_RADIUS;
+  // 去趋势：与 enclaveTrend 同口径（±250 步长 12 的最小二乘平面）
+  let sx = 0, sz = 0, sy = 0, sxx = 0, szz = 0, sxy = 0, sxY = 0, szY = 0, n = 0;
+  for (let ax = -250; ax <= 250; ax += 12) {
+    for (let az = -250; az <= 250; az += 12) {
+      const y = etRawY((cx + ax) / ENCLAVE_ET_K, (cz + az) / ENCLAVE_ET_K, seed);
+      sx += ax; sz += az; sy += y;
+      sxx += ax * ax; szz += az * az; sxy += ax * az; sxY += ax * y; szY += az * y; n++;
+    }
+  }
+  const mx = sx / n, mz = sz / n, my = sy / n;
+  const cxx = sxx / n - mx * mx, czz = szz / n - mz * mz, cxz = sxy / n - mx * mz;
+  const cxy = sxY / n - mx * my, czy = szY / n - mz * my;
+  const det = cxx * czz - cxz * cxz;
+  const ta = det ? (cxy * czz - czy * cxz) / det : 0;
+  const tb = det ? (czy * cxx - cxy * cxz) / det : 0;
   for (let dx = -R; dx <= R; dx += ENCLAVE_SPAN_STEP) {
     for (let dz = -R; dz <= R; dz += ENCLAVE_SPAN_STEP) {
       if (dx * dx + dz * dz > R * R) continue;
-      const rel = (etRawY((cx + dx) / ENCLAVE_ET_K, (cz + dz) / ENCLAVE_ET_K, seed) - anchor) * ENCLAVE_ET_GAIN;
-      hs.push(Math.max(ENCLAVE_FLOOR_Y, Math.round(SEA_Y + 1 + rel)));
+      const raw = etRawY((cx + dx) / ENCLAVE_ET_K, (cz + dz) / ENCLAVE_ET_K, seed);
+      const rel = (raw - (ta * dx + tb * dz + my)) * ENCLAVE_ET_GAIN;
+      hs.push(Math.round(SEA_Y + ENCLAVE_LAND_BASE + rel));
     }
   }
   if (!hs.length) return 0;

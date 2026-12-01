@@ -34,7 +34,7 @@ export const ENCLAVE_FLOOR_Y = SEA_Y - 1;
  * 旧值 K=3 把 ET 横向÷3 ⇒ 600 格飞地只覆盖 200 原生格（山的一小片坡面），
  * 叠上 GAIN=0.2 的纵向÷5 ⇒ 完全不像原版。实测修噪声后 K=3 的内部落差只剩 0~8 格。
  */
-export const ENCLAVE_ET_K = 1;
+export const ENCLAVE_ET_K = 0.5;
 
 /**
  * ET 高度系数（保形压高）。
@@ -46,7 +46,7 @@ export const ENCLAVE_ET_K = 1;
  * 实测本档（8 seed）：落差 6~102 格、陆上≥3格崖 1.17%/max10、触顶 8.6%。
  * ⚠️ 此前 A 档「5.080%/max37」的批准已作废 —— 那批数字是**错误噪声下的产物**。
  */
-export const ENCLAVE_ET_GAIN = 0.7;
+export const ENCLAVE_ET_GAIN = 1.0;
 
 /**
  * 形态门：圆心大陆度必须落在 ET offset 的「山地+河谷」支。
@@ -61,7 +61,10 @@ export const ENCLAVE_CONT_HI = 0.3;
  * ☠️ **这道门是 §14.2 的缺陷修复**：只判距 City + 避地标会选到常量支，
  * 内部落差仅 6 格（一片平地），而其他判据全绿。
  */
-export const ENCLAVE_MIN_SPAN = 20;
+// ☠️ 20→60（2026-12-01 用户第四次实玩「没有高低起伏」）：
+// 旧门只要 ≥20 就接受**第一个**候选 ⇒ 停在去趋势落差仅 48 的弱山处，
+// 而同一 seed 存在落差 272 的强山候选。门限提高才会继续搜到真山地。
+export const ENCLAVE_MIN_SPAN = 60;
 
 /** 台阶用的自然高度平滑半径（照 tarn-terrain.js 的 SLOPE_SMOOTH_RADIUS）。 */
 export const ENCLAVE_SMOOTH_RADIUS = 8;
@@ -77,13 +80,13 @@ export const ENCLAVE_SMOOTH_RADIUS = 8;
  * 实测 150（6 seed）：岸带最大相邻差 **13 格**、≥3格 0.349%、内部落差 38~113、触顶 0.1%。
  * ⚠️ 100/120/180 实测差异很小（max 均 13）⇒ 取 150 给山体留一半半径。
  */
-export const ENCLAVE_FADE_START = 240;
+export const ENCLAVE_FADE_WIDTH = 60;
 
 /**
  * 靠岸接回真实自然地形的带宽（格）。
  * 在这段内把高度 smoothstep 插值到本格 nat ⇒ 与飞地外逐格连续（无跳变）。
  */
-export const ENCLAVE_SHORE_BLEND = 30;
+export const ENCLAVE_SHORE_BLEND = 30;   // 保留：既有测试引用
 
 /**
  * 软封顶的膝点与渐近上限。
@@ -129,7 +132,7 @@ export const ENCLAVE_SEARCH_HALF = 6000;
 export const ENCLAVE_SEARCH_STEP = 200;
 
 /** 落差门的粗采样步长（廉价筛；精检在 Task 4 的逐格用例）。 */
-export const ENCLAVE_SPAN_STEP = 8;
+export const ENCLAVE_SPAN_STEP = 16;   // 粗筛用；精检在逐格用例
 
 /**
  * 飞地在方位 th 处的**局部半径**（不规则岸线的唯一权威，红线 1）。
@@ -171,3 +174,22 @@ export function inEnclaveRadius(wx, wz, zone) {
   if (d < zone.radius - ENCLAVE_SHORE_NOISE_AMP) return true;
   return d <= enclaveRadiusAt(zone, Math.atan2(dz, dx));
 }
+
+/**
+ * 山与岸线之间的**海环宽度**（格）。
+ *
+ * ☠️ 用户第四次实玩：「山地和周围地形之间的海的间隔也不见了」——
+ * 我去掉硬截断时把海环一起删了，陆地直接连到岸线。
+ * 定稿：陆地半径 = 局部岸线半径 − SEA_RING，外圈是海。
+ * 实测 45 格：24 方位海环中部全部在水下，且岸带 max 仍 16。
+ */
+export const ENCLAVE_SEA_RING = 45;
+
+/** 陆地基准抬升（海平面之上多少格起算山形）。实测 8 格让低地也有草坡而非全淹。 */
+export const ENCLAVE_LAND_BASE = 8;
+
+/** 海环底高度（相对海平面的偏移）。−4 ⇒ 水下 4 格，与既有海床口径同量级。 */
+export const ENCLAVE_SEA_FLOOR_OFFSET = -4;
+
+/** 最外圈接回真实自然地形的带宽（格）。 */
+export const ENCLAVE_SHORE_JOIN = 12;

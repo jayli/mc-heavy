@@ -8,14 +8,49 @@ import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import {
   ENCLAVE_RADIUS, ENCLAVE_INNER_RADIUS, ENCLAVE_SMOOTH_RADIUS,
-  ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_FADE_START, ENCLAVE_SHORE_BLEND,
-  ENCLAVE_ET_K, ENCLAVE_ET_GAIN, ENCLAVE_HEIGHT_CEIL, enclaveRadiusAt, inEnclaveRadius,
+  ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_FADE_WIDTH, ENCLAVE_SHORE_JOIN,
+  ENCLAVE_LAND_BASE, ENCLAVE_SEA_FLOOR_OFFSET,
+  ENCLAVE_ET_K, ENCLAVE_ET_GAIN, ENCLAVE_HEIGHT_CEIL, ENCLAVE_SOFT_KNEE, ENCLAVE_SEA_RING, enclaveRadiusAt, inEnclaveRadius,
 } from '../gen/structures/enclave-config.js';
 import { etRawY } from '../gen/et-terrain.js';
 import { computeEnclaveZone } from '../gen/structures/enclave-zone.js';
 import { enclaveSurfaceY, enclaveSurfaceBlock } from '../gen/structures/enclave-terrain.js';
 import { nativeHeightOf } from '../gen/native-biome.js';
 import { SEA_Y, WORLD_MAX_Y } from '../voxel/constants.js';
+
+
+/**
+ * 独立参照实现（与被测代码只差「不共享代码」）：去趋势 + 加性衰减 + 海环 + 软封顶。
+ * ⚠️ 趋势平面在此**独立重算**，不 import 被测的私有函数 —— 否则两侧共用错误假设会全绿。
+ */
+function referenceY(wx, wz, seed, z, d, rLocal) {
+  let sx=0,sz=0,sy=0,sxx=0,szz=0,sxy=0,sxY=0,szY=0,n=0;
+  for (let ax=-250; ax<=250; ax+=12) for (let az=-250; az<=250; az+=12) {
+    const y = etRawY((z.cx+ax)/ENCLAVE_ET_K, (z.cz+az)/ENCLAVE_ET_K, seed);
+    sx+=ax; sz+=az; sy+=y; sxx+=ax*ax; szz+=az*az; sxy+=ax*az; sxY+=ax*y; szY+=az*y; n++;
+  }
+  const mx=sx/n, mz=sz/n, my=sy/n;
+  const cxx=sxx/n-mx*mx, czz=szz/n-mz*mz, cxz=sxy/n-mx*mz;
+  const cxy=sxY/n-mx*my, czy=szY/n-mz*my;
+  const det=cxx*czz-cxz*cxz;
+  const ta=det?(cxy*czz-czy*cxz)/det:0, tb2=det?(czy*cxx-cxy*cxz)/det:0;
+  const dx=wx-z.cx, dz=wz-z.cz;
+  const relief=(etRawY(wx/ENCLAVE_ET_K, wz/ENCLAVE_ET_K, seed)-(ta*dx+tb2*dz+my))*ENCLAVE_ET_GAIN;
+  const rLand=rLocal-ENCLAVE_SEA_RING;
+  let sub=0;
+  const fadeFrom=rLand-ENCLAVE_FADE_WIDTH;
+  if (d>fadeFrom) { const t=Math.min(1,(d-fadeFrom)/Math.max(1,ENCLAVE_FADE_WIDTH)); sub=t*t*(3-2*t); }
+  let raw=(SEA_Y+ENCLAVE_LAND_BASE+relief)*(1-sub)+(SEA_Y+ENCLAVE_SEA_FLOOR_OFFSET)*sub;
+  if (raw>ENCLAVE_SOFT_KNEE) {
+    raw=ENCLAVE_SOFT_KNEE+(ENCLAVE_HEIGHT_CEIL-ENCLAVE_SOFT_KNEE)
+      *(1-Math.exp(-(raw-ENCLAVE_SOFT_KNEE)/(ENCLAVE_HEIGHT_CEIL-ENCLAVE_SOFT_KNEE)));
+  }
+  const tj=Math.max(0,Math.min(1,(d-(rLocal-ENCLAVE_SHORE_JOIN))/ENCLAVE_SHORE_JOIN));
+  const bl=tj*tj*(3-2*tj);
+  const natS=nativeHeightOf(wx,wz,seed);
+  const y=raw*(1-bl)+natS*bl;
+  return Math.max(natS>=SEA_Y?SEA_Y:-32, Math.round(y));
+}
 
 const SEEDS = [12345, 1, 88, 20240101, 424242, 7, 999, 31337, 13344380, 11726175];
 const pct = (a, p) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
@@ -217,17 +252,7 @@ test('enclave-terrain: 平滑与朴素二重均值逐位相同（行缓存不得
       const rLocal = enclaveRadiusAt(z, thCell);
       if (d > rLocal) continue;
       // 新架构：山高按半径 smoothstep 衰减 + 靠岸 30 格接回未钳位 nat
-      const rel = (etRawY(wx / ENCLAVE_ET_K, wz / ENCLAVE_ET_K, seed) - z.anchor) * ENCLAVE_ET_GAIN;
-      let w = 1;
-      if (d > ENCLAVE_FADE_START) {
-        const t = Math.min(1, (d - ENCLAVE_FADE_START) / Math.max(1, rLocal - ENCLAVE_FADE_START));
-        w = 1 - t * t * (3 - 2 * t);
-      }
-      const tb = Math.max(0, Math.min(1, (d - (rLocal - ENCLAVE_SHORE_BLEND)) / ENCLAVE_SHORE_BLEND));
-      const bl = tb * tb * (3 - 2 * tb);
-      const natS = nativeHeightOf(wx, wz, seed);
-      const rawY = (SEA_Y + 1 + rel * w) * (1 - bl) + natS * bl;
-      const expect = Math.max(natS >= SEA_Y ? SEA_Y : -32, Math.round(rawY));
+      const expect = referenceY(wx, wz, seed, z, d, rLocal);
       assertEqual(enclaveSurfaceY(wx, wz, seed, z), expect,
         `衰减带 (${wx},${wz}) d=${d.toFixed(1)} 必须等于新架构公式值 ${expect}`);
       checked++;
@@ -265,17 +290,7 @@ test('enclave-terrain: 沿岸线扫 7560 点，逐点等于新架构公式（无
       const thCell = Math.atan2(wz - z.cz, wx - z.cx);
       const rLocal = enclaveRadiusAt(z, thCell);
       if (d > rLocal) continue;
-      const rel = (etRawY(wx / ENCLAVE_ET_K, wz / ENCLAVE_ET_K, seed) - z.anchor) * ENCLAVE_ET_GAIN;
-      let w = 1;
-      if (d > ENCLAVE_FADE_START) {
-        const t = Math.min(1, (d - ENCLAVE_FADE_START) / Math.max(1, rLocal - ENCLAVE_FADE_START));
-        w = 1 - t * t * (3 - 2 * t);
-      }
-      const tb = Math.max(0, Math.min(1, (d - (rLocal - ENCLAVE_SHORE_BLEND)) / ENCLAVE_SHORE_BLEND));
-      const bl = tb * tb * (3 - 2 * tb);
-      const natS = nativeHeightOf(wx, wz, seed);
-      const rawY = (SEA_Y + 1 + rel * w) * (1 - bl) + natS * bl;
-      const expect = Math.max(natS >= SEA_Y ? SEA_Y : -32, Math.round(rawY));
+      const expect = referenceY(wx, wz, seed, z, d, rLocal);
       assertEqual(enclaveSurfaceY(wx, wz, seed, z), expect,
         `(${wx},${wz}) d=${d.toFixed(1)} 必须等于公式值 ${expect}`);
       checked++;
@@ -342,4 +357,53 @@ test('enclave-terrain: 软封顶 —— 任何格都不触 WORLD_MAX_Y（山顶�
   assertTrue(n > 10000, `采样量不足（${n}）`);
   assertEqual(over, 0, `不得有格触顶（实测 ${over}）—— 触顶意味着山顶被削平`);
   assertTrue(mx <= ENCLAVE_HEIGHT_CEIL, `最高 ${mx} 必须 <= 软封顶渐近上限 ${ENCLAVE_HEIGHT_CEIL}`);
+});
+
+test('enclave-terrain: 飞地内有多个山峰（不得退化成单一斜面）', () => {
+  // ☠️☠️ 用户第四次实玩（2026-12-01）：「起伏太规律，就是一个高山一侧陡坡一侧长缓坡，
+  // 很枯燥」+「你迁移完全了吗」。
+  // 根因：① GAIN=0.7 压缩 + Math.round 把 ET 山脊抹平（ET 原生 95% 的相邻格差 <0.5 格）；
+  //       ② K=1 时 600 格窗口只装得下 1~2 个 ET 山峰。
+  // 判据：step=8 的四邻域局部极大值个数 —— 用户要的「多个山峰高低起伏」。
+  // 实测 K=1/G0.7 只有 12 个；K=0.5/G1.0 有 23 个。
+  let worst = Infinity;
+  for (const seed of SEEDS) {
+    const z = computeEnclaveZone(seed);
+    if (!z) continue;
+    let pk = 0;
+    const H = (dx, dz) => enclaveSurfaceY(z.cx + dx, z.cz + dz, seed, z);
+    for (let dx = -200; dx <= 200; dx += 8) {
+      for (let dz = -200; dz <= 200; dz += 8) {
+        if (dx * dx + dz * dz > 200 * 200) continue;
+        const y = H(dx, dz);
+        if (y > H(dx + 8, dz) && y > H(dx - 8, dz) && y > H(dx, dz + 8) && y > H(dx, dz - 8)) pk++;
+      }
+    }
+    worst = Math.min(worst, pk);
+  }
+  assertTrue(worst >= 12,
+    `每个 seed 至少 12 个山峰（实测最少 ${worst}）—— 少于 12 说明退化成单一斜面`);
+});
+
+test('enclave-terrain: 山与岸线之间必须有海环（用户要求恢复）', () => {
+  // ☠️ 用户：「山地和周围地形之间的海的间隔也不见了」。
+  // 去掉硬截断时我把海环一起删了 ⇒ 陆地直接连到岸线。
+  // 判据：沿 24 方位，在「局部岸线内侧 SEA_RING±10」处必须低于海平面。
+  let checked = 0;
+  for (const seed of SEEDS) {
+    const z = computeEnclaveZone(seed);
+    if (!z) continue;
+    for (let i = 0; i < 24; i++) {
+      const th = i / 24 * 2 * Math.PI;
+      const rL = enclaveRadiusAt(z, th);
+      const r = rL - ENCLAVE_SEA_RING / 2;      // 海环中部
+      const wx = Math.round(z.cx + Math.cos(th) * r);
+      const wz = Math.round(z.cz + Math.sin(th) * r);
+      const y = enclaveSurfaceY(wx, wz, seed, z);
+      assertTrue(y < SEA_Y,
+        `seed ${seed} 方位 ${i} 海环中部 r=${r.toFixed(0)} 必须在水下（实测 y=${y}）`);
+      checked++;
+    }
+  }
+  assertTrue(checked > 100, `采样不足（${checked}）`);
 });
