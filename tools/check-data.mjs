@@ -4793,6 +4793,56 @@ checkNativeBlockTextures();  // native 方块（批次一）：20 方块 / 38 �
 checkMobSkins();             // 生物皮肤（批次二）：4 张 64×64 + 指纹 + 脸非空
 checkSpruceTints();          // 针叶叶色（2026-11-29）：4 档色相区间 + 两两色差
 checkLeafCullingContract();  // v1.70：镂空遮挡体派生表与树叶族声明的一致性（⚠️ 漏了本行则门禁永不执行）
+checkEtDensity();            // 山地飞地（2026-12-01）：ET DF 烘焙产物的指纹 + 纯2D + 节点数
+
+// ---------------------------------------------------------------- [ET 地形] 契约（山地飞地）
+
+/**
+ * [ET 地形] 契约：烘焙产物的指纹 / 纯 2D / 节点数。
+ *
+ * ⚠️ **指纹只能拓「上游 JSON 变了却未重烘」**；只改解释器（et-terrain.js）时指纹不变，
+ * 那一面由 test-et-terrain 的值域/落差/自相关用例兑。
+ * ⚠️ **纯 2D 必须在这里再验一道**：烘焙脚本已验，但产物可能被手改（它是生成物）。
+ * y 依赖一旦混进来，高度场就不再是「每列一个标量」，而所有数值断言仍可能全绿。
+ */
+function checkEtDensity() {
+  const fail = (m) => failures.push(`[ET 地形] ${m}`);
+  const p = 'src/gen/et-density-data.js';
+  if (!fs.existsSync(p)) { fail('缺烘焙产物（跑 node tools/bake-et-density.mjs）'); return; }
+  const src = fs.readFileSync(p, 'utf8');
+  const m = src.match(/ET_DENSITY_FINGERPRINT = '([0-9a-f]{16})'/);
+  if (!m) { fail('产物里没有指纹常量（重跑烘焙）'); return; }
+  // 重算指纹：从产物里把 ET_DENSITY 对象读回来（不依赖上游目录，门禁可在任何机器跑）
+  const jsonStart = src.indexOf('export const ET_DENSITY = ');
+  if (jsonStart < 0) { fail('产物结构不对'); return; }
+  let payload;
+  try {
+    const body = src.slice(jsonStart + 'export const ET_DENSITY = '.length).replace(/;\s*$/, '');
+    payload = JSON.parse(body);
+  } catch { fail('ET_DENSITY 不是合法 JSON（产物被手改？）'); return; }
+  const sha = createHash('sha256')
+    .update(JSON.stringify({ entry: payload.entry, dfs: payload.dfs, noises: payload.noises }))
+    .digest('hex').slice(0, 16);
+  if (sha !== m[1]) { fail(`指纹不匹配（产物 ${m[1]} vs 重算 ${sha}）—— 产物被手改，重跑烘焙`); return; }
+  const nDf = Object.keys(payload.dfs).length;
+  const nNoise = Object.keys(payload.noises).length;
+  if (nDf !== 40) fail(`DF 节点数 ${nDf} ≠ 40（上游换了版本？重跑烘焙并重测高度场）`);
+  if (nNoise !== 8) fail(`噪声参数数 ${nNoise} ≠ 8（7 个 offset 子树 + 1 个域扭曲）`);
+  // 纯 2D：不得出现 y 依赖类型或非零 y_scale
+  const Y_TYPES = ['y_clamped_gradient', 'interpolated', 'quarter_negative', 'half_negative', 'squeeze'];
+  const hits = [];
+  (function scan(o) {
+    if (Array.isArray(o)) { o.forEach(scan); return; }
+    if (o && typeof o === 'object') {
+      const t = (o.type || '').replace('minecraft:', '');
+      if (Y_TYPES.includes(t)) hits.push(t);
+      if (['noise', 'shifted_noise'].includes(t) && o.y_scale !== 0) hits.push(`y_scale=${o.y_scale}`);
+      Object.values(o).forEach(scan);
+    }
+  })(payload.dfs);
+  if (hits.length) { fail(`产物含 y 依赖（不可迁）：${[...new Set(hits)].join(', ')}`); return; }
+  infos.push(`[ET 地形] ${nDf} DF / ${nNoise} 噪声 / 纯2D / 指纹 ${sha}（offset 子树，不含洞穴与3D）`);
+}
 
 console.log('[check:data] 数据契约检查');
 for (const i of infos) console.log(`  ✓ ${i}`);
