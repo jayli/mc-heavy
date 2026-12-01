@@ -430,7 +430,11 @@ function fixedBlockers(seed, cityBounds) {
   return out;
 }
 
-function circleRectGap(cx, cz, radius, rect) {
+/**
+ * 圆与矩形的净距（>0 = 不相交）。
+ * ⚠️ **已导出供山地飞地复用**（enclave-zone.js）—— 不得写第二份（红线 1）。
+ */
+export function circleRectGap(cx, cz, radius, rect) {
   const dx = Math.max(0, rect.minX - cx, cx - rect.maxX);
   const dz = Math.max(0, rect.minZ - cz, cz - rect.maxZ);
   return Math.hypot(dx, dz) - radius;
