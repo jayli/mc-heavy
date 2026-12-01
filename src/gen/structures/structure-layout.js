@@ -31,6 +31,7 @@ import {
 } from './jungle-fortress.js';
 import { isTarnZone, computeTarnZone, inTarnRadius } from './tarn-zone.js';
 import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
+import { ENCLAVE_SHORE_NOISE_AMP } from './enclave-config.js';
 
 /**
  * 计算单个 region 的确定性布局（纯函数，无缓存——缓存由调用方 StructureIndex 管）。
@@ -54,17 +55,38 @@ import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
  *   tarn: (import('./tarn-zone.js').TarnLayout|null)
  * }}
  */
+/**
+ * 高台盒是否与飞地圆相交（压制判据，照 snowLandSuppressedByTarn 口径）。
+ * ⚠️ 半宽走 tarn 对象自己的 plateauRadius + slopeWidth（唯一权威），不写字面量。
+ * ⚠️ 半径用**包络** R+SHORE_NOISE_AMP：岸线不规则，外凸段会探得更远。
+ */
+function tarnOverlapsEnclave(tarn, zone) {
+  const half = (tarn.plateauRadius || 0) + (tarn.slopeWidth || 0);
+  const gapX = Math.max(0, Math.abs(tarn.cx - zone.cx) - half);
+  const gapZ = Math.max(0, Math.abs(tarn.cz - zone.cz) - half);
+  return Math.hypot(gapX, gapZ) <= zone.radius + ENCLAVE_SHORE_NOISE_AMP;
+}
+
 export function computeRegionLayout(regionX, regionZ, seed) {
   // 高台地带（Cloudland Tarn Zone，spec DR-1/DR-2）：region 级判定 + 布局，算一次复用。
   // 地带是「地基级」内容 —— 它整形整个 region 的地表（台地 + 水池 + 巨型云），
   // 与其他地标互斥，故把这些地标整条压成 null（雪原例外，见下方 snowLand 注释）。
-  const tarn = isTarnZone(regionX, regionZ, seed) ? computeTarnZone(regionX, regionZ, seed) : null;
-
-  // 山地飞地（2026-12-01）：与地带同属「地基级」内容 —— 圆内不生成任何既有 biome/地标/植被。
-  // ⚠️ 压制写法与 tarn 完全同构（`cond ? null : 原表达式`），**保留原表达式求值位置与顺序**
-  // ⇒ 非飞地 region 的每个字段与 HEAD 逐位相同，既有结构断言不需重标。
-  // ⚠️ snowLand 例外：不置 null（6 处消费方解引用 .cx），走 apply 阶段1 跳过门。
   const enclave = isEnclaveZone(regionX, regionZ, seed) ? computeEnclaveZone(seed) : null;
+
+  // 高台地带（Cloudland Tarn Zone，spec DR-1/DR-2）：region 级判定 + 布局，算一次复用。
+  // 地带是「地基级」内容 —— 它整形整个 region 的地表（台地 + 水池 + 巨型云），
+  // 与其他地标互斥，故把这些地标整条压成 null（雪原例外，见下方 snowLand 注释）。
+  //
+  // ☠️☠️ **高台自己也要被飞地压制**（用户实测 seed 12824813，2026-12-01）：
+  // 「山地地形和高台地带接壤的地方，高台地带会出现断崖」。
+  // 根因：本行原本没有 enclave 门 —— 压制了金字塔/雪原/空岛/撒布/巨树，
+  // 唯独漏了高台地带自己。实测高台中心 (−6200,−5800) 距飞地圆心 283 < R=300、
+  // 半宽 162 ⇒ 重叠；apply 阶段 2.4 在飞地整形（2.46）**之后**又叠台地
+  // ⇒ plateauY 的陡坎直接坐在飞地斜坡上 ⇒ 断崖。
+  // ⚠️ 判据是「高台**盒**与飞地圆相交」（照 snowLandSuppressedByTarn 口径），
+  // 不是「中心在圆内」：高台可跨 region 溢出，中心在外而盒仍可能探进飞地。
+  const tarnRaw = isTarnZone(regionX, regionZ, seed) ? computeTarnZone(regionX, regionZ, seed) : null;
+  const tarn = (tarnRaw && enclave && tarnOverlapsEnclave(tarnRaw, enclave)) ? null : tarnRaw;
 
   const raw = getRegionSeededCenter(regionX, regionZ, seed);
   const pyramidRaw = { cx: raw.centerX, cz: raw.centerZ };
