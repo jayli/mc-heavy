@@ -80,7 +80,24 @@ const WATER_HIGHLIGHT_GAIN = 0.42;
  * 0.92 是「压住渗色」与「保留半透明水面」的交点。
  */
 const WATER_OPACITY = 0.92;
-const WATER_VISIBLE_DISTANCE = 80;
+/**
+ * 未接线时的可见距离回落（格）。**真实值派生自场景雾 `fogFar`**（见下方 `fadeEnd`）。
+ *
+ * ☠️ **为何不能写死 80**（2026-12-01 实测，用户报「水面边缘一圈亮蓝」的**后半个根因**）：
+ * 平面在 65→80 格淡出，而体素水不淡出。两者亮度差很大（同段实测 196.86 vs 132.01），
+ * 而场景雾要到 **152 格**（vd=8）才把差异吃掉 ⇒ 80 格处必然留下一个**亮度凹陷**。
+ * 单变量对照（page.route 换模块，mid20 窗口加权均值）：
+ * | 可见距离 | 64-72 | 72-80 | 80-88 | 凹陷深度 |
+ * |---|---|---|---|---|
+ * | 80（旧） | 143.50 | **135.70** | 148.84 | **7.80** |
+ * | 112 | 145.87 | 148.55 | 151.35 | **0.01** |
+ * | 152 | 145.87 | 148.55 | 151.35 | **0.01** |
+ * | 80（复原） | 143.50 | **135.70** | 148.84 | **7.80** 逐位复原 |
+ * ⇒ 锚到雾 far 后凹陷消失，且**随视距自动缩放**（vd=2 → 60.8，vd=16 → 273.6），
+ * 不引入第二份距离常量（红线 1）。
+ * ⚠️ 雾距远于它时平面已完全被雾同化，再画也看不出差异 ⇒ 淡出点取 fogFar 恰好。
+ */
+const WATER_VISIBLE_DISTANCE_FALLBACK = 80;
 const WATER_EDGE_FADE_BAND = 15;
 /**
  * 远距离雾色 —— **已不再是水面自有常量**（2026-12-01 统一到 `setupFog`）。
@@ -206,8 +223,15 @@ export function setupOcean(scene, fog = null) {
     OCEAN_MASK_NO_LAKE.cx, OCEAN_MASK_NO_LAKE.cz, OCEAN_MASK_NO_LAKE.radius, 0,
   ));
 
-  const fadeStart = WATER_VISIBLE_DISTANCE - WATER_EDGE_FADE_BAND;
-  const fadeEnd = WATER_VISIBLE_DISTANCE;
+  /**
+   * 淡出带锚到**场景雾 far**（派生，不是新魔数）—— 让平面的几何 cutoff 与
+   * 「雾已把两层差异吃掉」的距离重合，否则 cutoff 处留下亮度凹陷（见上方实测表）。
+   * ⚠️ 读 `fog.fogFar.value`（**CPU 侧标量**，与 `fadeStart/fadeEnd` 既有口径一致）；
+   * 雾距由 `DayNight` 按 `baseFogFar × fogScale` 写，四风格 fogScale 恒 1 ⇒ 构造期取值即可。
+   * ⚠️ 未接线时回落 80（fixture / 单测逐位零回归）。
+   */
+  const fadeEnd = fog?.fogFar?.value ?? WATER_VISIBLE_DISTANCE_FALLBACK;
+  const fadeStart = fadeEnd - WATER_EDGE_FADE_BAND;
 
   // ==================== 水面倒影（v3.17） ====================
   //
@@ -466,8 +490,22 @@ export function setupOcean(scene, fog = null) {
     // 远景倒影仍要淡入**同一份**雾色（同样吃 tint），否则远处会出现一块比周围亮的「镜面斑」。
     //
     // `reflStrength = 0` 时外层 mix 取左端 ⇒ **逐位回到 v3.16**（零回归锚点）。
-    const waterLit = mix(litColor, fogColorNode, fogFactor).mul(uWaterTint);
-    const reflFogged = mix(reflLit, fogColorNode.mul(uWaterTint), fogFactor);
+    // ⚠️⚠️ **2026-12-01：雾色端不再乘 `uWaterTint`** —— 场景雾色**本身已是 per-style**
+    //（`DayNight._apply` 写 `fog.fogColor.value.set(p.fogColor)`：morning 0xb7c6f7 / noon 0x87ceeb /
+    // dusk 0xa8897a / night 0x050b1e）。再乘 tint 就是**双重压暗** —— 与 v3.17 倒影支
+    // 「不能乘两次 tint」完全同一形态。解析核对：night 雾色 0x050b1e 在 exposure 1.6 下
+    // 屏幕 luma **6**，再乘 0.39 → **2**（几乎全黑）。实测四风格远景带（96~128 格）：
+    // | 风格 | 雾色乘 tint | 不乘 |
+    // |---|---|---|
+    // | morning | 155.08 | 155.08（tint=1，逐位相同）|
+    // | noon | 173.82 | 173.82（同上）|
+    // | dusk | **104.64** | 122.24 |
+    // | night | **33.45** | 57.31 |
+    // ⇒ 晨/午 tint 恒中性 1 ⇒ 那两档**逐位零回归**；只修傍晚/夜里的双重压暗。
+    // ⚠️ tint 仍乘在**水色端**（litColor）：水面基色 `WATER_COLOR` 是写死常量、不跟环境亮度，
+    // 那正是 `uWaterTint` 存在的理由（见上方 v2.1 注释）。两者职责不同，不得合并。
+    const waterLit = mix(litColor.mul(uWaterTint), fogColorNode, fogFactor);
+    const reflFogged = mix(reflLit, fogColorNode, fogFactor);
     return mix(waterLit, reflFogged, reflStrength);
   })();
 
