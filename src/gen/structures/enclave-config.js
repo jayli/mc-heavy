@@ -46,7 +46,7 @@ export const ENCLAVE_ET_K = 1;
  * 实测本档（8 seed）：落差 6~102 格、陆上≥3格崖 1.17%/max10、触顶 8.6%。
  * ⚠️ 此前 A 档「5.080%/max37」的批准已作废 —— 那批数字是**错误噪声下的产物**。
  */
-export const ENCLAVE_ET_GAIN = 0.5;
+export const ENCLAVE_ET_GAIN = 0.7;
 
 /**
  * 形态门：圆心大陆度必须落在 ET offset 的「山地+河谷」支。
@@ -65,6 +65,36 @@ export const ENCLAVE_MIN_SPAN = 20;
 
 /** 台阶用的自然高度平滑半径（照 tarn-terrain.js 的 SLOPE_SMOOTH_RADIUS）。 */
 export const ENCLAVE_SMOOTH_RADIUS = 8;
+
+/**
+ * 山高开始衰减的半径（格）。
+ *
+ * ☠️☠️ **取代 innerRadius 硬截断**（用户第三次实玩截图，2026-12-01 22:57）。
+ * 旧实现在 d<=250 用 ET 山高、d>250 直接返回海床 ⇒ 山高 45 格被一刀砍到 −2
+ * ⇒ **47~113 格垂直墙**（逐 seed 实测）。任何硬半径阈值都会造墙，与上游地形无关。
+ *
+ * 新架构：从本半径起把 ET 相对高度乘 smoothstep 权重降到 0（=海平面）。
+ * 实测 150（6 seed）：岸带最大相邻差 **13 格**、≥3格 0.349%、内部落差 38~113、触顶 0.1%。
+ * ⚠️ 100/120/180 实测差异很小（max 均 13）⇒ 取 150 给山体留一半半径。
+ */
+export const ENCLAVE_FADE_START = 240;
+
+/**
+ * 靠岸接回真实自然地形的带宽（格）。
+ * 在这段内把高度 smoothstep 插值到本格 nat ⇒ 与飞地外逐格连续（无跳变）。
+ */
+export const ENCLAVE_SHORE_BLEND = 30;
+
+/**
+ * 软封顶的膝点与渐近上限。
+ *
+ * ☠️ 拉高山高（FADE_START 240 / GAIN 0.7）后 seed 424242 有 **11.1%** 的格超 WORLD_MAX_Y−8。
+ * 硬 clamp 会把山顶削成**平顶平台** —— 那正是用户首轮截图报的形态，不得重演。
+ * 软封顶：超 KNEE 后按指数渐近到 CEIL，斜率连续变缓但不为零 ⇒ 峰顶圆钝、永不触顶。
+ * KNEE=56（SEA_Y+58）留 40 格余量给峰形；CEIL=88 < WORLD_MAX_Y(96)−8。
+ */
+export const ENCLAVE_SOFT_KNEE = 56;
+export const ENCLAVE_HEIGHT_CEIL = 88;
 
 /**
  * 岸线噪声扰动的最大幅度（格）。

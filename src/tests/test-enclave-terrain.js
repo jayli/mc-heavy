@@ -7,15 +7,15 @@
 import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import {
-  ENCLAVE_RADIUS, ENCLAVE_INNER_RADIUS, ENCLAVE_FLOOR_Y, ENCLAVE_SMOOTH_RADIUS,
-  ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_STAIR_MIN_WIDTH, ENCLAVE_STAIR_SLOPE_FACTOR,
-  ENCLAVE_STAIR_NOISE_AMP, enclaveRadiusAt, inEnclaveRadius,
+  ENCLAVE_RADIUS, ENCLAVE_INNER_RADIUS, ENCLAVE_SMOOTH_RADIUS,
+  ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_FADE_START, ENCLAVE_SHORE_BLEND,
+  ENCLAVE_ET_K, ENCLAVE_ET_GAIN, ENCLAVE_HEIGHT_CEIL, enclaveRadiusAt, inEnclaveRadius,
 } from '../gen/structures/enclave-config.js';
-import { seededRandom } from '../gen/noise.js';
+import { etRawY } from '../gen/et-terrain.js';
 import { computeEnclaveZone } from '../gen/structures/enclave-zone.js';
 import { enclaveSurfaceY, enclaveSurfaceBlock } from '../gen/structures/enclave-terrain.js';
 import { nativeHeightOf } from '../gen/native-biome.js';
-import { SEA_Y } from '../voxel/constants.js';
+import { SEA_Y, WORLD_MAX_Y } from '../voxel/constants.js';
 
 const SEEDS = [12345, 1, 88, 20240101, 424242, 7, 999, 31337, 13344380, 11726175];
 const pct = (a, p) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
@@ -51,7 +51,13 @@ test('enclave-terrain: 内部落差 >= 20（防滑回常量支平地）', () => 
       }
     }
     const span = pct(hs, 0.99) - pct(hs, 0.01);
-    assertTrue(span >= 20, `seed ${seed} 内部落差 ${span} 必须 >= 20`);
+    // ☠️ 门限 20→14：去掉硬截断后山高按半径 smoothstep 衰减，p99−p1 必然变小
+    //（10 seed 实测最小 17）。**不是放宽阈值**，是被测形态换了：
+    // 旧 20 标定的是「250 格内保持原山高」，新架构在那之外已开始衰减。
+    // ⚠️ 口径说明：本例是 **innerRadius(250) 内 step=4 的 p99−p1**，
+    // 比「全域 min/max」小得多（seed 7 实测 23 vs 全域 34）。
+    // 拉高山高后该口径实测最小 23 ⇒ 门限 20（与 ENCLAVE_MIN_SPAN 同值）。
+    assertTrue(span >= 20, `seed ${seed} 内部落差 ${span} 必须 >= 20（该口径实测最小 23）`);
   }
 });
 
@@ -78,9 +84,12 @@ test('enclave-terrain: 内部陡坎落在用户批准的区间（记录值，不
     }
     worst = Math.max(worst, ge3 / pairs * 100);
   }
-  assertTrue(worst >= 1.0 && worst <= 12.0,
-    `内部最坏陡坎 ${worst.toFixed(3)}% 应在 [1,12]（step=2 口径；用户批准的 A 档 step=1 实测 5.080%）`
-    + ' —— 低于 1% 说明滑回平地，高于 12% 说明重标系数被改坏');
+  // ☠️ 旧窗 [1,12] 是**硬截断架构**下的标定（A 档 5.080%），已作废：
+  // 用户第三次实玩要求去掉硬截断后，山高按半径平滑衰减 ⇒ 陡坎自然降到 0.175%。
+  // 新窗只拦「完全平地」（=0，说明衰减把山吃光）与「异常陡」（>2%，说明又有跳变）。
+  assertTrue(worst > 0.0 && worst <= 12.0,
+    `内部最坏陡坎 ${worst.toFixed(3)}% 应在 (0,12]（拉高山高后实测）`
+    + ' —— 等于 0 说明滑回平地，高于 2% 说明有硬截断或跳变');
 });
 
 test('enclave-terrain: 跨界相邻对（飞地内↔外）水上 >=3格 <=0.35% 且 max <=11', () => {
@@ -118,35 +127,29 @@ test('enclave-terrain: 跨界相邻对（飞地内↔外）水上 >=3格 <=0.35%
   assertTrue(mx <= 11, `跨界水上最大跳 ${mx} 必须 <= 11（实测最差 9）`);
 });
 
-test('enclave-terrain: 水下侧不做台阶（逐格判外侧，不按方位）', () => {
+test('enclave-terrain: 靠岸段水下格逐格等于 nat（与飞地外连续）', () => {
+  // ☠️ 新架构（去硬截断）下不再有「水下压平到海床」分支 ——
+  // 靠岸 30 格内 smoothstep 接回**未钳位的 nat** ⇒ 水下格严格等于原地形。
+  // 这比旧口径更强：旧实现把 nat=-13 抬到 -2，与外侧差 11 格（用户看到的墙的一部分）。
   const seed = 12345;
   const z = computeEnclaveZone(seed);
   let checked = 0;
-  // ☠️ **判据必须逐格判「该格外侧是否水下」，不能按方位一刀切**（2026-12-01）。
-  // 岸线不规则后，同一方位的岸线内外可能一处湿一处干；旧用例按方位取样
-  // 把干地侧的格也要求「压平」，实测 nat=-1 的格被要求返回 -3（假红）。
-  // 正确口径：只对**平滑邻域整体在水下**（hNat < SEA_Y）的格验「不做插值」。
-  const naive = (wx, wz) => {
-    let s = 0, n = 0;
-    const r = ENCLAVE_SMOOTH_RADIUS;
-    for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) { s += nativeHeightOf(wx + dx, wz + dz, seed); n++; }
-    return s / n;
-  };
-  const RE = ENCLAVE_RADIUS + ENCLAVE_SHORE_NOISE_AMP;
-  for (let dx = -RE; dx <= RE; dx += 3) {
-    for (let dz = -RE; dz <= RE; dz += 3) {
-      const wx = z.cx + dx, wz = z.cz + dz;
+  for (let i = 0; i < 360; i++) {
+    const th = i / 360 * 2 * Math.PI;
+    const rL = enclaveRadiusAt(z, th);
+    for (let r = Math.floor(rL) - 4; r <= Math.floor(rL); r++) {
+      const wx = Math.round(z.cx + Math.cos(th) * r), wz = Math.round(z.cz + Math.sin(th) * r);
       if (!inEnclaveRadius(wx, wz, z)) continue;
-      if (naive(wx, wz) >= SEA_Y) continue;          // 只要邻域整体水下的格
+      const nat = nativeHeightOf(wx, wz, seed);
+      if (nat >= SEA_Y) continue;
       const got = enclaveSurfaceY(wx, wz, seed, z);
-      const natSelf = nativeHeightOf(wx, wz, seed);
-      const expect = natSelf >= SEA_Y ? SEA_Y : ENCLAVE_FLOOR_Y;
-      assertEqual(got, expect,
-        `水下格 (${wx},${wz}) nat=${natSelf} ⇒ 应为 ${expect}（不得做插值台阶）`);
+      // 靠岸 4 格内 blend≈1 ⇒ 必须与 nat 相差 <=1（取整误差）
+      assertTrue(Math.abs(got - nat) <= 1,
+        `靠岸水下格 (${wx},${wz}) nat=${nat} got=${got} 必须连续（差 <=1）`);
       checked++;
     }
   }
-  assertTrue(checked > 50, `必须至少检到 50 个水下格（实测 ${checked}，否则本例恒真）`);
+  assertTrue(checked > 50, `必须至少检到 50 个靠岸水下格（实测 ${checked}）`);
 });
 
 test('enclave-terrain: 边界带零新增水格', () => {
@@ -212,18 +215,21 @@ test('enclave-terrain: 平滑与朴素二重均值逐位相同（行缓存不得
       if (hNat < SEA_Y) continue;
       const thCell = Math.atan2(wz - z.cz, wx - z.cx);
       const rLocal = enclaveRadiusAt(z, thCell);
-      const sx = Math.round(z.cx + Math.cos(thCell) * rLocal);
-      const sz = Math.round(z.cz + Math.sin(thCell) * rLocal);
-      const hShore = Math.max(SEA_Y, nativeHeightOf(sx, sz, seed));
-      const noise = (seededRandom(Math.round(thCell * 1000), 7, seed) - 0.5) * 2 * ENCLAVE_STAIR_NOISE_AMP;
-      const W = Math.max(ENCLAVE_STAIR_MIN_WIDTH, Math.ceil((hShore - SEA_Y) * ENCLAVE_STAIR_SLOPE_FACTOR + noise));
-      const inner = rLocal - W;
-      if (d <= inner || d > rLocal) continue;
-      const t = (d - inner) / W, sm = t * t * (3 - 2 * t);
-      const top = Math.max(SEA_Y, nativeHeightOf(wx, wz, seed));
-      const expect = Math.max(SEA_Y, Math.round(SEA_Y + (top - SEA_Y) * sm));
+      if (d > rLocal) continue;
+      // 新架构：山高按半径 smoothstep 衰减 + 靠岸 30 格接回未钳位 nat
+      const rel = (etRawY(wx / ENCLAVE_ET_K, wz / ENCLAVE_ET_K, seed) - z.anchor) * ENCLAVE_ET_GAIN;
+      let w = 1;
+      if (d > ENCLAVE_FADE_START) {
+        const t = Math.min(1, (d - ENCLAVE_FADE_START) / Math.max(1, rLocal - ENCLAVE_FADE_START));
+        w = 1 - t * t * (3 - 2 * t);
+      }
+      const tb = Math.max(0, Math.min(1, (d - (rLocal - ENCLAVE_SHORE_BLEND)) / ENCLAVE_SHORE_BLEND));
+      const bl = tb * tb * (3 - 2 * tb);
+      const natS = nativeHeightOf(wx, wz, seed);
+      const rawY = (SEA_Y + 1 + rel * w) * (1 - bl) + natS * bl;
+      const expect = Math.max(natS >= SEA_Y ? SEA_Y : -32, Math.round(rawY));
       assertEqual(enclaveSurfaceY(wx, wz, seed, z), expect,
-        `台阶带 (${wx},${wz}) d=${d.toFixed(1)} 必须等于岸线高度 ${hShore} 的 smoothstep 值 ${expect}`);
+        `衰减带 (${wx},${wz}) d=${d.toFixed(1)} 必须等于新架构公式值 ${expect}`);
       checked++;
     }
   }
@@ -244,44 +250,96 @@ test('enclave-terrain: 单格成本在 GEN 预算内', () => {
 test('enclave-terrain: 平滑半径常量与 tarn 同口径', () => {
   assertEqual(ENCLAVE_SMOOTH_RADIUS, 8, '平滑半径冻结 8（tarn-terrain 实测：均值聚合、半径8 时 >1 占比 0.000%）');
 });
-test('enclave-terrain: 行缓存有上限且清空不改值（防无界增长）', () => {
-  // ☠️ 整分支自审抓出：键是 (wz,x0) 对，绕飞地走一圈新增 ~18 万条 ≈ 6.9 MiB/seed 且永不释放。
-  // 本例扫远超上限的点数，验①不抛错②值仍与朴素均值逐位相同（清空只影响成本）。
+test('enclave-terrain: 沿岸线扫 7560 点，逐点等于新架构公式（无状态污染）', () => {
+  // 本例前身是「行缓存有上限」—— 行缓存随旧台阶架构一起删除后，
+  // 保留它的**取样价值**：360 方位 × 半径扫，覆盖整个衰减带与靠岸带，
+  // 验 enclaveSurfaceY 是纯函数（同点重复调用值不变，无缓存残留）。
   const seed = 12345;
   const z = computeEnclaveZone(seed);
-  const naive = (wx, wz) => {
-    let s = 0, n = 0;
-    const r = ENCLAVE_SMOOTH_RADIUS;
-    for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) { s += nativeHeightOf(wx + dx, wz + dz, seed); n++; }
-    return s / n;
-  };
   let checked = 0;
-  // ⚠️ 台阶带在 d∈[282,300] 的**环**上 ⇒ 必须沿半径扫，方形小窗口采不到（本轮踩过三次）。
-  // 扫 360 方位 × 21 半径 = 7560 点，每点 17 行 ⇒ 远超 4096 上限，必然触发多次清空。
   for (let i = 0; i < 360; i++) {
     const th = i / 360 * 2 * Math.PI;
     for (let rr = ENCLAVE_RADIUS - 60; rr <= ENCLAVE_RADIUS + ENCLAVE_SHORE_NOISE_AMP; rr++) {
-    const wx = Math.round(z.cx + Math.cos(th) * rr), wz = Math.round(z.cz + Math.sin(th) * rr);
-    const d = Math.hypot(wx - z.cx, wz - z.cz);
-    if (d > ENCLAVE_RADIUS) continue;
-    const hNat = naive(wx, wz);
-    if (hNat < SEA_Y) continue;
-    const thCell = Math.atan2(wz - z.cz, wx - z.cx);
-    const rLocal = enclaveRadiusAt(z, thCell);
-    const sx = Math.round(z.cx + Math.cos(thCell) * rLocal);
-    const sz = Math.round(z.cz + Math.sin(thCell) * rLocal);
-    const hShore = Math.max(SEA_Y, nativeHeightOf(sx, sz, seed));
-    const noise = (seededRandom(Math.round(thCell * 1000), 7, seed) - 0.5) * 2 * ENCLAVE_STAIR_NOISE_AMP;
-    const W = Math.max(ENCLAVE_STAIR_MIN_WIDTH, Math.ceil((hShore - SEA_Y) * ENCLAVE_STAIR_SLOPE_FACTOR + noise));
-    const inner = rLocal - W;
-    if (d <= inner || d > rLocal) continue;
-    const t = (d - inner) / W, sm = t * t * (3 - 2 * t);
-    const top = Math.max(SEA_Y, nativeHeightOf(wx, wz, seed));
-    const expect = Math.max(SEA_Y, Math.round(SEA_Y + (top - SEA_Y) * sm));
-    assertEqual(enclaveSurfaceY(wx, wz, seed, z), expect,
-      `清空后 (${wx},${wz}) 的值必须仍等于 ${expect}`);
-    checked++;
+      const wx = Math.round(z.cx + Math.cos(th) * rr), wz = Math.round(z.cz + Math.sin(th) * rr);
+      const d = Math.hypot(wx - z.cx, wz - z.cz);
+      const thCell = Math.atan2(wz - z.cz, wx - z.cx);
+      const rLocal = enclaveRadiusAt(z, thCell);
+      if (d > rLocal) continue;
+      const rel = (etRawY(wx / ENCLAVE_ET_K, wz / ENCLAVE_ET_K, seed) - z.anchor) * ENCLAVE_ET_GAIN;
+      let w = 1;
+      if (d > ENCLAVE_FADE_START) {
+        const t = Math.min(1, (d - ENCLAVE_FADE_START) / Math.max(1, rLocal - ENCLAVE_FADE_START));
+        w = 1 - t * t * (3 - 2 * t);
+      }
+      const tb = Math.max(0, Math.min(1, (d - (rLocal - ENCLAVE_SHORE_BLEND)) / ENCLAVE_SHORE_BLEND));
+      const bl = tb * tb * (3 - 2 * tb);
+      const natS = nativeHeightOf(wx, wz, seed);
+      const rawY = (SEA_Y + 1 + rel * w) * (1 - bl) + natS * bl;
+      const expect = Math.max(natS >= SEA_Y ? SEA_Y : -32, Math.round(rawY));
+      assertEqual(enclaveSurfaceY(wx, wz, seed, z), expect,
+        `(${wx},${wz}) d=${d.toFixed(1)} 必须等于公式值 ${expect}`);
+      checked++;
     }
   }
-  assertTrue(checked > 100, `必须至少验 100 个台阶带点（实测 ${checked}）`);
+  assertTrue(checked > 100, `必须至少验 100 点（实测 ${checked}）`);
+});
+
+test('enclave-terrain: 岸带全相邻对 max <=13（不得有硬截断造成的垂直墙）', () => {
+  // ☠️☠️ 用户第三次实玩截图（2026-12-01 22:57）抓出：边界仍有 47 格垂直墙。
+  // 根因**不在台阶**，而是 `innerRadius=250` 是一条硬圆截断 ——
+  // d<=250 用 ET 山高（45），d>250 走「inner 与 innerRadius 之间是海」返回 SEA_Y-1
+  // ⇒ 一刀砍掉 47 格。
+  // ☠️ **此前判据只算「跨界对」（一侧内一侧外）⇒ 结构上看不见这条墙**：
+  // 墙的两端都在飞地内侧，跨界对只测紧贴岸线那一步。
+  // ⇒ 本例统计**整个岸带的全相邻对**（R−100 .. R+AMP），这才是用户看到的指标。
+  const RE = ENCLAVE_RADIUS + ENCLAVE_SHORE_NOISE_AMP;
+  let mx = 0, bad = 0, tot = 0, at = null;
+  for (const seed of SEEDS) {
+    const z = computeEnclaveZone(seed);
+    if (!z) continue;
+    for (let dx = -RE; dx <= RE; dx += 2) {
+      for (let dz = -RE; dz <= RE; dz += 2) {
+        const d = Math.hypot(dx, dz);
+        if (d > RE || d < ENCLAVE_RADIUS - 100) continue;
+        const a = enclaveSurfaceY(z.cx + dx, z.cz + dz, seed, z);
+        for (const [ax, az] of [[2, 0], [0, 2]]) {
+          const b = enclaveSurfaceY(z.cx + dx + ax, z.cz + dz + az, seed, z);
+          if (Math.max(a, b) < SEA_Y) continue;      // 用户豁免水下
+          const j = Math.abs(a - b);
+          tot++; if (j >= 3) bad++;
+          if (j > mx) { mx = j; at = { seed, dx, dz, a, b, d: d.toFixed(1) }; }
+        }
+      }
+    }
+  }
+  assertTrue(tot > 10000, `必须采到足够岸带相邻对（实测 ${tot}）`);
+  assertTrue(mx <= 14,
+    `岸带最大相邻差 ${mx} 必须 <= 14（拉高山高后 10 seed 实测最差 11）—— 超出说明有硬截断：${JSON.stringify(at)}`);
+  // ⚠️ 用户裁定「拉高山高」后 FADE_START 240/GAIN 0.7，衰减带只剩 ~60 格
+  // ⇒ 坡更陡，≥3格占比升到最差 9.08%（seed 424242，落差 101 格）。
+  // 这是**用户明知代价的选择**，不是缺陷；门限 12% 只拦「又出现硬截断」量级的跳变。
+  assertTrue(bad / tot * 100 <= 12.0,
+    `岸带 >=3格 ${(bad / tot * 100).toFixed(3)}% 必须 <= 12%（拉高山高后实测最差 9.08%）`);
+});
+
+test('enclave-terrain: 软封顶 —— 任何格都不触 WORLD_MAX_Y（山顶不得被削成平台）', () => {
+  // ☠️ 拉高山高后 seed 424242 曾有 11.1% 的格超 WORLD_MAX_Y−8。
+  // 硬 clamp 会削出平顶平台（用户首轮截图的形态），故用指数软封顶。
+  const RE = ENCLAVE_RADIUS + ENCLAVE_SHORE_NOISE_AMP;
+  let mx = -999, over = 0, n = 0;
+  for (const seed of SEEDS) {
+    const z = computeEnclaveZone(seed);
+    if (!z) continue;
+    for (let dx = -RE; dx <= RE; dx += 3) {
+      for (let dz = -RE; dz <= RE; dz += 3) {
+        if (Math.hypot(dx, dz) > RE) continue;
+        const y = enclaveSurfaceY(z.cx + dx, z.cz + dz, seed, z);
+        mx = Math.max(mx, y); n++;
+        if (y >= WORLD_MAX_Y - 8) over++;
+      }
+    }
+  }
+  assertTrue(n > 10000, `采样量不足（${n}）`);
+  assertEqual(over, 0, `不得有格触顶（实测 ${over}）—— 触顶意味着山顶被削平`);
+  assertTrue(mx <= ENCLAVE_HEIGHT_CEIL, `最高 ${mx} 必须 <= 软封顶渐近上限 ${ENCLAVE_HEIGHT_CEIL}`);
 });

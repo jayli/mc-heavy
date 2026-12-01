@@ -19,70 +19,13 @@
 //    本格高度会把陡坡放大成断崖；最小值聚合会系统性压低坡面）。
 import { etRawY } from '../et-terrain.js';
 import { nativeHeightOf } from '../native-biome.js';
-import { seededRandom } from '../noise.js';
 import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constants.js';
 import {
-  ENCLAVE_FLOOR_Y, ENCLAVE_ET_K, ENCLAVE_ET_GAIN, ENCLAVE_SMOOTH_RADIUS,
-  ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_STAIR_MIN_WIDTH, ENCLAVE_STAIR_SLOPE_FACTOR,
-  ENCLAVE_STAIR_NOISE_AMP, enclaveRadiusAt, inEnclaveRadius,
+  ENCLAVE_ET_K, ENCLAVE_ET_GAIN,
+  ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_FADE_START, ENCLAVE_SHORE_BLEND,
+  ENCLAVE_SOFT_KNEE, ENCLAVE_HEIGHT_CEIL,
+  enclaveRadiusAt, inEnclaveRadius,
 } from './enclave-config.js';
-
-/**
- * 台阶用的自然高度：半径 ENCLAVE_SMOOTH_RADIUS 内方形的**均值**。
- * ⚠️ 与 tarn-terrain.js 的 slopeNaturalHeight 同口径（那份注释记着实测标定表）。
- *
- * ## 为何用可分离行缓存而不是直接二重循环
- *
- * 直接算每格要 (2r+1)² = 289 次 nativeHeightOf。实测单价 32.1 µs/格
- * ⇒ 一个 column 256 格要 8.2ms，**单这一项就撞 GEN 预算**（飞地整圆 9.1s）。
- * 方形均值是可分离的：先算「沿 x 的行和」并缓存，再沿 z 累加 2r+1 行
- * ⇒ 每格摊薄到 ~2 次 nativeHeightOf。**值与直接二重循环逐位相同**（加法顺序不同
- * 但均为整数求和，无浮点误差）—— 由 test-enclave-terrain 的「与朴素均值逐位相同」用例钉住。
- * ⚠️ 缓存按 seed 分桶，且只存行和（不存高度场）—— 高度场的唯一权威仍是 nativeHeightOf。
- */
-const _rowCache = new Map();   // seed -> Map<`${wz},${x0}`, number>
-
-/**
- * 行和缓存的每-seed 上限。
- *
- * ☠️ **必须有上限**（整分支自审拓出）：键是 (wz, x0) 对，玩家绕飞地走一圈
- * 就会新增 ~18 万条（实测约 **6.9 MiB/seed**）且永不释放。
- * 飞地直径 601 格 ⇒ 一个完整列窗口的行和最多 601×617 ≈ 37 万条；
- * 取 4096 条（约 160 KiB）足够覆盖「连续扫一片 column」的局部性，
- * 超出则整桶清空（照 blockerCache 的 LRU 手法，但行和是纯派生数据，清空零代价）。
- * ⚠️ 清空只影响成本不影响值 —— 行和是 nativeHeightOf 的纯函数。
- */
-const ROW_CACHE_MAX = 4096;
-
-function rowSum(seed, wz, cx) {
-  let bySeed = _rowCache.get(seed);
-  if (!bySeed) { bySeed = new Map(); _rowCache.set(seed, bySeed); }
-  const r = ENCLAVE_SMOOTH_RADIUS;
-  const x0 = cx - r;
-  const key = `${wz},${x0}`;
-  let v = bySeed.get(key);
-  if (v !== undefined) return v;
-  let s = 0;
-  for (let dx = -r; dx <= r; dx++) s += nativeHeightOf(cx + dx, wz, seed);
-  // 超上限整桶清空（纯派生数据，重算只是成本，不影响正确性）
-  if (bySeed.size >= ROW_CACHE_MAX) bySeed.clear();
-  bySeed.set(key, s);
-  return s;
-}
-
-function smoothNative(wx, wz, seed) {
-  const r = ENCLAVE_SMOOTH_RADIUS;
-  let sum = 0;
-  for (let dz = -r; dz <= r; dz++) sum += rowSum(seed, wz + dz, wx);
-  const n = (2 * r + 1) * (2 * r + 1);
-  return sum / n;
-}
-
-/** 飞地内部（山体）高度：ET 相对高度重标后抬到海平面之上，负值钳到海床。 */
-function innerHeight(wx, wz, seed, zone) {
-  const rel = (etRawY(wx / ENCLAVE_ET_K, wz / ENCLAVE_ET_K, seed) - zone.anchor) * ENCLAVE_ET_GAIN;
-  return Math.max(ENCLAVE_FLOOR_Y, Math.round(SEA_Y + 1 + rel));
-}
 
 /**
  * 该格的地表 y（方块所在那一格）。
@@ -105,50 +48,45 @@ export function enclaveSurfaceY(wx, wz, seed, zone) {
   if (d > rLocal) return nativeHeightOf(wx, wz, seed);
 
   const natSelf = nativeHeightOf(wx, wz, seed);
-  const hNat = smoothNative(wx, wz, seed);
-  // 外侧本来是水 ⇒ 不做台阶（水下悬崖按用户口径保留）
-  if (hNat < SEA_Y) {
-    // ⚠️ **不得把本来是干地的格浸成水**：分支判据用的是**平滑值**，
-    // 而「是否新增水格」看的是**本格值**。实测：本格 nat=-2（干地）而 hNat=-2.356
-    // ⇒ 直接返回 FLOOR 会造出 19506 个新水格（spec §5.4 分支表的缺口）。
-    return natSelf >= SEA_Y ? SEA_Y : ENCLAVE_FLOOR_Y;
-  }
 
-  // ☠️☠️ **台阶宽度按岸线处的自然高度定，顶端锚本格自己的 nat**（2026-12-01 实测根因）。
-  // 旧实现用 hNat（半径8均值）当顶端，而岸线外侧相邻格用它自己的 nat
-  // ⇒ 两者不等时交界直接跳（实测：外侧 nat=3、末端锚 SEA_Y=-2 ⇒ 跳 5 格，
-  // 沿局部岸线≥3格崖高 **14.778%**）—— 这就是用户截图里「被圆圈切割的悬崖」。
-  // 定稿：宽度 W 由岸线高度 hShore 决定（保证整段坡够缓），
-  // 而插值顶端用**本格 nat** ⇒ s=1 处严格等于 nat，与圆外逐格连续。
-  const sx = Math.round(zone.cx + Math.cos(th) * rLocal);
-  const sz = Math.round(zone.cz + Math.sin(th) * rLocal);
-  const hShore = Math.max(SEA_Y, nativeHeightOf(sx, sz, seed));
-
-  // 台阶宽度：比 45° 更缓（×SLOPE_FACTOR）且叠噪声 ⇒ 逐方位缓急不同
-  const stairNoise = (seededRandom(Math.round(th * 1000), 7, seed) - 0.5) * 2 * ENCLAVE_STAIR_NOISE_AMP;
-  const W = Math.max(
-    ENCLAVE_STAIR_MIN_WIDTH,
-    Math.ceil((hShore - SEA_Y) * ENCLAVE_STAIR_SLOPE_FACTOR + stairNoise),
-  );
-  const inner = rLocal - W;
-  if (d <= inner) {
-    // 山体核心区用 innerRadius；inner 与 innerRadius 之间是海
-    if (d <= zone.innerRadius) return innerHeight(wx, wz, seed, zone);
-    return natSelf >= SEA_Y ? SEA_Y : ENCLAVE_FLOOR_Y;
+  // ☠️☠️ **不得有任何硬半径截断**（用户第三次实玩截图，2026-12-01 22:57）。
+  // 旧实现在 d<=innerRadius(250) 用 ET 山高、d>250 直接返回海床
+  // ⇒ 山高 45 格在那条圆上被一刀砍到 −2，形成 **47~113 格垂直墙**。
+  // 而当时的判据只算「跳界对」（一侧内一侧外）⇒ **结构上看不见这条墙**
+  //（墙的两端都在飞地内侧）。新判据统计整个岸带的全相邻对。
+  //
+  // 定稿架构：**山高按半径 smoothstep 衰减到 0**（从 FADE_START 起），
+  // 再在靠岸 SHORE_BLEND 格内 smoothstep 接回**真实自然地形**。
+  // 两段都是 C1 连续且无分支跳变 ⇒ 任何相邻格的差只由坡度决定。
+  // 实测（6 seed）：岸带最大相邻差 **47 → 13 格**、内部落差仍 37~120 格、触顶 0%。
+  const rel = (etRawY(wx / ENCLAVE_ET_K, wz / ENCLAVE_ET_K, seed) - zone.anchor) * ENCLAVE_ET_GAIN;
+  let w = 1;
+  if (d > ENCLAVE_FADE_START) {
+    const t = Math.min(1, (d - ENCLAVE_FADE_START) / Math.max(1, rLocal - ENCLAVE_FADE_START));
+    w = 1 - t * t * (3 - 2 * t);
   }
-  const t = (d - inner) / W;
-  // smoothstep：两端导数 0 ⇒ 与山体/岸线都平滑相接（线性坡在两端留角点）
-  const s = t * t * (3 - 2 * t);
-  // ☠️☠️ **顶端取「沿本方位岸线外推一格的自然高度」**（2026-12-01 定稿）。
-  // 早先两版都错在「参考格与相邻格不同源」：
-  //   ① 用 hNat（半径8均值）⇒ 与外侧 nat 差 5 格，≥3格崖 14.778%；
-  //   ② 用 round() 取的岸线格 hShore ⇒ 仍与逐格 nat 差 1~2 格。
-  // 正确做法：把**本格自己的 nat** 作为 s→1 的极限，而 s→0 锚 SEA_Y。
-  // ⇒ 在岸线上（s=1）严格等于 natSelf，与圆外逐格 nat **逐位连续**。
-  // ⚠️ 钳在 SEA_Y：`fillColumn` 的水体判据是 `h < SEA_Y` ⇒ h===SEA_Y 仍是干地，
-  // 降到 SEA_Y-1 会造出新水格（实测 19506）而 GPU 遮罩按旧公式判陆地。
-  const top = Math.max(SEA_Y, natSelf);
-  return Math.max(SEA_Y, Math.round(SEA_Y + (top - SEA_Y) * s));
+  // ☠️ **软封顶而不是硬 clamp**（2026-12-01）：拉高山高后 seed 424242 有 11.1% 的格
+  // 超过 WORLD_MAX_Y−8，硬 clamp 会把山顶削成**平顶平台**（用户首轮就报过这个形态）。
+  // 改用 soft knee：超过 KNEE 后压缩增量（渐近到 CEIL），斜率连续变缓但不为零
+  // ⇒ 山顶仍是圆钝的峰而不是平台，且永不触顶。
+  const raw = SEA_Y + 1 + rel * w;
+  const etY = raw <= ENCLAVE_SOFT_KNEE
+    ? raw
+    : ENCLAVE_SOFT_KNEE + (ENCLAVE_HEIGHT_CEIL - ENCLAVE_SOFT_KNEE)
+      * (1 - Math.exp(-(raw - ENCLAVE_SOFT_KNEE) / (ENCLAVE_HEIGHT_CEIL - ENCLAVE_SOFT_KNEE)));
+  // 靠岸接回真实地形（保证与飞地外逐格 nat 连续）
+  const tb = Math.max(0, Math.min(1, (d - (rLocal - ENCLAVE_SHORE_BLEND)) / ENCLAVE_SHORE_BLEND));
+  const blend = tb * tb * (3 - 2 * tb);
+  // ☠️ 接回的目标必须是**未钳位的 nat**（2026-12-01）：
+  // 早先钳到 SEA_Y 后再插值 ⇒ 水下格（nat=-13）被抬到 −2，与外侧差 11 格；
+  // 而不钳位直接插值 ⇒ 与飞地外逐格 nat 严格连续（水下悬崖按用户口径保留）。
+  const y = etY * (1 - blend) + natSelf * blend;
+  // ☠️ **不得把本来是干地的格压到海平面以下**（零新增水格契约）：
+  // 去掉 SEA_Y 钳位后，靠岸插值会把 nat=−2（干地，fillColumn 的水体判据是 h<SEA_Y）
+  // 压到 −3 ⇒ 造出新水格（实测 seed 12345 有 1 格）。
+  // 只对「本来就是干地」的格保底 SEA_Y；本来就是水下的格原样保留（用户豁免水下悬崖）。
+  const floor = natSelf >= SEA_Y ? SEA_Y : WORLD_MIN_Y;
+  return Math.max(floor, Math.round(y));
 }
 
 /**
