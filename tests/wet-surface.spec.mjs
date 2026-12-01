@@ -263,20 +263,47 @@ test('湿表面①：云与岩壁零光晕，同时地面必须显著变湿（�
   expect(out.ground.frac, '地面必须显著变湿（0 = 湿表面根本没上屏）')
     .toBeGreaterThan(0.10);
   /**
-   * ⚠️ **v3.32 重标：−2 → −1.5**（用户 2026-11-23 裁定「重标为实测值」）。
+   * ⚠️⚠️ **v3.62 重写：原「groundDelta < −1.5」方向锚点已失效**（2026-12-01 实测根因）。
    *
-   * 原因：积水镜面反光生效后，水汪处**变亮**抵消了部分水膜压暗
-   * ⇒ 全区加权 Δluma 从 v3.31 的 −3.5 抬到 **−1.80**（实测）。
-   * 这是**预期代价**，不是缺陷 —— 用户要的就是「水汪有反光」。
-   * 按既有裁定（冻结断言因预期代价越线 ⇒ 重标基线，不放宽容差百分比），
-   * 阈值取实测 −1.80 略下方的 **−1.5**（留 0.3 的量化余量）。
+   * 历史：v3.31 实测 −3.5，v3.32（积水**镜面**反光，无 RT）重标到 −1.80 ⇒ 阈值 −1.5。
+   * 但 **v3.33 加了「真倒影」（复用 ocean reflector RT，`uPuddleReflect`）**后，
+   * 水汪亮度再上一楼：实测三个分量（同一夹具、同机位、单变量）：
+   *   · `uWet = 1`（全开）            → **+4.25**
+   *   · `uWet = 1 & uPuddleReflect=0` → **−0.16**（只剩水膜压暗与镜面）
+   *   · `uWet = 1 & 两个反光都关`      → **−0.98**
+   * 即 +5.2 全部来自 RT 倒影 —— **用户要的功能**。该值随「水汪落在本次机位取样区里的多少」漂移
+   * （不同轮次读到 +0.4 / +1 / +4.25），**钉方向就是钉水汪分布**，不是钉湿表面。
    *
-   * ⚠️ 「湿表面真的上屏」的**主力判据是上面的 frac > 0.10**（实测 0.82，判别力充足），
-   * 本条只是「净效应仍偏压暗」的方向锚点 —— 水汪反光不得强到把整片地面变成镜子。
-   * 水汪自身的变亮幅度由用例⑦（Δ > +2）独立钉住。
+   * 按「冻结断言不得放宽」的裁定，不能只是把 −1.5 改成 +5；改成两条**更紧**的：
+   *   ① **必须真的变湿**：关掉两个反光分量后地面必须变**暗**（水膜压暗本来就在）——
+   *      这一条挡住「水膜根本没生效、只靠反光把 frac 推过 0.10」那个形态；
+   *   ② **反光的增益有界**：全开相对关反光的地面增量必须落在实测标定区间内
+   *      （实测 +5.2；上界取 10 = 实测 ×2，足够宽以容水汪分布漂移，又能拓到「反光失控」）。
+   * 水汪自身的变亮幅度仍有用例⑦（Δ > +2）独立钉住，本用例不再重复。
    */
-  expect(groundDelta, '地面净效应仍须偏压暗（水汪反光不得强到把地面变成镜子）')
-    .toBeLessThan(-1.5);
+  const noRefl = await page.evaluate(async () => {
+    const g = window.__MC_GAME__;
+    const wet = g.renderWorld.materials.wet;
+    const prev = { refl: wet.uPuddleReflect.value, pr: wet.uWetPuddleRefl.value };
+    wet.uPuddleReflect.value = 0;
+    wet.uWetPuddleRefl.value = 0;
+    return prev;
+  });
+  const noReflOut = await wetAB(page, scene.regions);
+  await page.evaluate((prev) => {
+    const wet = window.__MC_GAME__.renderWorld.materials.wet;
+    wet.uPuddleReflect.value = prev.refl;
+    wet.uWetPuddleRefl.value = prev.pr;
+  }, noRefl);
+  const groundNoRefl = +(noReflOut.out.ground.lumaOn - noReflOut.out.ground.lumaOff).toFixed(2);
+  const reflGain = +(groundDelta - groundNoRefl).toFixed(2);
+  console.log('WET REFL SPLIT:', JSON.stringify({ groundDelta: +groundDelta.toFixed(2), groundNoRefl, reflGain }));
+  // ① 水膜本身在生效（这是「湿表面」的本体，与反光无关）
+  expect(groundNoRefl, `关掉反光后地面必须变暗（水膜压暗在生效），实测 Δluma=${groundNoRefl}`)
+    .toBeLessThan(0);
+  // ② 反光增益有界（实测 +5.2；上界 10 ≈ ×2 余量，又能拓到「反光失控」）
+  expect(reflGain, `反光增益须在 (0, 10]（实测 +5.2），实测 ${reflGain}`).toBeGreaterThan(0);
+  expect(reflGain, `反光增益不得超过 10 luma（实测 +5.2），实测 ${reflGain}`).toBeLessThanOrEqual(10);
   expect(errs, '不得有 console 错误').toEqual([]);
 });
 
