@@ -251,6 +251,13 @@ export const FACES_DATA = {
   native_fern: 'procedural/native_fern',
   native_poppy: 'native_poppy',
   native_dandelion: 'native_dandelion',
+  // Wilden Den 塔身三材（2026-12-02）—— 四张源图均 16×16 彩色、零半透明，
+  // 不需 GRASS_TINT（实测纯灰像素 0/256）⇒ 直接指根目录 copy 产物。
+  mud: 'mud',
+  coarse_dirt: 'coarse_dirt',
+  // 原木：顶/底用端面图，四侧用侧面主图（同 birch_log / native_log_spruce 口径）。
+  // 端面源图是 Ars 的 stripped_archwood_log_top（jar 里无 green 专属端面）。
+  stripped_green_archwood_log: ['stripped_green_archwood_log', 'stripped_green_archwood_log', 'stripped_green_archwood_log_top', 'stripped_green_archwood_log_top', 'stripped_green_archwood_log', 'stripped_green_archwood_log'],
 };
 
 /**

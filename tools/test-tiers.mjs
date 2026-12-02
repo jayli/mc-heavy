@@ -246,6 +246,11 @@ export const UNIT_NODE_SAFE = [
   'test-shallow-tarn-gen.js', 'test-shallow-water-bridge.js', 'test-shallow-water-tarns.js',
   'test-sky-structures.js', 'test-smoke.js', 'test-spike-blade.js', 'test-spike-fx.js', 'test-spike-sparks.js', 'test-step-lift.js',
   'test-stone-bricks.js',
+  // Wilden Den（Ars Nouveau，2026-12-02）：三个新方块的声明契约 —— 纯数据，Node 可跑
+  'test-wilden-den-blocks.js',
+  // Wilden Den 产物契约：loadStructure 走 fetch，但 unit-node-shim 已装 file:// 垫片
+  // （同 test-giant-pyramid-gen.js 口径）⇒ Node 可跑
+  'test-wilden-den-contract.js',
   'test-structure-json.js', 'test-structure-layout.js', 'test-sun-shade.js', 'test-tarn-altar.js',
   'test-tarn-terrain.js', 'test-tarn-zone-gen.js', 'test-tarn-zone.js', 'test-terrain.js',
   'test-tnt-chain.js', 'test-turret-top-bake.js', 'test-vegetation-leaves.js', 'test-vegetation.js',
@@ -278,15 +283,36 @@ export const UNIT_HEAVY = [
   'test-scatter.js',
 ];
 
-/** 浏览器内单测的轻档 = 白名单 − 重 GEN（派生，不写第二份清单） */
+/**
+ * 浏览器侧不能注册的文件（依赖 node: 协议，加载它会中断整个模块图 ⇒ 整页白屏）。
+ *
+ * ☠️ 2026-12-02：`test-enclave-minimap.js` 第 5 行 `import fs from 'node:fs'`，
+ *   而 index.html 曾 import 它 ⇒ unit-fast / harness 全部超时（PAGE_ERRORS 为空，
+ *   只在 console 报 CORS）。经用户授权摘掉 index.html 那行 import。
+ *   它仍在 UNIT_NODE_SAFE 里（Node 侧可跑）。
+ *
+ * ☠️ **只用于浏览器轻档，不得污染 Node 默认档**：run-unit-node.mjs 的默认也读
+ *   UNIT_LIGHT，若直接在 UNIT_LIGHT 里排除它，Node 侧会**静默少跑 2 例**
+ *   （本轮实测 3007 → 3005，HEAD 对照抄到）。故分两个导出：
+ *   UNIT_LIGHT（Node 与浏览器共用的基底，**不**排除）
+ *   UNIT_LIGHT_BROWSER（= UNIT_LIGHT − UNIT_BROWSER_UNSAFE，仅 spec 注入给页面）
+ */
+export const UNIT_BROWSER_UNSAFE = Object.freeze(['test-enclave-minimap.js']);
+
+/** 轻档 = 白名单 − 重 GEN（派生，不写第二份清单）。Node 默认档用它。 */
 export const UNIT_LIGHT = UNIT_NODE_SAFE.filter((f) => !UNIT_HEAVY.includes(f));
+
+/** 浏览器轻档 = 轻档 − 浏览器不可加载（spec 的「文件集≡清单」靠它）。 */
+export const UNIT_LIGHT_BROWSER = UNIT_LIGHT.filter((f) => !UNIT_BROWSER_UNSAFE.includes(f));
 
 /**
  * 档位名 → 单测文件清单（供 `?only=<档位名>` 展开）。
  * 浏览器侧由 spec 注入 `window.__MC_TEST_GROUPS__`，Node 侧直接传参 —— 两边共用这一份。
  */
 export const UNIT_GROUPS = {
-  light: UNIT_LIGHT,
+  // ☠️ light 给**浏览器**用（spec 注入）⇒ 必须排除浏览器不可加载的文件；
+  //   Node 默认档读 UNIT_LIGHT（不排除），两边不互相污染。
+  light: UNIT_LIGHT_BROWSER,
   heavy: UNIT_HEAVY,
   nodesafe: UNIT_NODE_SAFE,
 };

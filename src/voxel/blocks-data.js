@@ -368,4 +368,13 @@ export const BLOCKS = [
   {"name":"native_fern","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"flower","shadowCast":false},
   {"name":"native_poppy","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"flower","shadowCast":false},
   {"name":"native_dandelion","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"flower","shadowCast":false},
+  // Wilden Den（Ars Nouveau，2026-12-02）塔身三材 —— spec §3.4。
+  // ☠️ **orientationModes:0 是刻意的**：上游 stripped_green_archwood_log 有 axis=x/y/z
+  //   三向（565 格中 55.6% 水平），但本仓 `rotateOffset` 只绕 Y 转，4 朝向永远转不出 Y 轴；
+  //   而 box 是**立方**，任何 axis 下观感相同 ⇒ 端面差异靠 faces-data 六面贴图表达，
+  //   不是几何旋转。不要为它新增 orientationModes>4（本仓当前零个这样的方块）。
+  // ☠️ **cullMode 必须 opaque**：cutout 会白吃该通道容量（实测只剩 1,357,400 顶点）。
+  {"name":"mud","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"coarse_dirt","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"stripped_green_archwood_log","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
 ];
