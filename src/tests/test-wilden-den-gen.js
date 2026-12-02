@@ -14,15 +14,23 @@ import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import {
   computeWildenDenAnchor, wildenDenCandidateValid, wildenDenOverlapsRegion,
+  wildenDenBaseY,
   WILDEN_DEN_MAX_GAP, WILDEN_DEN_SEARCH_HALF_X,
   WILDEN_DEN_MAX_PATCH_DEPTH, WILDEN_DEN_CENTER_SEARCH_R,
 } from '../gen/structures/wilden-den.js';
-import { WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z } from '../gen/structures/wilden-den-data.js';
+import { WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z, WILDEN_DEN_FLOOR_ROW } from '../gen/structures/wilden-den-data.js';
 import { getCityBoundsForSeed } from '../gen/structures/city-layout.js';
 import { CITY_TRANSITION_SIZE, REGION_SIZE } from '../gen/structures/region-config.js';
 import { getBiome } from '../gen/noise.js';
-import { generateHeight } from '../gen/terrain.js';
-import { SEA_Y } from '../voxel/constants.js';
+import { generateHeight, fillColumn } from '../gen/terrain.js';
+import { SEA_Y, blockIndex, WORLD_MIN_Y, WORLD_MAX_Y } from '../voxel/constants.js';
+import { computeRegionLayout, neighborRegionKeys } from '../gen/structures/structure-layout.js';
+import { applyStructuresToColumn } from '../gen/structures/apply.js';
+import { loadStructure } from '../gen/structures/structure-json.js';
+import { wildenDenGeometry, WILDEN_DEN_VEG_BAND } from '../gen/structures/wilden-den-terrain.js';
+import { buildDefaultRegistry } from '../voxel/block-registry.js';
+import { ChunkColumn } from '../voxel/chunk-column.js';
+import { carveCaves } from '../gen/caves.js';
 
 /**
  * 8 seed 冻结落点（**实现口径**：|x−cityCx| 升序 + 逐格全检）。
@@ -128,4 +136,131 @@ test('wilden-den 锚点: 搜索常量与 spec 一致', () => {
   assertEqual(WILDEN_DEN_SEARCH_HALF_X, 900);
   assertEqual(WILDEN_DEN_MAX_PATCH_DEPTH, 3000);
   assertEqual(WILDEN_DEN_CENTER_SEARCH_R, 24);
+});
+// ==================== Task 6：GEN 装配（阶段 2.96）====================
+
+const GEN_SEED = 1;
+
+/** 树叶族名（判树冠穿顶用） */
+const BLOCKS_LEAF_NAMES = ['leaves', 'giant_spruce_leaves', 'giant_birch_leaves', 'giant_oak_leaves',
+  'azalea_leaves', 'native_leaves_spruce_deep', 'native_leaves_spruce_warm', 'native_leaves_spruce_pale'];
+
+/** 查询域内的邻域布局（与 StructureIndex 下发的 3×3 邻域一致） */
+function layoutsFor(cx, cz) {
+  const out = [];
+  for (const key of neighborRegionKeys(cx, cz)) {
+    const [rx, rz] = key.split(',').map(Number);
+    out.push(computeRegionLayout(rx, rz, GEN_SEED));
+  }
+  return out;
+}
+
+/** 与 Worker 真实路径一致的完整 GEN */
+async function genColumn(reg, cx, cz) {
+  const col = new ChunkColumn(cx, cz);
+  fillColumn(col, GEN_SEED, reg);
+  carveCaves(col, GEN_SEED);
+  await applyStructuresToColumn(col, GEN_SEED, reg, layoutsFor(cx, cz));
+  return col;
+}
+
+test('wilden-den GEN: layout 层携带 wildenDen，且跨 region 不缺半边', () => {
+  const a = computeWildenDenAnchor(GEN_SEED);
+  const rx = Math.floor(a.wx / REGION_SIZE), rz = Math.floor(a.wz / REGION_SIZE);
+  const l = computeRegionLayout(rx, rz, GEN_SEED);
+  assertTrue(!!l.wildenDen, '锚点所在 region 必须携带 wildenDen');
+  assertEqual(l.wildenDen.wx, a.wx);
+  assertEqual(l.wildenDen.wz, a.wz);
+  // ☠️ layout 是同步纯函数、跑在 preload 之前 ⇒ 拿不到产物几何，floorY 允许为 null；
+  //   真实 baseY 在 apply 阶段 2.96（已 await loadStructure）算。这里只钉坐标携带。
+  assertTrue(l.wildenDen.floorY === null || Number.isFinite(l.wildenDen.floorY),
+    'floorY 要么是 null（产物未预载）要么是有限数，不得是 undefined/NaN');
+  // 占地西北角所在 region 也要携带（否则缺半边）
+  const ex = Math.floor((a.wx - WILDEN_DEN_HALF_X) / REGION_SIZE);
+  const ez = Math.floor((a.wz - WILDEN_DEN_HALF_Z) / REGION_SIZE);
+  if (ex !== rx || ez !== rz) {
+    const el = computeRegionLayout(ex, ez, GEN_SEED);
+    assertTrue(!!el.wildenDen, '占地西北角所在 region 也必须携带（38×40 可跨 2×2）');
+  }
+});
+
+test('wilden-den GEN: 真实 applyStructuresToColumn 写出塔身（>8000 格）', async () => {
+  const reg = await buildDefaultRegistry();
+  const data = await loadStructure('wildenDen');
+  const geo = wildenDenGeometry(data);
+  const a = computeWildenDenAnchor(GEN_SEED);
+  const baseY = wildenDenBaseY(a.wx, a.wz, GEN_SEED, geo);
+  const towerIds = new Set(['dirt', 'mud', 'coarse_dirt', 'stripped_green_archwood_log', 'grass']
+    .map((n) => reg.idOf(n)));
+  // 扫占地触及的全部 column
+  const cxLo = Math.floor((a.wx - WILDEN_DEN_HALF_X) / 16);
+  const cxHi = Math.floor((a.wx + WILDEN_DEN_HALF_X) / 16);
+  const czLo = Math.floor((a.wz - WILDEN_DEN_HALF_Z) / 16);
+  const czHi = Math.floor((a.wz + WILDEN_DEN_HALF_Z) / 16);
+  let found = 0;
+  for (let cx = cxLo; cx <= cxHi; cx++) {
+    for (let cz = czLo; cz <= czHi; cz++) {
+      const col = await genColumn(reg, cx, cz);
+      for (const b of data.blocks) {
+        const wx = a.wx + b.x, wz = a.wz + b.z;
+        const lx = wx - cx * 16, lz = wz - cz * 16;
+        if (lx < 0 || lx > 15 || lz < 0 || lz > 15) continue;
+        const wy = baseY + (b.y - WILDEN_DEN_FLOOR_ROW);
+        if (wy < WORLD_MIN_Y || wy >= WORLD_MAX_Y) continue;
+        if (col.blocks[blockIndex(lx, wy, lz)] === reg.idOf(b.type)) found++;
+      }
+    }
+  }
+  assertTrue(found > 8000, `真实 GEN 应写出 >8000 格塔身，实际 ${found}`);
+});
+
+test('wilden-den GEN: 树冠不穿塔顶（植被管理区生效）', async () => {
+  const reg = await buildDefaultRegistry();
+  const data = await loadStructure('wildenDen');
+  const geo = wildenDenGeometry(data);
+  const a = computeWildenDenAnchor(GEN_SEED);
+  const baseY = wildenDenBaseY(a.wx, a.wz, GEN_SEED, geo);
+  const leafIds = new Set(BLOCKS_LEAF_NAMES.map((n) => reg.idOf(n)).filter(Boolean));
+  const cxLo = Math.floor((a.wx - WILDEN_DEN_HALF_X) / 16);
+  const cxHi = Math.floor((a.wx + WILDEN_DEN_HALF_X) / 16);
+  const czLo = Math.floor((a.wz - WILDEN_DEN_HALF_Z) / 16);
+  const czHi = Math.floor((a.wz + WILDEN_DEN_HALF_Z) / 16);
+  let violations = 0;
+  for (let cx = cxLo; cx <= cxHi; cx++) {
+    for (let cz = czLo; cz <= czHi; cz++) {
+      const col = await genColumn(reg, cx, cz);
+      for (const [ck, maxNy] of geo.colMaxNy) {
+        const [px, pz] = ck.split(',').map(Number);
+        const wx = a.wx + px, wz = a.wz + pz;
+        const lx = wx - cx * 16, lz = wz - cz * 16;
+        if (lx < 0 || lx > 15 || lz < 0 || lz > 15) continue;
+        const topY = baseY + (maxNy - WILDEN_DEN_FLOOR_ROW);
+        for (let wy = topY + 1; wy <= topY + 6 && wy < WORLD_MAX_Y; wy++) {
+          if (leafIds.has(col.blocks[blockIndex(lx, wy, lz)])) violations++;
+        }
+      }
+    }
+  }
+  assertEqual(violations, 0, `塔顶上方 1~6 格有 ${violations} 片树叶 —— 树冠打穿了塔顶`);
+});
+
+test('wilden-den GEN: 植被管理区内单格植物仍生成（树下长草合理）', async () => {
+  const reg = await buildDefaultRegistry();
+  const a = computeWildenDenAnchor(GEN_SEED);
+  const plantIds = new Set(['short_grass', 'native_fern', 'native_poppy', 'native_dandelion', 'dead_bush']
+    .map((n) => reg.idOf(n)).filter(Boolean));
+  const cx = Math.floor(a.wx / 16), cz = Math.floor(a.wz / 16);
+  const col = await genColumn(reg, cx, cz);
+  let plants = 0;
+  for (let lx = 0; lx < 16; lx++) {
+    for (let lz = 0; lz < 16; lz++) {
+      const wx = cx * 16 + lx, wz = cz * 16 + lz;
+      if (Math.abs(wx - a.wx) > WILDEN_DEN_HALF_X + WILDEN_DEN_VEG_BAND) continue;
+      if (Math.abs(wz - a.wz) > WILDEN_DEN_HALF_Z + WILDEN_DEN_VEG_BAND) continue;
+      for (let wy = WORLD_MIN_Y + 1; wy < WORLD_MAX_Y; wy++) {
+        if (plantIds.has(col.blocks[blockIndex(lx, wy, lz)])) plants++;
+      }
+    }
+  }
+  assertTrue(plants > 0, '管理区内应仍有单格植物（只抑制树，不抑制草花）');
 });

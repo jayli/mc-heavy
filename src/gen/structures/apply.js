@@ -18,6 +18,7 @@ import { CITY_STRUCTURE_FOOTPRINT, ISLAND_SEA_LEVEL, SCATTER_FOOTPRINT } from '.
 import { preloadStructures, rasterizeStructure, GROUND_SUPPORT_TYPES, floorRowOf, loadStructure } from './structure-json.js';
 import { applySkyStructures } from './sky-structures.js';
 import { generateTree, rollVegetation, rollCityTree, PLAINS_EMPTY_SHARE } from './vegetation.js';
+import { BLOCKS } from '../../voxel/blocks-data.js';
 import {
   SCATTER_TYPES, SCATTER_STRIDE, CODE_GENERATED_SCATTER_TYPES,
   generateCodeHouse, generateCodeShip, inCityBounds,
@@ -36,6 +37,15 @@ import {
 } from './ruined-citadel.js';
 import { RUINED_CITADEL_VARIANTS } from './ruined-citadel-data.js';
 import { JUNGLE_FORTRESS_HALF_X, JUNGLE_FORTRESS_HALF_Z, JUNGLE_FORTRESS_VARIANTS } from './jungle-fortress-data.js';
+import {
+  WILDEN_DEN_VARIANTS, WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z, WILDEN_DEN_FLOOR_ROW,
+  WILDEN_DEN_HEIGHT,
+} from './wilden-den-data.js';
+import {
+  noteWildenDenData, fillWildenDenPiers, inWildenDenVegZone, WILDEN_DEN_VEG_BAND,
+  wildenDenGeometry,
+} from './wilden-den-terrain.js';
+import { wildenDenBaseY } from './wilden-den.js';
 import {
   inJungleFortressTerraform, jungleFortressSurfaceYAt, fillJungleFortressPiers,
   fillJungleFortressSkirt, noteJungleFortressData, jungleFortressVegIndex,
@@ -198,6 +208,48 @@ function jfVegSetter(setBlock, anchor, cellType, floorRow, roofTop, roomAir) {
   return (wx, y, wz, name, meta = 0) => {
     const ny = y - anchor.floorY + floorRow;
     if (!jfCellFreeAt(wx - anchor.wx, ny, wz - anchor.wz, cellType, roofTop, roomAir)) return;
+    setBlock(wx, y, wz, name, meta);
+  };
+}
+
+/**
+ * Wilden Den 守卫用的树叶族名（从 BLOCKS 派生，不手写清单 —— 红线 1）。
+ * 懒初始化：registry.idOf 要等 registry 就绪，故按 registry 缓存。
+ */
+const WD_LEAF_CACHE = new WeakMap();
+function wdLeafIds(registry) {
+  if (WD_LEAF_CACHE.has(registry)) return WD_LEAF_CACHE.get(registry);
+  const ids = new Set();
+  for (const b of BLOCKS) {
+    if (!/leaves/.test(b.name)) continue;
+    const id = registry.idOf(b.name);
+    if (id) ids.add(id);
+  }
+  WD_LEAF_CACHE.set(registry, ids);
+  return ids;
+}
+
+/**
+ * Wilden Den 专用：树冠写入守卫（2026-12-02）。
+ *
+ * ☠️ **为何光抑制「基部在区内」不够**：树的基部可能在管理区外，
+ *   而树冠（半径 ≤3）探进塔顶上方 —— 实测只抑制基部后仍有 115 片树叶穿顶。
+ *   故逐格守：**任何落在「占地 AABB 内 + 塔顶以上」的树叶都不得写**。
+ *   同丛林要塞 `jfVegSetter` 的手法（它拦的是树冠外溢到墙上）。
+ */
+function wdVegSetter(setBlock, anchor, colMaxNy, leafIds, registry) {
+  return (wx, y, wz, name, meta = 0) => {
+    const px = wx - anchor.wx, pz = wz - anchor.wz;
+    if (Math.abs(px) <= WILDEN_DEN_HALF_X && Math.abs(pz) <= WILDEN_DEN_HALF_Z) {
+      const id = registry.idOf(name);
+      if (leafIds.has(id)) {
+        const topNy = colMaxNy.get(`${px},${pz}`);
+        const topY = topNy === undefined
+          ? anchor.floorY + (WILDEN_DEN_HEIGHT - WILDEN_DEN_FLOOR_ROW)
+          : anchor.floorY + (topNy - WILDEN_DEN_FLOOR_ROW);
+        if (y > topY) return;   // 塔顶上方不得长叶
+      }
+    }
     setBlock(wx, y, wz, name, meta);
   };
 }
@@ -435,7 +487,12 @@ export function azaleaCrownAllowedAtFor(layouts, cityLayout, seed) {
 export function giantAllowedAtFor(layouts, cityLayout, seed) {
   // ⚠️ v1.80：沙漠孤立高台已删除，不再有「巨树给高台让路」这一段。
   // 高台地带的占地让路走 `pointContext` 的 `kind:'tarn'`（一个分支覆盖全部下游消费者）。
+  const wdAnchors = layouts.map((l) => l.wildenDen).filter(Boolean);
   return (wx, wz) => {
+    // Wilden Den 植被管理区（2026-12-02）：区内不长巨树/杜鹃 ——
+    // 它们的树冠高达 20+ 格、AABB 达 17×17，会直接打穿塔顶（实测 115 片叶穿顶）。
+    // ☠️ 阶段 3 的 treeSetter 守不住它们：巨树在阶段 2.8 自己写方块，不走那条路。
+    if (inWildenDenVegZone(wx, wz, wdAnchors)) return false;
     const kind = pointContext(wx, wz, layouts, cityLayout, seed).kind;
     return kind === 'normal' || kind === 'water';
   };
@@ -538,6 +595,11 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   // 产物 1.01MB（81,238 格），无条件预载会让每个新 Worker 的首个 GEN 付冷 fetch + 解析。
   if (layouts.some((l) => l.jungleFortress)) {
     for (const base of JUNGLE_FORTRESS_VARIANTS) needTypes.add(base);
+  }
+  // Wilden Den（2026-12-02）：惰性预载 —— 只有与占地相交的 region 才携带锚点。
+  // 产物仅 104KB（8,864 格），但仍照既有口径惰性拉。
+  if (layouts.some((l) => l.wildenDen)) {
+    for (const base of WILDEN_DEN_VARIANTS) needTypes.add(base);
   }
   // 浅水高台：5 个产物。惰性预载 —— 只有整形区相交的 region 才拉。
   // 从 `SHALLOW_TARN_VARIANTS` 派生而不是手写清单（红线 1）。
@@ -1179,6 +1241,35 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     fillJungleFortressSkirt(column, jf, seed, registry, jfData);
   }
 
+  // ---- 阶段 2.96：Wilden Den（城南森林斑块中心，2026-12-02）----
+  //
+  // 与丛林要塞同构：先光栅化再逐列补 mud 石墩。**不做裙边/beard_thin**（spec N1）。
+  //
+  // ☠️ **baseY 在这里算，不在 layout 层**：layout 是同步纯函数、跑在 preload 之前，
+  //    拿不到产物几何（colMinNy）。本阶段已 await loadStructure ⇒ 此处才是唯一能算对的地方。
+  //    （计划原写「layout 携带真实 floorY」，实测不可行 —— 已记 ledger 裁定。）
+  // ☠️ **墩必须在光栅化之后**（同 DR-8）：墩逐格守 blocks[idx]===0，
+  //    先光栅化能确保产物已写入的格不被墩覆盖。
+  // ☠️ **不补 groundSupport**（第 9 参 false）：那套是「贴地层向下探 ≤5 格」，
+  //    与墩的「逐列补到自然地表」语义不同，叠加会重复写且探不到底。
+  const wdAnchors = layouts.map((l) => l.wildenDen).filter(Boolean);
+  const wdData = wdAnchors.length ? await loadStructure('wildenDen') : null;
+  if (wdData) noteWildenDenData(wdData);
+  const wdGeo = wdData ? wildenDenGeometry(wdData) : null;
+  for (const wd of wdAnchors) {
+    const wdBX = WILDEN_DEN_HALF_X + WILDEN_DEN_VEG_BAND;
+    const wdBZ = WILDEN_DEN_HALF_Z + WILDEN_DEN_VEG_BAND;
+    if (!placementIntersects({ x: wd.wx, z: wd.wz }, wdBX, wdBZ, column.cx, column.cz)) continue;
+    const baseY = Number.isFinite(wd.floorY) ? wd.floorY : wildenDenBaseY(wd.wx, wd.wz, seed, wdGeo);
+    if (!Number.isFinite(baseY)) continue;
+    const anchor = { wx: wd.wx, wz: wd.wz, floorY: baseY };
+    // ① 光栅化：FLOOR_ROW 层坐在 baseY 上（用 -data.js 冻结常量，不用 floorRowOf）
+    rasterizeStructure('wildenDen', wd.wx, baseY - (WILDEN_DEN_FLOOR_ROW - 1), wd.wz,
+      setBlock, column, registry, seed, false);
+    // ② 逐列 mud 石墩托底
+    fillWildenDenPiers(column, anchor, seed, registry, wdData);
+  }
+
   // ---- 阶段 2.5：空中结构（M2-7：Y=55 单云 + 空岛，层序先云后岛；mc-lite 空中内容后写）----
   const skyCandidates = layouts.map((l) => l.sky).filter(Boolean);
   if (skyCandidates.length > 0) {
@@ -1203,6 +1294,11 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       // ⚠️ 只抑制**树**，不抑制单格植物：覆盖区标记的是完整 AABB，树下长草是合理的
       // （与巨树的判据同口径 —— `roll.plant` 分支只额外判目标格是否已被占用）。
       const inAzalea = azalea.covers(wx, wz);
+      // Wilden Den 植被管理区（2026-12-02）：占地 + 8 格内不生树 ——
+      // 本仓 FOREST 的巨树/杜鹃阶段（2.8/2.85）在结构之后，不抑制会让树冠打穿塔顶
+      // （实测 248 片树叶穿顶）。☠️ **只抑制树，不抑制单格植物**（树下长草合理，
+      // 同丛林要塞/巨树口径）。
+      const inWildenDen = inWildenDenVegZone(wx, wz, wdAnchors);
 
       if (inColumn && ctx.kind === 'water' && ctx.biome === 'SWAMP' && seededRandom(wx, wz, seed + 12) < 0.08) {
         // 睡莲放在水面格的**上一格**（SEA_Y+1，原本是空气），不是 SEA_Y：
@@ -1219,6 +1315,20 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       let baseY = null;
       // 丛林要塞专用：树冠写入守卫（其余分支恒 null ⇒ 用原 setBlock）
       let treeSetter = null;
+      // Wilden Den：区内树已抑制，但**区外的树树冠会探进来** ⇒ 逐格守卫。
+      if (wdGeo && wdAnchors.length) {
+        const near = wdAnchors.find((a) =>
+          Math.abs(wx - a.wx) <= WILDEN_DEN_HALF_X + WILDEN_DEN_VEG_BAND &&
+          Math.abs(wz - a.wz) <= WILDEN_DEN_HALF_Z + WILDEN_DEN_VEG_BAND);
+        if (near) {
+          const baseY2 = Number.isFinite(near.floorY)
+            ? near.floorY : wildenDenBaseY(near.wx, near.wz, seed, wdGeo);
+          if (Number.isFinite(baseY2)) {
+            treeSetter = wdVegSetter(setBlock,
+              { wx: near.wx, wz: near.wz, floorY: baseY2 }, wdGeo.colMaxNy, wdLeafIds(registry), registry);
+          }
+        }
+      }
       if (ctx.kind === 'normal') {
         const roll = rollVegetation(wx, wz, ctx.biome, seed);
         // 单格植物：覆盖区内若目标格已被巨树方块占用（树干底格/贴地叶）则不覆盖 —— 否则单树干的树
@@ -1227,7 +1337,7 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
             !(inGiant && column.blocks[blockIndex(wx - minX, ctx.h + 1, wz - minZ)] !== 0)) {
           setBlock(wx, ctx.h + 1, wz, roll.plant);
         }
-        if (roll.tree) { tree = roll.tree; baseY = ctx.h + 1; }
+        if (roll.tree && !inWildenDen) { tree = roll.tree; baseY = ctx.h + 1; }
       } else if (ctx.kind === 'city') {
         // pavilion 占地区（外扩 2×树冠半径）内不生成城市树（v2.2，见 `buildPavilionCovers`）。
         // 必须判在 `rollCityTree` 之前 —— 它挡的是「基部在这里、树冠会伸进亭子」的树。

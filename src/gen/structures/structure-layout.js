@@ -29,6 +29,9 @@ import {
   computeJungleFortressAnchor, jungleFortressOverlapsRegion, jungleFortressSuppressedLandmarks,
   snowLandSuppressedByJungleFortress,
 } from './jungle-fortress.js';
+import { computeWildenDenAnchor, wildenDenOverlapsRegion } from './wilden-den.js';
+import { wildenDenGeometry } from './wilden-den-terrain.js';
+import { peekStructure } from './structure-json.js';
 import { isTarnZone, computeTarnZone, inTarnRadius } from './tarn-zone.js';
 import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
 import { ENCLAVE_SHORE_NOISE_AMP } from './enclave-config.js';
@@ -140,6 +143,14 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   const jfSuppress = jungleFortressAll
     ? jungleFortressSuppressedLandmarks(jungleFortressAll, regionX, regionZ, seed)
     : null;
+
+  // Wilden Den（2026-12-02）：城南第一个森林斑块的中心，全世界唯一一处。
+  // ☠️ **必须带 geo 算 baseY**：不传 geo 时 floorY 是 null，而 apply 阶段需要真实 baseY。
+  //   产物已在 GEN 异步段预载（preloadStructures）；未加载时这里拿到 null 会在
+  //   apply 里被跳过（而不是错位置）—— 与丛林要塞的 noteData 手法同形。
+  // ☠️ **不能只在锚点所在 region 携带**：38×40 可跨 2×2 region，只让一个携带会缺半边。
+  const wildenDenAll = computeWildenDenAnchor(seed, wildenDenGeoOrNull());  const wildenDen = wildenDenOverlapsRegion(wildenDenAll, regionX, regionZ)
+    ? wildenDenAll : null;
 
   // ⚠️ 三个地基级结构（浅水高台 / 大竞技场 / 废弃堡垒）的压制项**取并集**：它们彼此已在
   // 锚点层互斥（`fixedBlockerAt` 里互相避让），故同一 region 至多被其中一个压，但判据仍要
@@ -287,8 +298,19 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   return {
     regionX, regionZ, pyramidRaw, pyramid, frozenMountain, snowLand, plainLand,
     island, city, sky, scatter, giantTrees, azaleaTrees, giantPyramid, arena, tarn, shallowTarn, enclave,
-    burningArena, ruinedCitadel, jungleFortress,
+    burningArena, ruinedCitadel, jungleFortress, wildenDen,
   };
+}
+
+/**
+ * 取已预载的 Wilden Den 产物几何（未加载返 null）。
+ *
+ * ☠️ layout 是**同步**纯函数，不能 await loadStructure；GEN 异步段已 preload。
+ *   未加载时返 null ⇒ anchor.floorY 为 null ⇒ apply 阶段跳过（不错位置）。
+ */
+function wildenDenGeoOrNull() {
+  const data = peekStructure('wildenDen');
+  return data ? wildenDenGeometry(data) : null;
 }
 
 /**

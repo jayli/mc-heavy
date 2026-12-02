@@ -211,6 +211,20 @@ export function floorRowOf(type) {
 }
 
 /**
+ * 读已加载的产物缓存（**不触发加载**），未加载返回 null。
+ *
+ * 用途：layout 层算 Wilden Den 的 baseY 需要产物几何，而 layout 是**同步**纯函数
+ * （不能 await loadStructure）。GEN 异步段已 preloadStructures 预载 ⇒ 这里能拿到；
+ * 拿不到时返回 null，由调用方降级（不错位置）。
+ *
+ * @param {string} type @returns {{blocks:Array, floorRow:number}|null}
+ */
+export function peekStructure(type) {
+  const data = cache.get(type);
+  return data && data.blocks && data.blocks.length ? data : null;
+}
+
+/**
  * 光栅化：(x, y, z) = 结构中心与地面参考高度（底层面块落在 y），裁剪写入 column。
  * @param {(wx:number, y:number, wz:number, name:string, meta?:number) => void} setBlock
  * @param {import('../../voxel/chunk-column.js').ChunkColumn} column ground support 探地用
