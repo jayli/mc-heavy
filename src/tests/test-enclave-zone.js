@@ -7,7 +7,7 @@ import { assertEqual, assertTrue } from './assert.js';
 import {
   ENCLAVE_RADIUS, ENCLAVE_MIN_CITY_DIST, ENCLAVE_INNER_RADIUS, ENCLAVE_FLOOR_Y,
   ENCLAVE_ET_K, ENCLAVE_ET_GAIN, ENCLAVE_CONT_LO, ENCLAVE_CONT_HI, ENCLAVE_MIN_SPAN,
-  ENCLAVE_SHORE_NOISE_AMP,
+  ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_LAND_BASE,
 } from '../gen/structures/enclave-config.js';
 import { isEnclaveZone, computeEnclaveZone, inEnclaveRadius } from '../gen/structures/enclave-zone.js';
 import { etContinents, etRawY, etAnchor } from '../gen/et-terrain.js';
@@ -45,14 +45,36 @@ function uniqueBlockers(seed) {
 }
 
 /** 圆内重标高度采样（与实现同口径，但独立写一份用于验收）。 */
+/**
+ * 圆内重标高度的 p99−p1。
+ *
+ * ☠️ **必须与选址门同口径（去趋势）**：旧版用 `raw − anchor`（含大陆度倾斜），
+ * 而生成侧已改为减拟合平面 ⇒ 两者不同源时本例在测另一个量。
+ */
 function innerSpan(zone, seed, step = 8) {
   const hs = [];
   const R = ENCLAVE_INNER_RADIUS;
+  // 趋势平面（与 enclaveTrend / 选址门同口径：±250 步长 12）
+  let sx = 0, sz = 0, sy = 0, sxx = 0, szz = 0, sxy = 0, sxY = 0, szY = 0, n = 0;
+  for (let ax = -250; ax <= 250; ax += 12) {
+    for (let az = -250; az <= 250; az += 12) {
+      const y = etRawY((zone.cx + ax) / ENCLAVE_ET_K, (zone.cz + az) / ENCLAVE_ET_K, seed);
+      sx += ax; sz += az; sy += y;
+      sxx += ax * ax; szz += az * az; sxy += ax * az; sxY += ax * y; szY += az * y; n++;
+    }
+  }
+  const mx = sx / n, mz = sz / n, my = sy / n;
+  const cxx = sxx / n - mx * mx, czz = szz / n - mz * mz, cxz = sxy / n - mx * mz;
+  const cxy = sxY / n - mx * my, czy = szY / n - mz * my;
+  const det = cxx * czz - cxz * cxz;
+  const ta = det ? (cxy * czz - czy * cxz) / det : 0;
+  const tb = det ? (czy * cxx - cxy * cxz) / det : 0;
   for (let dx = -R; dx <= R; dx += step) {
     for (let dz = -R; dz <= R; dz += step) {
       if (dx * dx + dz * dz > R * R) continue;
-      const rel = (etRawY((zone.cx + dx) / ENCLAVE_ET_K, (zone.cz + dz) / ENCLAVE_ET_K, seed) - zone.anchor) * ENCLAVE_ET_GAIN;
-      hs.push(Math.max(ENCLAVE_FLOOR_Y, Math.round(SEA_Y + 1 + rel)));
+      const raw = etRawY((zone.cx + dx) / ENCLAVE_ET_K, (zone.cz + dz) / ENCLAVE_ET_K, seed);
+      const rel = (raw - (ta * dx + tb * dz + my)) * ENCLAVE_ET_GAIN;
+      hs.push(Math.round(SEA_Y + ENCLAVE_LAND_BASE + rel));
     }
   }
   return pct(hs, 0.99) - pct(hs, 0.01);
@@ -62,7 +84,7 @@ test('enclave-config: FLOOR_Y 从 SEA_Y 派生，不是字面量', () => {
   assertEqual(ENCLAVE_FLOOR_Y, SEA_Y - 1, 'FLOOR_Y 必须 === SEA_Y - 1（写死 −3 会让 SEA_Y 改动时静默漂移）');
   assertEqual(ENCLAVE_RADIUS, 300, 'R 冻结 300');
   assertEqual(ENCLAVE_MIN_CITY_DIST, 1200, '距 City 门冻结 1200');
-  assertEqual(ENCLAVE_MIN_SPAN, 20, '落差门冻结 20');
+  assertEqual(ENCLAVE_MIN_SPAN, 60, '落差门冻结 60（20→60：旧门会停在去趋势落差仅 48 的弱山处）');
 });
 
 test('enclave-zone: 10 seed 全部有解', () => {
