@@ -252,6 +252,7 @@ export const UNIT_NODE_SAFE = [
   // （同 test-giant-pyramid-gen.js 口径）⇒ Node 可跑
   'test-wilden-den-contract.js',
   'test-wilden-den-gen.js',
+  'test-wilden-den-piers.js',
   'test-structure-json.js', 'test-structure-layout.js', 'test-sun-shade.js', 'test-tarn-altar.js',
   'test-tarn-terrain.js', 'test-tarn-zone-gen.js', 'test-tarn-zone.js', 'test-terrain.js',
   'test-tnt-chain.js', 'test-turret-top-bake.js', 'test-vegetation-leaves.js', 'test-vegetation.js',

@@ -26,6 +26,7 @@ import {
   WILDEN_DEN_BLOCK_MAP, WILDEN_DEN_DROP, WILDEN_DEN_METRICS, WILDEN_DEN_FLOOR_ROW,
   WILDEN_DEN_JSON, WILDEN_DEN_META, wildenDenInputFingerprint, FACING_TO_ORIENT,
 } from './wilden-den-fingerprint.mjs';
+import { WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z } from '../src/gen/structures/wilden-den-data.js';
 
 const STRIDE = 5;
 const isAir = (n) => n === 'minecraft:air' || /_air$/.test(n);
@@ -192,7 +193,7 @@ function census() {
 function bake() {
   const { cells, m, overwritten, fail } = census();
   if (fail.length) { console.log('\n✗ 契约不符，不写盘'); process.exitCode = 1; return; }
-  const [, , mny] = m.bbox;
+  const [mnx, , mny, , mnz] = m.bbox;
   const palette = [];
   const paletteIndex = new Map();
   const blocks = [];
@@ -206,7 +207,7 @@ function bake() {
     const [x, y, z] = k.split(',').map(Number);
     let tpi = paletteIndex.get(c.block);
     if (tpi === undefined) { tpi = palette.length; palette.push(c.block); paletteIndex.set(c.block, tpi); }
-    blocks.push(x, y - mny + 1, z, tpi, c.meta);
+    blocks.push(x - mnx - WILDEN_DEN_HALF_X, y - mny + 1, z - mnz - WILDEN_DEN_HALF_Z, tpi, c.meta);
   }
   const json = { version: 1, stride: STRIDE, floorRow: WILDEN_DEN_FLOOR_ROW, palette, blocks };
   const fp = wildenDenInputFingerprint();

@@ -37,7 +37,7 @@ import {
   computeJungleFortressAnchor,
   JUNGLE_FORTRESS_HALF_X, JUNGLE_FORTRESS_HALF_Z,
 } from './jungle-fortress.js';
-import { WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z } from './wilden-den-data.js';
+import { WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z, WILDEN_DEN_FLOOR_ROW } from './wilden-den-data.js';
 import { wildenDenGeometry } from './wilden-den-terrain.js';
 
 export { WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z } from './wilden-den-data.js';
@@ -179,13 +179,19 @@ export function wildenDenCandidateValid(wx, wz, seed) {
 /**
  * baseY：使「最不利的那一列」也恰好不被埋的**最小**整体基准。
  *
- * 推导：零埋 ⇔ 每列最低实心 `baseY + colMinNy > nat` ⇔ `baseY > nat − colMinNy`；
- * 取所有列的最大值再 +1 即最小合法 baseY。石墩量随 baseY 单调增 ⇒ 它就是墩最少的解。
+ * 推导：零埋 ⇔ 每列最低实心 `baseY + (colMinNy − FLOOR_ROW) > nat`
+ *   ⇔ `baseY > nat − colMinNy + FLOOR_ROW`；取所有列最大值再 +1 即最小合法 baseY。
+ *   石墩量随 baseY 单调增 ⇒ 它就是墩最少的解。
+ *
+ * ☠️ **必须带 FLOOR_ROW 项**：`rasterizeStructure` 的落位是 `floorY + ny − FLOOR_ROW`
+ *    （它内部 `y + b.y - 1`，而调用方传 `floorY - (FLOOR_ROW-1)`）。
+ *    漏这一项会差 FLOOR_ROW=5 格，实测导致 2653 格被埋（本轮抓到）。
  *
  * ☠️ **不能用丛林要塞的 percentile75**：那是被本设计否决的 A 档（实测 691 列露空）。
  * 丛林要塞用 p75 是因为它要**露出地下房间**（诉求不同）；本结构要零埋 + 零露空。
  *
- * ☠️ 产物坐标 x∈[0,37] / z∈[0,39]，世界坐标 = anchor + (p − HALF)。
+ * ☠️ **产物坐标已以中心为原点**（x∈[-19,18] / z∈[-20,19]，烘焙时归一化）
+ *    ⇒ 世界坐标 = anchor + p，**不得再减 HALF**（本轮实测双重偏移导致 baseY=-Infinity）。
  *
  * @param {number} wx 锚点世界 x
  * @param {number} wz 锚点世界 z
@@ -197,8 +203,8 @@ export function wildenDenBaseY(wx, wz, seed, geo) {
   let base = -Infinity;
   for (const [ck, lo] of geo.colMinNy) {
     const [px, pz] = ck.split(',').map(Number);
-    const nat = nativeHeightOf(wx + (px - WILDEN_DEN_HALF_X), wz + (pz - WILDEN_DEN_HALF_Z), seed);
-    const need = nat + 1 - lo;
+    const nat = nativeHeightOf(wx + px, wz + pz, seed);
+    const need = nat + 1 - lo + WILDEN_DEN_FLOOR_ROW;
     if (need > base) base = need;
   }
   return base;
