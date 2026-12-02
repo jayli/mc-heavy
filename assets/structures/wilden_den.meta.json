@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "width": 38,
+  "height": 25,
+  "depth": 40,
+  "blocks": 8864,
+  "columns": 1113,
+  "floorRow": 5,
+  "airCells": 0,
+  "paletteSize": 10,
+  "overwritten": 446,
+  "targetCounts": {
+    "dirt": 3780,
+    "mud": 2759,
+    "stripped_green_archwood_log": 565,
+    "grass": 555,
+    "coarse_dirt": 511,
+    "vine": 491,
+    "short_grass": 140,
+    "dead_bush": 59,
+    "cobblestone": 2,
+    "chest": 2
+  },
+  "vineOrientationCounts": {
+    "0": 149,
+    "1": 116,
+    "2": 121,
+    "3": 105
+  },
+  "colMinNyHist": {
+    "1": 462,
+    "2": 88,
+    "3": 86,
+    "4": 352,
+    "5": 111,
+    "6": 10,
+    "7": 2,
+    "8": 1,
+    "9": 1
+  },
+  "origin": {
+    "minY": 0
+  },
+  "fingerprints": {
+    "input": "3c17c9af43c926f8:6a50ccb7eb3f9a3e",
+    "sourceSha256": "3c17c9af43c926f8bda026c2d4733a0ac8e9d16688cc3302c56ee6a56bec9cd8",
+    "paramsSha256": "6a50ccb7eb3f9a3e406d9b16f965b7b140aa3b72576eaf41e3a8e32a368bdd4a"
+  }
+}

@@ -4890,8 +4890,144 @@ async function checkJungleFortress() {
       + ` / 指纹匹配`);
   }
 }
+/**
+ * Wilden Den（2026-12-02）产物契约门。
+ *
+ * 钉的是这几类静默缺陷（每条都是「数值全绿而世界是错的」）：
+ *   ① 素材/产物缺失 ⇒ 结构静默不出现
+ *   ② 指纹不符 ⇒ 改了输入却渲染旧内容
+ *   ③ 两侧变体名不一致 / STRUCTURE_FILES 漏注册 ⇒ rasterizeStructure 拿空 blocks 直接 return
+ *   ④ **层序反了**（先丢弃再合并）⇒ 8867 而非 8864，共面层 3 格 mud/chest「复活」
+ *   ⑤ **短草撞车**：minecraft:grass 映射成 grass（草方块）⇒ 140 格短草变实心土块
+ *   ⑥ floorRow 三处不一致 ⇒ 主线程读 floorRowOf() 恒得 1，整座沉/浮
+ *   ⑦ 需新几何的装饰漏进产物 ⇒ mesher 拿不到 TEMPLATES 兼底成 stone
+ */
+async function checkWildenDen() {
+  const fp = await import('./wilden-den-fingerprint.mjs');
+  const dataMod = await import('../src/gen/structures/wilden-den-data.js');
+  const sjMod = await import('../src/gen/structures/structure-json.js');
+  const before = failures.length;
+  const fail = (m) => failures.push(`[Wilden Den] ${m}`);
+
+  // ① 烘焙输入（两片）与产物存在性
+  const missing = fp.WILDEN_DEN_PIECES
+    .map((f) => path.join(fp.WILDEN_DEN_SOURCE_DIR, f))
+    .filter((f) => !fs.existsSync(f));
+  if (missing.length > 0) {
+    fail(`烘焙输入缺失 ${missing.length}/${fp.WILDEN_DEN_PIECES.length} 片：`
+      + `${missing.map((f) => path.relative(ROOT, f)).join(', ')}（.nbt 入库，缺失 = 仓库损坏）`);
+    return;
+  }
+  if (!fs.existsSync(fp.WILDEN_DEN_JSON) || !fs.existsSync(fp.WILDEN_DEN_META)) {
+    fail('缺 assets/structures/wilden_den.json 或 .meta.json（跑 npm run wilden）');
+    return;
+  }
+  let meta, json;
+  try {
+    meta = JSON.parse(fs.readFileSync(fp.WILDEN_DEN_META, 'utf8'));
+    json = JSON.parse(fs.readFileSync(fp.WILDEN_DEN_JSON, 'utf8'));
+  } catch { fail('产物不是合法 JSON（重跑 npm run wilden）'); return; }
+
+  // ② 指纹
+  const cur = fp.wildenDenInputFingerprint();
+  if (meta.fingerprints?.input !== cur.input) {
+    fail(`产物已过期：指纹不匹配（烘焙时 "${meta.fingerprints?.input}" vs 当前 "${cur.input}"）→ 跑 npm run wilden`);
+  }
+
+  // ③ 两侧变体名 + STRUCTURE_FILES 注册
+  const toolsVariants = [...fp.WILDEN_DEN_VARIANTS].sort().join(',');
+  const srcVariants = [...dataMod.WILDEN_DEN_VARIANTS].sort().join(',');
+  if (toolsVariants !== srcVariants) {
+    fail(`WILDEN_DEN_VARIANTS 两侧不一致（tools: [${toolsVariants}] vs src: [${srcVariants}]）`);
+  }
+  if (sjMod.STRUCTURE_FILES.wildenDen !== 'wilden_den.json') {
+    fail(`STRUCTURE_FILES.wildenDen = ${sjMod.STRUCTURE_FILES.wildenDen} ≠ 'wilden_den.json'`
+      + '（漏注册 → rasterizeStructure 静默 0 格）');
+  }
+
+  const M = fp.WILDEN_DEN_METRICS.wildenDen;
+  const STRIDE = Number.isInteger(json.stride) ? json.stride : 4;
+  if (STRIDE !== 5) fail(`产物 stride=${STRIDE} ≠ 5 —— vine 朝向没写进产物 ⇒ 491 格藤蔓全朝 orient=0`);
+
+  // ④ floorRow 三处一致 + HEIGHT/HALF 与 bbox 同源
+  if (json.floorRow !== M.floorRow) fail(`产物 floorRow=${json.floorRow} ≠ METRICS ${M.floorRow}（整座会沉/浮）`);
+  if (json.floorRow !== fp.WILDEN_DEN_FLOOR_ROW) fail(`产物 floorRow ≠ fingerprint ${fp.WILDEN_DEN_FLOOR_ROW}`);
+  if (dataMod.WILDEN_DEN_FLOOR_ROW !== json.floorRow) {
+    fail(`-data.js FLOOR_ROW=${dataMod.WILDEN_DEN_FLOOR_ROW} ≠ 产物 ${json.floorRow}`
+      + '（主线程不能用 floorRowOf() 读，它恒返 1）');
+  }
+  if (dataMod.WILDEN_DEN_HEIGHT !== M.height) fail(`-data.js HEIGHT ≠ METRICS ${M.height}`);
+  if (dataMod.WILDEN_DEN_HALF_X * 2 !== M.width) fail(`-data.js HALF_X×2 ≠ METRICS width ${M.width}`);
+  if (dataMod.WILDEN_DEN_HALF_Z * 2 !== M.depth) fail(`-data.js HALF_Z×2 ≠ METRICS depth ${M.depth}`);
+
+  // ⑤ 逐格统计
+  const n = json.blocks.length / STRIDE;
+  const byType = new Map();
+  const vineOrient = new Map();
+  const colMinNy = new Map();
+  let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity, mnz = Infinity, mxz = -Infinity;
+  for (let i = 0; i < json.blocks.length; i += STRIDE) {
+    const x = json.blocks[i], y = json.blocks[i + 1], z = json.blocks[i + 2];
+    const name = json.palette[json.blocks[i + 3]];
+    const dir = json.blocks[i + 4];
+    byType.set(name, (byType.get(name) || 0) + 1);
+    if (name === 'vine') vineOrient.set(dir, (vineOrient.get(dir) || 0) + 1);
+    const ck = `${x},${z}`;
+    const lo = colMinNy.get(ck);
+    if (lo === undefined || y < lo) colMinNy.set(ck, y);
+    if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+    if (y < mny) mny = y; if (y > mxy) mxy = y;
+    if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+  }
+  if (n !== M.contentCells) fail(`格数 ${n} ≠ 冻结 ${M.contentCells}（层序反了会得 8867）`);
+  if (colMinNy.size !== M.columns) fail(`列数 ${colMinNy.size} ≠ ${M.columns}`);
+  if (json.palette.length !== M.paletteSize) fail(`palette ${json.palette.length} ≠ ${M.paletteSize}`);
+  const W = mxx - mnx + 1, H = mxy - mny + 1, D = mxz - mnz + 1;
+  if (W !== M.width || H !== M.height || D !== M.depth) fail(`bbox ${W}×${H}×${D} ≠ ${M.width}×${M.height}×${M.depth}`);
+  if (mny !== 1) fail(`归一化最低 y=${mny} ≠ 1`);
+  for (const [k, v] of Object.entries(M.targetCounts)) {
+    const got = byType.get(k) || 0;
+    if (got !== v) fail(`"${k}" 格数 ${got} ≠ 冻结 ${v}`);
+  }
+  // ⑥ 短草撞车（本结构最易静默出错的一条）
+  if ((byType.get('short_grass') || 0) !== 140) {
+    fail('short_grass 不是 140 格 —— minecraft:grass 映射成草方块了？那会让玩家被顶起');
+  }
+  // ⑦ 丢弃项不得出现
+  for (const d of fp.WILDEN_DEN_DROP) {
+    const short = d.split(':')[1];
+    if (byType.has(short)) fail(`丢弃项 "${short}" 竟在产物里（需新几何/功能块）`);
+  }
+  if (byType.has('air')) fail('产物含 air —— 本结构无地下内腔，不该写空气格');
+  // vine 朝向分布
+  for (const [o, v] of Object.entries(M.vineOrientationCounts)) {
+    const got = vineOrient.get(Number(o)) || 0;
+    if (got !== v) fail(`vine orient=${o} 格数 ${got} ≠ 冻结 ${v}`);
+  }
+  // colMinNy 分布（baseY 公式与石墩都读它）
+  const hist = {};
+  for (const lo of colMinNy.values()) hist[lo] = (hist[lo] || 0) + 1;
+  for (const [ny, v] of Object.entries(M.colMinNyHist)) {
+    const got = hist[ny] || 0;
+    if (got !== v) fail(`colMinNy=${ny} 列数 ${got} ≠ 冻结 ${v}`);
+  }
+  // 三种新方块必须已注册且进背包
+  const reg = await buildDefaultRegistry();
+  for (const name of ['mud', 'coarse_dirt', 'stripped_green_archwood_log']) {
+    if (!reg.idOf(name)) fail(`新方块 "${name}" 未注册`);
+  }
+
+  if (failures.length === before) {
+    infos.push(`[Wilden Den] ${n} 格 / ${W}×${H}×${D} / ${colMinNy.size} 列`
+      + ` / floorRow ${json.floorRow}（三处一致）/ 共面覆盖 ${meta.overwritten}`
+      + ` / 短草 ${byType.get('short_grass')} / vine ${byType.get('vine')} 四向`
+      + ` / ${json.palette.length} 种全已注册 / 指纹匹配`);
+  }
+}
+
 await checkRuinedCitadel();  // 废弃堡垒：18 片拼合产物/甲板下空气格/floorRow/stride/新方块进背包契约（⚠️ 漏了本行则门禁永不执行）
 await checkJungleFortress(); // 丛林要塞：17 片 jigsaw 定版产物/房间空气格/藤蔓/floorRow 三处一致/台阶朝向（⚠️ 漏了本行则门禁永不执行）
+await checkWildenDen();      // Wilden Den：两片合体产物/格数/层序/floorRow 三处一致/短草撞车（⚠️ 漏了本行则门禁永不执行）
 await checkShallowTarns();   // 浅水高台：5 产物/palette 白名单/源方块映射/草基准色/尺寸契约
 await checkMedievalShip();   // 中世纪船：4 旋转变体/朝向自洽/新方块声明/朝向表同源（⚠️ 漏了本行则门禁永不执行）
 checkGrassTextures();        // 草贴图：两个 16×16 产物 + 均值偏差 + 源图未改

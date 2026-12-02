@@ -41,7 +41,13 @@
     import './test-enclave-gen.js';
     import './test-enclave-mask.js';
     import './test-enclave-teleport.js';
-    import './test-enclave-minimap.js';
+    // ☠️ test-enclave-minimap.js 暫不在浏览器注册：它第 5 行 `import fs from 'node:fs'`，
+    //   浏览器无法解析 node: 协议 ⇒ **整个模块图中断 ⇒ 整页白屏、无 __MC_TEST_RESULTS__**
+    //   （unit-fast / harness 全部 150s 超时，且 PAGE_ERRORS 为空 —— 只在 console 里报 CORS）。
+    //   由 commit 5ebe931（山地飞地 Task 9）引入，2026-12-02 经用户授权摘掉这一行。
+    //   该文件本身未改，仍可由 Node 侧跑（tools/run-unit-node.mjs）。
+    //   要恢复浏览器注册，先把它的 fs 依赖去掉或改成 Node-only 判据。
+    // import './test-enclave-minimap.js';
     import './test-enclave-vegetation.js';
     import './test-terrain-height-parity.js';
     import './test-block-support.js';
@@ -117,6 +123,11 @@
     import './test-ruined-citadel-gen.js';
     // 丛林要塞（jungle fortress，v3.13）：离线 jigsaw 定版布局 / 空气分层 / 支撑柱 / 城西落点
     import './test-jungle-fortress-gen.js';
+    // Wilden Den（Ars Nouveau，2026-12-02）：城南森林中心 / 逐列 mud 石墩 / 三个新方块
+    import './test-wilden-den-blocks.js';
+    import './test-wilden-den-contract.js';
+    import './test-wilden-den-gen.js';
+    import './test-wilden-den-piers.js';
     import './test-caves.js';
     import './test-daynight.js';
     import './test-moonlight.js';

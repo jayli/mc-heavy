@@ -26,6 +26,9 @@ import { RUINED_CITADEL_VARIANTS } from './ruined-citadel-data.js';
 // 丛林要塞的产物基名（纯数据、零 node 依赖）。
 // ⚠️ 同上：**不要 import `tools/jungle-fortress-fingerprint.mjs`**（依赖 `node:fs`）。
 import { JUNGLE_FORTRESS_VARIANTS } from './jungle-fortress-data.js';
+// Wilden Den（Ars Nouveau，2026-12-02）的产物基名（纯数据、零 node 依赖）。
+// ⚠️ 同上：**不要 import `tools/wilden-den-fingerprint.mjs`**（依赖 `node:fs`）。
+import { WILDEN_DEN_VARIANTS } from './wilden-den-data.js';
 
 /** placement 类型 → JSON 文件名（mc-lite structureLoaders 映射） */
 const BASE_STRUCTURE_FILES = {
@@ -91,6 +94,11 @@ for (const base of RUINED_CITADEL_VARIANTS) {
 // 产物是 Repurposed Structures 模组 fortress_jungle 的 17 片 jigsaw **离线拼装定版布局**
 // + 重映射（含房间内腔空气格，spec DR-2）。
 for (const base of JUNGLE_FORTRESS_VARIANTS) {
+  BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
+}
+// Wilden Den（2026-12-02）：从 `WILDEN_DEN_VARIANTS` 派生（同上理由）。
+// 产物是 Ars Nouveau 两片 nbt 按 jigsaw 实测偏移 (0,5,0) 离线合体 + 重映射。
+for (const base of WILDEN_DEN_VARIANTS) {
   BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
 }
 
@@ -200,6 +208,20 @@ export function preloadStructures(types) {
 export function floorRowOf(type) {
   const data = cache.get(type);
   return data && Number.isInteger(data.floorRow) ? data.floorRow : 1;
+}
+
+/**
+ * 读已加载的产物缓存（**不触发加载**），未加载返回 null。
+ *
+ * 用途：layout 层算 Wilden Den 的 baseY 需要产物几何，而 layout 是**同步**纯函数
+ * （不能 await loadStructure）。GEN 异步段已 preloadStructures 预载 ⇒ 这里能拿到；
+ * 拿不到时返回 null，由调用方降级（不错位置）。
+ *
+ * @param {string} type @returns {{blocks:Array, floorRow:number}|null}
+ */
+export function peekStructure(type) {
+  const data = cache.get(type);
+  return data && data.blocks && data.blocks.length ? data : null;
 }
 
 /**

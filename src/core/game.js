@@ -167,6 +167,7 @@ import { computeArenaAnchor } from '../gen/structures/arena.js';
 import { burningArenaTeleportPoint } from '../gen/structures/burning-arena.js';
 import { ruinedCitadelTeleportPoint } from '../gen/structures/ruined-citadel.js';
 import { jungleFortressTeleportPoint } from '../gen/structures/jungle-fortress.js';
+import { wildenDenTeleportPoint } from '../gen/structures/wilden-den.js';
 import {
   computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS,
   BEACH_WIDTH, SLOPE_WIDTH, shallowTarnShapePhase, shallowTarnLakeRadiusAt,
@@ -3058,6 +3059,21 @@ export class Game {
     if (!p) return { ok: false, reason: 'no-jungle-fortress' };
     this._teleportTo(p.x, p.y, p.z);
     return { ok: true, kind: 'jungle-fortress', ...p };
+  }
+
+  /**
+   * 瞬移到 Wilden Den（设置面板「妖巢」按钮，2026-12-02）。
+   *
+   * 落点唯一权威 = `wildenDenTeleportPoint(seed)`（占地**北缘**外 6 格，
+   * y 由 `wildenDenSurfaceYAt(...) + 1` 给出）—— 不得在此复算。
+   * ☠️ 用 baseY 会让玩家悬空（塔基被逐列石墩抬高了）。
+   */
+  teleportToWildenDen() {
+    if (!this.player?.physics?.pos) return { ok: false, reason: 'no-player' };
+    const p = wildenDenTeleportPoint(this.seed);
+    if (!p) return { ok: false, reason: 'no-wilden-den' };
+    this._teleportTo(p.x, p.y, p.z);
+    return { ok: true, kind: 'wilden-den', ...p };
   }
 
   /**

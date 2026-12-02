@@ -283,6 +283,12 @@ export const WET_CLASS_DATA = Object.freeze({
   native_leaves_spruce_deep: WET_CLASS.PLANT,
   native_leaves_spruce_warm: WET_CLASS.PLANT,
   native_leaves_spruce_pale: WET_CLASS.PLANT,
+  // Wilden Den 塔身三材（2026-12-02）—— 按**表面物理**分类，不看贴图名：
+  //   mud / coarse_dirt 是土（强吸水、最暗最散）⇒ SOIL，同 dirt / clay；
+  //   绿架构原木是木材 ⇒ WOOD，同 birch_log / native_log_spruce。
+  mud: WET_CLASS.SOIL,
+  coarse_dirt: WET_CLASS.SOIL,
+  stripped_green_archwood_log: WET_CLASS.WOOD,
 });
 
 /**

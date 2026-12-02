@@ -214,6 +214,12 @@ export const TELEPORT_CITADEL_LABEL = '堡垒';
  *  ⇒ **仍只能 2 字**，gap 保持 4px。若实测行盒数 >1 或按钮换行，**停下报告**，
  *  不擅自缩文案到 1 字或改布局（计划 DR-10）。 */
 export const TELEPORT_JUNGLE_LABEL = '要塞';
+/** 「妖巢」= **Wilden Den**（城南第一个森林斑块中心的 Ars Nouveau 塔楼，2026-12-02 新增）。
+ *  ☠️ **它在第二排，与「山地」并列**（用户 2026-12-02 裁定）：
+ *  第一排固定 9 个，每只文字宽 ≈26px，第 10 个无论几字都折行
+ *  ⇒ 新按钮一律进 `_rowTeleport2`，不往第一排塞。
+ *  判据在 tests/enclave-teleport.spec.mjs：单行不折行（rects===1）+ 面板无纵向滚动。 */
+export const TELEPORT_WILDEN_LABEL = '妖巢';
 
 /**
  * v3.30：「雨天光影」行的标题与两个档位文案（用户 2026-11-22 需求）。
@@ -1271,18 +1277,24 @@ export class SettingsPanel {
       this._teleportThenAutoClose(this.game.teleportToJungleFortress());
     });
 
+    // ☠️ 「妖巢」不在本行：第一排固定 9 个（实测每只文字宽 ≈26px，第 10 个无论几字都折行）。
+    //   用户 2026-12-02 裁定：放到**第二排与「山地」并列**（见 `_rowTeleport2`）。
+
     return row;
   }
 
   /**
-   * 瞬移区**第二行**（2026-12-01）：只含「山地」一个按钮。
+   * 瞬移区**第二行**（2026-12-01）：「山地」+「妖巢」两个按钮。
    *
-   * ⚠️ **为什么不塞进第一行**：`_rowTeleport` 已 9 个按钮，实测左列 375px + gap 4px
+   * ⚠️ **为什么不塞进第一行**：`_rowTeleport` 固定 9 个按钮，实测左列 375px + gap 4px
    * ⇒ 每只约 38px、文字可用约 26px；8 按钮时上限已降到 2 字，第 10 个无论几字都折行。
-   * 用户明确要求「在瞬移部分的第二行增加一个按钮」，正好绕开这个约束。
+   * 用户明确要求新按钮放第二行，正好绕开这个约束。
+   *
+   * ⚠️ **妖巢的位置是用户裁定**（2026-12-02）：「把妖巢按钮加到第二排，和山地并列」。
+   *   它曾短暂放在第一排作第 10 个（当时布局判据侥幸未红），现按裁定移回第二排。
    *
    * ⚠️ **标题留空**：第一行已有「瞬移」标题，重复会让玩家以为是两个功能区。
-   * ⚠️ 业务逻辑仍在 Game（`teleportToMountain`），本方法只做 DOM 与文案。
+   * ⚠️ 业务逻辑仍在 Game（`teleportToMountain` / `teleportToWildenDen`），本方法只做 DOM 与文案。
    */
   _rowTeleport2() {
     const row = document.createElement('div');
@@ -1290,13 +1302,22 @@ export class SettingsPanel {
     const group = document.createElement('div');
     group.className = 'mc-btn-group';
     row.appendChild(group);
-    const b = document.createElement('button');
-    b.id = 'btn-teleport-mountain';
-    b.textContent = TELEPORT_MOUNTAIN_LABEL;
-    b.addEventListener('click', () => {
+    const mk2 = (label, id, onClick) => {
+      const b = document.createElement('button');
+      b.id = id;
+      b.textContent = label;
+      b.addEventListener('click', onClick);
+      group.appendChild(b);
+      return b;
+    };
+    mk2(TELEPORT_MOUNTAIN_LABEL, 'btn-teleport-mountain', () => {
       this._teleportThenAutoClose(this.game.teleportToMountain());
     });
-    group.appendChild(b);
+    // 妖巢（**Wilden Den** = 城南第一个森林斑块中心的塔楼，2026-12-02）
+    // 落点 = 占地北缘外 6 格的地表（唯一权威 `wildenDenTeleportPoint`）
+    mk2(TELEPORT_WILDEN_LABEL, 'btn-teleport-wilden-den', () => {
+      this._teleportThenAutoClose(this.game.teleportToWildenDen());
+    });
     return row;
   }
 
@@ -1354,6 +1375,7 @@ export class SettingsPanel {
         case 'burning-arena': return `已瞬移到竞技场：${r.x}, ${r.y}, ${r.z}`;
         case 'ruined-citadel': return `已瞬移到堡垒：${r.x}, ${r.y}, ${r.z}`;
         case 'jungle-fortress': return `已瞬移到丛林要塞：${r.x}, ${r.y}, ${r.z}`;
+        case 'wilden-den': return `已瞬移到妖巢：${r.x}, ${r.y}, ${r.z}`;
         case 'mountain': return `已瞬移到山地：${r.x}, ${r.y}, ${r.z}`;
         case 'lake': return `已瞬移到浅水高台：${r.x}, ${r.y}, ${r.z}`;
         // 未打 kind 的返回值（将来新增入口忘了打）也不得静默变成空提示

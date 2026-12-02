@@ -1225,7 +1225,193 @@ function probeCensus() {
 }
 
 // ---------------------------------------------------------------------------
-const CMDS = { fetch: fetchJars, blocks: classifyBlocks, textures: probeTextures, struct: probeStruct, veg: probeVeg, license: probeLicense, groups: probeGroups, buildings: probeBuildings, shape: probeShape, census: probeCensus };
+// wilden：§13 Wilden Den 落地成本与选址实测
+//
+// ☠️ 三个必须避开的测量坑（本轮真实踩过）：
+//   ① 干燥判据必须用真实 SEA_Y（=-2），不能拍个 8 —— 会把窗口偏向平地；
+//   ② 必须区分「埋土」与「埋建筑」：dirt 落在地下无害，建筑落在地下才是缺陷；
+//   ③ 它自带圆形土墩（y=0 仅 30.4% 实心且全是 dirt）⇒ 不能当方形平地地基处理。
+// ---------------------------------------------------------------------------
+function wdReadPiece(jp, f) {
+  const raw = execFileSync('unzip', ['-p', jp, f], { maxBuffer: 1 << 26 });
+  let buf = raw; try { buf = zlib.gunzipSync(raw); } catch { /* 未压缩 */ }
+  const r = new NbtReader(buf); r.u1(); r.str();
+  const n = r.payload(10);
+  const names = (n.palette || []).map(p => p.Name);
+  const [sx, sy, sz] = n.size;
+  const g = new Int16Array(sx * sy * sz).fill(-1);
+  for (const b of n.blocks || []) { const [x, y, z] = b.pos; g[(y * sz + z) * sx + x] = b.state; }
+  const at = (x, y, z) => (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz)
+    ? null : (g[(y * sz + z) * sx + x] < 0 ? null : names[g[(y * sz + z) * sx + x]]);
+  const solid = (x, y, z) => { const v = at(x, y, z); return v !== null && v !== 'minecraft:air' && !/_air$/.test(v); };
+  return { names, sx, sy, sz, at, solid };
+}
+async function probeWilden() {
+  const entry = JARS.find(j => j[2] === 'ars');
+  const jp = path.join(CACHE, entry[1]);
+  if (!fs.existsSync(jp)) { console.log('需先 fetch'); process.exit(1); }
+  const { generateHeight } = await import(path.join(HEAVY, 'src/gen/terrain.js'));
+  const { getBiome } = await import(path.join(HEAVY, 'src/gen/noise.js'));
+  const { SEA_Y } = await import(path.join(HEAVY, 'src/voxel/constants.js'));
+  const bot = wdReadPiece(jp, 'data/ars_nouveau/structure/wilden_den_bottom.nbt');
+  const top = wdReadPiece(jp, 'data/ars_nouveau/structure/wilden_den_top.nbt');
+  const SX = bot.sx, SZ = bot.sz;
+  console.log(`=== §13.1 体量对比 ===`);
+  for (const f of ['ruined_citadel', 'burning_arena', 'jungle_fortress', 'giant_pyramid']) {
+    const p = path.join(HEAVY, 'assets/structures', f + '.json');
+    if (!fs.existsSync(p)) continue;
+    const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const b = j.blocks || [], st = j.stride || 4;
+    let mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9, mnz = 1e9, mxz = -1e9;
+    for (let i = 0; i < b.length; i += st) {
+      const [x, y, z] = b.slice(i, i + 3);
+      mnx = Math.min(mnx, x); mxx = Math.max(mxx, x);
+      mny = Math.min(mny, y); mxy = Math.max(mxy, y);
+      mnz = Math.min(mnz, z); mxz = Math.max(mxz, z);
+    }
+    console.log(`${f.padEnd(16)} 格数=${String(b.length / st).padStart(7)} bbox=${mxx - mnx + 1}×${mxy - mny + 1}×${mxz - mnz + 1} palette=${(j.palette || []).length}`);
+  }
+  const H = bot.sy + top.sy;
+  const solidAt = (x, y, z) => {
+    if (y < 0 || y >= H) return false;
+    const p = y < bot.sy ? bot : top;
+    return p.solid(x, y < bot.sy ? y : y - bot.sy, z);
+  };
+  let total = 0, faces = 0;
+  const perLayer = [];
+  for (let y = 0; y < H; y++) {
+    let c = 0;
+    for (let x = 0; x < SX; x++) for (let z = 0; z < SZ; z++) if (solidAt(x, y, z)) c++;
+    perLayer.push(c); total += c;
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < SX; x++) for (let z = 0; z < SZ; z++) {
+    if (!solidAt(x, y, z)) continue;
+    for (const [dx, dy, dz] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]) {
+      if (!solidAt(x + dx, y + dy, z + dz)) faces++;
+    }
+  }
+  console.log(`Wilden Den(合体)  格数=${String(total).padStart(7)} bbox=${SX}×${H}×${SZ} palette=${new Set([...bot.names, ...top.names]).size}`);
+  console.log(`\n=== §13.7 容量（立方近似，未跑真实 mesher）===`);
+  console.log(`逐层实心: ${perLayer.join(',')}`);
+  console.log(`暴露面 ${faces} ⇒ 顶点 ${faces * 4}（本仓每面 4 顶点）`);
+  console.log(`cutout 剩余 1,357,400 ⇒ 单座占 ${(faces * 4 / 1357400 * 100).toFixed(1)}%`);
+
+  console.log(`\n=== §13.2 bottom 是圆形土墩，不是平地地基 ===`);
+  for (const y of [0, 1, 2]) {
+    let c = 0; const mats = new Map();
+    for (let x = 0; x < SX; x++) for (let z = 0; z < SZ; z++) {
+      if (!bot.solid(x, y, z)) continue;
+      c++; const nm = bot.at(x, y, z); mats.set(nm, (mats.get(nm) || 0) + 1);
+    }
+    console.log(`y=${y}: ${c}/${SX * SZ} (${(c / (SX * SZ) * 100).toFixed(1)}%) 材质=${[...mats].map(([k, v]) => `${k}:${v}`).join(' ')}`);
+  }
+  console.log('中心线剖面 x=19（D=dirt B=其他 .=空）:');
+  for (let y = bot.sy - 1; y >= 0; y--) {
+    let row = '';
+    for (let z = 0; z < SZ; z++) row += !bot.solid(19, y, z) ? '.' : (bot.at(19, y, z) === 'minecraft:dirt' ? 'D' : 'B');
+    console.log(` y=${y} ${row}`);
+  }
+  const cols = [];
+  for (let x = 0; x < SX; x++) for (let z = 0; z < SZ; z++) {
+    let firstAny = -1, firstBuild = -1; const cells = [];
+    for (let y = 0; y < bot.sy; y++) {
+      if (!bot.solid(x, y, z)) continue;
+      const isDirt = bot.at(x, y, z) === 'minecraft:dirt';
+      if (firstAny < 0) firstAny = y;
+      if (!isDirt && firstBuild < 0) firstBuild = y;
+      cells.push([y, isDirt]);
+    }
+    if (firstAny >= 0) cols.push({ x, z, firstAny, firstBuild, cells });
+  }
+  const bs = cols.filter(c => c.firstBuild >= 0).map(c => c.firstBuild);
+  const q = (a, p) => a.slice().sort((x, y) => x - y)[Math.floor((a.length - 1) * p)];
+  console.log(`建筑起点 y: min=${Math.min(...bs)} p50=${q(bs, .5)} p90=${q(bs, .9)} max=${Math.max(...bs)}`);
+  console.log(`⇒ 土墩只能吸收 ${Math.min(...bs)} 格起伏`);
+
+  console.log(`\n=== §13.3 各 biome 在 ${SX}×${SZ} 纯 biome 窗内的 span ===`);
+  const SEEDS = [1, 7, 42, 123, 2024, 31337, 555, 90210];
+  const byBiome = new Map();
+  for (const seed of SEEDS) {
+    for (let ox = -1200; ox <= 1200; ox += 24) for (let oz = -1200; oz <= 1200; oz += 24) {
+      const b = getBiome(ox + SX / 2, oz + SZ / 2, seed);
+      let mn = 1e9, mx = -1e9, same = true;
+      for (let x = 0; x < SX && same; x += 2) for (let z = 0; z < SZ; z += 2) {
+        if (getBiome(ox + x, oz + z, seed) !== b) { same = false; break; }
+        const h = generateHeight(ox + x, oz + z, seed);
+        if (h < mn) mn = h; if (h > mx) mx = h;
+      }
+      if (!same) continue;
+      if (!byBiome.has(b)) byBiome.set(b, []);
+      byBiome.get(b).push(mx - mn);
+    }
+  }
+  console.log('biome     窗口数   p10  p50  p90  max   span<=3  span<=6');
+  for (const [b, arr] of [...byBiome].sort((a, c) => c[1].length - a[1].length)) {
+    const l3 = arr.filter(v => v <= 3).length / arr.length * 100;
+    const l6 = arr.filter(v => v <= 6).length / arr.length * 100;
+    console.log(`${b.padEnd(9)}${String(arr.length).padStart(6)}  ${String(q(arr, .1)).padStart(4)} ${String(q(arr, .5)).padStart(4)} ${String(q(arr, .9)).padStart(4)} ${String(q(arr, 1)).padStart(5)}   ${l3.toFixed(1).padStart(5)}%  ${l6.toFixed(1).padStart(5)}%`);
+  }
+
+  console.log(`\n=== §13.4 三档落地方案（10 seed）===`);
+  console.log(`干燥判据用真实 SEA_Y=${SEA_Y}（☠️ 拍个 8 会把窗口偏向平地）`);
+  const S2 = [1, 7, 42, 123, 2024, 31337, 555, 90210, 11726175, 8888];
+  const agg = { A: [0, 0, 0], B: [0, 0, 0], C: [0, 0, 0] };
+  let cnt = 0;
+  console.log('seed      落点          span | A:p75 露空/埋建筑/埋土 | B:min | C:逐列墩');
+  for (const seed of S2) {
+    let w = null;
+    for (let ox = -900; ox <= 900 && !w; ox += 19) for (let oz = -900; oz <= 900 && !w; oz += 23) {
+      let ok = true; const hs = [];
+      for (let x = 0; x < SX && ok; x += 2) for (let z = 0; z < SZ; z += 2) {
+        if (getBiome(ox + x, oz + z, seed) !== 'FOREST') { ok = false; break; }
+        const h = generateHeight(ox + x, oz + z, seed);
+        if (h <= SEA_Y) { ok = false; break; }
+        hs.push(h);
+      }
+      if (ok && hs.length) w = { ox, oz, span: Math.max(...hs) - Math.min(...hs) };
+    }
+    if (!w) { console.log(`${String(seed).padEnd(9)} 无纯 FOREST 干燥窗`); continue; }
+    const HH = (x, z) => generateHeight(w.ox + x, w.oz + z, seed);
+    const all = [];
+    for (let x = 0; x < SX; x++) for (let z = 0; z < SZ; z++) all.push(HH(x, z));
+    const p75 = q(all, .75), mn = Math.min(...all);
+    const fixed = (base) => {
+      let fl = 0, bb = 0, bd = 0;
+      for (const c of cols) {
+        const g = HH(c.x, c.z);
+        if (base + c.firstAny > g + 1) fl++;
+        for (const [y, isDirt] of c.cells) if (base + y <= g) { if (isDirt) bd++; else bb++; }
+      }
+      return [fl, bb, bd];
+    };
+    let pier = 0, cbb = 0;
+    for (const c of cols) {
+      const g = HH(c.x, c.z);
+      const base = g + 1 - c.firstAny;
+      for (const [y, isDirt] of c.cells) if (base + y <= g && !isDirt) cbb++;
+      const gap = (p75 + c.firstAny) - (g + 1);
+      if (gap > 0) pier += gap;
+    }
+    const a = fixed(p75), b = fixed(mn), c = [0, cbb, pier];
+    for (const [k, v] of [['A', a], ['B', b], ['C', c]]) agg[k] = agg[k].map((x, i) => x + v[i]);
+    cnt++;
+    const f = (t) => t.map(x => String(x).padStart(5)).join('/');
+    console.log(`${String(seed).padEnd(9)} ${`(${w.ox},${w.oz})`.padEnd(13)} ${String(w.span).padStart(4)} | ${f(a)} | ${f(b)} | ${f(c)}`);
+  }
+  if (cnt) {
+    console.log(`\n${cnt} seed 均值:`);
+    for (const k of ['A', 'B', 'C']) console.log(`  ${k}: 露空 ${(agg[k][0] / cnt).toFixed(0)} / 埋建筑 ${(agg[k][1] / cnt).toFixed(0)} / 第三项 ${(agg[k][2] / cnt).toFixed(0)}`);
+  }
+  console.log(`\n=== §13.5 原版 worldgen 选址 ===`);
+  for (const f of execFileSync('unzip', ['-Z1', jp, 'data/ars_nouveau/worldgen/structure/*'], { maxBuffer: 1 << 24 })
+    .toString().split('\n').filter(x => x.endsWith('.json'))) {
+    const j = JSON.parse(execFileSync('unzip', ['-p', jp, f], { maxBuffer: 1 << 24 }).toString());
+    console.log(`${path.basename(f).padEnd(28)} biomes=${j.biomes} step=${j.step} adapt=${j.terrain_adaptation} heightmap=${j.project_start_to_heightmap}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+const CMDS = { fetch: fetchJars, blocks: classifyBlocks, textures: probeTextures, struct: probeStruct, veg: probeVeg, license: probeLicense, groups: probeGroups, buildings: probeBuildings, shape: probeShape, census: probeCensus, wilden: probeWilden };
 const arg = process.argv[2] || 'all';
 if (arg === 'all') {
   for (const k of ['census', 'blocks', 'textures', 'struct', 'veg', 'groups', 'buildings']) {
