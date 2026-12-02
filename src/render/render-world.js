@@ -282,13 +282,63 @@ export class RenderWorld {
     bm.deleteGeometry(id);
   }
 
-  /** 从 SectionGeomData 构造 three BufferGeometry（flat 属性，M0 bench 验证的快路径格式） */
+  /**
+   * 从 SectionGeomData 构造 three BufferGeometry（flat 属性，M0 bench 验证的快路径格式）。
+   *
+   * ⚠️ **必须顺带算好 boundingBox/boundingSphere**（性能优化，2026-12-02）：
+   * 不挂的话 `setGeometryAt` 会把 `geometryInfo.boundingSphere` 置 null
+   * （three.core.js:26761），于是**每次视锥剔除**都要 `getBoundingSphereAt` 现场
+   * 两遍逐顶点重算（先 expandByPoint 求 AABB，再逐顶点 distanceToSquared）。
+   * trace 实测 **402.8ms / 23.85s**（主 pass 229.2 + 反射 pass 173.6），
+   * 占主线程 JS 忙时 8.2% —— 而这里上传时算一次就够。
+   *
+   * ⚠️ **语义必须与 three 逐位一致**，否则剔除结果变化 ⇒ 该画的没画（透天空）
+   * 或不该画的画了（drawCalls 破冻结门）。三条照抄 three.core.js:26931-27010：
+   *   ① AABB 逐顶点紧致 min/max（**不得**用 section 的 16³ 立方体代替）；
+   *   ② 球心 = **AABB 中心** `(min+max)/2`，不是顶点重心；
+   *   ③ 半径 = sqrt(到球心的**最大**顶点距)，不是 AABB 半对角线（后者更大）。
+   * 判据在 `test-render-world.html`：把 `geometryInfo` 的 bounds 临时置 null 逗 three
+   * 自己重算，与本函数的产物逐位（===，无容差）比对。
+   *
+   * ⚠️ 运算顺序也是载荷性的：`dx*dx + dy*dy + dz*dz` 与 `Math.max` 逐顶点累积
+   * 必须与 `Vector3.distanceToSquared` 同形，否则浮点残渣会让逐位判据 FAIL。
+   * instance 矩阵只有平移（`_setInstanceMatrix`）⇒ 无缩放，局部球与世界球半径相同。
+   */
   _toGeometry(geomData) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(geomData.positions, 3));
     g.setAttribute('uv', new THREE.BufferAttribute(geomData.uvs, 2));
     g.setAttribute('packed', new THREE.BufferAttribute(geomData.packed, 1));
     g.setIndex(new THREE.BufferAttribute(geomData.indices, 1));
+    const pos = geomData.positions;
+    const n = geomData.vertexCount;
+    if (n > 0) {
+      let minX = Infinity; let minY = Infinity; let minZ = Infinity;
+      let maxX = -Infinity; let maxY = -Infinity; let maxZ = -Infinity;
+      for (let i = 0; i < n; i++) {
+        const o = i * 3;
+        const x = pos[o]; const y = pos[o + 1]; const z = pos[o + 2];
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (z < minZ) minZ = z;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+        if (z > maxZ) maxZ = z;
+      }
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+      const cz = (minZ + maxZ) * 0.5;
+      let maxRadiusSq = 0;
+      for (let i = 0; i < n; i++) {
+        const o = i * 3;
+        const dx = cx - pos[o]; const dy = cy - pos[o + 1]; const dz = cz - pos[o + 2];
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > maxRadiusSq) maxRadiusSq = d2;
+      }
+      g.boundingBox = new THREE.Box3(
+        new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, maxY, maxZ));
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), Math.sqrt(maxRadiusSq));
+    }
     return g;
   }
 

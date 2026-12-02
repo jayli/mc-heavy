@@ -136,6 +136,117 @@
     check('grow: 扩容后渲染不抛错', renderError === null);
     if (typeof tiny.dispose === 'function') tiny.dispose();
 
+    // ── bounds 预计算（性能优化，2026-12-02）────────────────────────────────
+    // 背景：`_toGeometry` 原来不挂 boundingBox/boundingSphere ⇒ `setGeometryAt` 把
+    // `geometryInfo.boundingSphere` 置 null ⇒ 每次视锥剔除（`onBeforeRender`）都要
+    // `getBoundingSphereAt` 现场**两遍逐顶点**重算。trace 实测 402.8ms / 23.85s
+    // （主 pass 229.2 + 反射 pass 173.6），占主线程 JS 忙时 8.2%。
+    //
+    // ⚠️ **参照实现刻意不复制 three 的算法**：把 `geometryInfo.boundingSphere/Box`
+    // 临时置 null，让 `getBoundingSphereAt` 走它自己的惰性重算分支，读出来的就是
+    // **优化前那条路径的真实产物**。两侧因此不共用任何假设 —— 若实现里球心取重心
+    // 而非 AABB 中心、或半径取半对角线而非最大顶点距，这里必然逐位不等。
+    // （docs/testing-policy.md §2.6 ⑤/⑥：断言不得描述想象中的世界、对照不得共用错误假设。）
+    const boundsProbe = new RenderWorld({ scene, atlasTexture: texture, viewDistance: 2 });
+    /** 读「预计算值」与「three 惰性重算值」，逐位比对。@returns {{n:number,bad:string[]}} */
+    const compareBounds = (rw, channel) => {
+      const bm = rw.meshes[channel];
+      const gotBox = new THREE.Box3(); const gotSphere = new THREE.Sphere();
+      const refBox = new THREE.Box3(); const refSphere = new THREE.Sphere();
+      const bad = []; let n = 0;
+      for (const slot of rw.slotMap.values()) {
+        if (slot.channel !== channel) continue;
+        const info = bm._geometryInfo[slot.geometryId];
+        // ① 预计算值（实现挂上去的）
+        bm.getBoundingBoxAt(slot.geometryId, gotBox);
+        bm.getBoundingSphereAt(slot.geometryId, gotSphere);
+        // ② 参照值：清缓存 → three 自己重算
+        const savedBox = info.boundingBox; const savedSphere = info.boundingSphere;
+        info.boundingBox = null; info.boundingSphere = null;
+        bm.getBoundingSphereAt(slot.geometryId, refSphere);   // 内部会先重算 box
+        bm.getBoundingBoxAt(slot.geometryId, refBox);
+        info.boundingBox = savedBox; info.boundingSphere = savedSphere;
+        n++;
+        // 逐位（===，不给容差）：同一份 positions、同样的浮点运算 ⇒ 必须完全相同
+        if (gotBox.min.x !== refBox.min.x || gotBox.min.y !== refBox.min.y || gotBox.min.z !== refBox.min.z
+          || gotBox.max.x !== refBox.max.x || gotBox.max.y !== refBox.max.y || gotBox.max.z !== refBox.max.z) {
+          bad.push(`slot${slot.geometryId} box`);
+        }
+        if (gotSphere.center.x !== refSphere.center.x || gotSphere.center.y !== refSphere.center.y
+          || gotSphere.center.z !== refSphere.center.z || gotSphere.radius !== refSphere.radius) {
+          bad.push(`slot${slot.geometryId} sphere got r=${gotSphere.radius} ref r=${refSphere.radius}`);
+        }
+      }
+      return { n, bad };
+    };
+
+    // ① 真实 mesher 产物（不是手搓 quad —— 手搓的规则立方体会让「球心取重心」也恰好相等）
+    boundsProbe.uploadSection(0, 1, 0, 'opaque', meshData.opaque, 1);
+    const realCmp = compareBounds(boundsProbe, 'opaque');
+    check('bounds: 真实 section 有可比对 slot（防恒真）', realCmp.n > 0);
+    check(`bounds: 预计算 box/sphere 与 three 惰性重算逐位相同（真实 mesher，${realCmp.n} slot）`,
+      realCmp.bad.length === 0);
+    if (realCmp.bad.length) results.errors.push('bounds 明细: ' + realCmp.bad.slice(0, 4).join(' | '));
+
+    // ② 非对称几何：AABB 中心 ≠ 顶点重心，能判别「球心取错」
+    //    顶点集中在角落 ⇒ 重心偏移，而 AABB 中心仍在 (0.5,0.5,0.5)
+    const skewData = {
+      positions: new Float32Array([
+        0, 0, 0, 0.1, 0, 0, 0, 0.1, 0, 0, 0, 0.1,   // 四顶点挤在原点附近
+        3, 2, 1,                                    // 一个远角顶点撑开 AABB
+      ]),
+      uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1, 0.5, 0.5]),
+      packed: new Uint32Array([0, 0, 0, 0, 0]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3, 0, 1, 4]),
+      vertexCount: 5,
+      indexCount: 9,
+    };
+    boundsProbe.uploadSection(7, 2, 3, 'opaque', skewData, 1);
+    const skewCmp = compareBounds(boundsProbe, 'opaque');
+    check(`bounds: 非对称几何（AABB 中心 ≠ 顶点重心）逐位相同（${skewCmp.n} slot）`,
+      skewCmp.bad.length === 0);
+    if (skewCmp.bad.length) results.errors.push('bounds 非对称明细: ' + skewCmp.bad.slice(0, 4).join(' | '));
+
+    // ③ setGeometryAt 增量替换路径：几何变了 bounds 必须跟着变（不得残留旧值）
+    // ⚠️ **必须先铺一个预留足够大的几何**：`uploadSection` 只在
+    //    `vertexCount ≤ reservedV && indexCount ≤ reservedI` 时走 setGeometryAt，
+    //    否则 delete+add 重建 slot。skew 只有 5 顶点/9 索引（reserved 7/12），
+    //    直接拿真实 section（上千顶点）去换会走重建路径 ⇒ **根本测不到
+    //    setGeometryAt**（实测先踩：该用例在 RED 阶段就 FAIL，而惰性重算本该算对）。
+    //    故先用真实 section 占位（reserved 大），再换成小几何 ⇒ 必然走增量路径。
+    boundsProbe.uploadSection(9, 2, 3, 'opaque', meshData.opaque, 1);
+    const replaceSlot = boundsProbe.slotMap.get('9,2,3,opaque');
+    const gidBefore = replaceSlot.geometryId;
+    boundsProbe.uploadSection(9, 2, 3, 'opaque', quadData, 2);
+    // 前提断言：真的走了增量路径（geometryId 不变）—— 否则下一条是无效判据
+    check('bounds: 增量替换真的走了 setGeometryAt（geometryId 不变）',
+      boundsProbe.slotMap.get('9,2,3,opaque').geometryId === gidBefore);
+    const afterReplace = new THREE.Box3();
+    boundsProbe.meshes.opaque.getBoundingBoxAt(gidBefore, afterReplace);
+    // ⚠️ quadData 是**平面** quad（z 恒 0）⇒ max.z 必须是 0 不是 1。
+    //    初版写 `max.z === 1` 是凭想象（实测 min=0,0,0 max=1,1,0）——
+    //    testing-policy §2.6 ⑤：断言必须先在真实数据上跑一次再定。
+    //    判据意图不变：box 必须跟随新几何，而不是残留真实 section 的范围。
+    check('bounds: setGeometryAt 替换后 box 跟随新几何（quad 实测 0..1 × 0..1 × z=0）',
+      afterReplace.min.x === 0 && afterReplace.min.y === 0 && afterReplace.min.z === 0
+      && afterReplace.max.x === 1 && afterReplace.max.y === 1 && afterReplace.max.z === 0);
+    const replaceCmp = compareBounds(boundsProbe, 'opaque');
+    check('bounds: 替换后仍与 three 重算逐位相同', replaceCmp.bad.length === 0);
+
+    // ④ 负坐标 section（世界无边界，负 column 是常态）
+    boundsProbe.uploadSection(-5, 1, -9, 'opaque', meshData.opaque, 1);
+    const negCmp = compareBounds(boundsProbe, 'opaque');
+    check('bounds: 负坐标 section 逐位相同', negCmp.bad.length === 0);
+
+    // ⑤ 预计算必须真的挂上了（否则上面全部会因「两侧都走惰性重算」而恒真）
+    //    判据：`_toGeometry` 的产物自带 bounds —— 这是本次改动的**唯一可观测差异**
+    const probeGeom = boundsProbe._toGeometry(meshData.opaque);
+    check('bounds: _toGeometry 产物自带 boundingBox（改动落地判据，防两侧同走惰性重算）',
+      probeGeom.boundingBox !== null);
+    check('bounds: _toGeometry 产物自带 boundingSphere', probeGeom.boundingSphere !== null);
+
+    if (typeof boundsProbe.dispose === 'function') boundsProbe.dispose();
+
     renderer.dispose();
     renderer.domElement.remove();
     window.__RENDER_WORLD_RESULTS__ = results;
