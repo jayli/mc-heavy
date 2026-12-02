@@ -7,9 +7,58 @@ import * as THREE from 'three';
 import { WEAPONS, WEAPON_IDS } from '../player/weapons/weapon-catalog.js';
 import { VIEW_BOB } from './view-bob-config.js';
 
+/**
+ * 近战视图缩放（v3.68，用户 2026-12-02）—— 整条相机空间链绕眼睛均匀缩到 **0.15**。
+ *
+ * 与 v3.60 手臂那轮同构（`ARM_VIEW_SCALE`，设计稿
+ * `docs/superpowers/specs/2026-11-30-view-arm-scale-design.md`）：
+ * 透视投影对绕眼睛的均匀缩放恒等（`x/(−z)` 与 `y/(−z)` 里 s 上下相消）
+ * ⇒ `proj(S(s)·M·v) ≡ proj(M·v)`，**屏幕逐像素不变**而世界占位按 s 线性缩小。
+ *
+ * ## 为何需要它（实测，真实几何 384 顶点）
+ *
+ * 剑的世界占位比手臂大得多：静止时最远端离眼睛 **1.574 格**（手臂 1.209），
+ * 挥砍峰值 **3.772 格**；而玩家 AABB 半宽只有 **0.3**（`physics.js` `PLAYER_WIDTH=0.6`）
+ * ⇒ 贴墙站着就有 **1.274 格**埋在墙里，挥砍时 **3.472 格**。
+ * v3.60 那轮的真实游戏页探针已测到「剑贴墙时 0 px」（整把被墙面裁没），
+ * 当时按用户裁定只处理手臂，本轮补上。
+ *
+ * ## 档位表（全状态扫描 5863 状态 × 384 顶点 = 2251392 采样点）
+ *
+ * | s | 静止穿模 | 全程最大穿模 | 近平面最小余量 |
+ * |---|---|---|---|
+ * | 1（原值） | 1.2739 | 3.4721 | 0.68126 |
+ * | 0.35（手臂同档） | 0.2508 | 1.0203 | 0.17344 |
+ * | 0.2 | 0.0148 | 0.4544 | 0.05625 |
+ * | **0.15** | **0** | **0.2658** | **0.01719** |
+ * | 0.13 | 0 | 0.1904 | 0.00156 |
+ * | 0.12 | 0 | 0.1527 | **−0.00625（被近平面切）** |
+ *
+ * ☠️☠️ **首轮推荐 0.12 已被实测推翻**：那个余量只算了**静止姿态**，
+ * 漏了挥砍起手与举剑中途。全状态下最近端来自 **el13 零厚刃光薄片**，
+ * 出现在 `swing=0 + draw≈0.9`；fov≥73 时 0.12 有 **930 个顶点采样**落在 near 内。
+ * 0.15 在 fov 60/73/90/100 四档下窗内被切顶点均为 **0**。
+ *
+ * ☠️ **必须整条链一起缩（含步态 bob 与挥砍矩阵），不能只缩几何**：
+ * 只缩 `scale` 会让剑跑位、只缩 `position` 会让剑 giant 化（手臂那轮实测
+ * 556.8 px / 46874 px）。本轮同口径实测：正确实现屏幕偏差 **7.2e-13 px**。
+ *
+ * ⚠️ **只作用于近战（`weapon.melee`）**：三把枪的分支逐位不变（用户只要求剑）。
+ * KV-9 走独立的 `carbine-view.js`，不经本文件。
+ * ⚠️ **catalog 的 transform / swingPivot / swing.* 与几何、UV、贴图全部不动**：
+ * 缩放只落在姿态矩阵（同手臂那轮「几何与 UV 不许跟着改」）。
+ * ⚠️ **改这个值前先跑 `test-sword-view-scale.js` 的近平面余量与穿模两条扫描判据**。
+ */
+export const MELEE_VIEW_SCALE = 0.15;
+
 /** 逐帧复用的临时对象（步态 bob 用，禁止在 update 里 new） */
 const _bobT = new THREE.Matrix4();
 const _bobR = new THREE.Matrix4();
+/** 视图缩放的临时对象（v3.68）—— 同样禁止在 update 里 new */
+const _scalePos = new THREE.Vector3();
+const _scaleQuat = new THREE.Quaternion();
+const _scaleVec = new THREE.Vector3();
+const _scaleM = new THREE.Matrix4();
 
 /**
  * 近战挥砍曲线（v2.70：只有「扫向准心 + 收回」两段，且**纯平移、不旋转**）。
@@ -186,7 +235,9 @@ export class ViewWeapon {
       const M = new THREE.Matrix4().makeTranslation(shift, 0, 0)
         .multiply(dR).multiply(baseM).multiply(new THREE.Matrix4().makeTranslation(c.x, c.y, c.z));
       this._applyBob(M, bobPhase, bobAmp);
-      M.decompose(this.node.position, this.node.quaternion, this.node.scale);
+      // 视图缩放（v3.68）：**相机空间最外层**均匀缩放，等价于 `M ← S(s)·M`。
+      // bob 已在上面叠进 M ⇒ 一并缩到（漏掉 bob 会让跑动时剑漂移）。
+      this._applyViewScale(M);
       return;
     }
     this.node.position.set(px, py - drawOffset, pz + this._recoil);
@@ -202,6 +253,29 @@ export class ViewWeapon {
       this.node.position.applyMatrix4(_bobT);
       this.node.rotateZ(Math.sin(bobPhase) * VIEW_BOB.roll * bobAmp);
     }
+    // 视图缩放（v3.68）：静止分支也要缩，否则「站着不穿模、一挥就穿」。
+    // 姿态已写进 node ⇒ 先 compose 回矩阵再走同一个缩放入口（两条分支共用一份 s）。
+    _scaleM.compose(this.node.position, this.node.quaternion, this.node.scale);
+    this._applyViewScale(_scaleM);
+  }
+
+  /**
+   * 把相机空间姿态矩阵均匀缩到 `MELEE_VIEW_SCALE` 并写回节点（v3.68）。
+   *
+   * 透视下 `proj(S·M·v) ≡ proj(M·v)` ⇒ 屏幕逐像素不变，而世界占位按 s 缩小。
+   *
+   * ⚠️ **位置与 scale 必须同乘 s、旋转不动**：只乘 scale 会让剑跑位，
+   * 只乘 position 会让它 giant 化（手臂那轮实测 556.8 px / 46874 px）。
+   * decompose 后同乘即 `S·M` 的精确分解（均匀缩放与旋转可交换）。
+   *
+   * ⚠️ **每帧零分配**：用模块级临时对象（同 `_bobT` / `_bobR` 口径）。
+   */
+  _applyViewScale(m) {
+    const s = MELEE_VIEW_SCALE;
+    m.decompose(_scalePos, _scaleQuat, _scaleVec);
+    this.node.position.copy(_scalePos).multiplyScalar(s);
+    this.node.quaternion.copy(_scaleQuat);
+    this.node.scale.copy(_scaleVec).multiplyScalar(s);
   }
 
   /**

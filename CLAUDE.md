@@ -249,6 +249,7 @@ npm run validate:weapon-assets
 | **梯子 / 附着类方块的放置** | `pitfalls.md`「附着类方块的放置」节 + roadmap v3.58 + `src/player/attach-ray.js` 文件头。⚠️ 梯子要的是「沿视线第一个**实心**方块的侧面」，**不能复用主射线 `target.prevPos`**（它会命中藤蔓）也不能复用 `scanPlaceCells`；梯子的墙判据是 `isSolid`、**火把仍是 `isOpaque`**，两处刻意不同 |
 | **KV-9 卡宾枪 / 曳光 / 换弹 / 弹壳** | `specs/2026-11-22-kv9-carbine-and-storm-lighting-design.md` + `pitfalls.md` 短命特效节 + 上游 `~/jaylli/bj-shooting-game/night-heron-src/src/game/weapon.js` |
 | **第一人称手臂 / 挖块碎片 / 奔跑晃动** | `specs/2026-11-27-opuscraft-dig-fx-and-view-arm-design.md` + `pitfalls.md`「第一人称视图模型」节 + 上游 `~/jaylli/OpusCraft`（`render/handRenderer.ts` / `textures/skin.ts`）。⚠️ 三个视图模型的步态幅度唯一权威在 `render/view-bob-config.js`；手臂几何/UV 在 three-free 的 `render/view-arm-data.js` |
+| **视图模型穿模（手臂 / 剑的视图缩放）** | `specs/2026-11-30-view-arm-scale-design.md`（手臂 s=0.35）+ `specs/2026-12-02-sword-view-scale-design.md`（剑 s=0.15）。☠️ 档位必须扫**挥砍×举剑中途×bob** 三维（只扫静止会给出偏乐观的近平面余量，剑首轮 0.12 就是这么错的）；☠️ 「屏幕逐像素不变」的 A/B **背景必须无遮挡**（站地面时剑与地形边缘重叠，IoU 只 0.45；抬到高空后 0.9985）—— 改变遮挡关系正是缩放的目的 |
 | **地形多样性（OpusCraft 候选）** | `docs/opuscraft-terrain-migration-survey.md`（2026-11-27，含成本/形态/选址/可走性实测）—— 与 Tectonic 那份是同一 Epic 的两个候选上游 |
 | **雨天光影档 / 持续雨 / 湿地面 / 后处理** | 同上设计稿 §10~§11 + `pitfalls.md`「雨雾光栅扫描与湿地面地下透射」「屏幕竖纹粗糙与关档后雨声残留」两节 + `src/render/rain-shelter.js`（遮挡权威）+ `src/render/ground-reflect-config.js`（**湿地面必须独立 pass**：海平面镜面在几何上不可能正确）。⚠️ **远景雨幕已整层移除**（MSAA 不能替代 FXAA，柱面细丝必走样）—— 不要凭直觉补齐 |
 | 面板 / HUD / 小地图 / 音效 | roadmap「面板与 UI」「渲染分辨率档位」段 + `plans/2026-10-29-minimap.md` |

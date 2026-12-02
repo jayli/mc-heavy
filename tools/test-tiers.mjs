@@ -250,6 +250,8 @@ export const UNIT_NODE_SAFE = [
   'test-tarn-terrain.js', 'test-tarn-zone-gen.js', 'test-tarn-zone.js', 'test-terrain.js',
   'test-tnt-chain.js', 'test-turret-top-bake.js', 'test-vegetation-leaves.js', 'test-vegetation.js',
   'test-view-bob.js', 'test-view-bob-wiring.js', 'test-water-reflect.js', 'test-water-reflect-height.js', 'test-weapons.js', 'test-world-editor.js', 'test-zombie-behavior.js',
+  // v3.68 近战剑视图缩放：真实剑几何 + 纯矩阵运算（无 DOM/贴图）⇒ Node 可跑
+  'test-sword-view-scale.js',
   'test-zombie-model.js', 'test-zombie-pathfinder.js', 'test-zombies.js',
   'test-soldier-config.js', 'test-soldier-shooting.js', 'test-soldier-agent.js', 'test-soldier-system.js', 'test-soldier-render.js',
   // C 键落点的连通空间判据（用户 2026-11-27）—— three-free 纯函数 + 真实地形，Node 可跑

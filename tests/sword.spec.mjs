@@ -519,6 +519,13 @@ test.describe('近战剑（v2.65）', () => {
     });
 
     const dist = (f) => Math.hypot(f.tip[0] - m.rest.tip[0], f.tip[1] - m.rest.tip[1]);
+    // ⚠️ **世界量按视图缩放折算（v3.68）**：剑的整条相机空间链缩到 0.15
+    //（`MELEE_VIEW_SCALE`，用户 2026-12-02）⇒ 剑尖的世界前探量也按 s 缩，
+    // 而**屏幕上的挥砍幅度逐像素不变**（下面 >300px / >80px / >300px 三条原样保留）。
+    // 这里改的是**口径**而不是松紧度：新阈 0.12 = 旧阈 0.8 × 0.15，
+    // 与实测值的比例同档（旧：阈/实测 = 0.8/1.85 = 43%；新：0.12/0.277 = 43%）。
+    // 同 v3.60 手臂那轮 `SWING_FORWARD_MIN` 0.15→0.05 的处理。
+    const SWORD_VIEW_SCALE = 0.15;
     // ⚠️ 分界点必须读 catalog 的 `strikeEnd`，不能硬编码 —— 曾经写死 0.55，
     // 用户把 strikeEnd 调到 0.65 后，0.60 帧仍在劈出段却被当成收回段 ⇒ 误报「收回不单调」。
     const split = m.strikeEnd;
@@ -529,8 +536,8 @@ test.describe('近战剑（v2.65）', () => {
     const deepest = m.frames.reduce((a, f) => (f.tipZ < a.tipZ ? f : a), m.rest);
     const forwardBy = m.rest.tipZ - deepest.tipZ;
     expect(forwardBy, `剑尖最远 tipZ=${deepest.tipZ.toFixed(2)} 相对静止 ${m.rest.tipZ.toFixed(2)} `
-      + `只前进了 ${forwardBy.toFixed(2)} 格，必须 > 0.8（向前挥刀，不是屏幕内摆动）`)
-      .toBeGreaterThan(0.8);
+      + `只前进了 ${forwardBy.toFixed(3)} 格，必须 > ${0.8 * SWORD_VIEW_SCALE}（向前挥刀，不是屏幕内摆动）`)
+      .toBeGreaterThan(0.8 * SWORD_VIEW_SCALE);
     // ② 两段：前段单调劈出、后段单调收回、末帧归位、只有 1 个位移峰
     for (let i = 1; i < out.length; i++) {
       expect(dist(out[i]), `前段 p=${out[i].p} 位移必须大于前一帧（单调劈出）`)
@@ -1026,5 +1033,303 @@ test.describe('近战剑（v2.65）', () => {
     expect(result.afterFlash, '命中必须置红闪').toBeGreaterThan(result.beforeFlash);
     expect(result.moved, '命中必须击退飞龙').toBeGreaterThan(0.01);
     expect(result.effectType).toBe('melee-hit');
+  });
+
+  /**
+   * Tier 4：剑缩放后**屏幕呈现逐像素不变**（v3.68，单变量 A/B）。
+   *
+   * 用户 2026-12-02：「让持剑的视觉效果保持完全一样的前提下，做和原来手臂的
+   * 缩小处理一样的处理」—— 与 v3.60 手臂那轮同一条不变式。
+   *
+   * ## 判据：同一页面、同一姿态，**只改 node 的 position/scale**
+   *
+   * A = 缩放态（s=0.15）；B = 还原成 s=1（position ÷ s、scale ÷ s，旋转不动）。
+   * 两侧各取「有剑 / 藏剑」差分得剑体掩膜，比 IoU 与重心。
+   *
+   * ☠️☠️ **噪声底必须先量**（手臂那轮的教训）：同姿态重复取样的 IoU 必须先达 1，
+   * 否则 A/B 的 IoU 与噪声完全重叠 ⇒ 零判别力。全套冻结：
+   *   · URL 带 `ambient=0&weather=clear&shadows=0&reflect=0&skybox=0&stats=0`；
+   *   · `setInterval` 钉 `physics.pos` + yaw/pitch（只写一次会被物理重新推进）；
+   *   · 冻 `viewBob.update` / `_stepLift.update`；海面喂 dt=0、昼夜 update 空转。
+   *
+   * ☠️☠️ **玩家必须抬到高空**（本轮实测新增）：站在地面时剑体与地形边缘重叠，
+   * 深度关系一变就会让「剑遵住地形 / 地形遵住剑」的像素翻转 —— 实测挥砍中段
+   * 在地面背景下 IoU 只 0.45（3927 px 差），抬到 +120 格后同一姿态 IoU 0.9985。
+   * 那不是缩放缺陷，而是**判据选错了背景**：缩放就是要改遮挡关系（那是目的），
+   * 所以「屏幕恒等」必须在**无遮挡背景**下量。
+   *
+   * ☠️ **不得直写 `state.swingProgress`**（它是 getter 派生量），要写 `_swingElapsed`；
+   * 且采样姿态要避开「剑完全出屏」的相位（实测 p≈0.25~0.35 时剑在屏底外，
+   * 两侧都空 ⇒ IoU 记 0，那是夹具选错而不是缺陷）。
+   */
+  test('Tier 4：剑缩放后屏幕呈现逐像素不变（v3.68 单变量 A/B）', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto('/?seed=12345&vd=2&shadows=0&reflect=0&ambient=0&weather=clear&stats=0&skybox=0');
+    await waitWorldReady(page);
+    const r = await page.evaluate(async () => {
+      const g = window.__MC_GAME__;
+      await g.selectWeapon('sword');
+      await new Promise((res) => setTimeout(res, 1200));
+      const pl = g.player;
+      g.setVisualStyle('noon');
+      for (const el of document.querySelectorAll('#hud-root > *, #crosshair, #settings-btn')) el.style.display = 'none';
+      const p = pl.physics.pos;
+      // 抬到高空：背景只剩天空 ⇒ 剑体与地形零重叠（见用例头）
+      const px = p.x; const py = p.y + 120; const pz = p.z;
+      clearInterval(window.__SWORD_PIN__);
+      window.__SWORD_PIN__ = setInterval(() => {
+        pl.physics.pos.x = px; pl.physics.pos.y = py; pl.physics.pos.z = pz;
+        pl.physics.vel.x = 0; pl.physics.vel.y = 0; pl.physics.vel.z = 0;
+        pl.yaw = 0; pl.pitch = 0.35;
+      }, 16);
+      const froze = {};
+      if (pl.viewBob?.update) { pl.viewBob.update = () => {}; froze.bob = true; }
+      if (pl._stepLift?.update) { pl._stepLift.update = () => {}; froze.step = true; }
+      if (g.ocean?.update) { const o = g.ocean.update.bind(g.ocean); g.ocean.update = (c, dt) => o(c, 0); froze.ocean = true; }
+      if (g.dayNight?.update) { g.dayNight.update = () => {}; froze.day = true; }
+      pl.keys.clear();
+      await new Promise((res) => setTimeout(res, 2000));
+      const frame = () => new Promise((res) => requestAnimationFrame(res));
+      const grab = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const cv = g.renderer.domElement;
+        const c = document.createElement('canvas');
+        c.width = cv.width; c.height = cv.height;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(cv, 0, 0);
+        res({ w: c.width, h: c.height, d: ctx.getImageData(0, 0, c.width, c.height).data });
+      })));
+      const maskOf = (on, off) => {
+        const m = new Uint8Array(on.w * on.h);
+        let n = 0; let sx = 0; let sy = 0;
+        for (let y = 0; y < on.h; y++) {
+          for (let x = 0; x < on.w; x++) {
+            const i = (on.w * y + x) * 4;
+            const d = Math.abs(on.d[i] - off.d[i]) + Math.abs(on.d[i + 1] - off.d[i + 1])
+              + Math.abs(on.d[i + 2] - off.d[i + 2]);
+            if (d > 8) { m[on.w * y + x] = 1; n++; sx += x; sy += y; }
+          }
+        }
+        return { m, n, cx: n ? sx / n : 0, cy: n ? sy / n : 0 };
+      };
+      const cmp = (A, B) => {
+        let inter = 0; let onlyA = 0; let onlyB = 0;
+        for (let k = 0; k < A.m.length; k++) {
+          if (A.m[k] && B.m[k]) inter++;
+          else if (A.m[k]) onlyA++;
+          else if (B.m[k]) onlyB++;
+        }
+        const union = inter + onlyA + onlyB;
+        return {
+          // 两侧都空 ⇒ IoU 记 0（不是 1）：「没剑」不得被读成「完全一致」
+          iou: union ? inter / union : 0,
+          centroidGap: Math.hypot(A.cx - B.cx, A.cy - B.cy),
+          nA: A.n, nB: B.n, diffPx: onlyA + onlyB,
+        };
+      };
+      const vw = g.player.viewWeapon;
+      const node = vw.node;
+      const mask = async () => {
+        const on = await grab();
+        node.visible = false;
+        for (let i = 0; i < 4; i++) await frame();
+        const off = await grab();
+        node.visible = true;
+        for (let i = 0; i < 4; i++) await frame();
+        return maskOf(on, off);
+      };
+      // 背景噪声底：藏剑后连拍两张整帧
+      node.visible = false;
+      for (let i = 0; i < 4; i++) await frame();
+      const bg1 = await grab(); const bg2 = await grab();
+      let bgDiff = 0;
+      for (let i = 0; i < bg1.d.length; i += 4) {
+        const d = Math.abs(bg1.d[i] - bg2.d[i]) + Math.abs(bg1.d[i + 1] - bg2.d[i + 1])
+          + Math.abs(bg1.d[i + 2] - bg2.d[i + 2]);
+        if (d > 8) bgDiff++;
+      }
+      node.visible = true;
+      for (let i = 0; i < 4; i++) await frame();
+      // 缩放档位：**字面量写死**，不从 MELEE_VIEW_SCALE 派生（policy §2.7 第 7 类）
+      const S = 0.15;
+      const origUpdate = vw.update.bind(vw);
+      const sw = (await import('/src/player/weapons/weapon-catalog.js')).WEAPONS.sword;
+      const out = [];
+      for (const pose of [
+        { name: 'rest', swing: null, ph: 0, amp: 0 },
+        { name: 'swing0.05', swing: 0.05, ph: 0, amp: 0 },
+        { name: 'swing0.45', swing: 0.45, ph: 0, amp: 0 },
+        { name: 'swing0.8', swing: 0.8, ph: 0, amp: 0 },
+        { name: 'bob', swing: null, ph: 1.1, amp: 1 },
+      ]) {
+        vw._drawProgress = 1;
+        vw._swingDuration = sw.swingSeconds;
+        vw._swingElapsed = pose.swing === null ? Infinity : pose.swing * sw.swingSeconds;
+        origUpdate(0, { bobPhase: pose.ph, bobAmp: pose.amp });
+        // 冻住姿态写入（**不停帧循环** —— 停了 Worker 重网格不发布）
+        vw.update = () => {};
+        const sp = node.position.clone(); const ss = node.scale.clone();
+        for (let i = 0; i < 4; i++) await frame();
+        const noise = cmp(await mask(), await mask());
+        const A = await mask();
+        node.position.copy(sp).multiplyScalar(1 / S);
+        node.scale.copy(ss).multiplyScalar(1 / S);
+        node.updateMatrix(); node.updateMatrixWorld(true);
+        for (let i = 0; i < 4; i++) await frame();
+        const B = await mask();
+        node.position.copy(sp); node.scale.copy(ss);
+        node.updateMatrix(); node.updateMatrixWorld(true);
+        for (let i = 0; i < 4; i++) await frame();
+        const A2 = await mask();
+        vw.update = origUpdate;
+        out.push({ name: pose.name, noise, ab: cmp(A, B), ab2: cmp(A2, B) });
+      }
+      clearInterval(window.__SWORD_PIN__);
+      return { S, froze, bgDiff, scaleNow: node.scale.x, catalogScale: sw.transform.scale[0], out };
+    });
+
+    expect(r.scaleNow / r.catalogScale, '视图缩放须已生效（node.scale / catalog.scale）')
+      .toBeCloseTo(r.S, 6);
+    expect(r.froze.bob && r.froze.step && r.froze.ocean && r.froze.day,
+      '前提：四个动态源须都冻上').toBe(true);
+    expect(r.bgDiff, `背景噪声底须为 0（否则 A/B 不可信），实测 ${r.bgDiff} px`).toBe(0);
+    for (const p of r.out) {
+      /**
+       * ☠️ **噪声底不能钉「恒等于 1」**（本轮实测）：整批负载下同姿态重复取样
+       * 实测 IoU **0.99932 / 0.99987**（MSAA 边缘量子 + 高空云层的残余漂移），
+       * 而单跑时恒 1.000000 —— 钉等号会让它在负载下偶发假红。
+       *
+       * 改成**自校准**（同 sun-shadow 的 strength 0↔1 同帧 A/B 口径）：
+       *   ① 噪声底本身要有界（IoU > 0.999）—— 测量精度守卫，不干净时先报它；
+       *   ② **A/B 必须不比噪声底差**（容 0.002 的边缘量子）—— 这比固定阈更强：
+       *     它要求「缩放带来的差异 ≤ 测量噪声」，而不是「差异小于某个拍脑袋的数」。
+       * 判别力不降：两种半吊子实现实测 IoU **<0.5**，距噪声底六个数量级。
+       */
+      expect(p.noise.iou, `${p.name} 噪声底：同姿态重复取样须 IoU>0.999，实测 ${p.noise.iou}`)
+        .toBeGreaterThan(0.999);
+      expect(p.ab.nA, `${p.name} 前提：须有剑体像素`).toBeGreaterThan(2000);
+      expect(p.ab.iou, `${p.name} 缩放前后掩膜 IoU 须 >0.998，实测 ${p.ab.iou}`).toBeGreaterThan(0.998);
+      expect(p.ab.iou, `${p.name} A/B 须不比噪声底差（噪声 ${p.noise.iou}，A/B ${p.ab.iou}）`)
+        .toBeGreaterThan(p.noise.iou - 0.002);
+      expect(p.ab.centroidGap, `${p.name} 重心偏差须 <0.1px，实测 ${p.ab.centroidGap}`).toBeLessThan(0.1);
+      // 交替对照（A→B→A）：排除顺序效应
+      expect(p.ab2.iou, `${p.name} 交替回到 A 后 IoU 仍须 >0.998，实测 ${p.ab2.iou}`).toBeGreaterThan(0.998);
+      expect(p.ab2.iou, `${p.name} 交替回到 A 后也须不比噪声底差`)
+        .toBeGreaterThan(p.noise.iou - 0.002);
+    }
+  });
+
+  /**
+   * Tier 4：剑贴墙不被墙面裁掉（v3.68 视图缩放）。
+   *
+   * 用户 2026-12-02：「持剑也会跟前方的方块产生交叉……大大减少剑和前方方块的
+   * 碰撞交叉的概率」。
+   *
+   * ## 为何必须在真游戏页测
+   *
+   * 穿模是**剑与场景深度缓冲**的关系，Node 侧只能算几何、算不到「谁遮住谁」。
+   * 判据 = **同一姿态下只改玩家离墙远近**，数剑体的差分像素（on=有剑 / off=藏剑）。
+   *
+   * ## 缩放前的实测（v3.60 那轮的探针，seed 12345 石墙）
+   *
+   * 剑贴墙时 **0 px**（整把被墙面裁没）—— 当时按用户裁定只处理了手臂。
+   * 本轮 s=0.15 后静止前伸 **0.236 格** < 玩家半宽 0.3 ⇒ 贴墙站着零穿模。
+   *
+   * ⚠️ **阈取「离墙 0.2 格仍保留远处的九成以上」**：缺陷态是 0、缩放后是 100%；
+   * 取 90% 两侧都不贴线，且能抓「只缩了一点（s≥0.3）」的部分修复。
+   * ⚠️ **不能只判「贴墙时 > 0」**：那对「只缩到 s=0.9」也绿（残留 1.1 格穿模）。
+   */
+  test('Tier 4：剑贴墙不被墙面裁掉（v3.68 视图缩放：真游戏页差分像素）', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto('/?seed=12345&vd=2&shadows=0&reflect=0&ambient=0&weather=clear&stats=0&skybox=0');
+    await waitWorldReady(page);
+    const r = await page.evaluate(async () => {
+      const g = window.__MC_GAME__;
+      await g.selectWeapon('sword');
+      await new Promise((res) => setTimeout(res, 1200));
+      const pl = g.player;
+      g.setVisualStyle('noon');
+      for (const el of document.querySelectorAll('#hud-root > *, #crosshair, #settings-btn')) el.style.display = 'none';
+      if (g.ocean?.update) { const o = g.ocean.update.bind(g.ocean); g.ocean.update = (c, dt) => o(c, 0); }
+      if (g.dayNight?.update) g.dayNight.update = () => {};
+      if (pl.viewBob?.update) pl.viewBob.update = () => {};
+      if (pl._stepLift?.update) pl._stepLift.update = () => {};
+      const frame = () => new Promise((res) => requestAnimationFrame(res));
+      const grab = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const cv = g.renderer.domElement;
+        const c = document.createElement('canvas');
+        c.width = cv.width; c.height = cv.height;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(cv, 0, 0);
+        res(ctx.getImageData(0, 0, c.width, c.height).data);
+      })));
+      // 造一面石墙（玩家朝 −Z）
+      pl.setTestAim([0, 0, -1]);
+      await frame();
+      const p0 = pl.physics.pos;
+      const bx = Math.floor(p0.x);
+      const by = Math.floor(p0.y);
+      const wallZ = Math.floor(p0.z) - 3;
+      for (let dx = -3; dx <= 3; dx++) {
+        for (let dy = -1; dy <= 4; dy++) {
+          g.editor.setBlock({ x: bx + dx, y: by + dy, z: wallZ, id: g.registry.idOf('stone') });
+        }
+      }
+      await new Promise((res) => setTimeout(res, 900));
+      const wallFace = wallZ + 1;
+      const px = p0.x; const py = p0.y;
+      clearInterval(window.__SWORD_WALL_PIN__);
+      let gap = 3.0;
+      window.__SWORD_WALL_PIN__ = setInterval(() => {
+        pl.physics.pos.x = px; pl.physics.pos.y = py;
+        pl.physics.pos.z = wallFace + 0.3 + gap;   // 0.3 = 玩家 AABB 半宽
+        pl.physics.vel.x = 0; pl.physics.vel.y = 0; pl.physics.vel.z = 0;
+        pl.yaw = 0; pl.pitch = 0;
+      }, 16);
+      const vw = g.player.viewWeapon;
+      const node = vw.node;
+      const countSword = async () => {
+        const on = await grab();
+        node.visible = false;
+        for (let i = 0; i < 4; i++) await frame();
+        const off = await grab();
+        node.visible = true;
+        for (let i = 0; i < 4; i++) await frame();
+        let n = 0;
+        for (let i = 0; i < on.length; i += 4) {
+          const d = Math.abs(on[i] - off[i]) + Math.abs(on[i + 1] - off[i + 1]) + Math.abs(on[i + 2] - off[i + 2]);
+          if (d > 8) n++;
+        }
+        return n;
+      };
+      const measure = async (g2) => {
+        gap = g2;
+        for (let i = 0; i < 20; i++) await frame();
+        return countSword();
+      };
+      const far = await measure(3.0);
+      const mid = await measure(0.5);
+      const near = await measure(0.2);
+      const touch = await measure(0.0);
+      clearInterval(window.__SWORD_WALL_PIN__);
+      return { far, mid, near, touch, scale: node.scale.x };
+    });
+
+    // 前提：远处确实有剑（防「根本没画」使下面的比值恒真）
+    expect(r.far, `远处须测到剑体像素，实测 ${r.far}`).toBeGreaterThan(2000);
+    expect(r.scale, '视图缩放须已生效（node.scale = 1.2534 × 0.15）').toBeCloseTo(1.2534 * 0.15, 6);
+    // ① 离墙 0.5 格：剑须几乎完整
+    expect(r.mid / r.far,
+      `离墙 0.5 格时剑体须几乎完整（>90%），实测 ${(r.mid / r.far * 100).toFixed(1)}%`)
+      .toBeGreaterThan(0.9);
+    // ② 离墙 0.2 格：缩放前实测 **0**（整把消失），缩放后应近 100%
+    expect(r.near / r.far,
+      `离墙 0.2 格时剑体须保留九成以上（>90%），实测 ${(r.near / r.far * 100).toFixed(1)}%（缩放前 0%）`)
+      .toBeGreaterThan(0.9);
+    // ③ 真正贴墙：静止前伸 0.236 < 半宽 0.3 ⇒ 零穿模，剑应完整可见
+    expect(r.touch / r.far,
+      `贴墙时剑体须仍几乎完整（>90%），实测 ${(r.touch / r.far * 100).toFixed(1)}%（缩放前 0%）`)
+      .toBeGreaterThan(0.9);
   });
 });

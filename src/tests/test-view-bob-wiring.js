@@ -72,6 +72,19 @@ test('bob 接线: 三把枪（pistol/mag7/minigun）跑动时姿态逐位不变'
 });
 
 test('bob 接线: 剑跑动时有位移与滚转，且幅度受配置约束', async () => {
+  /**
+   * ⚠️ **世界量按视图缩放折算（v3.68）**：剑的整条相机空间链缩到 0.15
+   *（`MELEE_VIEW_SCALE`，用户 2026-12-02）⇒ bob 对**世界位置**的影响也按 s 缩，
+   * 而**屏幕上的晃动逐像素不变**（透视对绕眼睛均匀缩放恒等）。
+   * 这里改的是**口径**而不是松紧度：新阈 = 旧阈 × s，与实测值的比例同档
+   *（同 v3.60 手臂那轮 `SWING_FORWARD_MIN` 0.15→0.05 的处理）。
+   *
+   * ⚠️ **滚转角不缩**：均匀缩放与旋转可交换，`quaternion` 逐位不动
+   * ⇒ `maxAngle` 的两条判据原样保留（它们正是「缩放不得掺旋转」的守卫）。
+   *
+   * ⚠️ 缩放档位**字面量写死**，不从 `MELEE_VIEW_SCALE` 派生（policy §2.7 第 7 类）。
+   */
+  const SWORD_VIEW_SCALE = 0.15;
   const { view } = await makeView(WEAPON_IDS.SWORD);
   const rest = view.node.position.clone();
   const restQ = view.node.quaternion.clone();
@@ -81,11 +94,11 @@ test('bob 接线: 剑跑动时有位移与滚转，且幅度受配置约束', as
     maxD = Math.max(maxD, view.node.position.distanceTo(rest));
     maxAngle = Math.max(maxAngle, view.node.quaternion.angleTo(restQ));
   }
-  // 平移分量须达配置量级（下界取 hypot 的一半，两侧都不贴线）
-  const flat = Math.hypot(VIEW_BOB.x, VIEW_BOB.y);
+  // 平移分量须达配置量级（下界取 hypot 的一半，两侧都不贴线）× 视图缩放
+  const flat = Math.hypot(VIEW_BOB.x, VIEW_BOB.y) * SWORD_VIEW_SCALE;
   assertTrue(maxD > flat * 0.5, `剑跑动位移须达配置量级（>${flat * 0.5}），实测 ${maxD}`);
-  // 上界 = 平移 + 滚转绕相机原点的杆臂效应（剑柄离原点约 1.2 格）
-  const bound = flat + rest.length() * VIEW_BOB.roll;
+  // 上界 = （平移 + 滚转绕相机原点的杆臂效应）× 视图缩放
+  const bound = flat + rest.length() * VIEW_BOB.roll * SWORD_VIEW_SCALE;
   assertTrue(maxD <= bound + 1e-9, `剑跑动位移不得超上界 ${bound}，实测 ${maxD}`);
   assertTrue(maxAngle > VIEW_BOB.roll * 0.5,
     `剑跑动须有滚转（>${VIEW_BOB.roll * 0.5} rad），实测 ${maxAngle}`);
