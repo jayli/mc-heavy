@@ -251,6 +251,7 @@ export const UNIT_NODE_SAFE = [
   // Wilden Den 产物契约：loadStructure 走 fetch，但 unit-node-shim 已装 file:// 垫片
   // （同 test-giant-pyramid-gen.js 口径）⇒ Node 可跑
   'test-wilden-den-contract.js',
+  'test-wilden-den-gen.js',
   'test-structure-json.js', 'test-structure-layout.js', 'test-sun-shade.js', 'test-tarn-altar.js',
   'test-tarn-terrain.js', 'test-tarn-zone-gen.js', 'test-tarn-zone.js', 'test-terrain.js',
   'test-tnt-chain.js', 'test-turret-top-bake.js', 'test-vegetation-leaves.js', 'test-vegetation.js',
