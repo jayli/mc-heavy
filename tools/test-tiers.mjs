@@ -135,6 +135,7 @@ const STRUCT = [
   'burning-arena',
   'ruined-citadel',
   'jungle-fortress',
+  'wilden-den',
   'giant-pyramid',
   'giant-trees',
   'azalea-trees',
