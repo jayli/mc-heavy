@@ -1112,10 +1112,123 @@ function probeShape() {
 }
 
 // ---------------------------------------------------------------------------
-const CMDS = { fetch: fetchJars, blocks: classifyBlocks, textures: probeTextures, struct: probeStruct, veg: probeVeg, license: probeLicense, groups: probeGroups, buildings: probeBuildings, shape: probeShape };
+// census：整包 111 个模组的构成（§1.4）
+//
+// ☠️ **为什么需要它**：只取过 23/111 个 jar 时，很容易拿那 23 个的印象
+//   外推成「整包都是方块与建筑」。实测恰好相反：**68/111（61.3%）是
+//   UI/库/性能/小改**，对本仓零迁移价值（它们改的是 MC 引擎本身）。
+// ⇒ 归类断言全覆盖（无重无漏），否则 exit 1。
+// ⚠️ 归类依据：23 个已实测 jar；其余按模组公开功能归类（未取 jar 验证）。
+// ---------------------------------------------------------------------------
+const MEASURED_MODS = new Set([
+  "Biomes O' Plenty", 'The Undergarden', 'Gardens of the Dead', 'Valhelsia Furniture',
+  "Farmer's Delight", 'Ars Nouveau', 'Forbidden and Arcanus', 'OpenBlocks Elevator',
+  'Storage Drawers', 'Creeper Overhaul', 'Enderman Overhaul', 'Guard Villagers',
+  'Waystones', 'FramedBlocks', 'Flower Patch', 'Chalk', 'Falling Leaves (NeoForge/Forge)',
+  'Comforts (Fabric/Forge/Quilt)', 'Sawmill', 'KleeSlabs', 'Structure Essentials[Forge/Fabric]',
+  'Valhelsia Core', 'Snow Under Trees',
+]);
+const MOD_CATS = {
+  '方块材料/家具': ['Valhelsia Furniture', 'FramedBlocks', 'Storage Drawers', 'OpenBlocks Elevator',
+    'Sawmill', 'KleeSlabs', 'Chalk', 'Comforts (Fabric/Forge/Quilt)', 'Waystones'],
+  '世界生成/新维度': ["Biomes O' Plenty", 'The Undergarden', 'Gardens of the Dead', 'Flower Patch', 'Snow Under Trees'],
+  '生物/实体': ['Creeper Overhaul', 'Enderman Overhaul', 'Guard Villagers', "Hunter'sReturn"],
+  '魔法/科技玩法': ['Ars Nouveau', 'Forbidden and Arcanus', 'Mekanism', 'Mekanism Additions',
+    'Mekanism Generators', 'Mekanism Tools', 'Applied Energistics 2', 'Polymorphic Energistics', 'Artifacts'],
+  '食物/农作': ["Farmer's Delight", 'RightClickHarvest', 'AppleSkin'],
+  '交互玩法小改': ['Carry On', 'FallingTree', 'Clean Swing Through Grass', 'Better Days', 'NetherPortalFix',
+    'Polymorph (Fabric/Forge/Quilt)', 'Let Me Despawn', 'Cosmetic Armor Reworked', 'Elytra Slot (Fabric/Forge/Quilt)',
+    'Charm of Undying (Fabric/Forge/Quilt)', 'Open Parties and Claims', "Nature's Compass", 'Chunky (Forge/NeoForge)'],
+  '库/API/前置': ['Architectury API (Fabric/Forge/NeoForge)', 'Bagus Lib', 'Balm (Forge Edition)',
+    'Caelus API (Forge/NeoForge)', 'Cloth Config API (Fabric/Forge/NeoForge)', 'CreativeCore', 'Curios API Continuation',
+    'GeckoLib', 'GlitchCore', 'GroovyModLoader (GML)', 'Iceberg [Neo/Forge]', 'JamLib', 'Konkrete [Forge/NeoForge]',
+    'Moonlight Lib', 'Placebo', 'Resourceful Config', 'Resourceful Lib', 'Rhino', 'TerraBlender (NeoForge)',
+    'Valhelsia Core', 'KubeJS', 'Melody', 'Searchables', 'Cupboard'],
+  '性能/内存/网络': ['Embeddium', 'FerriteCore ((Neo)Forge)', 'ModernFix', 'Clumps', 'Connectivity[Forge/Fabric]',
+    'Chunk Sending[Forge/Fabric]', 'Farsight [Forge/Neo]', 'FastWorkbench', 'FPS Reducer', 'fix GPU memory leak[Forge/Fabric]',
+    'Packet Fixer', 'Recipe Essentials[Forge/Fabric]', 'Server Performance - Smooth Chunk Save[Forge/Fabric]',
+    'spark', 'Structure Essentials[Forge/Fabric]', 'Simple Backups'],
+  'UI/HUD/音效/观感': ['Advancement Plaques [Neo/Forge]', 'Ambient Environment', 'AmbientSounds 6', 'BetterF3',
+    'Catalogue', 'Chat Heads', 'Cherished Worlds (Fabric/Forge/NeoForge/Quilt)', 'Clean Tooltips', 'Controlling',
+    'Default Options', 'Eating Animation [Neo/Forge]', 'EMI', 'Equipment Compare [Neo/Forge]', 'FancyMenu',
+    'Inventory HUD+', 'Jade 🔍', 'Just Enough Items (JEI)', 'Light Overlay (Rift/Forge/Fabric)', 'Mouse Tweaks',
+    'Not Enough Animations', 'Raised', 'Simple Discord Rich Presence (Forge /  Fabric)', 'Toast Control',
+    'TrashSlot', "Xaero's Minimap", 'Crafting Tweaks', 'Falling Leaves (NeoForge/Forge)',
+    'Better Compatibility Checker'],
+};
+function probeCensus() {
+  const dir = path.join(PACK, 'mods');
+  const names = fs.readdirSync(dir).filter(x => x.endsWith('.pw.toml'))
+    .map(f => (fs.readFileSync(path.join(dir, f), 'utf8').match(/^name\s*=\s*"(.*)"/m) || [])[1] || f);
+  const seen = new Map();
+  for (const [cat, list] of Object.entries(MOD_CATS)) {
+    for (const n of list) {
+      if (seen.has(n)) console.log(`❌ 重复归类: ${n} (${seen.get(n)} 与 ${cat})`);
+      seen.set(n, cat);
+    }
+  }
+  const missing = names.filter(n => !seen.has(n));
+  const extra = [...seen.keys()].filter(n => !names.includes(n));
+  console.log(`=== §1.4 整包构成（mods/*.pw.toml 实测 ${names.length} 个）===`);
+  console.log(`已归类 ${seen.size} / 未归类 ${missing.length} / 映射里不存在的名字 ${extra.length}`);
+  if (missing.length) console.log(`未归类: ${JSON.stringify(missing)}`);
+  if (extra.length) console.log(`多余: ${JSON.stringify(extra)}`);
+  if (missing.length || extra.length) { console.log('❌ 覆盖不完整'); process.exit(1); }
+  console.log(`✅ ${names.length} 个全覆盖，无重无漏\n`);
+  const counts = {};
+  for (const n of names) { const c = seen.get(n); counts[c] = (counts[c] || 0) + 1; }
+  console.log('类别                   个数   占比    已实测jar  对本仓迁移价值');
+  const VALUE = {
+    '方块材料/家具': '✅ 贴图 + 建筑模板',
+    '世界生成/新维度': '⚠️ 只取贴图，不取 biome/维度',
+    '生物/实体': '✅ 模型+动画+皮肤',
+    '食物/农作': '✅ 贴图 + 村庄建筑',
+    '魔法/科技玩法': '❌ 完整游戏系统，搬不动',
+    '交互玩法小改': '❌ 改 MC 引擎行为',
+    '库/API/前置': '❌ 无内容',
+    '性能/内存/网络': '❌ 本仓引擎无此问题',
+    'UI/HUD/音效/观感': '❌ 绑 MC 渲染/UI 体系',
+  };
+  for (const [c, k] of Object.entries(counts).sort((a, b) => b[1] - a[1])) {
+    const m = names.filter(n => seen.get(n) === c && MEASURED_MODS.has(n)).length;
+    console.log(`${c.padEnd(20)}${String(k).padStart(4)}  ${(k / names.length * 100).toFixed(1).padStart(5)}%  ${String(m).padStart(6)}     ${VALUE[c]}`);
+  }
+  const noValue = ['交互玩法小改', '库/API/前置', '性能/内存/网络', 'UI/HUD/音效/观感'];
+  const nv = noValue.reduce((a, c) => a + (counts[c] || 0), 0);
+  const content = ['方块材料/家具', '世界生成/新维度', '生物/实体', '食物/农作'];
+  const cv = content.reduce((a, c) => a + (counts[c] || 0), 0);
+  console.log(`\n零迁移价值（UI/库/性能/小改）= ${nv}/${names.length} = ${(nv / names.length * 100).toFixed(1)}%`);
+  const nv2 = nv + (counts['魔法/科技玩法'] || 0);
+  console.log(`再加上魔法/科技（完整玩法系统）= ${nv2}/${names.length} = ${(nv2 / names.length * 100).toFixed(1)}% 搬不动`);
+  console.log(`有静态内容可搬 = ${cv}/${names.length} = ${(cv / names.length * 100).toFixed(1)}%`);
+  console.log(`已实测 jar = ${names.filter(n => MEASURED_MODS.has(n)).length}/${names.length}`);
+  console.log('\n=== 仓库自身文件构成（证实「只是清单」）===');
+  const all = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (e.name === '.git') continue;
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p); else all.push(p);
+    }
+  };
+  walk(PACK);
+  const ext = {};
+  for (const p of all) { const e = path.extname(p).slice(1) || '(无扩展名)'; ext[e] = (ext[e] || 0) + 1; }
+  console.log(`文件总数 ${all.length}`);
+  for (const [e, k] of Object.entries(ext).sort((a, b) => b[1] - a[1]).slice(0, 8)) console.log(`  .${e.padEnd(16)} ${k}`);
+  const hard = all.filter(p => /\.(jar|nbt|schem|schematic|blueprint|mca)$/.test(p));
+  console.log(`jar/nbt/schem/blueprint/mca 实测 = ${hard.length}`);
+  const dirs = all.filter(p => /\/(saves|structures|datapacks)\//.test(p) || /\/world[^/]*\//.test(p));
+  console.log(`存档/结构/datapack 目录下的文件 = ${dirs.length}`);
+  const pngs = all.filter(p => p.endsWith('.png'));
+  console.log(`PNG = ${pngs.length}，其中 FancyMenu 主菜单 = ${pngs.filter(p => /fancymenu/.test(p)).length}`);
+}
+
+// ---------------------------------------------------------------------------
+const CMDS = { fetch: fetchJars, blocks: classifyBlocks, textures: probeTextures, struct: probeStruct, veg: probeVeg, license: probeLicense, groups: probeGroups, buildings: probeBuildings, shape: probeShape, census: probeCensus };
 const arg = process.argv[2] || 'all';
 if (arg === 'all') {
-  for (const k of ['blocks', 'textures', 'struct', 'veg', 'groups', 'buildings']) {
+  for (const k of ['census', 'blocks', 'textures', 'struct', 'veg', 'groups', 'buildings']) {
     console.log('');
     CMDS[k]();
   }
