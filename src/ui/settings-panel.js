@@ -125,6 +125,14 @@ export const ABOUT_REPO_TITLE = '在新标签页打开 GitHub 仓库 jayli/mc-he
 export const ABOUT_HARNESS_HREF = 'https://pi.dev/packages/@bachi/pi-coder';
 export const ABOUT_HARNESS_LABEL = 'harness 工具';
 export const ABOUT_HARNESS_TITLE = '在新标签页打开 harness 工具 @bachi/pi-coder';
+/**
+ * 用途声明（用户 2026-12-02：「harness 工具下面增加一行文案：本项目仅学习交流使用」）。
+ *
+ * ⚠️ **它是纯文本不是链接**：没有 href / 不新标签跳转 / 无下划线与手型光标。
+ * 放进同一个 `.mc-about-links` 容器是为了沿用「贴图片底边右对齐、不另起一行」的布局
+ *（用户 2026-11-26 裁定）—— 另起 flex 兄弟会让图片让出高度、多出一行。
+ */
+export const ABOUT_USAGE_NOTE = '本项目仅学习交流使用';
 
 /**
  * M9：创造台按钮的**两态文案单一口径**（导出供 `src/tests/test-ui.js` 钉死）。
@@ -343,7 +351,8 @@ const PANEL_CSS = `
   width: auto; height: auto; object-fit: contain;
   border: 2px solid #888; background: #fff;
 }
-/* 右下角链接组（用户 2026-11-26：架构图 + 仓库地址 + harness 工具，上下三行右对齐）。
+/* 右下角链接组（用户 2026-11-26：架构图 + 仓库地址 + harness 工具，上下三行右对齐；
+   2026-12-02 再加第四行「本项目仅学习交流使用」纯文本）。
    ⚠️ **不得新起一行**（用户同日追加：「改为和图片底边对齐」）：
    旧写法把它作为 flex 兄弟排在图片下方，图片（flex:1）会让出高度 ⇒ 多出一行。
    现在图片与链接组同住在 .mc-about-figure 里，链接组 **position:absolute 贴底右**，
@@ -362,6 +371,12 @@ const PANEL_CSS = `
   text-decoration: underline; cursor: pointer; white-space: nowrap;
 }
 #settings-modal .mc-about-link:hover { color: #1d7fd1; }
+/* 用途声明（harness 下方第四行）：纯文本，故**不带下划线/手型光标/hover 变色**，
+   字号与链接同为 12px 保持右对齐一列；颜色转灰以区分「可点」与「不可点」。 */
+#settings-modal .mc-about-note {
+  font-size: 12px; font-weight: bold; color: #666;
+  white-space: nowrap; cursor: default;
+}
 #settings-modal .mc-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
 /* 两列布局：每列独立纵向堆叠，列间分隔线画在列内各项之间（非列首项）。
    分隔线只作用于 .mc-item（行型）—— 写成通配 :first-child 会连带抹掉 .mc-combined
@@ -680,8 +695,9 @@ export class SettingsPanel {
     figure.className = 'mc-about-figure';
     figure.appendChild(img);
 
-    // 右下角三条链接：架构图（同目录相对路径）+ 仓库地址（GitHub）+ harness 工具（pi.dev）。
-    // 三者都新标签打开（不离开游戏）；rel=noopener 断掉新页对 window.opener 的引用。
+    // 右下角三条链接：架构图（同目录相对路径）+ 仓库地址（GitHub）+ harness 工具（pi.dev），
+    // 下方再接一行用途声明纯文本（2026-12-02）。
+    // 三条链接都新标签打开（不离开游戏）；rel=noopener 断掉新页对 window.opener 的引用。
     const links = document.createElement('div');
     links.className = 'mc-about-links';
     const mkLink = (id, href, label, title) => {
@@ -699,6 +715,13 @@ export class SettingsPanel {
     mkLink('about-arch-link', ABOUT_ARCH_HREF, ABOUT_ARCH_LABEL, ABOUT_ARCH_TITLE);
     mkLink('about-repo-link', ABOUT_REPO_HREF, ABOUT_REPO_LABEL, ABOUT_REPO_TITLE);
     mkLink('about-harness-link', ABOUT_HARNESS_HREF, ABOUT_HARNESS_LABEL, ABOUT_HARNESS_TITLE);
+    // 第四行：用途声明（用户 2026-12-02）。**纯文本，不走 mkLink** ——
+    // mkLink 会设 href/target/rel 与下划线样式，那会把一句声明变成可点链接。
+    const note = document.createElement('div');
+    note.className = 'mc-about-note';
+    note.id = 'about-usage-note';
+    note.textContent = ABOUT_USAGE_NOTE;
+    links.appendChild(note);
     figure.appendChild(links);
     panel.appendChild(figure);
 
