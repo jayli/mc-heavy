@@ -15,7 +15,7 @@ test('BlockRegistry: air 恒为 ID 0', () => {
   assertEqual(reg.idOf('air'), 0);
 });
 
-test('BlockRegistry: 182 方块全部注册且 ID 唯一', () => {
+test('BlockRegistry: 185 方块全部注册且 ID 唯一', () => {
   const reg = createRegistry();
   for (const def of BLOCKS) reg.register(def.name, def);
   // 126 + 巨树景观 8 个 giant_* + 巨型金字塔 2 个 sand_step/sand_slab
@@ -26,10 +26,11 @@ test('BlockRegistry: 182 方块全部注册且 ID 唯一', () => {
   // + 原版石砖三变体 + 紫珀方块（v3.19，2026-11-19）= 159
   // + native_ 原版方块 20 个（批次一，2026-11-29）+ 3 档云杉变体叶（同日）= 182
   //   ⚠️ 原 22 项去掉 leaves_birch / leaves_spruce 两项（用户裁定复用既有 13 种树叶）
-  assertEqual(reg.count, 182);
+  // + 飞地植被 3 个 native_fern/native_poppy/native_dandelion（2026-12-02）= 185
+  assertEqual(reg.count, 185);
   const ids = new Set();
   for (const def of BLOCKS) ids.add(reg.idOf(def.name));
-  assertEqual(ids.size, 182);
+  assertEqual(ids.size, 185);
 });
 
 test('BlockRegistry: sky_stone/sky_grass 注册且 solid+opaque（M2-7 空岛）', () => {
@@ -520,10 +521,14 @@ const SPRUCE_LEAF_3 = [
   'native_leaves_spruce_deep', 'native_leaves_spruce_warm', 'native_leaves_spruce_pale',
 ];
 
-test('native 方块: 20 项 + 3 档云杉叶全部注册，且都在数组末尾（前 159 项 id 语义不变）', () => {
+// 飞地植被三件套（2026-12-02）：仍在末尾追加，前 182 项 id 语义不变
+const ENCLAVE_VEG_3 = ['native_fern', 'native_poppy', 'native_dandelion'];
+
+test('native 方块: 20 项 + 3 档云杉叶 + 3 飞地植被全部注册，且都在数组末尾（前 159 项 id 语义不变）', () => {
   const names = BLOCKS.map((b) => b.name);
-  assertEqual(names.length, 182);
-  assertDeepEqual(names.slice(159), [...NATIVE_20, ...SPRUCE_LEAF_3], '23 项必须按此顺序追加在末尾');
+  assertEqual(names.length, 185);
+  assertDeepEqual(names.slice(159), [...NATIVE_20, ...SPRUCE_LEAF_3, ...ENCLAVE_VEG_3],
+    '26 项必须按此顺序追加在末尾');
 });
 
 test('native 方块: 前缀指纹 fingerprintOfPrefix(159) == 追加前的全量指纹（不清档）', () => {

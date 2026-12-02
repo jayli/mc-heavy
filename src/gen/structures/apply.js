@@ -46,7 +46,8 @@ import { fillTarnPlateau, tarnSnowCap, tarnPlantAt } from './tarn-terrain.js';
 import { rasterizeAltar, ALTAR_ARM_LENGTH } from './tarn-altar.js';
 import { inShallowTarnFootprint } from './shallow-water-tarns.js';
 import { inEnclaveRadius, snowLandSuppressedByEnclave } from './enclave-zone.js';
-import { fillEnclave } from './enclave-terrain.js';
+import { fillEnclave, enclaveSurfaceY } from './enclave-terrain.js';
+import { enclaveVegAt, enclaveVegTreeChance } from './enclave-vegetation.js';
 import { rasterizeShallowTarnBridge } from './shallow-water-bridge.js';
 import { rasterizeMedievalShip } from './medieval-ship.js';
 import { MEDIEVAL_SHIP_VARIANTS } from './medieval-ship-data.js';
@@ -1264,6 +1265,34 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
           const distTower = Math.max(Math.abs(treeX - ctx.island.cx), Math.abs(treeZ - ctx.island.cz));
           if (tInfo && tInfo.zone === 'core' && distTower > 5) {
             generateTree(treeX, ctx.surfaceY + 1, treeZ, setBlock, seed, 'default');
+          }
+        }
+      } else if (ctx.kind === 'enclave') {
+        // 山地飞地植被（2026-12-02，用户：「按这些原版参数对齐植被密度…把植被也引入进来」）。
+        //
+        // 密度/树种/分带的唯一权威在 `enclave-vegetation.js`（按**地表材质带**，不按 biome
+        // —— 后者会在雪顶上长仙人掌，实测 4621 格，见该文件头）。
+        //
+        // ☠️☠️ **两段式扫描，顺序是性能载荷的**：
+        //   本分支在 22×22 窗口里跑，比 column 多 228 格。逐格调 `enclaveSurfaceY`
+        //   （含 ET 噪声求值）实测让植被 pass 从 1.58ms 涨到 2.81ms（p95 1.85 → 3.41），
+        //   叠在 base GEN 7.3ms 上撞 `structure-gen` 的 10ms 门。
+        //   故：**外扩带先过廉价树概率预门**（只吃 (wx,wz,seed)），命中才付高度代价；
+        //   单格植物只在本 column 内产出（与其余分支同口径）。
+        // ⚠️ 预门阈值是全带最大值，带内精确判定在 `enclaveVegAt`（同一个抽签值，幂等）。
+        const treeHit = enclaveVegTreeChance(wx, wz, seed);
+        if (treeHit || inColumn) {
+          // ☠️ **高度只算一次**：第一版在 plant 与 tree 两个分支里各调一次
+          //   `enclaveSurfaceY`（含 ET 噪声求值，实测 0.93 µs/次），而两个分支对同一格
+          //   互斥但都要用 y ⇒ 写成两次调用时热点格重复付费。
+          const surfY = enclaveSurfaceY(wx, wz, seed, ctx.enclave);
+          const roll = enclaveVegAt(wx, wz, seed, ctx.enclave);
+          if (inColumn && roll.plant) {
+            setBlock(wx, surfY + 1, wz, roll.plant);
+          }
+          if (roll.tree) {
+            tree = roll.tree;
+            baseY = surfY + 1;
           }
         }
       } else if (ctx.kind === 'jungleFortress') {

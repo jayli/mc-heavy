@@ -141,7 +141,8 @@ test('新方块必须追加在 BLOCKS 末尾（id 不得位移，否则旧存档
     'bush_grass 的 id 恒为 154（后续新方块只能追加在它之后）');
   // v3.19：石砖三变体 + 紫珀 4 项追加在末尾（155..158）
   // 批次一（2026-11-29）：native_ 20 项再追加在它们之后（159..178）
-  assertEqual(BLOCKS.length, 182, '155 既有 + 4 石砖 + 20 native_ + 3 云杉变体叶');
+  // 飞地植被（2026-12-02）：fern/poppy/dandelion 3 项追加在末尾（182..184）
+  assertEqual(BLOCKS.length, 185, '155 既有 + 4 石砖 + 20 native_ + 3 云杉变体叶 + 3 飞地植被');
   assertDeepEqual(BLOCKS.slice(155, 159).map((b) => b.name),
     ['mossy_stone_bricks', 'cracked_stone_bricks', 'chiseled_stone_bricks', 'purpur_block'],
     '石砖 4 项按序在 155..158');

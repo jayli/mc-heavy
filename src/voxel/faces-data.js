@@ -246,6 +246,11 @@ export const FACES_DATA = {
   native_leaves_spruce_deep: 'procedural/native_leaves_spruce_deep',
   native_leaves_spruce_warm: 'procedural/native_leaves_spruce_warm',
   native_leaves_spruce_pale: 'procedural/native_leaves_spruce_pale',
+  // 飞地植被三件套（2026-12-02）—— fern 是灰度源图故指**着色产物**（procedural/），
+  // poppy/dandelion 本身彩色，copy 产物落在 assets/textures/ 根下（照 sand_side 口径）。
+  native_fern: 'procedural/native_fern',
+  native_poppy: 'native_poppy',
+  native_dandelion: 'native_dandelion',
 };
 
 /**

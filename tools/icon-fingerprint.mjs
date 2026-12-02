@@ -91,6 +91,9 @@ export const FLAT_BLOCKS = [
   // ⚠️ native_snow_layer 不在此：它 solid=true，薄层仍走等轴测（与 sand_slab 同口径）。
   'native_torch', 'native_ladder', 'native_wheat',
   'native_sapling_oak', 'native_sapling_birch', 'native_sapling_spruce', 'native_brown_mushroom',
+  // 飞地植被三件套（2026-12-02）：cross 双片几何，图标必须走平面图
+  // （否则背包里渲成一个不透明立方体，看不出是蕨/花）。
+  'native_fern', 'native_poppy', 'native_dandelion',
 ];
 
 /** 平面路径方块名 → 手工图标 tile（其余走 faces-data 的 face 0） */

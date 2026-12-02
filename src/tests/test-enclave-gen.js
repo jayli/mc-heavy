@@ -19,6 +19,17 @@ const SEED = 12345;
 const _regPromise = buildDefaultRegistry();
 const _layoutCache = new Map();
 
+/** 飞地植被用到的树干（它们 solid+opaque，无法用通道判据排除） */
+const VEG_LOG_IDS = new Set();
+
+// 树干 id 集合（飞地植被的三种树干）—— 模块加载后填一次。
+// ☠️ 不得写成名字白名单之外的推导：它们在 registry 里是 solid+opaque，
+// 与石头/泥土同通道，只能按名字认（而名字清单来自植被模块的树种表）。
+await (async () => {
+  const reg = await _regPromise;
+  for (const n of ['wood', 'birch_log', 'native_log_spruce']) VEG_LOG_IDS.add(reg.idOf(n));
+})();
+
 function layoutsFor(cx, cz, seed) {
   return neighborRegionKeys(cx, cz).map((key) => {
     const k = `${seed}|${key}`;
@@ -40,17 +51,25 @@ async function genColumn(cx, cz, seed) {
 }
 
 /**
- * 飞地内某 column 的**地表**顶格 y（从上往下找首个非空非水非云）。
+ * 飞地内某 column 的**地表**顶格 y（从上往下找首个非空非水非云非植被）。
  * ⚠️ **必须跳过 cloud**：云是天空内容（y=55），按既有口径飞地只清空岛不清云
  *（structure-layout 的 `cloudClusters 两种情况都必须保留`，与 tarn 同口径）。
  * 不跳云会把 y=55 当成地表 —— 那是判据取样错，不是生成错。
+ * ⚠️ **2026-12-02 同样必须跳过植被**（草/花/树干/树叶）：飞地植被落地后
+ * 地表上方不再是空气。不跳会把草方块当成地表（实测 -1 vs 真地表 -2）。
+ * 判据走 **registry.solidTable + 非树叶**，不写名字白名单（白名单漏一项就假红）。
  */
 function topSolid(col, wx, wz, reg) {
   const waterId = reg.idOf('water');
   const cloudId = reg.idOf('cloud');
   for (let y = WORLD_MAX_Y - 1; y > WORLD_MIN_Y; y--) {
     const id = col.blocks[blockIndex(wx - col.cx * 16, y, wz - col.cz * 16)];
-    if (id !== 0 && id !== waterId && id !== cloudId) return y;
+    if (id === 0 || id === waterId || id === cloudId) continue;
+    // 植被：非实心（草/花）或 cutout 通道的树叶/树干以外的镜空体
+    if (!reg.solidTable[id]) continue;
+    if (reg.cullTable[id] === 1 && reg.opaqueTable[id] === 1) continue;   // 树叶族
+    if (VEG_LOG_IDS.has(id)) continue;                                   // 树干
+    return y;
   }
   return WORLD_MIN_Y;
 }
@@ -136,7 +155,7 @@ test('enclave-gen: 飞地外 column 与「无飞地」GEN 逐字节相同', asyn
   assertTrue(checked === 5, '应检 5 个飞地外 column');
 });
 
-test('enclave-gen: 飞地内海平面以下填水、以上清空', async () => {
+test('enclave-gen: 飞地内海平面以下填水、以上只允许植被与云', async () => {
   const reg = await _regPromise;
   const z = computeEnclaveZone(SEED);
   const waterId = reg.idOf('water');
@@ -154,15 +173,98 @@ test('enclave-gen: 飞地内海平面以下填水、以上清空', async () => {
           `(${wx},${wz}) 海平面那格必须是水`);
         sawWater = true;
       }
-      // 地表之上高于海平面的格必须是空气（原山体已削平）
+      // 地表之上高于海平面的格：只允许空气 / 云 / **飞地植被**
       // ⚠️ 跳过云：云是天空内容，按既有口径不得被飞地清掉
+      // ⚠️ **2026-12-02 改写而不是放宽**：旧例写「必须是空气」是「飞地无植被」时代的判据；
+      //   现在真意图是「原地形已削平」⇒ 上方不得有**旧地形方块**（石头/泥土/沙…）。
+      //   判据走「实心且非树干」而不是名字白名单：后者新增一种植被就假红。
       if (y + 1 < WORLD_MAX_Y && y + 1 > SEA_Y) {
         const above = col.blocks[blockIndex(lx, y + 1, wz - ccz * 16)];
-        assertTrue(above === 0 || above === reg.idOf('cloud'),
-          `(${wx},${wz}) 地表上方必须是空气或云（原地形已清空），实测 id=${above}`);
+        const isVeg = above !== 0 && (!reg.solidTable[above] || VEG_LOG_IDS.has(above)
+          || (reg.cullTable[above] === 1 && reg.opaqueTable[above] === 1));
+        assertTrue(above === 0 || above === reg.idOf('cloud') || isVeg,
+          `(${wx},${wz}) 地表上方只能是空气/云/植被（原地形已清空），实测 ${reg.nameOf(above)}`);
         sawAir = true;
       }
     }
   }
   assertTrue(sawWater || sawAir, '必须至少检到一种情形（否则本例恒真）');
+});
+// ---------------------------------------------------------------------------
+// 飞地植被真实 GEN 落地（2026-12-02）
+//
+// ☠️ 上面的纯函数用例（test-enclave-vegetation）**证不了接线**：
+// `enclaveVegAt` 全绿而 apply.js 没调它时，世界里一棵树都没有 —— 数值判据全绿、画面是错的。
+// 故必须走真实管线数列数（用户既有裁定：接线类测试要从真实入口进）。
+// ---------------------------------------------------------------------------
+
+test('enclave-gen: 飞地内真实 GEN 长出植被（树 + 草花，接线判别力）', async () => {
+  const reg = await _regPromise;
+  const z = computeEnclaveZone(SEED);
+  const ccx = Math.floor(z.cx / 16), ccz = Math.floor(z.cz / 16);
+  const vegNames = ['short_grass', 'native_fern', 'native_poppy', 'native_dandelion',
+    'azure_bluet', 'dead_bush', 'native_brown_mushroom', 'red_mushroom'];
+  const vegIds = new Set(vegNames.map((n) => reg.idOf(n)));
+  const leafIds = new Set(['leaves', 'giant_birch_leaves', 'giant_spruce_leaves'].map((n) => reg.idOf(n)));
+  let plants = 0, leaves = 0, logs = 0, cols = 0;
+  // 取圆心附近 5×5 column（含草地/岩石/雪顶三带）
+  for (let dx = -2; dx <= 2; dx++) {
+    for (let dz = -2; dz <= 2; dz++) {
+      const col = await genColumn(ccx + dx, ccz + dz, SEED);
+      cols++;
+      for (let i = 0; i < col.blocks.length; i++) {
+        const id = col.blocks[i];
+        if (id === 0) continue;
+        if (vegIds.has(id)) plants++;
+        else if (leafIds.has(id)) leaves++;
+        else if (VEG_LOG_IDS.has(id)) logs++;
+      }
+    }
+  }
+  assertTrue(cols === 25, '应检 25 个 column');
+  assertTrue(plants > 200, `飞地内单格植物只有 ${plants} 个（25 column 应有数百）—— 接线断了？`);
+  assertTrue(logs > 10, `飞地内树干只有 ${logs} 格 —— 树没落地？`);
+  assertTrue(leaves > 100, `飞地内树叶只有 ${leaves} 格 —— 树冠没落地？`);
+});
+
+test('enclave-gen: 飞地内植被只在地表之上（不得悬空/埋进土里）', async () => {
+  const reg = await _regPromise;
+  const z = computeEnclaveZone(SEED);
+  const ccx = Math.floor(z.cx / 16), ccz = Math.floor(z.cz / 16);
+  const plantIds = new Set(['short_grass', 'native_fern', 'native_poppy', 'native_dandelion',
+    'azure_bluet', 'dead_bush'].map((n) => reg.idOf(n)));
+  let checked = 0;
+  for (const [dx, dz] of [[0, 0], [2, 1], [-2, -1]]) {
+    const cx = ccx + dx, cz = ccz + dz;
+    const col = await genColumn(cx, cz, SEED);
+    for (let lx = 0; lx < 16; lx++) {
+      for (let lz = 0; lz < 16; lz++) {
+        const wx = cx * 16 + lx, wz = cz * 16 + lz;
+        if (!inEnclaveRadius(wx, wz, z)) continue;
+        const surf = enclaveSurfaceY(wx, wz, SEED, z);
+        for (let y = WORLD_MIN_Y + 1; y < WORLD_MAX_Y; y++) {
+          if (!plantIds.has(col.blocks[blockIndex(lx, y, lz)])) continue;
+          // 单格植物必须恰在地表上一格（与其余 biome 分支同口径）
+          assertEqual(y, surf + 1,
+            `(${wx},${wz}) 植物在 y=${y} 而地表 ${surf} ⇒ 必须恰在 surf+1（悬空或埋土）`);
+          checked++;
+        }
+      }
+    }
+  }
+  assertTrue(checked > 50, `样本量 ${checked} 不足 ⇒ 本例恒真`);
+});
+
+test('enclave-gen: 飞地内零仙人掌（材质带门在真实管线里也生效）', async () => {
+  const reg = await _regPromise;
+  const z = computeEnclaveZone(SEED);
+  const ccx = Math.floor(z.cx / 16), ccz = Math.floor(z.cz / 16);
+  const cactusId = reg.idOf('cactus');
+  for (const [dx, dz] of [[0, 0], [4, 4], [-4, 4], [4, -4], [-4, -4]]) {
+    const col = await genColumn(ccx + dx, ccz + dz, SEED);
+    for (let i = 0; i < col.blocks.length; i++) {
+      assertTrue(col.blocks[i] !== cactusId,
+        `飞地内 column(${ccx + dx},${ccz + dz}) 出现仙人掌（idx ${i}）—— 按 biome 取档了？`);
+    }
+  }
 });

@@ -258,6 +258,11 @@ export const WET_CLASS_DATA = Object.freeze({
   native_sapling_birch: WET_CLASS.PLANT,
   native_sapling_spruce: WET_CLASS.PLANT,
   native_brown_mushroom: WET_CLASS.PLANT,
+  // 飞地植被三件套（2026-12-02）：与既有草花同档 PLANT
+  // （它们不吸水、只是贴地双片，雨天不该变深色镜面）。
+  native_fern: WET_CLASS.PLANT,
+  native_poppy: WET_CLASS.PLANT,
+  native_dandelion: WET_CLASS.PLANT,
   // 石材类（同 stone / cobblestone / 各矿石）
   native_furnace: WET_CLASS.STONE,
   native_gravel: WET_CLASS.STONE,

@@ -199,10 +199,82 @@
         134.6
       ],
       "untouchedDiff": 0
+    },
+    "native_fern": {
+      "source": "fern.png",
+      "sourceSha256": "c8e5d55a1b10a92cd398540412ebf2f035d14c66aa21ec126bb2da6596f94746",
+      "base": null,
+      "baseSha256": null,
+      "out": "procedural/native_fern.png",
+      "mode": "tint",
+      "tint": [
+        119.2,
+        186.6,
+        101.5
+      ],
+      "outMean": [
+        58.03,
+        91.07,
+        49.64
+      ],
+      "targetMean": [
+        58.03,
+        91.07,
+        49.64
+      ],
+      "untouchedDiff": 0
+    },
+    "native_poppy": {
+      "source": "poppy.png",
+      "sourceSha256": "419b360fb68a795a61100da382884aed41973ee9ba3c236d5a95e47d36462a62",
+      "base": null,
+      "baseSha256": null,
+      "out": "native_poppy.png",
+      "mode": "copy",
+      "tint": [
+        119.2,
+        186.6,
+        101.5
+      ],
+      "outMean": [
+        128.66,
+        64.83,
+        37.74
+      ],
+      "targetMean": [
+        128.66,
+        64.83,
+        37.74
+      ],
+      "untouchedDiff": 0
+    },
+    "native_dandelion": {
+      "source": "dandelion.png",
+      "sourceSha256": "b8e2897e3dfecc1c863a861dd6b92b66987f33770054c2179c15b5c2abbc0e51",
+      "base": null,
+      "baseSha256": null,
+      "out": "native_dandelion.png",
+      "mode": "copy",
+      "tint": [
+        119.2,
+        186.6,
+        101.5
+      ],
+      "outMean": [
+        147.69,
+        172.25,
+        43.47
+      ],
+      "targetMean": [
+        147.69,
+        172.25,
+        43.47
+      ],
+      "untouchedDiff": 0
     }
   },
   "fingerprints": {
-    "input": "ba5ffde793d970a4000dcc581080518ffd320adee91b1525dc785fdf812b14bc",
+    "input": "44e4b60387c25946d0547507641f2b994426814b7ebaccb60a8814325bc9171c",
     "sources": {
       "dark_grass": "0b64554c9f9b630e0c3e61991474afd707f8237985a9c38e1b7997924ee24529",
       "light_grass": "2df1d383c24172faced4207c4a6249991c5d3568e7273d1c79b84b05cb434926",
@@ -212,7 +284,10 @@
       "double_plant_grass_carried": "16cfd90e32fb04756fd0cfbd652ae358d545a069a9ed22cbb390ec5bf3f17f1a",
       "bush_grass": "40e2ad5d034d0ffc58b4c496c0badfa2104e0fc1888fc92c5f9bd79dcd84cb20",
       "sand_side": "3be385d7e4402f24327dacbf7557d622e7d0cef4650e582457d144d90476f106",
-      "Light_Gray_Cloth": "127108dea091a93bf28f075e312021ed95cc19c3816ce7436c5cec1d65588c13"
+      "Light_Gray_Cloth": "127108dea091a93bf28f075e312021ed95cc19c3816ce7436c5cec1d65588c13",
+      "native_fern": "c8e5d55a1b10a92cd398540412ebf2f035d14c66aa21ec126bb2da6596f94746",
+      "native_poppy": "419b360fb68a795a61100da382884aed41973ee9ba3c236d5a95e47d36462a62",
+      "native_dandelion": "b8e2897e3dfecc1c863a861dd6b92b66987f33770054c2179c15b5c2abbc0e51"
     }
   }
 }

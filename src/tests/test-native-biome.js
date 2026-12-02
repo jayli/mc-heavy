@@ -250,11 +250,12 @@ test('native biome: 新增方块未把 cutout 通道推过扩容线', () => {
   // 批次一的 20 项里 7 项走 cutout（torch/ladder/wheat/sapling×3/mushroom），13 项走 opaque。
   // ⚠️ snow_layer 走 opaque + opaque:false（照 chimney 手法），不吃 cutout 预算。
   // **2026-11-29 重标：+3 档云杉变体叶色（用户要求针叶颜色有变化）⇒ cutout 7→10**。
-  // 这不是放宽：新叶方块确实必须走 cutout（否则 alphaTest=0 ⇒ 叶面变不透光实心块）。
+  // **2026-12-02 再重标：+3 飞地植被（fern/poppy/dandelion）⇒ 10→13**。
+  // 这不是放宽：新植物确实必须走 cutout（否则 alphaTest=0 ⇒ 双片变不透光实心块）。
   // 叶量不涨由 test-vegetation 的「新造型叶量不涨」钉住（均值 67.8 < 现状 81）。
   const cutoutNew = BLOCKS.filter((b) => b.name.startsWith('native_') && b.cullMode === 'cutout');
   const opaqueNew = BLOCKS.filter((b) => b.name.startsWith('native_') && b.cullMode === 'opaque');
-  assertEqual(cutoutNew.length, 10, 'cutout 新增 10 项（7 + 3 档云杉变体叶）');
+  assertEqual(cutoutNew.length, 13, 'cutout 新增 13 项（7 + 3 档云杉变体叶 + 3 飞地植被）');
   assertEqual(opaqueNew.length, 13, 'opaque 新增 13 项（12 box + snow_layer）');
   // cutout 峰值上限（真实 CAPACITY 派生）
   const cutMax = Math.ceil(550 * 3200 * 1.25);

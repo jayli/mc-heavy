@@ -266,3 +266,170 @@ ENCLAVE_INNER_RADIUS < d <= inner: ENCLAVE_FLOOR_Y（海）
 5. **旧存档 edits 漂移未实测**（理论零漂移，须验）
 6. **ET 解释器保真度**：调研探针是自写 DF 解释器，非上游代码 ⇒ 落地须 TDD 重钉
 7. **`shift_x`/`shift_z` 用近似实现**（offset 噪声 ×4），未逐位核对 vanilla
+---
+
+## 11. 飞地植被（2026-12-02 追加，v3.66）
+
+**用户原话**：「按这些原版参数对齐 scatter.js 的植被密度，我现在只把山地地形迁移过来了，
+请你把植被也引入进来，缺少的方块就从这里获取：`~/jaylli/mc/minecraft-assets-1`」。
+
+### 11.1 上游澄清：ET 没有自己的植被
+
+284 个文件全查过：它只改 4 个 biome JSON（`river`/`frozen_river`/`swamp`/`mangrove_swamp`）
++ 1 个自定义 `etn:zenith_lake`，`features[9]` 的 23 项**全是对 vanilla placed_feature 的引用**；
+自己写的 9 个 `configured_feature` 全是 `lake`/`disk`/`delta_feature` 水体类，
+**零 tree feature、零结构（无 structures/structure_set/template_pool、无 .nbt）、零贴图**。
+
+⇒ 移植对象是**原版 placement 语义**，不是 ET 的某个文件。
+
+### 11.2 ☠️☠️ 判据轴：按地表材质带，不按 biome
+
+飞地只重写高度与地表材质，`nativeBiomeOf` 仍返回周边 biome（39 个消费方的入口，红线 2）
+⇒ 材质带与 biome **完全不相关**。实测（seed 12345，±250 步长 2）：
+
+| 材质带 | 格数 | 主要 biome |
+|---|---|---|
+| grass | 37588 | FOREST 29% / PLAINS 25% / DESERT 17% / native_snowy 14% |
+| stone | 5892 | PLAINS 28% / DESERT 27% / FOREST 23% |
+| snow_grass | 6460 | **DESERT 72%** |
+| sand（海床） | 9350 | PLAINS 35% / FOREST 19% |
+
+照 biome 取档的实测产出：**雪顶仙人掌 4621 格 / 岩石仙人掌 1614 格 /
+海床树 8173 格 / 岩石树 3885 格** —— 全部违反原版 `would_survive`。
+
+**定稿**：`enclaveVegBandOf` 转调 `enclaveSurfaceBlock`（不另写高度阈值，红线 1）。
+
+### 11.3 密度：全部由原版 placement 推导
+
+**树** = `count/chunk ÷ 256`：
+
+| 原版 feature | count/chunk | 逐格概率 |
+|---|---|---|
+| trees_snowy | 0.1（weighted_list[0:9,1:1]） | 0.0391% |
+| trees_grove / taiga / birch_and_oak | 10.1（[10:9,11:1]） | 3.945% |
+| trees_plains | 0.05（[0:19,1:1]） | 0.0195% |
+| trees_meadow | 0.01（rarity_filter 100） | 0.0039% |
+
+**草花** = `random_patch` 三角偏移几何，单格命中率 `[1/(xz+1)]²×[1/(ys+1)]`。
+按真实 chunk 几何模拟 20000 chunk 实测：
+
+| feature | count / tries / xz / y | 逐格覆盖率 |
+|---|---|---|
+| patch_grass_plain（above_noise） | 10 / 32 / 7 / 3 | **19.16%** |
+| patch_grass_normal | 5 / 32 / 7 / 3 | **10.15%** |
+| flower_default | 1 / 64 / 7 / 3 | **4.10%** |
+| patch_dead_bush | 1 / 32 / 7 / 3 | **2.12%** |
+| brown_mushroom_normal | 1/256 / 96 / 7 / 3 | **0.02%** |
+
+⚠️ 两个近似算法都静默错：`tries×单格概率` 得 46.54%（+359%，未扣重叠）；
+「一 patch 占一格」得 2.47%（−76%）。
+
+### 11.4 ☠️ 低地树密度 1.5%：容量代偿（有意偏离原版）
+
+cutout 扩容是**离散 ×1.5 跳增** ⇒ 193.83 → 225.31 MiB 破 200 MiB 门。
+真实 mesher 实测（**最坏 grass 窗口**，4 seed）：
+
+| 低地树密度 | vd8 cutout | vd12 cutout |
+|---|---|---|
+| 3.945%（原版密林） | 66.3% | **107.3% ⇒ 破门** |
+| 2.0% | 43.1% | 79.7% |
+| **1.5%（定稿）** | **36.9%** | **66.2%** |
+
+⚠️ **必须按最坏窗口测而非圆心**：圆心含大片岩石/雪顶（cutout 低），边缘有 100% grass 的 column。
+
+### 11.5 四带档与树种
+
+| 带 | 树 | 草花 |
+|---|---|---|
+| `grass` | 1.5%，oak(`default`) / birch(`birchCrown`) 各半 | 草 19.16% + 蕨 10.15% + 花 4.10% + 枯丛 2.12% + 蘑菇 0.02% |
+| `snow_grass` | 0.039% 云杉（`spruceCrown`） | 无（原版雪覆盖下 would_survive 失败） |
+| `stone` / `sand` | **0** | **0** |
+
+树叶复用既有 13 种（用户 2026-11-29 裁定），**不新烘**。
+花混表 poppy:dandelion:azure_bluet = 2:1:1（前两项是原版 flower_default 的精确权重）。
+
+### 11.6 三个新方块（烘焙 = 格式转换）
+
+`native_fern` / `native_poppy` / `native_dandelion`，源图取自 minecraft-assets-1 的 vanilla 16×16 PNG。
+fern 是灰度图走既有 `GRASS_TINT`；另两张本身彩色走 `copy`。
+⚠️ **给彩色图乘 tint 会静默毁色相**（poppy 的 r 从 128 降到 60 ⇒ 黑花）。
+
+末尾追加 182 → 185，全进背包 172 → 175。**接线 6 处**：blocks-data / faces-data /
+`check-data` 的 EXPECTED_NO_CAST / `icon-fingerprint` 的 FLAT_BLOCKS /
+**`wet-material-data` 的 WET_CLASS_DATA**（PLANT 档）/ atlas+icons。
+⚠️ 第 5 处 `npm run check` **抓不到**，只有 `test-wet-surface` 能抓 ⇒ 新增方块必须跑轻档单测。
+另有 7 个文件的计数断言要同步（含需 DOM 的 `test-inventory-ui`）。
+
+### 11.7 ☠️ 性能：两段式扫描 + 抽签值预门
+
+阶段 3 窗口 22×22 比 column 多 228 格。逐格算 `enclaveSurfaceY`（ET 噪声）实测让植被 pass
+从 **1.58 → 2.81ms**（p95 1.85 → 3.41）。定稿：
+
+1. 外扩带先过 `enclaveVegTreeChance`（只吃 wx/wz/seed），命中才付高度代价；
+2. 每格高度**只算一次**（plant 与 tree 分支共用）；
+3. ☠️ 预门比**全带最大阈值**，带内用**同一抽签值**比自己的阈值（幂等）。
+   第一版写成布尔单阈值 ⇒ 雪顶档被整档挡死（2884 格 0 棵树）。
+
+实测植被 pass **1.16ms/column**。GEN 交替对照（唯一变量 = 有无植被分支，40 轮）：
+HEAD p50 7.03/p95 9.09 → 8.53/10.86；同 column 抹掉 enclave 后 p50 1.11/p95 1.73
+⇒ ET 地形自身占 ~7ms。既有两个 GEN 门夹具都在 City 附近，**实测确认不在飞地内**。
+
+### 11.8 验证
+
+新增 `test-enclave-vegetation.js` 15 例（常量派生关系 / 分带同源 / would_survive /
+零仙人掌 + 夹具前提 / 树种已注册 + 通道口径 / 纯函数 / 树高多样性 / 预门廉价性 /
+容量实测表 / 密度取舍关系 / GEN 增量）；`test-enclave-gen.js` 补 3 例**真实 GEN 接线**用例。
+
+**负向验证 3/3 真红**：注入仙人掌 ⇒ 2 例；带内改用低地阈值 ⇒ 雪顶密度红；
+摘掉 apply 分支 ⇒ 接线 2 例红。`cp` 副本还原后复绿。
+
+### 11.9 桦树叶混色（2026-12-02 追加，v3.67）
+
+**用户原话**：「山地中的桦树的树叶只有一种，显得过于单调，将另外三分之一的桦树的树叶
+随机渲染成其他的树叶颜色吧」。
+
+**口径**：2/3 保持 `giant_birch_leaves`，1/3 均匀分三档（各 1/9）。
+
+#### 选色：真实 atlas 像素的 Lab ΔE76
+
+基色 rgb(149,206,139) H=111.3° L=181.8。14 种候选逐一量色差后取三档：
+
+| 档 | 方块 | H | L | ΔE76 vs 基色 |
+|---|---|---|---|---|
+| 黄绿 | `yellow_leaves` | 64.4° | 117.3 | 38.4 |
+| 翠绿 | `giant_palm_leaves` | 125.5° | 100.4 | 32.4 |
+| 青绿 | `native_leaves_spruce_warm` | 152.4° | 73.4 | 49.7 |
+
+四档两两最小 ΔE76 **32.4**，相对基色最大色相跨度 **46.9°**。
+
+**排除项**：
+- `giant_banyan_leaves`：ΔE 27.3 但 **ΔH 只 3.0°** ⇒ 柔眼几乎同色，换了等于没换；
+- `leaves` / `giant_oak_leaves`：正是旁边 oak 树的叶色 ⇒ 两种树冠混同，反降辞识度；
+- `giant_cherry_leaves` / `azalea_*`：用户 2026-11-29 明确否过（粉 / 杜鹃）。
+
+#### ☠️ 容量代价：不是零（实测推翻了初版注释）
+
+四张贴图 alpha 逐字节相同、**固定几何下顶点逐位相同（332）**，但整棵树
+438.9 → 552.5 顶点（**+25.9%**）。根因在 `generateTree` 的 `TRANSPARENT_LEAF` 名单
+（「完全被包围的叶不写」优化）—— 它展开的 `GIANT_LEAF_SPECIES` 只有
+oak/spruce/palm/banyan，**没有 birch**：
+
+| 叶种 | 在名单 | 格均值 | 顶点/格 | 顶点均值 |
+|---|---|---|---|---|
+| 基色 | ✗ | 58.2 | 7.54 | 438.9 |
+| 换色档 | ✓ | 50.0 | **11.04** | 552.5 |
+
+基色多写内部叶但互相剔面；换色档少写而剩下的叶更暴露。
+全局实测只 **+2.2%**（vd8 最坏窗口 518080→529748 / 650132→664076 ⇒ 30.1% / 37.7%），安全。
+
+#### 门禁与验证
+
+新增 `check:data` 的 `[桦树叶色]`（照 `[针叶叶色]` 手法）：
+四档两两 ΔE76 ≥ 25 + **色相跨度 ≥ 30°** + 排除粉/杜鹃 + 换色档不含基色 + 份额 == 1/3。
+⚠️ 色相跨度门必需：只验 ΔE 时「全选 banyan」仍绿而观感无变化。
+
+`test-enclave-vegetation` 新增 5 例（20 例全绿）：比例实测 / 排除项与通道口径 /
+整棵一色（穿插重算）/ 固定几何顶点相同 / 只改桦树（oak 与云杉逐位不变）。
+
+**负向验证 4/4 真红**：换色档含基色 ⇒ 2 例；分档退回 `roll×3` ⇒ yellow 档 0 棵；
+全换 banyan ⇒ ΔE 门与色相跨度门各自独立报红。

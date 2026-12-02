@@ -235,6 +235,7 @@ npm run validate:weapon-assets
 | 要动的东西 | 先读 |
 |---|---|
 | **地形高度公式 / biome / 地图多样性（含 Tectonic 迁移）** | `docs/tectonic-terrain-migration-survey.md` + `src/gen/terrain.js` 的 `TERRAIN_HEIGHT_PARAMS` 注释 + `src/render/ocean.js` 的 `getTerrainHeight` TSL 同构实现 |
+| **山地飞地（Epic-Terrain 迁移）与它的植被** | `specs/2026-12-01-mountain-enclave-design.md`（§11 是植被）+ `docs/epic-terrain-migration-survey.md` §13/§14 + `pitfalls.md` 山地飞地节。☠️ **飞地植被按地表材质带定档，不得按 biome**（`nativeBiomeOf` 在飞地内仍返回周边 biome ⇒ 照它取档会在雪顶长 4621 格仙人掌）；低地树密度 1.5% 是 **cutout 容量代偿**，原版 3.945% 在 vd12 最坏窗口实测 107.3% 破门 |
 | 地形/高台/浅水高台/祭坛/竞技场/大竞技场/废弃堡垒/金字塔/中世纪船/丛林要塞 | 各自 `specs/<日期>-*design.md` + roadmap 同版本行 + `pitfalls.md` 的丛林要塞三节 |
 | 光照 / 阴影 / 天空 / 雾 / 水面 / 色温 | `specs/2026-10-13-sun-shadow-map-design.md`、`specs/2026-10-20-sun-shading-and-skybox-design.md`、`specs/2026-10-24-lighting-realism-design.md` + roadmap「光影真实感 / 渲染与容量」 |
 | 结构撒布 / 巨树 / 杜鹃 / 植被 | roadmap「结构撒布」「巨树」「树叶与镂空遮挡体」段 + `specs/2026-10-23-giant-trees-design.md` |

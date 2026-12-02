@@ -31,6 +31,8 @@ const infos = [];
 // ---------------------------------------------------------------- 加载数据源
 
 const { FACES_DATA } = await import('../src/voxel/faces-data.js');
+const { BIRCH_LEAF_BASE, BIRCH_LEAF_VARIANTS, BIRCH_LEAF_RECOLOR_SHARE } =
+  await import('../src/gen/structures/enclave-vegetation.js');
 const { TEMPLATES } = await import('../src/mesh/mesher.js');
 const {
   buildItemNames, NON_PLACEABLE_ITEMS, HIDDEN_FROM_INVENTORY,
@@ -1525,6 +1527,8 @@ function checkShadowCastContract() {
     // ⚠️ native_snow_layer **不在此**：它是实心薄层（solid=true），应该投影。
     'native_torch', 'native_ladder', 'native_wheat',
     'native_sapling_oak', 'native_sapling_birch', 'native_sapling_spruce', 'native_brown_mushroom',
+    // 飞地植被三件套（2026-12-02）：cross 双片几何，与既有 flower/short_grass 同口径。
+    'native_fern', 'native_poppy', 'native_dandelion',
   ]);
 
   // ① 声明侧：shadowCast:false 的集合必须恰好等于期望清单
@@ -4007,6 +4011,109 @@ function checkSpruceTints() {
   }
 }
 
+// ---------------------------------------------------------------- [桦树叶色] 契约（2026-12-02）
+
+/**
+ * [桦树叶色] 契约：飞地桦树的 4 档叶色（基色 + 三档换色）必须**彼此可辨**。
+ *
+ * 用户 2026-12-02：「山地中的桦树的树叶只有一种，显得过于单调，
+ * 将另外三分之一的桦树的树叶随机渲染成其他的树叶颜色吧」。
+ *
+ * ☠️ **为何必须量像素而不是读名字**：「换了另一个方块名」不等于「看得出颜色不同」。
+ * 实测反例：`giant_banyan_leaves` 与基色 `giant_birch_leaves` 的色相差只 **3.0°**
+ *（L 差 49）—— 柔眼几乎同色，换上去等于没换，而「名字不同」类断言全绿。
+ *
+ * 判据用 **Lab ΔE76**（感知色差）而不是单看 hue 或 lum：
+ * 两者任一单独都可能「数值差很多但看着一样」（如纯色相旋转但亮度不变）。
+ * 可辨阈约 2.3；本门取 **25**（远高于阈值，保证一眼能分）。
+ * 实测四档两两最小 ΔE = **32.4**（基色↔翠绿 palm 那对）。
+ * ⚠️ 候选里的 `giant_banyan_leaves` 对基色 ΔE 27.3 但 **ΔH 只 3.0°**，已排除；
+ *   若改用它，ΔE 门仍绿而观感无变化 ⇒ 靠下方的**色相跨度门**拦。
+ *
+ * 另钉两条用户既有裁定：**排除粉红与杜鹃**（2026-11-29 针叶林那轮否过）。
+ */
+function checkBirchLeafTints() {
+  const before = failures.length;
+  const fail = (m) => failures.push(`[桦树叶色] ${m}`);
+  const NAMES = [BIRCH_LEAF_BASE, ...BIRCH_LEAF_VARIANTS];
+  // 排除项（用户裁定）
+  for (const n of NAMES) {
+    if (n === 'giant_cherry_leaves') fail('不得用粉红叶（用户 2026-11-29 否过）');
+    if (n.startsWith('azalea')) fail('不得用杜鹃叶（用户 2026-11-29 否过）');
+  }
+  if (BIRCH_LEAF_VARIANTS.includes(BIRCH_LEAF_BASE)) {
+    fail('换色档含基色 ⇒ 实际换色比例低于 1/3（静默稀释）');
+  }
+  if (Math.abs(BIRCH_LEAF_RECOLOR_SHARE - 1 / 3) > 1e-9) {
+    fail(`换色份额 ${BIRCH_LEAF_RECOLOR_SHARE} ≠ 用户裁定的 1/3`);
+  }
+  const atlasJson = path.join(ROOT, 'assets', 'atlas.json');
+  const atlasPng = path.join(ROOT, 'assets', 'atlas.png');
+  if (!fs.existsSync(atlasJson) || !fs.existsSync(atlasPng)) { fail('缺 atlas 产物'); return; }
+  const meta = JSON.parse(fs.readFileSync(atlasJson, 'utf8'));
+  const png = PNG.sync.read(fs.readFileSync(atlasPng));
+  const labs = [];
+  const rgbs = [];
+  for (const n of NAMES) {
+    const f = FACES_DATA[n];
+    const tileName = Array.isArray(f) ? f[0] : f;
+    const t = meta.tiles[tileName];
+    if (!t) { fail(`atlas 缺 tile ${tileName}（${n}）`); return; }
+    let r = 0, g = 0, b = 0, c = 0;
+    for (let y = t.y; y < t.y + t.h; y++) {
+      for (let x = t.x; x < t.x + t.w; x++) {
+        const i = (y * png.width + x) * 4;
+        if (png.data[i + 3] < 128) continue;
+        r += png.data[i]; g += png.data[i + 1]; b += png.data[i + 2]; c++;
+      }
+    }
+    if (!c) { fail(`${n} 全透明`); return; }
+    r /= c; g /= c; b /= c;
+    rgbs.push([r, g, b]);
+    // sRGB → 线性 → XYZ(D65) → Lab
+    const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    const R = lin(r), G = lin(g), B = lin(b);
+    let X = (R * 0.4124 + G * 0.3576 + B * 0.1805) / 0.95047;
+    let Y = R * 0.2126 + G * 0.7152 + B * 0.0722;
+    let Z = (R * 0.0193 + G * 0.1192 + B * 0.9505) / 1.08883;
+    const q = (t2) => (t2 > 0.008856 ? Math.cbrt(t2) : 7.787 * t2 + 16 / 116);
+    X = q(X); Y = q(Y); Z = q(Z);
+    labs.push([116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)]);
+  }
+  let minD = Infinity, pair = '';
+  for (let i = 0; i < NAMES.length; i++) {
+    for (let j = i + 1; j < NAMES.length; j++) {
+      const d = Math.hypot(labs[i][0] - labs[j][0], labs[i][1] - labs[j][1], labs[i][2] - labs[j][2]);
+      if (d < minD) { minD = d; pair = `${NAMES[i]}↔${NAMES[j]}`; }
+    }
+  }
+  // 25 = 远高于感知可辨阈 2.3；本轮实测最小 **32.4**。
+  // ☠️ 不得为了通过而放宽：候选里的 giant_banyan_leaves 对基色 ΔE 27.3 但 ΔH 3.0°，
+  //   已按「色相几乎同」排除（若改用它，本门仍绿而观感无变化 ⇒ 靠下方色相跨度门拦）。
+  if (minD < 25) fail(`四档两两最小 ΔE76 ${minD.toFixed(1)}（${pair}）< 25 ⇒ 玩家分不出档位`);
+  // 色相跨度：换色档必须真的「换了颜色」而不是只换亮度
+  const hueOf = ([r, g, b]) => {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (!d) return 0;
+    let h;
+    if (mx === r) h = ((g - b) / d) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4;
+    return ((h * 60) + 360) % 360;
+  };
+  const hues = rgbs.map(hueOf);
+  const baseHue = hues[0];
+  let maxSpan = 0;
+  for (let i = 1; i < hues.length; i++) {
+    let d = Math.abs(hues[i] - baseHue); if (d > 180) d = 360 - d;
+    if (d > maxSpan) maxSpan = d;
+  }
+  // 实测：yellow 46.9° / palm 14.2° / spruce_warm 41.1° ⇒ 跨度 46.9。
+  // 门取 30：拦住「全部候选都挤在基色色相附近」（如全选 banyan/palm）。
+  if (maxSpan < 30) fail(`换色档相对基色的最大色相跨度 ${maxSpan.toFixed(1)}° < 30 ⇒ 只换了亮度没换颜色`);
+  if (failures.length === before) {
+    infos.push(`[桦树叶色] 4 档（基色 2/3 + 三档各 1/9）色相 ${hues.map((h) => h.toFixed(0)).join('/')}°，最小 ΔE76 ${minD.toFixed(1)}，跨度 ${maxSpan.toFixed(1)}°`);
+  }
+}
+
 // ---------------------------------------------------------------- [生物皮肤] 契约（批次二）
 
 /**
@@ -4792,6 +4899,7 @@ checkStoneBrickTextures();   // 石砖贴图（v3.19）：4 张 16×16 + 指纹 
 checkNativeBlockTextures();  // native 方块（批次一）：20 方块 / 38 张 16×16 + 指纹 + 非空 + atlas 入图
 checkMobSkins();             // 生物皮肤（批次二）：4 张 64×64 + 指纹 + 脸非空
 checkSpruceTints();          // 针叶叶色（2026-11-29）：4 档色相区间 + 两两色差
+checkBirchLeafTints();       // 桦树叶色（2026-12-02）：飞地桦树 4 档 ΔE76 + 色相跨度 + 排除粉/杜鹃
 checkLeafCullingContract();  // v1.70：镂空遮挡体派生表与树叶族声明的一致性（⚠️ 漏了本行则门禁永不执行）
 checkEtDensity();            // 山地飞地（2026-12-01）：ET DF 烘焙产物的指纹 + 纯2D + 节点数
 

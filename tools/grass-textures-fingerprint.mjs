@@ -103,6 +103,22 @@ export const TINTED_TEXTURES = Object.freeze({
   Light_Gray_Cloth: Object.freeze({
     source: 'light_gray_wool.png', out: 'Light_Gray_Cloth.png', mode: 'copy',
   }),
+  // ---- 飞地植被三件套（原版 placed_feature 引用的方块，本仓缺口）----
+  //
+  // 源图取自 `~/jaylli/mc/minecraft-assets-1/data/1.21.4/blocks/`（PrismarineJS 抽取的
+  // vanilla 贴图）。**烘焙 = 格式转换**：fern 是灰度图故走 tint（与 short_grass 同一套
+  // GRASS_TINT），poppy/dandelion 本身已是彩色故走 copy（逐字节搬）。
+  // ⚠️ **给 poppy/dandelion 上 tint 会静默毁掉色相**：它们是彩色图，乘绿系数后
+  //   红花的 r 从 128 降到 60（实测）⇒ 变成一朵黑花。只有灰度图才能 tint。
+  native_fern: Object.freeze({
+    source: 'fern.png', out: 'procedural/native_fern.png', mode: 'tint',
+  }),
+  native_poppy: Object.freeze({
+    source: 'poppy.png', out: 'native_poppy.png', mode: 'copy',
+  }),
+  native_dandelion: Object.freeze({
+    source: 'dandelion.png', out: 'native_dandelion.png', mode: 'copy',
+  }),
 });
 
 /** tinted 项的源图完整路径 */
@@ -140,6 +156,10 @@ export const TINTED_TARGET_MEAN = Object.freeze({
   bush_grass: Object.freeze([68.16, 106.29, 58.12]),
   sand_side: Object.freeze([219.16, 207.22, 163.10]),
   Light_Gray_Cloth: Object.freeze([142.03, 142.16, 134.60]),
+  // 飞地植被三件套（实测：源图不透明像素均值 alpha>=8，fern 额外乘 GRASS_TINT）
+  native_fern: Object.freeze([58.03, 91.07, 49.64]),
+  native_poppy: Object.freeze([128.66, 64.83, 37.74]),
+  native_dandelion: Object.freeze([147.69, 172.25, 43.47]),
 });
 
 /** 草沿（overlay alpha=255 的 45 个 texel）的目标均值 —— 比全图均值判别力强 */

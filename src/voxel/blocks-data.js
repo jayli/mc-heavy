@@ -355,4 +355,17 @@ export const BLOCKS = [
   {"name":"native_leaves_spruce_deep","solid":true,"cullMode":"cutout","opaque":true,"orientationModes":0,"geometry":"box"},
   {"name":"native_leaves_spruce_warm","solid":true,"cullMode":"cutout","opaque":true,"orientationModes":0,"geometry":"box"},
   {"name":"native_leaves_spruce_pale","solid":true,"cullMode":"cutout","opaque":true,"orientationModes":0,"geometry":"box"},
+  // ---- 飞地植被三件套（2026-12-02，末尾追加）----
+  //
+  // 原版 placed_feature 引用但本仓缺的三种地表植物（蕨 / 虞美人 / 蒲公英）。
+  // 贴图由 `npm run grasstextures` 从 minecraft-assets-1 的 vanilla 16×16 源图转来：
+  // fern 是灰度图走 GRASS_TINT（与 short_grass 同一套），另两张本身彩色走 copy。
+  // ⚠️ **三项都走 cutout + `opaque:false`**（照既有 flower/short_grass 口径）：
+  //   它们是 cross 双片几何，不占满整格 ⇒ 不得当邻居面剔除的遮挡依据。
+  //   漏写 opaque:false 不会报错（cullMode=cutout 时 registry 本就推 opaqueTable=0），
+  //   但显式写出来是为了与 native_torch/native_wheat 那批同口径、可读。
+  // ⚠️ **shadowCast:false**：与既有单格植物同口径（草花不投影）。
+  {"name":"native_fern","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"flower","shadowCast":false},
+  {"name":"native_poppy","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"flower","shadowCast":false},
+  {"name":"native_dandelion","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"flower","shadowCast":false},
 ];
