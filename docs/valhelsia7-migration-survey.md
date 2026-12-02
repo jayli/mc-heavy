@@ -21,6 +21,7 @@
 > node tools/valhelsia7-probe.mjs groups    # §11 安全迁移清单的逐族成本
 > node tools/valhelsia7-probe.mjs buildings # §12 建筑迁移清单（125 片）
 > node tools/valhelsia7-probe.mjs shape ug forgotten_vestige/shiverstone  # §12.2 打印真实轮廓
+> node tools/valhelsia7-probe.mjs wilden    # §13 Wilden Den 落地成本/选址起伏实测
 > node tools/valhelsia7-probe.mjs license   # §6 许可实测文本（联网）
 > ```
 
@@ -1000,3 +1001,154 @@ altar      2 片 /  1,825 格   altar_pool(1286) altar(539)
 5. **jigsaw 拼接未实现也未估工**。
 6. **剩下 88 个模组未取**（111 − 23）：绝大多数是 UI/性能/库/工业类，
    但**没逐个验证它们零建筑** ⇒ 不能断言「已穷举全包建筑」。
+
+---
+
+## 13. 🎯 Wilden Den 落地成本与选址实测（2026-12-02 第四轮）
+
+> 回答用户：「既然是大型建筑，迁移难度应该不大？成本如何？适合生成在哪里？
+> 森林中央合理吗，还是必须相对平坦？」
+
+### 13.1 ☠️ 先纠一个推断：「体量大 ⇒ 难度不大」不成立
+
+难度不取决于体量，取决于**地形平整度要求**与**容量**。
+而且它**比本仓现有大结构小一个量级**：
+
+| 结构 | 格数 | bbox | palette |
+|---|---|---|---|
+| `ruined_citadel` | 288,744 | 107×63×110 | 34 |
+| `burning_arena` | 115,381 | 85×80×85 | 20 |
+| `jungle_fortress` | 81,238 | 159×33×155 | 13 |
+| `giant_pyramid` | 16,207 | 49×24×49 | 3 |
+| **Wilden Den（合体）** | **9,684** | **38×26×40** | **19**（两片并集，含 air）|
+
+⇒ 它是这批里**最小的**（比丛林要塞小 8.4×，比废弃堡垒小 29.8×）。
+「大型」是相对 §12 那些 100~400 格的村庄房而言，不是相对本仓地基级大结构。
+
+### 13.2 ☠️ 关键发现：它自带土墩，**不是平地地基**
+
+实测 `wilden_den_bottom` 的 y=0：**只有 462/1520 格实心（30.4%），而且全是 `minecraft:dirt`**。
+沿中心线（x=19）的剖面（`D`=dirt，`B`=其他方块）：
+```
+y=5 DDDDDDBBBB............B..........BBDDDD.
+y=4 DBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBD.
+y=3 .DDDDBBBBBBBBBBBBBBBBBBBBBBBBBBBBBDDDD..
+y=2 .....DBBBBBBBBBBBBBBBBBBBBBBBBBBBD......
+y=1 ......DBBBBBBBBBBBBBBBBBBBBBBBBBD.......
+y=0 .......DDDDDDDDDDDDDDDDDDDDDDDDD........
+```
+⇒ **它是一个圆形土丘，底部逐层放宽**（462 → 550 → 636 → 988 → 1098 格），
+建筑本体从 y=1~5 开始（实测建筑起点 min=1 / p50=2 / p90=4 / max=5）。
+⇒ **土墩只能吸收 1 格起伏**（建筑起点最小值），而 FOREST 实测 span p50=8。
+
+原版靠两个机制解决，本仓都没有：
+- `project_start_to_heightmap: WORLD_SURFACE_WG`（贴 heightmap 落地）
+- `terrain_adaptation: beard_thin`（基座过渡：把结构下方地形抬到结构底）
+
+### 13.3 本仓各 biome 在 38×40 窗口内的真实起伏
+
+用**真实 `generateHeight` + `getBiome`**（不自己造公式），8 seed × 滑窗，
+只统计**纯 biome 窗**（与 `jungleFortressCandidateValid` 同口径）：
+
+| biome | 窗口数 | span p10 | p50 | p90 | max | span≤3 | span≤6 |
+|---|---|---|---|---|---|---|---|
+| FOREST | 16,695 | 4 | **8** | 12 | 16 | 7.1% | 34.1% |
+| PLAINS | 15,656 | 4 | **8** | 11 | 16 | 5.7% | 32.7% |
+| DESERT | 14,964 | 2 | **4** | 6 | 8 | **39.4%** | **95.6%** |
+| AZALEA | 175 | 6 | 8 | 11 | 14 | 0.0% | 13.1% |
+
+☠️ **PLAINS 并不比 FOREST 平**（p50 都是 8）—— 因为 `TERRAIN_HEIGHT_PARAMS` 只给
+DESERT（×0.5）与 SWAMP（×0.3）乘了压平系数，FOREST/PLAINS 共用同一高度场。
+⇒ **「找块平原就行」是错的**；真正平的只有 DESERT。
+
+### 13.4 三档落地方案实测（10 seed，同丛林要塞的对照口径）
+
+判据：**露空列** = 最低实心格下方是空气（需墩）；
+**埋建筑格** = 非 dirt 实心落在地表以下（不可接受）；
+**埋土格** = dirt 落在地表以下（可接受，土埋土）。
+
+| 方案 | 露空列（均） | 埋建筑格（均） | 第三项（均） | 结论 |
+|---|---|---|---|---|
+| **A：整体对齐 p75** | **691** | 100 | 埋土 230 | ❌ 大面积悬空 |
+| **B：整体对齐 min** | 53 | **2,427** | 埋土 1,147 | ❌ 建筑被埋 |
+| **C：逐列贴合 + 墩** | **0** | **0** | 墩 **2,363 格** | ✅ 选定 |
+
+10 seed 逐个（span 5~11）：C 档**全部 0 露空 / 0 埋建筑**，墩量 1,507~3,211 格。
+⇒ **与丛林要塞当年的结论同形**（那里也是「整形压平+缓坡」胜出，
+「只清占用列」与「整体架高」均被实测否定）。
+
+### 13.5 ⇒ 直接回答「森林中央合理吗」
+
+**合理，而且原版就是森林。不需要平地，但必须做基座整形。**
+
+原版 worldgen 实测（**实测只 3 个定义**：guardian / hunter / stalker）：
+```
+hunter / stalker : biomes = #minecraft:is_forest
+guardian         : biomes = #c:is_coniferous   ← 针叶林
+step             : surface_structures
+start_height     : { absolute: 0 } + project_start_to_heightmap: WORLD_SURFACE_WG
+terrain_adaptation: beard_thin
+size: 3 / max_distance_from_center: 80
+```
+⇒ 它**本来就是森林建筑**，且靠 `beard_thin` 而非选址平整度解决起伏。
+用户直觉「森林中央」与原设一致；「必须平地」这个担心**不成立**。
+
+⚠️ 但本仓落地有两个额外约束（原版没有）：
+1. **要避开树冠**：本仓 FOREST 有巨树/杜鹃（阶段 2.8/2.85 在结构之后）
+   ⇒ 必须像丛林要塞那样登记**植被管理区**，否则树冠打穿塔顶。
+2. **要避让既有大结构**：38×40 占地比它们小，但 AABB 冲突判定仍要做。
+
+### 13.6 成本估算
+
+| 项 | 量 | 依据 |
+|---|---|---|
+| **贴图** | **3 张**就能把覆盖率 66.9% → **94.1%** | §12.2 B2（mud / stripped_green_archwood_log / coarse_dirt 占缺口 86.5%）|
+| 贴图（全） | 10 张 | §12.2 B2 缺口表 |
+| 新方块声明 | ≈10~14 行 | 同上 |
+| 新几何 | **1 种**（`tall_grass` 416 格 = 1.6%） | 可先丢弃，零 mesher 改动 |
+| 墩（运行时生成） | **均 2,363 格/座** | §13.4 C 档实测 |
+| 顶点（立方近似） | **38,768**（9,692 暴露面 × 4） | §13.7 |
+| 烘焙链 | 现成 | `tools/nbt-reader.mjs` + `bake-ruined-citadel.mjs` 模板 |
+
+**难度定位：中等。低于丛林要塞，高于一个普通村庄房。**
+- 比丛林要塞低：体量小 8.4×、palette 19 vs 13、墩量 2,363 vs 它的 18.4~21.3 万格挖方
+- 比普通村庄房高：需 **两片合体**（bottom+top）+ **基座整形** + **植被管理区**
+
+☠️ **真正的成本大头不是贴图，是基座整形与植被避让** ——
+两者都有丛林要塞的现成实现可参照（`jungle-fortress-terrain.js` 的
+`jfSkirtFieldCached` / `jungleFortressSurfaceYAt`），**但那套是为 159×155 方形地基写的，
+38×40 圆形土墩不能直接复用**（包络场的「边缘环列」假设不同）。
+
+### 13.7 容量影响（立方近似，**未跑真实 mesher**）
+
+实测暴露面 **9,692** ⇒ 立方近似 **38,768 顶点**。
+参照：cutout 通道实测剩余 **1,357,400 顶点**（§3.3）⇒ 单座占剩余的 **2.9%**。
+⇒ **单座不可能破门**；但若像村庄房那样**每区域撒多座**，需重测。
+⚠️ 这是立方近似：真实 mesher 的台阶/半砖会产生更多面，**估值是下界**。
+
+### 13.8 建议选址（结合本仓现有布局）
+
+| 选项 | 理据 | 风险 |
+|---|---|---|
+| **✅ FOREST 内撒布（推荐）** | 与原版 `is_forest` 一致；用户直觉也指向这里 | 需植被管理区 + 墩 |
+| ⚠️ DESERT | 实测最平（span p50=4，95.6% ≤6）⇒ 墩量最小 | **与原版语义不符**（它是森林妖巢），且沙漠已有金字塔/竞技场 |
+| ❌ 要求 span≤3 的窗 | FOREST 只 **7.1%** 窗口满足 ⇒ 选址稀疏、很多 seed 找不到 | 同「稀疏特征需窗口落在特征上」的坑 |
+
+**推荐：FOREST 内撒布 + 逐列墩贴合，不设平整度门**（只设干燥 + 纯 biome + AABB 避让）。
+实测 3 个定义里 **2 个是 `is_forest`、1 个是针叶林** ⇒ 本仓可用 FOREST + 针叶植被带分档。
+
+### 13.9 本节未核的
+
+1. **没跑真实 mesher**：38,768 顶点是立方近似，台阶/半砖会抬高它。
+2. **genP95 未测**：墩 2,363 格/座是运行时写入，未测它对 8ms 预算的影响。
+3. **朝向未映射**：它含 `stripped_green_archwood_log`（轴向）与楼梯，
+   必须用**真实 mesher 实测**定 facing→orient（AGENTS.md 硬规则）。
+4. **beard_thin 未实现**：§13.4 C 档是我自己写的逐列贴合模拟，
+   **不是原版 beard_thin 算法**（后者还会把周围地形平滑抬升）。观感会有差异。
+5. **两片合体的接缝未验**：bottom 顶层 y=5 与 top 底层 y=0 都是部分实心，
+   实测两者格子数 664 vs 468 ⇒ **不是简单堆叠**，需逐格对位验证。
+6. **variant 的玩法差异未比**：只比了 vine 计数（§12.2），
+   原版靠 `spawn_overrides` 刷不同怪（hunter/stalker/guardian）。
+7. **只找到 3 个 worldgen 定义**（guardian/hunter/stalker），但结构目录有 5 片 NBT
+   且含 `wilden_den_top_defender` ⇒ **defender 变体的入口未找到**（可能在 template_pool 里）。
+   不影响形态结论（四片 top 尺寸相同、只差 vine），但刷怪表不完整。
