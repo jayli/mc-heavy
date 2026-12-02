@@ -217,6 +217,24 @@ function jfVegSetter(setBlock, anchor, cellType, floorRow, roofTop, roomAir) {
  * 懒初始化：registry.idOf 要等 registry 就绪，故按 registry 缓存。
  */
 const WD_LEAF_CACHE = new WeakMap();
+
+/**
+ * 锚点 baseY 的进程内缓存（按 "seed:wx:wz" 键）。
+ *
+ * ☠️ 为何必需：`wildenDenBaseY` 要遭产物的 1113 列，而植被守卫在**逐点热循环**里
+ *   （管理区 ≈3000 点）。不缓存就是 3000×1113 次噪声采样，直接拖垮 GEN。
+ *   它是**纯函数结果**（只依赖 seed/锚点/产物）⇒ 缓存安全，不是第二份权威。
+ */
+const WD_BASEY_CACHE = new Map();
+function wdBaseYFor(anchor, seed, geo) {
+  if (Number.isFinite(anchor.floorY)) return anchor.floorY;
+  const key = `${seed}:${anchor.wx}:${anchor.wz}`;
+  if (WD_BASEY_CACHE.has(key)) return WD_BASEY_CACHE.get(key);
+  const v = wildenDenBaseY(anchor.wx, anchor.wz, seed, geo);
+  if (WD_BASEY_CACHE.size >= 64) WD_BASEY_CACHE.delete(WD_BASEY_CACHE.keys().next().value);
+  WD_BASEY_CACHE.set(key, v);
+  return v;
+}
 function wdLeafIds(registry) {
   if (WD_LEAF_CACHE.has(registry)) return WD_LEAF_CACHE.get(registry);
   const ids = new Set();
@@ -1321,8 +1339,9 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
           Math.abs(wx - a.wx) <= WILDEN_DEN_HALF_X + WILDEN_DEN_VEG_BAND &&
           Math.abs(wz - a.wz) <= WILDEN_DEN_HALF_Z + WILDEN_DEN_VEG_BAND);
         if (near) {
-          const baseY2 = Number.isFinite(near.floorY)
-            ? near.floorY : wildenDenBaseY(near.wx, near.wz, seed, wdGeo);
+          // ☠️ **baseY 必须缓存**：它要遭 1113 列，而本分支在**逐植被点**的热循环里
+          //   （管理区 54×56 ≈ 3000 个点）—— 每点重算会是 3000×1113 次噪声采样。
+          const baseY2 = wdBaseYFor(near, seed, wdGeo);
           if (Number.isFinite(baseY2)) {
             treeSetter = wdVegSetter(setBlock,
               { wx: near.wx, wz: near.wz, floorY: baseY2 }, wdGeo.colMaxNy, wdLeafIds(registry), registry);

@@ -231,8 +231,19 @@ export function wildenDenBaseY(wx, wz, seed, geo) {
  * @returns {{wx:number, wz:number, floorY:number|null, minH:number, span:number}|null}
  */
 export function computeWildenDenAnchor(seed, geo = null) {
-  const memoKey = geo ? `${seed}:geo` : `${seed}`;
-  if (anchorMemo.has(memoKey)) return anchorMemo.get(memoKey);
+  // ☠️ **坐标搜索与 baseY 分开缓存**：早期写法按 `seed` / `seed:geo` 分两个键，
+  //   同一 seed 会**跑两遂完整搜索**（实测冷启动 103ms + 11ms）——
+  //   而本函数在 GEN 计时路径上，layout 每 region 都调。
+  //   坐标（wx/wz/minH/span）**不依赖产物**，baseY 才依赖 ⇒ 只缓存前者，
+  //   baseY 每次现算（它只遭 1113 列，实测 ~0.1ms）。
+  if (anchorMemo.has(seed)) {
+    const cached = anchorMemo.get(seed);
+    if (!cached) return null;
+    return Object.freeze({
+      ...cached,
+      floorY: geo ? wildenDenBaseY(cached.wx, cached.wz, seed, geo) : null,
+    });
+  }
 
   const city = getCityBoundsForSeed(seed);
   const cityCx = Math.round((city.minX + city.maxX) / 2);
@@ -317,7 +328,7 @@ export function computeWildenDenAnchor(seed, geo = null) {
   }
   if (!seedPt) {
     if (anchorMemo.size >= ANCHOR_MEMO_MAX) anchorMemo.delete(anchorMemo.keys().next().value);
-    anchorMemo.set(memoKey, null);
+    anchorMemo.set(seed, null);
     return null;
   }
 
@@ -354,16 +365,16 @@ export function computeWildenDenAnchor(seed, geo = null) {
     }
   }
 
-  const result = Object.freeze({
-    wx: chosen.wx,
-    wz: chosen.wz,
-    floorY: geo ? wildenDenBaseY(chosen.wx, chosen.wz, seed, geo) : null,
-    minH: chosen.minH,
-    span: chosen.span,
+  // 只缓存坐标（不含 floorY）—— 它不依赖产物，可被两种调用共享
+  const coords = Object.freeze({
+    wx: chosen.wx, wz: chosen.wz, minH: chosen.minH, span: chosen.span,
   });
   if (anchorMemo.size >= ANCHOR_MEMO_MAX) anchorMemo.delete(anchorMemo.keys().next().value);
-  anchorMemo.set(memoKey, result);
-  return result;
+  anchorMemo.set(seed, coords);
+  return Object.freeze({
+    ...coords,
+    floorY: geo ? wildenDenBaseY(coords.wx, coords.wz, seed, geo) : null,
+  });
 }
 
 /**
