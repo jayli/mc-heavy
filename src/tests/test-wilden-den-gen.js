@@ -14,7 +14,7 @@ import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import {
   computeWildenDenAnchor, wildenDenCandidateValid, wildenDenOverlapsRegion,
-  wildenDenBaseY,
+  wildenDenBaseY, wildenDenTeleportPoint, WILDEN_DEN_TELEPORT_GAP,
   WILDEN_DEN_MAX_GAP, WILDEN_DEN_SEARCH_HALF_X,
   WILDEN_DEN_MAX_PATCH_DEPTH, WILDEN_DEN_CENTER_SEARCH_R,
 } from '../gen/structures/wilden-den.js';
@@ -27,7 +27,7 @@ import { SEA_Y, blockIndex, WORLD_MIN_Y, WORLD_MAX_Y } from '../voxel/constants.
 import { computeRegionLayout, neighborRegionKeys } from '../gen/structures/structure-layout.js';
 import { applyStructuresToColumn } from '../gen/structures/apply.js';
 import { loadStructure } from '../gen/structures/structure-json.js';
-import { wildenDenGeometry, WILDEN_DEN_VEG_BAND } from '../gen/structures/wilden-den-terrain.js';
+import { wildenDenGeometry, wildenDenSurfaceYAt, WILDEN_DEN_VEG_BAND } from '../gen/structures/wilden-den-terrain.js';
 import { buildDefaultRegistry } from '../voxel/block-registry.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
 import { carveCaves } from '../gen/caves.js';
@@ -263,4 +263,33 @@ test('wilden-den GEN: 植被管理区内单格植物仍生成（树下长草合�
     }
   }
   assertTrue(plants > 0, '管理区内应仍有单格植物（只抑制树，不抑制草花）');
+});
+
+// ==================== Task 7：瞬移落点 ====================
+
+test('wilden-den 瞬移: 落点在占地北缘外 6 格，y 用地表权威+1（不是 baseY）', async () => {
+  const data = await loadStructure('wildenDen');
+  const geo = wildenDenGeometry(data);
+  const bare = computeWildenDenAnchor(GEN_SEED);
+  const a = { wx: bare.wx, wz: bare.wz, floorY: wildenDenBaseY(bare.wx, bare.wz, GEN_SEED, geo) };
+  const p = wildenDenTeleportPoint(GEN_SEED);
+  assertTrue(!!p, '应有落点');
+  assertEqual(p.z, a.wz, 'z 取锚点中线');
+  assertEqual(p.x, a.wx - WILDEN_DEN_HALF_X - WILDEN_DEN_TELEPORT_GAP, '落点在占地北缘再向北 6 格');
+  // ☠️ y 必须用地表权威 + 1，不能用 baseY（反目标 A4：玩家悬空或埋土）
+  assertEqual(p.y, wildenDenSurfaceYAt(p.x, p.z, GEN_SEED, a) + 1,
+    '落点 y 必须是地表权威+1');
+  assertTrue(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z), '三坐标必须有限');
+  assertEqual(WILDEN_DEN_TELEPORT_GAP, 6, '净距冻结 6（同废弃堡垒/大竞技场/丛林要塞）');
+});
+
+test('wilden-den 瞬移: 落点 y 不等于 baseY+1（证明没走错权威）', async () => {
+  const data = await loadStructure('wildenDen');
+  const geo = wildenDenGeometry(data);
+  const bare = computeWildenDenAnchor(GEN_SEED);
+  const baseY = wildenDenBaseY(bare.wx, bare.wz, GEN_SEED, geo);
+  const p = wildenDenTeleportPoint(GEN_SEED);
+  // 塔基比周边地表高 ⇒ 用 baseY 会让玩家悬空。两者必须不同，否则本例失去判别力。
+  assertTrue(p.y !== baseY + 1,
+    `落点 y(${p.y}) 不应等于 baseY+1(${baseY + 1}) —— 那会让玩家悬空`);
 });

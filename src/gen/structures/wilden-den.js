@@ -38,7 +38,7 @@ import {
   JUNGLE_FORTRESS_HALF_X, JUNGLE_FORTRESS_HALF_Z,
 } from './jungle-fortress.js';
 import { WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z, WILDEN_DEN_FLOOR_ROW } from './wilden-den-data.js';
-import { wildenDenGeometry } from './wilden-den-terrain.js';
+import { wildenDenGeometry, wildenDenSurfaceYAt } from './wilden-den-terrain.js';
 
 export { WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z } from './wilden-den-data.js';
 
@@ -395,4 +395,38 @@ export function inWildenDenFootprint(wx, wz, anchors) {
         Math.abs(wz - a.wz) <= WILDEN_DEN_HALF_Z) return true;
   }
   return false;
+}
+
+/**
+ * 瞬移落点与占地**北缘**的水平净距（格）。
+ *
+ * 结构在城南 ⇒ 落点在其**北**缘（靠 City 那一侧），玩家面朝南就能看到整座塔。
+ * 取 6 的理由同废弃堡垒/大竞技场/丛林要塞：离缘太近会被结构挡视线，
+ * 太远失去「就在门口」的方位感。
+ */
+export const WILDEN_DEN_TELEPORT_GAP = 6;
+
+/**
+ * 瞬移到 Wilden Den 的落点（设置面板按钮）。
+ *
+ * 落点 = 占地**北缘**再向北 `WILDEN_DEN_TELEPORT_GAP` 格、z 取锚点中线。
+ *
+ * ⚠️ **y 必须用「地表权威」+ 1，不能用 baseY**：
+ * 塔基比周边地表高（逐列石墩抬起来的），用 baseY+1 会让玩家**悬空**。
+ * 丛林要塞 v3.18 踩过同形坑（悬空 4~5 格）。判据转调 `wildenDenSurfaceYAt`
+ * （地表唯一权威，红线 1），不在此复算。
+ *
+ * ⚠️ **唯一权威**：`Game.teleportToWildenDen` 与 E2E 都消费本函数，不得各自复算。
+ *
+ * @param {number} seed
+ * @returns {{x:number, y:number, z:number}|null} 该 seed 没有塔时返回 null
+ */
+export function wildenDenTeleportPoint(seed) {
+  const a = computeWildenDenAnchor(seed);
+  if (!a) return null;
+  const x = a.wx - WILDEN_DEN_HALF_X - WILDEN_DEN_TELEPORT_GAP;
+  const z = a.wz;
+  const y = wildenDenSurfaceYAt(x, z, seed, a) + 1;
+  if (![x, y, z].every((v) => Number.isFinite(v))) return null;
+  return { x, y, z };
 }

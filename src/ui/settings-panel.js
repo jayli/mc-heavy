@@ -214,6 +214,12 @@ export const TELEPORT_CITADEL_LABEL = '堡垒';
  *  ⇒ **仍只能 2 字**，gap 保持 4px。若实测行盒数 >1 或按钮换行，**停下报告**，
  *  不擅自缩文案到 1 字或改布局（计划 DR-10）。 */
 export const TELEPORT_JUNGLE_LABEL = '要塞';
+/** 「妖巢」= **Wilden Den**（城南第一个森林斑块中心的 Ars Nouveau 塔楼，2026-12-02 新增）。
+ *  ☠️ **第 10 个按钮**：九按钮时每只文字宽 ≈26px，第十个后再降到 ≈22px
+ *  ⇒ **仍只能 2 字**（用户 2026-12-02 授权加第 10 个）。
+ *  判据在 tests/enclave-teleport.spec.mjs：单行不折行（rects===1）+ 面板无纵向滚动。
+ *  若实测折行，**停下报告**，不擅自缩到 1 字或改布局。 */
+export const TELEPORT_WILDEN_LABEL = '妖巢';
 
 /**
  * v3.30：「雨天光影」行的标题与两个档位文案（用户 2026-11-22 需求）。
@@ -1271,6 +1277,12 @@ export class SettingsPanel {
       this._teleportThenAutoClose(this.game.teleportToJungleFortress());
     });
 
+    // ⑩ 妖巢（**Wilden Den** = 城南第一个森林斑块中心的塔楼，2026-12-02 新增）
+    //    落点 = 占地北缘外 6 格的地表（唯一权威 `wildenDenTeleportPoint`）
+    mk(TELEPORT_WILDEN_LABEL, 'btn-teleport-wilden-den', () => {
+      this._teleportThenAutoClose(this.game.teleportToWildenDen());
+    });
+
     return row;
   }
 
@@ -1354,6 +1366,7 @@ export class SettingsPanel {
         case 'burning-arena': return `已瞬移到竞技场：${r.x}, ${r.y}, ${r.z}`;
         case 'ruined-citadel': return `已瞬移到堡垒：${r.x}, ${r.y}, ${r.z}`;
         case 'jungle-fortress': return `已瞬移到丛林要塞：${r.x}, ${r.y}, ${r.z}`;
+        case 'wilden-den': return `已瞬移到妖巢：${r.x}, ${r.y}, ${r.z}`;
         case 'mountain': return `已瞬移到山地：${r.x}, ${r.y}, ${r.z}`;
         case 'lake': return `已瞬移到浅水高台：${r.x}, ${r.y}, ${r.z}`;
         // 未打 kind 的返回值（将来新增入口忘了打）也不得静默变成空提示
