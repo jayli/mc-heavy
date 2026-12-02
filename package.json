@@ -55,7 +55,8 @@
     "nativeblocks": "node tools/bake-native-blocks.mjs",
     "mobskins": "node tools/bake-mob-skins.mjs",
     "carbineaudio": "node tools/bake-carbine-audio.mjs",
-    "footstepwater": "node tools/bake-footstep-water.mjs"
+    "footstepwater": "node tools/bake-footstep-water.mjs",
+    "wilden": "node tools/bake-wilden-den.mjs"
   },
   "author": "jayli",
   "repository": "git@github.com:jayli/mc-heavy.git",
