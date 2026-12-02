@@ -153,6 +153,28 @@ test('Wilden Den：从真实「妖巢」按钮瞬移，玩家站在地上', asyn
   const btn = page.locator('#btn-teleport-wilden-den');
   await expect(btn).toBeVisible();
   await expect(btn).toHaveText('妖巢');
+  // ☠️ 用户裁定（2026-12-02）：妖巢必须在**第二排与「山地」并列**。
+  //   第一排固定 9 个（第 10 个会折行）⇒ 钉同父容器 + 同一 offsetTop，
+  //   防以后被挪回第一排。只钉 id 不够 —— 挑位置改了 id 不变。
+  const sameRow = await page.evaluate(() => {
+    const w = document.querySelector('#btn-teleport-wilden-den');
+    const m = document.querySelector('#btn-teleport-mountain');
+    const first = document.querySelector('#btn-teleport-jungle-fortress');
+    return {
+      sameParent: w.parentElement === m.parentElement,
+      sameTop: w.offsetTop === m.offsetTop,
+      belowFirstRow: w.offsetTop > first.offsetTop,
+      firstRowCount: first.parentElement.children.length,
+      secondRowCount: m.parentElement.children.length,
+      rects: w.getClientRects().length,
+    };
+  });
+  expect(sameRow.sameParent, '妖巢与山地必须同父容器').toBe(true);
+  expect(sameRow.sameTop, '妖巢与山地必须同一行（offsetTop 相等）').toBe(true);
+  expect(sameRow.belowFirstRow, '第二排必须在第一排下方').toBe(true);
+  expect(sameRow.firstRowCount, '第一排固定 9 个（第 10 个会折行）').toBe(9);
+  expect(sameRow.secondRowCount, '第二排 2 个：山地 + 妖巢').toBe(2);
+  expect(sameRow.rects, '文案单行不折行').toBe(1);
   await btn.click();
 
   await expect(page.locator('#mc-toast')).toContainText('已瞬移到妖巢', { timeout: 20_000 });
