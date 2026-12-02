@@ -1,9 +1,9 @@
 # mc-heavy
 
-Minecraft 风格体素游戏引擎。功能对标姊妹仓库 [mc-lite](../mc-lite)，
+Minecraft 风格体素游戏引擎，仅供学习交流使用。
 但架构完全重做：目标是**同样的玩法 + 更鲁棒、更可扩展、更高性能的引擎底座**。
 
-- 纯 JavaScript（ES Modules + JSDoc），**无 TypeScript、无构建步骤**
+- 纯 JavaScript（ES Modules + JSDoc），**纯静态，无需构建**
 - three.js **r185.1**（本地 `vendor/three/`），**WebGPU 唯一后端**
 - 体素数据 typed array 为唯一权威，重计算全部在 Worker 池，确定性按需生成（无预生成）
 
