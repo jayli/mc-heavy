@@ -42,10 +42,10 @@ test('orientation: nextOrientation 非法输入回落 EAST（mc-lite `(current||
 
 // --- 门控集合：复用 orientationModesTable，不新增字段 ---
 
-test('orientation: 门控集合 = mc-heavy 51 项启用 / 137 项不参与旋转', () => {
+test('orientation: 门控集合 = mc-heavy 51 项启用 / 138 项不参与旋转', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 188);   // 179 + 3 档云杉变体叶（2026-11-29）+ 3 飞地植被（2026-12-02）+ 3 Wilden Den（2026-12-02）
+  assertEqual(all.length, 189);   // 179 + 3 档云杉变体叶（2026-11-29）+ 3 飞地植被（2026-12-02）+ 3 Wilden Den（2026-12-02）+ 1 神秘祭坛栅栏（2026-12-02）
   const enabled = all.filter((b) => reg.orientationModesTable[b.id] > 0);
   const disabled = all.filter((b) => reg.orientationModesTable[b.id] === 0);
   // ⚠️ 2026-11-04：realistic_oak_leaves（orientationModes=4）已删除 → 42 → 41。
@@ -66,7 +66,10 @@ test('orientation: 门控集合 = mc-heavy 51 项启用 / 137 项不参与旋转
   //    ⇒ 启用 51 不变，不参与 131 → 134。
   // ⚠️ Wilden Den 三材（2026-12-02）：mud/coarse_dirt/绿架构原木均 orientationModes=0
   //    （box 立方，axis 三向靠六面贴图而非几何旋转）⇒ 启用 51 不变，不参与 134 → 137。
-  assertEqual(disabled.length, 137, '恒 EAST 的方块数（既有 113 + native_ 18：15 + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den）');
+  // ⚠️ 神秘祭坛栅栏（2026-12-02）：dark_oak_fence 形态由 **meta bit2~5 连接掩码**表达
+  //    （FENCE_CONN），**不走 orient** ⇒ orientationModes 必须 0。
+  //    ⇒ 启用 51 不变，不参与 137 → 138。
+  assertEqual(disabled.length, 138, '恒 EAST 的方块数（既有 113 + native_ 18：15 + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den + 1 栅栏）');
   // 抽查：chest 启用、stone 不参与旋转、M2-7 新增的两个 sky 方块不参与旋转
   assertTrue(reg.orientationModesTable[reg.idOf('chest')] > 0, 'chest 启用朝向');
   assertEqual(reg.orientationModesTable[reg.idOf('stone')], 0, 'stone 不参与旋转');

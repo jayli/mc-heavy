@@ -32,7 +32,10 @@ test('Wilden Den 新方块末尾追加，air 仍是 index 0', () => {
     const idx = BLOCKS.findIndex((x) => x.name === name);
     assertTrue(idx >= 185, `${name} 必须末尾追加（idx=${idx}），否则旧存档方块 id 错位`);
   }
-  assertEqual(BLOCKS.length, 188, 'BLOCKS 应为 188（原 185 + 3）');
+  // ☠️ 不钉总数而钉「本 Epic 三项仍在末尾且 air 恒 0」：总数会被**后续任何新方块**改动
+  //   （神秘祭坛栅栏 2026-12-02 就把 188 变 189）—— 那不是本 Epic 的不变式。
+  //   总数由 test-stone-bricks / test-bush-grass 的末尾追加契约统一守。
+  assertTrue(BLOCKS.length >= 188, `BLOCKS 至少 188（原 185 + 3），实得 ${BLOCKS.length}`);
   assertEqual(BLOCKS[0].name, 'air', 'air 必须保持 index 0');
 });
 

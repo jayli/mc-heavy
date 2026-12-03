@@ -5025,9 +5025,163 @@ async function checkWildenDen() {
   }
 }
 
+/**
+ * 神秘祭坛（MineColonies mysticalsite2，2026-12-02）产物契约。
+ *
+ * 权威：docs/superpowers/specs/2026-12-02-mystical-site-port-design.md §6.2
+ * 来源：MineColonies (ldtteam/minecolonies, GPL-3.0)
+ *
+ * ☠️ **核心判据是「栅栏逐掩码计数」而不是「栅栏 56 格」**：
+ *   四朝向直杆方案也是 56 格 ⇒ 只数总数是**恒真判据**。
+ *   上游 6 种连接形态里转角 2 / 孤柱 2 / 单端 10 共 14 格（25%）正是错误方案会做错的。
+ * ☠️ **FENCE_SHIFT 与 mesher 的 FENCE_CONN 必须一致**：两处各写一份会漂移出
+ *   「产物写 mask=1、渲染转到另一个方向」的静默缺陷（方块层面看不出）。
+ */
+async function checkMysticalSite() {
+  const fp = await import('./mystical-site-fingerprint.mjs');
+  const dataMod = await import('../src/gen/structures/mystical-site-data.js');
+  const sjMod = await import('../src/gen/structures/structure-json.js');
+  const mesherMod = await import('../src/mesh/mesher.js');
+  const before = failures.length;
+  const fail = (m) => failures.push(`[神秘祭坛] ${m}`);
+
+  // ① 烘焙输入与产物存在性
+  const src = path.join(fp.MYSTICAL_SITE_SOURCE_DIR, fp.MYSTICAL_SITE_SOURCE_FILE);
+  if (!fs.existsSync(src)) {
+    fail(`烘焙输入缺失：${path.relative(ROOT, src)}（.blueprint 入库，缺失 = 仓库损坏）`);
+    return;
+  }
+  if (!fs.existsSync(fp.MYSTICAL_SITE_JSON) || !fs.existsSync(fp.MYSTICAL_SITE_META)) {
+    fail('缺 assets/structures/mystical_site.json 或 .meta.json（跑 npm run mysticalsite）');
+    return;
+  }
+  let meta, json;
+  try {
+    meta = JSON.parse(fs.readFileSync(fp.MYSTICAL_SITE_META, 'utf8'));
+    json = JSON.parse(fs.readFileSync(fp.MYSTICAL_SITE_JSON, 'utf8'));
+  } catch { fail('产物不是合法 JSON（重跑 npm run mysticalsite）'); return; }
+
+  // ② 指纹
+  const cur = fp.mysticalSiteInputFingerprint();
+  if (meta.fingerprints?.input !== cur.input) {
+    fail(`产物已过期：指纹不匹配（烘焙时 "${meta.fingerprints?.input}" vs 当前 "${cur.input}"）→ 跑 npm run mysticalsite`);
+  }
+
+  // ③ 两侧变体名 + STRUCTURE_FILES 注册
+  if ([...fp.MYSTICAL_SITE_VARIANTS].sort().join(',') !== [...dataMod.MYSTICAL_SITE_VARIANTS].sort().join(',')) {
+    fail('MYSTICAL_SITE_VARIANTS 两侧不一致（tools vs src）');
+  }
+  if (sjMod.STRUCTURE_FILES.mysticalSite !== 'mystical_site.json') {
+    fail(`STRUCTURE_FILES.mysticalSite = ${sjMod.STRUCTURE_FILES.mysticalSite} ≠ 'mystical_site.json'`
+      + '（漏注册 → rasterizeStructure 静默 0 格）');
+  }
+
+  const M = fp.MYSTICAL_SITE_METRICS.mysticalSite;
+  const STRIDE = Number.isInteger(json.stride) ? json.stride : 4;
+  if (STRIDE !== 5) fail(`产物 stride=${STRIDE} ≠ 5 —— 栅栏连接掩码/台阶朝向没写进产物`);
+
+  // ④ floorRow 三处一致 + HEIGHT/本地区间与 bbox 同源
+  if (json.floorRow !== fp.MYSTICAL_SITE_FLOOR_ROW) fail(`产物 floorRow ≠ fingerprint ${fp.MYSTICAL_SITE_FLOOR_ROW}`);
+  if (dataMod.MYSTICAL_SITE_FLOOR_ROW !== json.floorRow) {
+    fail(`-data.js FLOOR_ROW=${dataMod.MYSTICAL_SITE_FLOOR_ROW} ≠ 产物 ${json.floorRow}`);
+  }
+  if (dataMod.MYSTICAL_SITE_HEIGHT !== M.height) fail(`-data.js HEIGHT ≠ METRICS ${M.height}`);
+  // ☠️ 偶数边长：HALF×2 ≠ width（16），故判据是「LOCAL 区间跨度 = width」
+  const span = dataMod.MYSTICAL_SITE_LOCAL_MAX - dataMod.MYSTICAL_SITE_LOCAL_MIN + 1;
+  if (span !== M.width || span !== M.depth) {
+    fail(`-data.js 本地区间跨度 ${span} ≠ METRICS ${M.width}×${M.depth}`
+      + '（偶数边长不对称：[−7,8] 而不是 ±7）');
+  }
+
+  // ⑤ 逐格统计
+  const n = json.blocks.length / STRIDE;
+  const byType = new Map();
+  const fenceMask = new Map();
+  const colMinNy = new Map();
+  let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity, mnz = Infinity, mxz = -Infinity;
+  for (let i = 0; i < json.blocks.length; i += STRIDE) {
+    const x = json.blocks[i], y = json.blocks[i + 1], z = json.blocks[i + 2];
+    const name = json.palette[json.blocks[i + 3]];
+    const dir = json.blocks[i + 4];
+    byType.set(name, (byType.get(name) || 0) + 1);
+    if (name === 'dark_oak_fence') {
+      const m = (dir >> 2) & 0xF;
+      fenceMask.set(m, (fenceMask.get(m) || 0) + 1);
+      if ((dir & 3) !== 0) fail(`栅栏 meta=${dir} 低 2 位非 0 —— 与既有 orient 语义打架`);
+    }
+    const ck = `${x},${z}`;
+    const lo = colMinNy.get(ck);
+    if (lo === undefined || y < lo) colMinNy.set(ck, y);
+    if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+    if (y < mny) mny = y; if (y > mxy) mxy = y;
+    if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+  }
+  if (n !== M.contentCells) fail(`格数 ${n} ≠ 冻结 ${M.contentCells}`);
+  if (colMinNy.size !== M.columns) fail(`列数 ${colMinNy.size} ≠ ${M.columns}`);
+  if (json.palette.length !== M.paletteSize) fail(`palette ${json.palette.length} ≠ ${M.paletteSize}`);
+  const W = mxx - mnx + 1, H = mxy - mny + 1, D = mxz - mnz + 1;
+  if (W !== M.width || H !== M.height || D !== M.depth) fail(`bbox ${W}×${H}×${D} ≠ ${M.width}×${M.height}×${M.depth}`);
+  if (mny !== 1) fail(`归一化最低 y=${mny} ≠ 1`);
+  if (mnx !== dataMod.MYSTICAL_SITE_LOCAL_MIN || mxx !== dataMod.MYSTICAL_SITE_LOCAL_MAX ||
+      mnz !== dataMod.MYSTICAL_SITE_LOCAL_MIN || mxz !== dataMod.MYSTICAL_SITE_LOCAL_MAX) {
+    fail(`产物本地坐标 x∈[${mnx},${mxx}] z∈[${mnz},${mxz}] ≠ -data.js 区间`
+      + `[${dataMod.MYSTICAL_SITE_LOCAL_MIN},${dataMod.MYSTICAL_SITE_LOCAL_MAX}]`);
+  }
+  for (const [k, v] of Object.entries(M.targetCounts)) {
+    const got = byType.get(k) || 0;
+    if (got !== v) fail(`"${k}" 格数 ${got} ≠ 冻结 ${v}`);
+  }
+  // ⑥ ☠️ 核心判据：栅栏逐掩码计数
+  for (const [m, v] of Object.entries(M.fenceMaskCounts)) {
+    const got = fenceMask.get(Number(m)) || 0;
+    if (got !== v) {
+      fail(`栅栏掩码=${m} 格数 ${got} ≠ 冻结 ${v}`
+        + '（连接位没被消费？四朝向直杆方案会在这里红）');
+    }
+  }
+  if (fenceMask.size !== Object.keys(M.fenceMaskCounts).length) {
+    fail(`栅栏掩码种类 ${fenceMask.size} ≠ 冻结 ${Object.keys(M.fenceMaskCounts).length}`);
+  }
+  // ⑦ FENCE_SHIFT（烘焙侧）与 FENCE_CONN（mesher 侧）逐位一致
+  for (const [dir, shift] of Object.entries(fp.MYSTICAL_SITE_FENCE_SHIFT)) {
+    const want = 1 << shift;
+    const got = mesherMod.FENCE_CONN[dir];
+    if (got !== want) {
+      fail(`FENCE_CONN.${dir}=${got} ≠ 烘焙侧 1<<${shift}=${want}`
+        + '（两处漂移 ⇒ 产物写一个方向、渲染转到另一个）');
+    }
+    if ((want & 3) !== 0) fail(`FENCE_CONN.${dir} 落在低 2 位 —— 那是既有 orient 语义`);
+  }
+  // ⑧ 丢弃项不得出现
+  for (const d of fp.MYSTICAL_SITE_DROP) {
+    const short = d.split(':')[1];
+    if (byType.has(short)) fail(`丢弃项 "${short}" 竟在产物里（占位块/殖民地逻辑锚点）`);
+  }
+  if (byType.has('air')) fail('产物含 air —— 本结构无地下内腔');
+  // colMinNy 分布（baseY 公式与石墩都读它）
+  const hist = {};
+  for (const lo of colMinNy.values()) hist[lo] = (hist[lo] || 0) + 1;
+  for (const [ny, v] of Object.entries(M.colMinNyHist)) {
+    const got = hist[ny] || 0;
+    if (got !== v) fail(`colMinNy=${ny} 列数 ${got} ≠ 冻结 ${v}`);
+  }
+  // 新方块必须已注册 + 几何存在
+  const reg = await buildDefaultRegistry();
+  if (!reg.idOf('dark_oak_fence')) fail('新方块 "dark_oak_fence" 未注册');
+  if (!mesherMod.TEMPLATES.fence) fail('TEMPLATES.fence 不存在 ⇒ mesher 兑底成 stone');
+
+  if (failures.length === before) {
+    infos.push(`[神秘祭坛] ${n} 格 / ${W}×${H}×${D} / ${colMinNy.size} 列`
+      + ` / floorRow ${json.floorRow}（三处一致）/ 本地 x∈[${mnx},${mxx}]（偶数边长不对称）`
+      + ` / 栅栏 ${byType.get('dark_oak_fence')} 格分 ${fenceMask.size} 种连接形态`
+      + ` / FENCE_CONN 与烘焙侧逐位一致 / 指纹匹配`);
+  }
+}
+
 await checkRuinedCitadel();  // 废弃堡垒：18 片拼合产物/甲板下空气格/floorRow/stride/新方块进背包契约（⚠️ 漏了本行则门禁永不执行）
 await checkJungleFortress(); // 丛林要塞：17 片 jigsaw 定版产物/房间空气格/藤蔓/floorRow 三处一致/台阶朝向（⚠️ 漏了本行则门禁永不执行）
 await checkWildenDen();      // Wilden Den：两片合体产物/格数/层序/floorRow 三处一致/短草撞车（⚠️ 漏了本行则门禁永不执行）
+await checkMysticalSite();   // 神秘祭坛：蓝图转换产物/**栅栏逐掩码计数**/floorRow 三处一致/本地区间不对称（⚠️ 同上）
 await checkShallowTarns();   // 浅水高台：5 产物/palette 白名单/源方块映射/草基准色/尺寸契约
 await checkMedievalShip();   // 中世纪船：4 旋转变体/朝向自洽/新方块声明/朝向表同源（⚠️ 漏了本行则门禁永不执行）
 checkGrassTextures();        // 草贴图：两个 16×16 产物 + 均值偏差 + 源图未改

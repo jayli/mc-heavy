@@ -472,6 +472,63 @@ TEMPLATES.ladder = [
   { v: [[15 / 16, 0, 0], [15 / 16, 1, 0], [15 / 16, 1, 1], [15 / 16, 0, 1]], face: 0, ds: true },
 ];
 
+// ---- 栅栏（神秘祭坛 Epic，2026-12-02）----
+//
+// 权威：docs/superpowers/specs/2026-12-02-mystical-site-port-design.md §4.1 / §4.2
+//
+// ☠️ **为什么不能用四朝向直杆**：上游 56 格栅栏有 **6 种连接形态**
+//   （东西直杆 22 / 南北直杆 20 / 单端 5+5 / 转角 2 / 孤柱 2），
+//   其中转角 + 孤柱 + 单端 共 **14 格（25%）** 在四朝向方案下形态错（反目标 A4）。
+//   ⇒ 形态由 **meta 的四个连接位**表达，而不是 orient。
+//
+// ☠️ **位布局避开低 2 位**：低 2 位是全仓既有 orient 语义（台阶/梯子/床/栏杆），
+//   占它会让那些方块静默旋转。栅栏 `orientationModes:0` ⇒ 放置期不写低位。
+//
+// 尺寸照 MC 原版 fence_post / fence_side：中柱 4/16 宽（x,z ∈ [6/16,10/16]）全高，
+// 横臂 2/16 宽、两道（y ∈ [12/16,15/16] 与 [6/16,9/16]），从柱边伸到格边界。
+
+/** 栅栏连接位（meta 位掩码）。**唯一权威** —— 烘焙侧与单测均从此导入。 */
+export const FENCE_CONN = Object.freeze({
+  north: 1 << 2,   // −z
+  east: 1 << 3,    // +x
+  south: 1 << 4,   // +z
+  west: 1 << 5,    // −x
+});
+
+const FENCE_POST_LO = 6 / 16, FENCE_POST_HI = 10 / 16;
+const FENCE_ARM_LO = 7 / 16, FENCE_ARM_HI = 9 / 16;
+const FENCE_RAILS = [[12 / 16, 15 / 16], [6 / 16, 9 / 16]];
+
+/**
+ * 按连接掩码造栅栏 quad。
+ *
+ * ☠️ **臂只向有连接的那一侧伸**：单端形态下对侧必须保持中柱边界，
+//    否则端柱会长成全长直杆（上游 10 格单端全错）。
+ * @param {number} mask meta 的 bit2~5
+ * @returns {Array} quad 列表（中柱 6 面 + 每侧每道横臂 6 面）
+ */
+function fenceQuads(mask) {
+  const quads = [...boxQuads(FENCE_POST_LO, 0, FENCE_POST_LO, FENCE_POST_HI, 1, FENCE_POST_HI)];
+  for (const [y0, y1] of FENCE_RAILS) {
+    if (mask & FENCE_CONN.north) quads.push(...boxQuads(FENCE_ARM_LO, y0, 0, FENCE_ARM_HI, y1, FENCE_POST_LO));
+    if (mask & FENCE_CONN.south) quads.push(...boxQuads(FENCE_ARM_LO, y0, FENCE_POST_HI, FENCE_ARM_HI, y1, 1));
+    if (mask & FENCE_CONN.west) quads.push(...boxQuads(0, y0, FENCE_ARM_LO, FENCE_POST_LO, y1, FENCE_ARM_HI));
+    if (mask & FENCE_CONN.east) quads.push(...boxQuads(FENCE_POST_HI, y0, FENCE_ARM_LO, 1, y1, FENCE_ARM_HI));
+  }
+  return quads;
+}
+
+/** 16 种掩码组合的 quad 缓存（构造一次，不进热路径）。 */
+const FENCE_QUADS = Array.from({ length: 16 }, (_, m) => fenceQuads(m << 2));
+
+/**
+ * 模板默认档（掩码 0 = 孤柱）。
+ *
+ * ☠️ **它只是碰撞/图标的兑底档**：真实渲染走 `FENCE_QUADS[mask]`（见 buildSectionMesh）。
+ * 碰撞取孤柱是保守方向（玩家不会穿过横臂，但也不会被不存在的臂拦住）。
+ */
+TEMPLATES.fence = FENCE_QUADS[0];
+
 /**
  * 附着类几何的 **meta → orient 重映射**（2026-11-29）。
  *
@@ -772,11 +829,20 @@ export function buildSectionMesh(view, registry, atlasMeta, _cx, _sy, _cz) {
         // 非立方体几何（§4.3 顶点模板）：不做面剔除（mc-lite 实例级渲染同口径）；
         // 光照读自身格（模板面在格内，无"邻居格"语义）；AO 按顶点推导。
         const geom = registry.geometryNameOf(id);
-        const template = TEMPLATES[geom];
         // 朝向：meta 低 2 位（view 未打包 meta 时兜底 0——旧调用方/单测）
         // ⚠️ **附着类几何需 meta→orient 重映射**，见 ATTACH_ORIENT 注释。
         const rawOrient = meta ? (meta[viewIdx(vx, vy, vz)] & 3) : 0;
-        const orient = ATTACH_ORIENT[geom] ? ATTACH_ORIENT[geom][rawOrient] : rawOrient;
+        // ☠️ **栅栏必须跳过 orient 旋转**：它的形态已由连接掩码完全表达，
+        //   再转一次会把臂转到错方向（实测：orient=1 时东西直杆变成南北）。
+        //   它的 orientationModes 恒 0 ⇒ 生产环境低位本应恒 0，但这里显式钉死，
+        //   不依赖「别的模块不会写低位」这个假设。
+        const orient = geom === 'fence' ? 0
+          : (ATTACH_ORIENT[geom] ? ATTACH_ORIENT[geom][rawOrient] : rawOrient);
+        // 栅栏：形态由 meta 的 bit2~5 连接掩码表达，**不走 orient**（见 FENCE_CONN）。
+        // ☠️ 只读模板常量会拿到孤柱兑底档 ⇒ 56 格栅栏全变孤柱（方块层面看不出）。
+        const template = geom === 'fence'
+          ? FENCE_QUADS[meta ? (meta[viewIdx(vx, vy, vz)] >> 2) & 0xF : 0]
+          : TEMPLATES[geom];
         if (template) {
           const selfLight = light[viewIdx(vx, vy, vz)];
           let emitted = 0;

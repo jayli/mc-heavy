@@ -220,6 +220,10 @@ export const TELEPORT_JUNGLE_LABEL = '要塞';
  *  ⇒ 新按钮一律进 `_rowTeleport2`，不往第一排塞。
  *  判据在 tests/enclave-teleport.spec.mjs：单行不折行（rects===1）+ 面板无纵向滚动。 */
 export const TELEPORT_WILDEN_LABEL = '妖巢';
+/** 「祭坛」= **神秘祭坛**（MineColonies mysticalsite2，丛林要塞再向西一块森林的中心，2026-12-02）。
+ *  ☠️ **用户 2026-12-02：「就放在妖巢的右侧」** ⇒ 在 `_rowTeleport2` 里紧跟妖巢之后。
+ *  文案取 2 字（同第二排既有口径）。 */
+export const TELEPORT_MYSTICAL_LABEL = '祭坛';
 
 /**
  * v3.30：「雨天光影」行的标题与两个档位文案（用户 2026-11-22 需求）。
@@ -1318,6 +1322,11 @@ export class SettingsPanel {
     mk2(TELEPORT_WILDEN_LABEL, 'btn-teleport-wilden-den', () => {
       this._teleportThenAutoClose(this.game.teleportToWildenDen());
     });
+    // 神秘祭坛（MineColonies mysticalsite2，2026-12-02）—— 用户裁定「就放在妖巢的右侧」。
+    // 落点 = 占地**东缘**外 6 格的地表（唯一权威 `mysticalSiteTeleportPoint`）。
+    mk2(TELEPORT_MYSTICAL_LABEL, 'btn-teleport-mystical-site', () => {
+      this._teleportThenAutoClose(this.game.teleportToMysticalSite());
+    });
     return row;
   }
 
@@ -1376,6 +1385,7 @@ export class SettingsPanel {
         case 'ruined-citadel': return `已瞬移到堡垒：${r.x}, ${r.y}, ${r.z}`;
         case 'jungle-fortress': return `已瞬移到丛林要塞：${r.x}, ${r.y}, ${r.z}`;
         case 'wilden-den': return `已瞬移到妖巢：${r.x}, ${r.y}, ${r.z}`;
+        case 'mystical-site': return `已瞬移到祭坛：${r.x}, ${r.y}, ${r.z}`;
         case 'mountain': return `已瞬移到山地：${r.x}, ${r.y}, ${r.z}`;
         case 'lake': return `已瞬移到浅水高台：${r.x}, ${r.y}, ${r.z}`;
         // 未打 kind 的返回值（将来新增入口忘了打）也不得静默变成空提示
@@ -1390,6 +1400,7 @@ export class SettingsPanel {
       case 'no-burning-arena': return '这个世界里没有生成竞技场';
       case 'no-ruined-citadel': return '这个世界里没有生成堡垒';
       case 'no-jungle-fortress': return '这个世界里没有生成丛林要塞';
+      case 'no-mystical-site': return '这个世界里没有生成祭坛';
       case 'no-mountain': return '这个世界里没有山地';
       case 'no-lake': return '这个世界里没有生成浅水高台';
       default: return '操作失败';

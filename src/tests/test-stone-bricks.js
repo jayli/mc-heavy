@@ -236,7 +236,8 @@ test('stone-bricks: 新方块追加在 BLOCKS 末尾，既有 155 个 id 逐位�
   // 同日追加 3 档云杉变体叶色（用户要求针叶颜色有变化）⇒ 179 → 182。
   // 飞地植被（2026-12-02）：fern/poppy/dandelion ⇒ 182 → 185。
   // Wilden Den 三材（2026-12-02）：mud/coarse_dirt/绿架构原木 ⇒ 185 → 188。
+  // 神秘祭坛栅栏（2026-12-02）：dark_oak_fence ⇒ 188 → 189。
   // **末尾追加，既有 id 逐位不变**（上面的 FROZEN_IDS 与下面的 slice 断言仍钉住）。
-  assertEqual(BLOCKS.length, 188, '155 既有 + 4 石砖 + 20 native_ + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den');
+  assertEqual(BLOCKS.length, 189, '155 既有 + 4 石砖 + 20 native_ + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den + 1 栅栏');
   assertDeepEqual(BLOCKS.slice(155, 159).map((b) => b.name), NEW_BLOCKS, '石砖 4 项按序在 155..158');
 });

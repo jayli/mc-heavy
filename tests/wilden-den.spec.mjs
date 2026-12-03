@@ -173,7 +173,7 @@ test('Wilden Den：从真实「妖巢」按钮瞬移，玩家站在地上', asyn
   expect(sameRow.sameTop, '妖巢与山地必须同一行（offsetTop 相等）').toBe(true);
   expect(sameRow.belowFirstRow, '第二排必须在第一排下方').toBe(true);
   expect(sameRow.firstRowCount, '第一排固定 9 个（第 10 个会折行）').toBe(9);
-  expect(sameRow.secondRowCount, '第二排 2 个：山地 + 妖巢').toBe(2);
+  expect(sameRow.secondRowCount, '第二排 3 个：山地 + 妖巢 + 祭坛（神秘祭坛 2026-12-02）').toBe(3);
   expect(sameRow.rects, '文案单行不折行').toBe(1);
   await btn.click();
 

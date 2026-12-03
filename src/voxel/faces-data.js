@@ -258,6 +258,10 @@ export const FACES_DATA = {
   // 原木：顶/底用端面图，四侧用侧面主图（同 birch_log / native_log_spruce 口径）。
   // 端面源图是 Ars 的 stripped_archwood_log_top（jar 里无 green 专属端面）。
   stripped_green_archwood_log: ['stripped_green_archwood_log', 'stripped_green_archwood_log', 'stripped_green_archwood_log_top', 'stripped_green_archwood_log_top', 'stripped_green_archwood_log', 'stripped_green_archwood_log'],
+  // 栅栏（神秘祭坛，2026-12-02）：**复用既有 dark_planks tile**。
+  // MC 原版栅栏就是采样对应木板贴图（fence_side/fence_post 模型均引 planks），
+  // 且实测本仓 dark_planks.png 与上游 dark_oak_planks.png 逐字节相同 ⇒ 零新美术。
+  dark_oak_fence: 'dark_planks',
 };
 
 /**

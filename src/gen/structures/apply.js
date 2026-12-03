@@ -47,6 +47,15 @@ import {
 } from './wilden-den-terrain.js';
 import { wildenDenBaseY } from './wilden-den.js';
 import {
+  MYSTICAL_SITE_VARIANTS, MYSTICAL_SITE_HALF_X, MYSTICAL_SITE_HALF_Z, MYSTICAL_SITE_FLOOR_ROW,
+  MYSTICAL_SITE_HEIGHT, MYSTICAL_SITE_LOCAL_MIN, MYSTICAL_SITE_LOCAL_MAX,
+} from './mystical-site-data.js';
+import {
+  noteMysticalSiteData, fillMysticalSitePiers, inMysticalSiteVegZone,
+  MYSTICAL_SITE_VEG_BAND, mysticalSiteGeometry,
+} from './mystical-site-terrain.js';
+import { mysticalSiteBaseY, inMysticalSiteFootprint } from './mystical-site.js';
+import {
   inJungleFortressTerraform, jungleFortressSurfaceYAt, fillJungleFortressPiers,
   fillJungleFortressSkirt, noteJungleFortressData, jungleFortressVegIndex,
   JUNGLE_FORTRESS_SLOPE_BAND,
@@ -270,6 +279,47 @@ function wdVegSetter(setBlock, anchor, colMaxNy, leafIds, registry) {
     }
     setBlock(wx, y, wz, name, meta);
   };
+}
+
+/**
+ * 神秘祭坛专用：树冠写入守卫（2026-12-02）。
+ *
+ * 与 `wdVegSetter` 同手法：区内的树已抑制，但**区外的树树冠会探进来**
+ * ⇒ 逐格守：任何落在「占地 AABB 内 + 祭坛顶以上」的树叶都不得写。
+ *
+ * ☠️ 本结构占地用**真实本地区间 [−7,8]**而不是 ±HALF（偶数边长不对称）。
+ */
+function msVegSetter(setBlock, anchor, colMaxNy, leafIds, registry) {
+  return (wx, y, wz, name, meta = 0) => {
+    const px = wx - anchor.wx, pz = wz - anchor.wz;
+    if (px >= MYSTICAL_SITE_LOCAL_MIN && px <= MYSTICAL_SITE_LOCAL_MAX &&
+        pz >= MYSTICAL_SITE_LOCAL_MIN && pz <= MYSTICAL_SITE_LOCAL_MAX) {
+      const id = registry.idOf(name);
+      if (leafIds.has(id)) {
+        const topNy = colMaxNy.get(`${px},${pz}`);
+        const topY = topNy === undefined
+          ? anchor.floorY + (MYSTICAL_SITE_HEIGHT - MYSTICAL_SITE_FLOOR_ROW)
+          : anchor.floorY + (topNy - MYSTICAL_SITE_FLOOR_ROW);
+        if (y > topY) return;   // 祭坛顶上方不得长叶
+      }
+    }
+    setBlock(wx, y, wz, name, meta);
+  };
+}
+
+/**
+ * 神秘祭坛锚点 baseY 的进程内缓存（同 `wdBaseYFor` 理由）。
+ * 本结构只 256 列（比妖巢 1113 小），但仍在逐植被点热循环里 ⇒ 同样缓存。
+ */
+const MS_BASEY_CACHE = new Map();
+function msBaseYFor(anchor, seed, geo) {
+  if (Number.isFinite(anchor.floorY)) return anchor.floorY;
+  const key = `${seed}:${anchor.wx}:${anchor.wz}`;
+  if (MS_BASEY_CACHE.has(key)) return MS_BASEY_CACHE.get(key);
+  const v = mysticalSiteBaseY(anchor.wx, anchor.wz, seed, geo);
+  if (MS_BASEY_CACHE.size >= 64) MS_BASEY_CACHE.delete(MS_BASEY_CACHE.keys().next().value);
+  MS_BASEY_CACHE.set(key, v);
+  return v;
 }
 
 /** AABB 相交判定余量（JSON 实测占地与 footprint 表最大偏差 1 格） */
@@ -506,11 +556,14 @@ export function giantAllowedAtFor(layouts, cityLayout, seed) {
   // ⚠️ v1.80：沙漠孤立高台已删除，不再有「巨树给高台让路」这一段。
   // 高台地带的占地让路走 `pointContext` 的 `kind:'tarn'`（一个分支覆盖全部下游消费者）。
   const wdAnchors = layouts.map((l) => l.wildenDen).filter(Boolean);
+  const msAnchorsForGiant = layouts.map((l) => l.mysticalSite).filter(Boolean);
   return (wx, wz) => {
     // Wilden Den 植被管理区（2026-12-02）：区内不长巨树/杜鹃 ——
     // 它们的树冠高达 20+ 格、AABB 达 17×17，会直接打穿塔顶（实测 115 片叶穿顶）。
     // ☠️ 阶段 3 的 treeSetter 守不住它们：巨树在阶段 2.8 自己写方块，不走那条路。
     if (inWildenDenVegZone(wx, wz, wdAnchors)) return false;
+    // 神秘祭坛（2026-12-02）：同理 —— 17×17 的巨树 AABB 会盖死 16×16 的祭坛。
+    if (inMysticalSiteVegZone(wx, wz, msAnchorsForGiant)) return false;
     const kind = pointContext(wx, wz, layouts, cityLayout, seed).kind;
     return kind === 'normal' || kind === 'water';
   };
@@ -618,6 +671,11 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   // 产物仅 104KB（8,864 格），但仍照既有口径惰性拉。
   if (layouts.some((l) => l.wildenDen)) {
     for (const base of WILDEN_DEN_VARIANTS) needTypes.add(base);
+  }
+  // 神秘祭坛（2026-12-02）：惰性预载 —— 只有与占地相交的 region 才携带锚点。
+  // 产物仅 5.5KB（499 格），但仍照既有口径惰性拉。
+  if (layouts.some((l) => l.mysticalSite)) {
+    for (const base of MYSTICAL_SITE_VARIANTS) needTypes.add(base);
   }
   // 浅水高台：5 个产物。惰性预载 —— 只有整形区相交的 region 才拉。
   // 从 `SHALLOW_TARN_VARIANTS` 派生而不是手写清单（红线 1）。
@@ -928,6 +986,8 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   const ruinedCitadelAnchors = layouts.map((l) => l.ruinedCitadel);
   // 丛林要塞锚点列表（同上手法，同一判据函数消费）
   const jungleFortressAnchors = layouts.map((l) => l.jungleFortress);
+  // 神秘祭坛锚点列表（同上手法，同一判据函数消费）
+  const mysticalSiteAnchors = layouts.map((l) => l.mysticalSite);
   for (const arr of scatterCandidates) {
     for (let i = 0; i < arr.length; i += SCATTER_STRIDE) {
       const x = arr[i], y = arr[i + 1], z = arr[i + 2];
@@ -970,6 +1030,10 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       // 丛林要塞**整形区**内的撒布候选一律不落地（同废弃堡垒：后写胜盖不住，
       // 被埋的神殿/村落会有一半露在外面）。判据用整形区（含缓坡带）而不是占地。
       if (inJungleFortressTerraform(x, z, jungleFortressAnchors)) continue;
+      // 神秘祭坛占地内的撒布候选一律不落地（同上手法）。
+      // ☠️ 祭坛在阶段 2.97，比撒布 2.7 **后写胜** —— 但被埋的花坛/亭子会有一半
+      //   露在祭坛围栏外面（与巨型金字塔/围场完全同形的缺陷）⇒ 必须在候选层就剔除。
+      if (inMysticalSiteFootprint(x, z, mysticalSiteAnchors)) continue;
       const fp = SCATTER_FOOTPRINT[type];
       if (!fp) continue;
       if (!placementIntersects({ x, z }, fp.halfX, fp.halfZ, column.cx, column.cz)) continue;
@@ -1288,6 +1352,33 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     fillWildenDenPiers(column, anchor, seed, registry, wdData);
   }
 
+  // ---- 阶段 2.97：神秘祭坛（MineColonies mysticalsite2，2026-12-02）----
+  //
+  // 层序理由（spec §5）：必须在植被（阶段 3）之前 —— 树要长在祭坛周围而不是穿过它；
+  // 必须在撒布（2.7）之后 —— 祭坛要压住撒布物。紧跟妖巢 2.96，两者同构。
+  //
+  // ☠️ **baseY 在这里算**（同妖巢）：layout 是同步纯函数、跑在 preload 之前，
+  //    拿不到产物几何（colMinNy）。本阶段已 await loadStructure ⇒ 此处才能算对。
+  // ☠️ **墩必须在光栅化之后**：墩逐格守 blocks[idx]===0。
+  // ☠️ **不补 groundSupport**（第 9 参 false）：那套是「贴地层向下探 ≤5 格」，语义不同。
+  const msAnchors = layouts.map((l) => l.mysticalSite).filter(Boolean);
+  const msData = msAnchors.length ? await loadStructure('mysticalSite') : null;
+  if (msData) noteMysticalSiteData(msData);
+  const msGeo = msData ? mysticalSiteGeometry(msData) : null;
+  for (const ms of msAnchors) {
+    const msBX = MYSTICAL_SITE_HALF_X + MYSTICAL_SITE_VEG_BAND;
+    const msBZ = MYSTICAL_SITE_HALF_Z + MYSTICAL_SITE_VEG_BAND;
+    if (!placementIntersects({ x: ms.wx, z: ms.wz }, msBX, msBZ, column.cx, column.cz)) continue;
+    const baseY = Number.isFinite(ms.floorY) ? ms.floorY : mysticalSiteBaseY(ms.wx, ms.wz, seed, msGeo);
+    if (!Number.isFinite(baseY)) continue;
+    const anchor = { wx: ms.wx, wz: ms.wz, floorY: baseY };
+    // ① 光栅化：FLOOR_ROW 层坐在 baseY 上（用 -data.js 冻结常量，不用 floorRowOf）
+    rasterizeStructure('mysticalSite', ms.wx, baseY - (MYSTICAL_SITE_FLOOR_ROW - 1), ms.wz,
+      setBlock, column, registry, seed, false);
+    // ② 逐列 dirt 石墩托底
+    fillMysticalSitePiers(column, anchor, seed, registry, msData);
+  }
+
   // ---- 阶段 2.5：空中结构（M2-7：Y=55 单云 + 空岛，层序先云后岛；mc-lite 空中内容后写）----
   const skyCandidates = layouts.map((l) => l.sky).filter(Boolean);
   if (skyCandidates.length > 0) {
@@ -1317,6 +1408,8 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       // （实测 248 片树叶穿顶）。☠️ **只抑制树，不抑制单格植物**（树下长草合理，
       // 同丛林要塞/巨树口径）。
       const inWildenDen = inWildenDenVegZone(wx, wz, wdAnchors);
+      // 神秘祭坛植被管理区（2026-12-02）：同样只抑制树，不抑制单格植物。
+      const inMysticalSite = inMysticalSiteVegZone(wx, wz, msAnchors);
 
       if (inColumn && ctx.kind === 'water' && ctx.biome === 'SWAMP' && seededRandom(wx, wz, seed + 12) < 0.08) {
         // 睡莲放在水面格的**上一格**（SEA_Y+1，原本是空气），不是 SEA_Y：
@@ -1348,6 +1441,18 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
           }
         }
       }
+      // 神秘祭坛：同样逐格守区外树的树冠外溢（复用同一份树叶 id 集合）。
+      if (!treeSetter && msGeo && msAnchors.length) {
+        const near = msAnchors.find((a) =>
+          inMysticalSiteVegZone(wx, wz, [a]));
+        if (near) {
+          const baseY2 = msBaseYFor(near, seed, msGeo);
+          if (Number.isFinite(baseY2)) {
+            treeSetter = msVegSetter(setBlock,
+              { wx: near.wx, wz: near.wz, floorY: baseY2 }, msGeo.colMaxNy, wdLeafIds(registry), registry);
+          }
+        }
+      }
       if (ctx.kind === 'normal') {
         const roll = rollVegetation(wx, wz, ctx.biome, seed);
         // 单格植物：覆盖区内若目标格已被巨树方块占用（树干底格/贴地叶）则不覆盖 —— 否则单树干的树
@@ -1356,7 +1461,7 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
             !(inGiant && column.blocks[blockIndex(wx - minX, ctx.h + 1, wz - minZ)] !== 0)) {
           setBlock(wx, ctx.h + 1, wz, roll.plant);
         }
-        if (roll.tree && !inWildenDen) { tree = roll.tree; baseY = ctx.h + 1; }
+        if (roll.tree && !inWildenDen && !inMysticalSite) { tree = roll.tree; baseY = ctx.h + 1; }
       } else if (ctx.kind === 'city') {
         // pavilion 占地区（外扩 2×树冠半径）内不生成城市树（v2.2，见 `buildPavilionCovers`）。
         // 必须判在 `rollCityTree` 之前 —— 它挡的是「基部在这里、树冠会伸进亭子」的树。

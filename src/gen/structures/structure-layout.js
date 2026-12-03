@@ -31,6 +31,8 @@ import {
 } from './jungle-fortress.js';
 import { computeWildenDenAnchor, wildenDenOverlapsRegion } from './wilden-den.js';
 import { wildenDenGeometry } from './wilden-den-terrain.js';
+import { computeMysticalSiteAnchor, mysticalSiteOverlapsRegion } from './mystical-site.js';
+import { mysticalSiteGeometry } from './mystical-site-terrain.js';
 import { peekStructure } from './structure-json.js';
 import { isTarnZone, computeTarnZone, inTarnRadius } from './tarn-zone.js';
 import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
@@ -151,6 +153,12 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // ☠️ **不能只在锚点所在 region 携带**：38×40 可跨 2×2 region，只让一个携带会缺半边。
   const wildenDenAll = computeWildenDenAnchor(seed, wildenDenGeoOrNull());  const wildenDen = wildenDenOverlapsRegion(wildenDenAll, regionX, regionZ)
     ? wildenDenAll : null;
+
+  // 神秘祭坛（2026-12-02）：丛林要塞所在森林**再向西**一块的中心，全世界唯一一处。
+  // ☠️ 同妖巢：必须带 geo 算 baseY；且 16×16 可跨 2×2 region，不能只在锚点所在 region 携带。
+  const mysticalSiteAll = computeMysticalSiteAnchor(seed, mysticalSiteGeoOrNull());
+  const mysticalSite = mysticalSiteOverlapsRegion(mysticalSiteAll, regionX, regionZ)
+    ? mysticalSiteAll : null;
 
   // ⚠️ 三个地基级结构（浅水高台 / 大竞技场 / 废弃堡垒）的压制项**取并集**：它们彼此已在
   // 锚点层互斥（`fixedBlockerAt` 里互相避让），故同一 region 至多被其中一个压，但判据仍要
@@ -298,7 +306,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   return {
     regionX, regionZ, pyramidRaw, pyramid, frozenMountain, snowLand, plainLand,
     island, city, sky, scatter, giantTrees, azaleaTrees, giantPyramid, arena, tarn, shallowTarn, enclave,
-    burningArena, ruinedCitadel, jungleFortress, wildenDen,
+    burningArena, ruinedCitadel, jungleFortress, wildenDen, mysticalSite,
   };
 }
 
@@ -311,6 +319,12 @@ export function computeRegionLayout(regionX, regionZ, seed) {
 function wildenDenGeoOrNull() {
   const data = peekStructure('wildenDen');
   return data ? wildenDenGeometry(data) : null;
+}
+
+/** 取已预载的神秘祭坛产物几何（同上理由）。 */
+function mysticalSiteGeoOrNull() {
+  const data = peekStructure('mysticalSite');
+  return data ? mysticalSiteGeometry(data) : null;
 }
 
 /**

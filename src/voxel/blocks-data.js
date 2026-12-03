@@ -377,4 +377,10 @@ export const BLOCKS = [
   {"name":"mud","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
   {"name":"coarse_dirt","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
   {"name":"stripped_green_archwood_log","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  // 神秘祭坛（MineColonies mysticalsite2，2026-12-02）的深色橡木栅栏 —— spec §4.1/§4.2。
+  // 来源：MineColonies (ldtteam/minecolonies, GPL-3.0)
+  // ☠️ **orientationModes 必须 0**：形态由 meta 的 bit2~5 连接掩码表达（FENCE_CONN），
+  //   设 4 会让放置期写低 2 位 ⇒ 与掩码两套口径打架。
+  // ☠️ **非 box 几何必须显式 opaque:false**（否则面剔除/AO/blocklight/LOS 四项后果）。
+  {"name":"dark_oak_fence","solid":true,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"fence"},
 ];

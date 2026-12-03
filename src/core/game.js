@@ -168,6 +168,7 @@ import { burningArenaTeleportPoint } from '../gen/structures/burning-arena.js';
 import { ruinedCitadelTeleportPoint } from '../gen/structures/ruined-citadel.js';
 import { jungleFortressTeleportPoint } from '../gen/structures/jungle-fortress.js';
 import { wildenDenTeleportPoint } from '../gen/structures/wilden-den.js';
+import { mysticalSiteTeleportPoint } from '../gen/structures/mystical-site.js';
 import {
   computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS,
   BEACH_WIDTH, SLOPE_WIDTH, shallowTarnShapePhase, shallowTarnLakeRadiusAt,
@@ -3074,6 +3075,21 @@ export class Game {
     if (!p) return { ok: false, reason: 'no-wilden-den' };
     this._teleportTo(p.x, p.y, p.z);
     return { ok: true, kind: 'wilden-den', ...p };
+  }
+
+  /**
+   * 瞬移到神秘祭坛（设置面板「祭坛」按钮，用户 2026-12-02：「就放在妖巢的右侧」）。
+   *
+   * 落点唯一权威 = `mysticalSiteTeleportPoint(seed)`（占地**东缘**外 6 格，
+   * y 由 `mysticalSiteSurfaceYAt(...) + 1` 给出）—— 不得在此复算。
+   * ☠️ 用 baseY 会让玩家悬空（土台被逐列石墩抬高了）。
+   */
+  teleportToMysticalSite() {
+    if (!this.player?.physics?.pos) return { ok: false, reason: 'no-player' };
+    const p = mysticalSiteTeleportPoint(this.seed);
+    if (!p) return { ok: false, reason: 'no-mystical-site' };
+    this._teleportTo(p.x, p.y, p.z);
+    return { ok: true, kind: 'mystical-site', ...p };
   }
 
   /**

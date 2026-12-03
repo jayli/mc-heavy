@@ -142,7 +142,8 @@ test('新方块必须追加在 BLOCKS 末尾（id 不得位移，否则旧存档
   // v3.19：石砖三变体 + 紫珀 4 项追加在末尾（155..158）
   // 批次一（2026-11-29）：native_ 20 项再追加在它们之后（159..178）
   // 飞地植被（2026-12-02）：fern/poppy/dandelion 3 项追加在末尾（182..184）
-  assertEqual(BLOCKS.length, 188, '155 既有 + 4 石砖 + 20 native_ + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den');
+  // 神秘祭坛栅栏（2026-12-02）：dark_oak_fence 追加在末尾（188）
+  assertEqual(BLOCKS.length, 189, '155 既有 + 4 石砖 + 20 native_ + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den + 1 栅栏');
   assertDeepEqual(BLOCKS.slice(155, 159).map((b) => b.name),
     ['mossy_stone_bricks', 'cracked_stone_bricks', 'chiseled_stone_bricks', 'purpur_block'],
     '石砖 4 项按序在 155..158');

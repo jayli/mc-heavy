@@ -136,6 +136,7 @@ const STRUCT = [
   'ruined-citadel',
   'jungle-fortress',
   'wilden-den',
+  'mystical-site',
   'giant-pyramid',
   'giant-trees',
   'azalea-trees',
@@ -254,6 +255,11 @@ export const UNIT_NODE_SAFE = [
   'test-wilden-den-contract.js',
   'test-wilden-den-gen.js',
   'test-wilden-den-piers.js',
+  // 神秘祭坛（MineColonies mysticalsite2，2026-12-02）：栅栏几何 + 连接位掩码
+  // —— 真实 mesher 发射路径，零 three/DOM ⇒ Node 可跑
+  'test-mystical-site-fence.js',
+  'test-mystical-site-gen.js',
+  'test-mystical-site-teleport.js',
   'test-structure-json.js', 'test-structure-layout.js', 'test-sun-shade.js', 'test-tarn-altar.js',
   'test-tarn-terrain.js', 'test-tarn-zone-gen.js', 'test-tarn-zone.js', 'test-terrain.js',
   'test-tnt-chain.js', 'test-turret-top-bake.js', 'test-vegetation-leaves.js', 'test-vegetation.js',

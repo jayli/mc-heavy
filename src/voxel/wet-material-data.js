@@ -289,6 +289,8 @@ export const WET_CLASS_DATA = Object.freeze({
   mud: WET_CLASS.SOIL,
   coarse_dirt: WET_CLASS.SOIL,
   stripped_green_archwood_log: WET_CLASS.WOOD,
+  // 栅栏（神秘祭坛，2026-12-02）：深色橡木 ⇒ WOOD，同 dark_planks。
+  dark_oak_fence: WET_CLASS.WOOD,
 });
 
 /**

@@ -10,6 +10,90 @@
 
 ---
 
+## ⚠️ 2026-12-02 复核：两处口径修正 + 一处新结论
+
+用户 2026-12-02 追问「**有哪些建筑**可以迁移」（比 §4 的「哪些文件」更窄）。按建筑重测后发现：
+
+### 修正 1：探针低估了覆盖率（`native_*` 前缀未剥）
+
+本报告写于 2026-11-28，此后本仓新增了 **26 个 `native_*` 方块**（`native_torch` / `native_ladder` /
+`native_furnace` / `native_crafting_table` / `native_gravel` / `native_sandstone` / `native_fern` …），
+而探针的 `EXPRESSIBLE` 只做「直接同名 ∪ `RENAME`」，**不剥 `native_` 前缀** ⇒ 把这些已有方块全算成缺口。
+
+| | 报告原值（2026-11-28） | 复核值（2026-12-02） |
+|---|---:|---:|
+| `BLOCKS.length` | 159 | **186** |
+| 可表达原版种类 | 84 | **100** |
+| 覆盖率（859 种为分母） | 9.8% | **11.6%** |
+
+最要紧的具体后果：**§3.1 缺口表里的 `torch`(4212 文件) / `ladder`(3171) / `crafting_table`(2941) /
+`furnace`(2285) / `gravel`(2477) 现在已经不是缺口了**。§2.3 说「火把需新几何 + 需 blocklight」
+也已过期 —— `native_torch` 已入库。**引用 §3 的缺口表前必须先剥 `native_` 前缀重算。**
+
+### 修正 2：`fortress` 风格是唯一「材料写死在蓝图里」的风格
+
+§4 的三档分解按 palette 命名空间划分，掩盖了一个更有用的切面：**占位块占比逐风格差异极大**。
+按格数加权实测（占位 <3% 视为「材料写死」）：
+
+| 风格 | 占位块% | 建筑文件 | 其中占位<3% ∧ domum<3% |
+|---|---:|---:|---:|
+| **fortress** | **33.5%** | 310 | **48** |
+| truedwarven | 56.1% | 213 | 5 |
+| spacewars | 55.9% | 256 | 4 |
+| jungle | 51.8% | 269 | 4 |
+| nordic / birch / medieval* / shire … | 34~75% | — | **0** |
+
+⇒ **§4 推荐的「① 档 58 个 + ② 档 120 个」候选池对「建筑」这个目标基本无效**：
+那 58 个里 25 个是兵营塔、10 个仓库，其余是桥墩/路标/喷泉；而**真正成型的建筑几乎全在
+`fortress` 风格的 48 个文件里**（它们材料写死，不需要 §2.2 那张「风格调色板」）。
+
+### 新结论：按建筑类型的可迁移性（这是原报告没有的切面）
+
+全库 **1889 个「分类+建筑名」类型 / 339 个建筑类型 / 6903 个建筑文件**（去等级去 alt 后）。
+筛「真实建筑（≥100 格，排除 1 格逻辑标记）∧ 占位<3% ∧ domum<3%」得 **72 个候选文件**，
+修正口径后的缺口分布：**1种:1  2种:2  3种:2  4种:4  5种:6  6种:4  7种:4  8种:1  9种:5 …**
+
+**最省的十个建筑**（`剩余缺口` 已按修正 1 重算）：
+
+| 建筑 | 体积 | 尺寸 | 剩余缺口 |
+|---|---:|---|---|
+| `fortress/mystic/mysticalsite2` | 4352 | 16×17×16 | **`dark_oak_fence`** |
+| `fortress/mystic/mysticalsite1` | 4352 | 16×17×16 | `cobblestone_wall`, `dark_oak_fence` |
+| `spacewars/craftsmanship/masonry/stonemason1` | 3136 | 14×16×14 | `cobblestone_slab`, `wall_torch` |
+| `acacia/mystic/graveyard1` | 1792 | 16×7×16 | `acacia_fence`, `acacia_wall_sign`, `dirt_path` |
+| `truedwarven/…/deliveryman1` | 384 | 8×6×8 | `cobblestone_slab`, `oak_door`, `wall_torch` |
+| `fortress/fundamentals/althospital1` | 20480 | 32×20×32 | `cobblestone_wall`, `dark_oak_fence`, `white_bed`, `white_wall_banner` |
+| `fortress/military/altbarracks1` | 8192 | 16×16×32 | `cobblestone_wall`, `dark_oak_fence`, `dark_oak_slab`, `dark_oak_stairs` |
+| `spacewars/…/stonemason2` | 3136 | 14×16×14 | `andesite`, `cobblestone_slab`, `cut_sandstone`, `wall_torch` |
+| `truedwarven/…/deliveryman5` | 384 | 8×6×8 | `iron_bars`, `soul_lantern`, `spruce_door`, `stone_brick_slab` |
+| `fortress/fundamentals/residence2` | 4096 | 16×16×16 | 6 种（门/栅栏/楼梯/牌/床/墙火把） |
+
+**按「族」而非「种」算解锁曲线**（一族 = 一次几何工作 + N 张贴图；允许丢弃牌/旗帜/地毯/红石这些无玩法装饰件）：
+
+| 补哪几族 | 可烘建筑文件 |
+|---|---:|
+| 栅栏 + 火把 | 2 / 72 |
+| 栅栏 + 墙 + 火把 | 3 / 72 |
+| 栅栏 + 墙 + 火把 + 楼梯 + 半砖 | 10 / 72 |
+| 再加 门 | **14 / 72** |
+| 再加 床 + 铁栏杆 + 灯 + 活板门 | **48 / 72** |
+
+⇒ **`torch` 已有（`native_torch`），所以真正的第一个门槛是「栅栏」**（本仓 `handrail` 是装饰杆，
+语义不同，见 §2.3）。补栅栏一族即可开第一个建筑。
+
+### 已验证 / 未验证
+
+- **已验证**：用 ASCII 逐层剖面打印确认候选文件里**真有建筑**，不是空壳 ——
+  `fortress/mystic/mysticalsite2` = 256 dirt 地基 + 105 cobblestone + 56 栅栏 + 24 原木 + 18 火把的
+  围栏祭坛（501 非空格 / 4352 体积）；`fortress/fundamentals/residence2` = 344 深色木板 + 236 圆石的
+  两层住宅（有墙有楼板有门）。这一步是必需的：`universitylibrary` 那 4 个「零缺口」文件
+  **占位块 100%**，数字全绿但转出来是空的。
+- **未验证**：仍然**没有在游戏里加载过任何蓝图**，`genP95` / cutout 峰值仍未实测（§6 的风险提示不变）。
+- **未做**：`wall_torch`（壁火把）与 `torch` 是否共用 `native_torch` 的附着朝向未核 ——
+  本仓火把判据是 `isOpaque`（见 AGENTS.md 附着类方块节），迁移时要按那条走。
+
+---
+
 ## 0. 结论摘要
 
 **能借鉴的是它的 9515 个建筑蓝图存量 + 一张按格数加权的方块缺口表。玩法层（殖民地模拟）架构上搬不动，也不需要搬。**

@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "width": 16,
+  "height": 7,
+  "depth": 16,
+  "blocks": 499,
+  "columns": 256,
+  "floorRow": 1,
+  "airCells": 0,
+  "paletteSize": 8,
+  "localRange": [
+    -7,
+    8
+  ],
+  "targetCounts": {
+    "dirt": 256,
+    "cobblestone": 105,
+    "dark_oak_fence": 56,
+    "dark_oak": 24,
+    "dark_planks": 22,
+    "native_torch": 18,
+    "cobblestone_step_updown": 10,
+    "cobblestone_step": 8
+  },
+  "fenceMaskCounts": {
+    "0": 2,
+    "1": 5,
+    "3": 1,
+    "4": 5,
+    "5": 20,
+    "6": 1,
+    "10": 22
+  },
+  "stairOrientCounts": {
+    "cobblestone_step:2": 8,
+    "cobblestone_step_updown:2": 10
+  },
+  "colMinNyHist": {
+    "1": 256
+  },
+  "droppedCells": 2,
+  "origin": {
+    "minY": 0,
+    "centerX": 7,
+    "centerZ": 7
+  },
+  "fingerprints": {
+    "input": "def3024d5a4d:8a6359087aee",
+    "sourceSha256": "def3024d5a4de4af8b5ba05b7f161c25a114d8546e0168abde96fc0c2a83baee",
+    "paramsSha256": "8a6359087aeecab5c848b67a5049d1367266e62f3f4617de59fff975496bee22",
+    "origin": "MineColonies (ldtteam/minecolonies, GPL-3.0)"
+  }
+}

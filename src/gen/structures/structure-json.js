@@ -29,6 +29,9 @@ import { JUNGLE_FORTRESS_VARIANTS } from './jungle-fortress-data.js';
 // Wilden Den（Ars Nouveau，2026-12-02）的产物基名（纯数据、零 node 依赖）。
 // ⚠️ 同上：**不要 import `tools/wilden-den-fingerprint.mjs`**（依赖 `node:fs`）。
 import { WILDEN_DEN_VARIANTS } from './wilden-den-data.js';
+// 神秘祭坛（MineColonies mysticalsite2，2026-12-02）的产物基名（纯数据、零 node 依赖）。
+// ⚠️ 同上：**不要 import `tools/mystical-site-fingerprint.mjs`**（依赖 `node:fs`）。
+import { MYSTICAL_SITE_VARIANTS } from './mystical-site-data.js';
 
 /** placement 类型 → JSON 文件名（mc-lite structureLoaders 映射） */
 const BASE_STRUCTURE_FILES = {
@@ -99,6 +102,12 @@ for (const base of JUNGLE_FORTRESS_VARIANTS) {
 // Wilden Den（2026-12-02）：从 `WILDEN_DEN_VARIANTS` 派生（同上理由）。
 // 产物是 Ars Nouveau 两片 nbt 按 jigsaw 实测偏移 (0,5,0) 离线合体 + 重映射。
 for (const base of WILDEN_DEN_VARIANTS) {
+  BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
+}
+// 神秘祭坛（2026-12-02）：从 `MYSTICAL_SITE_VARIANTS` 派生（同上理由）。
+// 产物是 MineColonies fortress/mystic/mysticalsite2.blueprint 的离线转换
+// （gzip+NBT → stride:5 palette JSON，栅栏逐格带连接位掩码）。
+for (const base of MYSTICAL_SITE_VARIANTS) {
   BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
 }
 

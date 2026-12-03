@@ -56,7 +56,8 @@
     "mobskins": "node tools/bake-mob-skins.mjs",
     "carbineaudio": "node tools/bake-carbine-audio.mjs",
     "footstepwater": "node tools/bake-footstep-water.mjs",
-    "wilden": "node tools/bake-wilden-den.mjs"
+    "wilden": "node tools/bake-wilden-den.mjs",
+    "mysticalsite": "node tools/bake-mystical-site.mjs"
   },
   "author": "jayli",
   "repository": "git@github.com:jayli/mc-heavy.git",
