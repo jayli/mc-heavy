@@ -69,4 +69,16 @@ export const PASSIVE = Object.freeze({
   /** 水平加速度（上游 onGround ? 8 : 2） */
   accelGround: 8,
   accelAir: 2,
+  /**
+   * 用手摸的交互射程（格）。**用户 2026-12-03 裁定取 10**（不是原版交互距离）。
+   * 消费方：`Player._raycastPassive()` 拿它做 `EntityManager.raycast` 的 maxDist ——
+   * 超距实体根本不返回，不是「返回了再判距离」（与武器 entityRange 同口径）。
+   */
+  touchRange: 10,
+  /**
+   * 摸一下的推开距离（格）。用户原话「朝向十字准心的方向移动 1 个格的位置」。
+   * ☠️ **与剑的 `knockbackDistance`（0.9）刻意不同**：那是武器 catalog 的值，
+   *    本项是交互反馈，两个语义各自持有常量（不互相 import）。
+   */
+  touchDistance: 1.0,
 });

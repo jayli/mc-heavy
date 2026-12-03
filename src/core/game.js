@@ -84,7 +84,7 @@ import { ZombieService, zombieDefinition } from '../entities/zombies/zombie-syst
 import { SoldierService, soldierDefinition } from '../entities/soldiers/soldier-system.js';
 // 批次二：被动生物（猪/牛/羊）+ 自然刷怪
 import { PassiveService, passiveDefinition } from '../entities/passive/passive-system.js';
-import { PASSIVE_SPECIES_NAMES, PASSIVE_SPECIES, PASSIVE_TYPE } from '../entities/passive/passive-config.js';
+import { PASSIVE_SPECIES_NAMES, PASSIVE_SPECIES, PASSIVE_TYPE, PASSIVE } from '../entities/passive/passive-config.js';
 import { PassiveRenderer } from '../render/passive-renderer.js';
 import { PASSIVE_MODEL } from '../render/passive-geometry.js';
 import { CreeperService, creeperDefinition } from '../entities/creeper/creeper-system.js';
@@ -922,7 +922,13 @@ export class Game {
     //   而是「白天 + 草族地表 + 两格严格 air」，见 passive-spawner.js 文件头。
     // ⚠️ 本轮**不做掉落物**（用户裁定）：打死只倒地 + 碎块爆散。
     this.entities.registerType(PASSIVE_TYPE, passiveDefinition);
-    this.passives = new PassiveService({ entities: this.entities, world: this.world });
+    this.passives = new PassiveService({
+      entities: this.entities, world: this.world,
+      // 退避视觉补间（2026-12-03，与丧尸/士兵/龙/焰魔同口径）。☠️ 闭包延迟取值 ——
+      // 本行早于 `passiveRenderer` 创建，击退/摸发生时它必已就位。
+      // touch 与 knockback 两条路径共用本钩子，上报的都是**实际**位移。
+      onKnockback: (id, dx, dz) => this.passiveRenderer?.noteKnockback(id, dx, dz),
+    });
     // 皮肤加载（批次二追加）—— 用户两次实玩报告「动物只有骨架没贴图」。
     // ⚠️ **加载失败不得让整个游戏起不来**（照龙/武器模型的容错口径）：
     //   失败则 skinTextures=null，渲染器回落逐部件纯色（至少不是白骨架）。
@@ -1428,6 +1434,9 @@ export class Game {
       // 矿车服务注入（同手法）。`CREATIVE_SPECIALS` 已含 `mine_cart`，背包选中它右键时
       // `placeBlock()` 会分流到 `_placeSpecial()` 的矿车分支（origin = prevPos，单格实体）。
       minecarts: this.minecarts,
+      // 摸小动物（2026-12-03）：服务注入供射线用，回调供执行用（同 minecarts / onIgniteTnt 手法）。
+      passives: this.passives,
+      onTouchPassive: (id) => this.touchPassive(id),
       // M8：TNT 引爆路由。**透传返回值** —— player 的 `igniteTnt()` 据此告诉调用方是否
       // 真的引爆了（false = 去重命中）。左键挖块与枪击命中两条路径都经此函数落到
       // `explodeTnt()`（去重集合的单一权威在本类，见其注释）。
@@ -3921,6 +3930,41 @@ export class Game {
      */
     if (entity.type === GUARDIAN_TYPE) return this.guardians ? this.guardians.knockback(id, dx, dz) : false;
     return false;
+  }
+
+  /**
+   * 摸一下小动物（2026-12-03 用户裁定）：沿「背离玩家」水平方向推开
+   * `PASSIVE.touchDistance`（1.0 格）+ 置红闪，**不扣血、不逃跑**。
+   *
+   * ## 方向在这里算，不在 player 里
+   *
+   * 与 `knockbackEntity()` 同一口径：`normalize(entity.pos − player.pos)` 的水平分量。
+   * 准心对着动物时它与「视线前向的水平分量」同向（用户原话「朝向十字准心的方向」）。
+   *
+   * ## 为何不复用 `knockbackEntity()`
+   *
+   * 它按 catalog 的 `knockbackDistance`（0.9）推、不带红闪，且 service 侧会写 flee 态。
+   * touch 是**交互反馈**而不是受击：距离取 `PASSIVE.touchDistance`、要红闪、不逃跑。
+   * 两个语义各自一条路径，不在既有玩法路径上开「如果是 touch 就跳过」的分支。
+   *
+   * ## 退化情形：不猜方向
+   *
+   * 水平重合（d ≤ 1e-6）⇒ 直接 false，理由同 `knockbackEntity`：yaw→前向的口径按实体类型不同，
+   * 在装配层写一张「类型→前向公式」表就是红线 1 的第二份权威。
+   *
+   * @param {string} id @returns {boolean} false = 未知 id / 非 passive / 方向退化 / 完全走不动
+   */
+  touchPassive(id) {
+    const entity = this.entities.get(id);
+    if (!entity || entity.type !== PASSIVE_TYPE || !this.passives) return false;
+    const p = this.player?.physics?.pos;
+    if (!p) return false;
+    const [ex, , ez] = entity.state.position;
+    const d = Math.hypot(ex - p.x, ez - p.z);
+    if (!(d > 1e-6)) return false;
+    const k = PASSIVE.touchDistance / d;
+    // 时间基准必须 performance.now()（与渲染层红闪判定同源，禁 Date.now()）
+    return this.passives.touch(id, (ex - p.x) * k, (ez - p.z) * k, performance.now());
   }
 
   /**

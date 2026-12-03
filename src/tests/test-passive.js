@@ -555,3 +555,197 @@ test('被动生物渲染: 缓动不改物理（权威 y 仍是整数台阶面）
   assertTrue(renderer.liftOffsetOf(id) < 0, '前提：渲染层欠下负偏移');
   assertEqual(svc.get(id).state.position[1], floorY + 1, '物理 y 不得被缓动污染');
 });
+
+// ---------------------------------------------------------------------------
+// 用手摸小动物（touch，2026-12-03 用户裁定）
+//
+// 设计稿：docs/superpowers/specs/2026-12-03-passive-mob-touch-design.md
+// 判据选型：touch 的语义是「只推一下不逃跑、不扣血」+「不进方块」+「跨列索引自愈」，
+// 三者都是**行为**，屏幕像素零判别力 ⇒ 断言落在 state 与派生索引上。
+// ---------------------------------------------------------------------------
+
+test('被动生物 touch: 只置红闪 + 位移，不进逃跑态、不扣血', () => {
+  const { svc, floorY } = makeService();
+  const id = svc.spawn([8.5, floorY, 8.5], { species: 'pig' });
+  const before = svc.get(id).state;
+  assertEqual(svc.touch(id, 1, 0, 5000), true, '开阔地必须推得动');
+  const after = svc.get(id).state;
+  assertClose(after.position[0], before.position[0] + 1, 1e-9, 'x 位移 1 格');
+  assertClose(after.position[2], before.position[2], 1e-9, 'z 不动');
+  assertEqual(after.flashedUntil, 5000 + PASSIVE.flashMs, '红闪截止时刻');
+  assertEqual(after.health, before.health, 'touch 不扣血');
+  assertEqual(after.mode, 'wander', 'touch 不得进逃跑态');
+  assertEqual(after.fleeUntil, before.fleeUntil, 'touch 不得写 fleeUntil');
+});
+
+test('被动生物 touch: 撞墙二分回退（不进方块），完全走不动仍置红闪', () => {
+  const { svc, world, reg, floorY } = makeService();
+  const id = svc.spawn([8.5, floorY, 8.5], { species: 'pig' });
+  // 墙紧贴 +X 侧：x=9 起两层实心（猪半宽 0.45 ⇒ 最多走到 8.55）
+  for (let x = 9; x < 12; x++) {
+    for (let y = floorY; y <= floorY + 1; y++) world.setBlock(x, y, 8, reg.idOf('stone'));
+  }
+  assertEqual(svc.touch(id, 1, 0, 1000), true, '二分回退后仍有微小位移');
+  const p = svc.get(id).state.position;
+  // 实测值（直跑 displaceGroundEntity 核实）：8 次二分 ⇒ x=8.546875（位移 0.046875）。
+  // 不钉公式只钉区间：改二分数会改变具体值，但「不进墙 + 确实少走」是语义。
+  assertTrue(p[0] < 8.56, `不得进墙，实测 x=${p[0]}`);
+  assertTrue(p[0] > 8.5, `前提：应少走而不是零位移，实测 x=${p[0]}`);
+  // 完全走不动 ⇒ false，但红闪仍置上（玩家看到了回应）。
+  // ☠️ **动物必须预先贴死墙**（已实测）：二分回退总能找到「能走的最远处」，
+  //    四面围住但中心留缝时仍会走 0.047 格（返回 true）。取 x=8.549：
+  //    静止时 8.549+0.45=8.999 不撞，而最小步长 1/256 已撞 ⇒ lo 恒 0 ⇒ 位置逐位未变。
+  const flush = svc.spawn([8.549, floorY, 12.5], { species: 'pig' });
+  for (let y = floorY; y <= floorY + 1; y++) world.setBlock(9, y, 12, reg.idOf('stone'));
+  assertEqual(svc.touch(flush, 1, 0, 2000), false, '完全走不动 ⇒ false');
+  assertClose(svc.get(flush).state.position[0], 8.549, 1e-12, '位置逐位未变');
+  assertEqual(svc.get(flush).state.flashedUntil, 2000 + PASSIVE.flashMs, '走不动也要红闪');
+});
+
+test('被动生物 touch: 跨 column 后派生索引迁移（旧列不留残影）', () => {
+  const { svc, entities, floorY } = makeService();
+  const id = svc.spawn([15.5, floorY, 8.5], { species: 'pig' });
+  assertEqual([...entities.entitiesInColumn('0,0')].length, 1, '前提：出生挂在 0,0');
+  assertEqual(svc.touch(id, 1, 0, 1000), true);
+  assertTrue(svc.get(id).state.position[0] >= 16, '前提：确实跨过边界');
+  assertEqual([...entities.entitiesInColumn('0,0')].length, 0, '旧 column 索引须清');
+  assertEqual([...entities.entitiesInColumn('1,0')].length, 1, '新 column 索引须建');
+});
+
+test('被动生物 touch: 连摸两次位移累加；摸完 200ms 内挨枪走既有无敌帧；留尸期不可摸', () => {
+  const { svc, floorY } = makeService();
+  const id = svc.spawn([4.5, floorY, 4.5], { species: 'sheep' });
+  const hp0 = svc.get(id).state.health;
+  svc.touch(id, 1, 0, 1000);
+  const mid = svc.get(id).state.position[0];
+  svc.touch(id, 1, 0, 1050);   // 红闪未退（无敌帧内），位移仍须发生
+  assertClose(svc.get(id).state.position[0], mid + 1, 1e-9, '第二次仍推 1 格');
+  // 已知副作用（复用红闪的必然结果，设计稿 §5 已判定可接受）：
+  assertEqual(svc.damage(id, 3, 1100).health, hp0, '摸完 200ms 内挨枪不扣血');
+  // ☠️ 参系是**第二次** touch（1050）的 flashedUntil=1250，不是第一次的 1200
+  assertEqual(svc.damage(id, 3, 1050 + PASSIVE.flashMs + 1).health, hp0 - 3, '帧外正常扣血');
+  svc.damage(id, 999, 3000);
+  assertEqual(svc.touch(id, 1, 0, 4000), false, '留尸期不可摸');
+});
+
+test('被动生物 knockback: 与 touch 共用碰撞与索引（剑砍不再进墙）', () => {
+  const { svc, entities, world, reg, floorY } = makeService();
+  const id = svc.spawn([8.5, floorY, 8.5], { species: 'cow' });
+  for (let x = 9; x < 12; x++) {
+    for (let y = floorY; y <= floorY + 1; y++) world.setBlock(x, y, 8, reg.idOf('stone'));
+  }
+  svc.knockback(id, 0.9, 0);
+  assertTrue(svc.get(id).state.position[0] < 8.56, '剑击退也不得进墙');
+  assertEqual(svc.get(id).state.mode, 'flee', '剑击退的逃跑语义不变');
+  const far = svc.spawn([15.5, floorY, 12.5], { species: 'cow' });
+  svc.knockback(far, 1, 0);
+  assertEqual([...entities.entitiesInColumn('1,0')].length, 1, '剑击退跨列也要迁移索引');
+});
+
+test('被动生物: onKnockback 上报的是实际位移（撞墙时小于请求值）', () => {
+  const seen = [];
+  const { svc, world, reg, floorY } = makeService({ onKnockback: (id, dx, dz) => seen.push([id, dx, dz]) });
+  const id = svc.spawn([8.5, floorY, 8.5], { species: 'pig' });
+  for (let x = 9; x < 12; x++) {
+    for (let y = floorY; y <= floorY + 1; y++) world.setBlock(x, y, 8, reg.idOf('stone'));
+  }
+  svc.touch(id, 1, 0, 1000);
+  assertEqual(seen.length, 1, '必须上报一次');
+  // 实测（displaceGroundEntity 直跑核实）：请求 1.0 格、实际上报 0.046875 格
+  assertTrue(seen[0][1] > 0 && seen[0][1] < 0.1, `上报实际位移，实测 ${seen[0][1]}`);
+});
+
+// ---------------------------------------------------------------------------
+// 摸一下的**退避补间**（渲染层）
+//
+// ☠️ 判据必须落在**实例矩阵**上：只断言内部 offset 时，「算对了但 _writeSlot 不减
+//    offset」（= 等价回退到瞬移）仍然全绿（v3.61 上台阶缓动踩过）。
+// ☠️ slotOf(id) 必须在**首次 sync 之后**取（差集驱动，spawn 当刻读 −1）。
+// ---------------------------------------------------------------------------
+
+/** 取某 id 的 body 部件实例矩阵 x（真实发布值） */
+function matrixXOf(renderer, id, species = 'pig') {
+  const slot = renderer.slotOf(id);
+  const m = new THREE.Matrix4();
+  renderer.meshesBySpecies[species].body.getMatrixAt(slot, m);
+  return m.elements[12];
+}
+
+test('被动生物渲染: 摸一下那帧渲染 x 滞后于物理 x（不是瞬移）', () => {
+  const { svc, floorY, renderer } = makeLiftFixture();
+  const id = svc.spawn([8.5, floorY, 8.5], { species: 'pig' });
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  const x0 = svc.get(id).state.position[0];
+  const dx = 1.0;
+  svc.touch(id, dx, 0, 1000);
+  // 装配层在这里做的事：把实际位移喂给渲染器
+  renderer.noteKnockback(id, dx, 0);
+  renderer.sync(svc.activeEntities(), 1000, 1 / 120);
+  const physX = svc.get(id).state.position[0];
+  assertClose(physX, x0 + dx, 1e-9, '前提：权威位置瞬时到位');
+  const renderX = matrixXOf(renderer, id);
+  assertTrue(renderX < physX - 0.5, `渲染 x 须滞后（渲染 ${renderX} / 物理 ${physX}）`);
+  assertTrue(renderX >= x0 - 1e-6, `渲染 x 不得退到旧位置之前（${renderX} < ${x0}）`);
+});
+
+test('被动生物渲染: 退避单调追平并最终精确收敛到物理位置', () => {
+  const { svc, floorY, renderer } = makeLiftFixture();
+  const id = svc.spawn([8.5, floorY, 8.5], { species: 'cow' });
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  svc.touch(id, 1, 0, 1000);
+  renderer.noteKnockback(id, 1, 0);
+  renderer.sync(svc.activeEntities(), 1000, 1 / 120);
+  let prev = -Infinity;
+  // ⚠️ 60 帧 @120Hz = 500ms，不是 250ms（已数值核实）：DECAY_RATE=12 且 CUTOFF=0.004 格
+  //    ⇒ 250ms 残差 0.0498、460ms 残差 0.0040（未归零）、逐帧衰减到第 56 帧（466.7ms）才归零。
+  // ☠️ **单调 + 收敛对「瞬移」零判别力**（本轮负向验证实测：摸掉 x 的 offset 后
+  //    本例仍绿 —— 常量序列也单调、末值也等于物理值）。故必须加一条**中间帧
+  //    仍在路上**的断言：第 3 帧（25ms）渲染 x 应落在旧新位置之间且未到位。
+  let mid3 = null;
+  for (let i = 1; i <= 60; i++) {
+    renderer.sync(svc.activeEntities(), 1000 + i * 1000 / 120, 1 / 120);
+    const x = matrixXOf(renderer, id, 'cow');
+    assertTrue(x >= prev - 1e-9, `须单调追平，第 ${i} 帧 ${x} < ${prev}`);
+    if (i === 3) mid3 = x;
+    prev = x;
+  }
+  const physX = svc.get(id).state.position[0];
+  assertTrue(mid3 < physX - 0.2, `第 3 帧（25ms）必须还在路上，实测 ${mid3} / 物理 ${physX}`);
+  assertClose(renderer.knockOffsetXOf(id), 0, 1e-9, '收敛后 offset 精确归零');
+  assertClose(prev, physX, 1e-6, '收敛后渲染 x == 物理 x');
+});
+
+test('被动生物渲染: 多只动物互不干扰（逐 slot 独立 KnockbackEase）', () => {
+  const { svc, floorY, renderer } = makeLiftFixture();
+  const a = svc.spawn([8.5, floorY, 8.5], { species: 'pig' });
+  const b = svc.spawn([4.5, floorY, 8.5], { species: 'pig' });
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  svc.touch(a, 1, 0, 1000);
+  renderer.noteKnockback(a, 1, 0);
+  renderer.sync(svc.activeEntities(), 1000, 1 / 120);
+  assertTrue(renderer.knockOffsetXOf(a) !== 0, 'A 被摸须有滞后');
+  assertEqual(renderer.knockOffsetXOf(b), 0, 'B 未被摸，offset 恒 0');
+  assertClose(matrixXOf(renderer, b), 4.5, 1e-9, 'B 渲染 x 恒等于物理 x');
+});
+
+test('被动生物渲染: slot 复用不继承上一只的退避偏移', () => {
+  const { svc, floorY, renderer } = makeLiftFixture();
+  const a = svc.spawn([8.5, floorY, 8.5], { species: 'pig' });
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  const slot = renderer.slotOf(a);
+  svc.touch(a, 1, 0, 1000);
+  renderer.noteKnockback(a, 1, 0);
+  renderer.sync(svc.activeEntities(), 1000, 1 / 120);
+  assertTrue(renderer.knockOffsetXOf(a) !== 0, '前提：旧实例留有滞后');
+  svc.despawnColumn('0,0');                              // 必须走 service（entities.despawn 不归还 slot）
+  renderer.sync(svc.activeEntities(), 1050, 1 / 120);
+  const b = svc.spawn([8.5, floorY, 8.5], { species: 'pig' });
+  renderer.sync(svc.activeEntities(), 1100, 1 / 120);
+  assertEqual(renderer.slotOf(b), slot, '前提：slot 被复用');
+  assertEqual(renderer.knockOffsetXOf(b), 0, '新实例不得继承上一只的 knock offset');
+});
+
+test('被动生物渲染: noteKnockback 对未渲染 id 返回 false（不抛错）', () => {
+  const { renderer } = makeLiftFixture();
+  assertEqual(renderer.noteKnockback('never', 1, 0), false);
+});

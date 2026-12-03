@@ -174,6 +174,22 @@ test('PerfHUD: 面板宽度固定 + 操作说明四行入面板', () => {
   assertEqual(hud.helpEl.parentElement, hud.el, '操作说明在面板内');
   assertTrue(!hud.bodyEl.textContent.includes('操作：'), '操作说明不得搭进 250ms 重写的 bodyEl');
 
+  // 摸小动物的操作说明（2026-12-03）—— 新玩家否则无从得知徒手左键能摸动物。
+  assertTrue(hud.helpEl.textContent.includes('摸'), '摸小动物的操作说明须在面板里');
+  // ☠️ **行宽守卫不能用字符数**（本轮实测否定）：中英混排宽度不一 —— 既有第一行
+  //    32 字符 = 288.03px（合法），而 13 个全中文 = 156px。字符数阀值会把既有行误判成缺陷。
+  //    改用**实像素宽**：把每行放进一个同字体的离屏 span 量它（面板是
+  //    `white-space:pre` 不换行 + 固定 330px，内容区 310px，超宽直接溢出底色）。
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:12px/1.6 monospace;';
+  document.body.appendChild(probe);
+  for (const line of hud.helpEl.textContent.split('\n')) {
+    probe.textContent = line;
+    const w = probe.getBoundingClientRect().width;
+    assertTrue(w < 310, `操作说明行宽 ${w.toFixed(2)}px 必须 <310px：${line}`);
+  }
+  probe.remove();
+
   // 操作说明上方的横线：长度必须与统计区上方那条**逐字相同**（用户 v1.80 明确要求）。
   // 两处各写一份字面量会漂移出长短不一 —— 故两处共用同一个 SEP 常量，这条断言钉住它。
   const helpLines = hud.helpEl.textContent.split('\n');

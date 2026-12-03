@@ -20,6 +20,7 @@
 import * as THREE from 'three';
 import { PASSIVE } from '../entities/passive/passive-config.js';
 import { StepLift, STEP_LIFT_EPSILON } from '../player/step-lift.js';
+import { KnockbackEase } from './knockback-ease.js';
 import {
   PASSIVE_PARTS, PASSIVE_MODEL, PASSIVE_LEG_PHASE, buildPassiveGeometries,
 } from './passive-geometry.js';
@@ -106,6 +107,15 @@ export class PassiveRenderer {
        * 全在 `StepLift` 里（红线 1）。`maxLag` 传 `PASSIVE.maxStep`，不靠缺省值。
        */
       lift: new StepLift(PASSIVE.maxStep),
+      /**
+       * 退避视觉补间（摸一下 / 被剑砍，2026-12-03）。
+       *
+       * 权威位置瞬时、只滞后**渲染位置**（与 `lift` 同一分工，见
+       * `render/knockback-ease.js` 模块注释）。**逐 slot 一份** —— 共享会让多只互相打断。
+       * ☠️ 不得改成「每帧比渲染与物理位置、差得多就补间」：动物 wander 每帧 0.013 格、
+       *    撞墙回退后的摸只 0.047 格 ⇒ 阈值两侧都会误伤。故触发是显式事件。
+       */
+      knock: new KnockbackEase(),
       /** 上一帧物理 y（null = 未对齐）。首帧必须不触发缓动 */
       prevY: null,
     }));
@@ -134,6 +144,8 @@ export class PassiveRenderer {
         pose.walkPhase = 0;
         pose.prevY = null;
         pose.lift.offset = 0;
+        pose.knock.offsetX = 0;
+        pose.knock.offsetZ = 0;
       }
       pose.species = PASSIVE_MODEL[e.state.species] ? e.state.species : 'pig';
       this._writeSlot(slot, pose, e.state, nowMs, dt);
@@ -177,6 +189,8 @@ export class PassiveRenderer {
 
     // 上台阶缓动（三分支与丧尸/士兵/焰魔/守卫逐条同义，见 `_advanceLift`）
     this._advanceLift(pose, state.position[1], dt);
+    // 退避补间：只滞后渲染水平位置，权威 state.position 不动
+    pose.knock.update(dt);
 
     // 死亡：侧倒（照士兵 0.55s smoothstep）+ 末段缩零
     let tilt = 0, drop = 0, shrink = 1;
@@ -196,7 +210,13 @@ export class PassiveRenderer {
 
     const flash = !state.dead && nowMs < state.flashedUntil;
 
-    _root.position.set(state.position[0], state.position[1] + pose.lift.offset + drop, state.position[2]);
+    // 水平减 `knock.offset`：退避的补间落在这一处 —— 触发当帧渲染位置仍在**旧位置**，
+    // 再 ease-out 追平（与丧尸/士兵同口径）。y 项与既有 lift/drop 一字未动。
+    _root.position.set(
+      state.position[0] - pose.knock.offsetX,
+      state.position[1] + pose.lift.offset + drop,
+      state.position[2] - pose.knock.offsetZ,
+    );
     _root.rotation.set(tilt, state.yaw, 0);
     _root.scale.set(shrink, shrink, shrink);
     _root.updateMatrix();
@@ -251,6 +271,30 @@ export class PassiveRenderer {
 
   /** 只读诊断（测试用）：某 id 的 slot */
   slotOf(id) { return this._slots.get(id) ?? -1; }
+
+  /**
+   * 登记一次退避（由 `PassiveService.touch` / `knockback` 经 Game 装配的注入钩子调）。
+   * @param {string} id @param {number} dx @param {number} dz **实际**水平位移（格）
+   * @returns {boolean} false = 该 id 当前没有 slot（未渲染，无需补间）
+   */
+  noteKnockback(id, dx, dz) {
+    const slot = this._slots.get(id);
+    if (slot === undefined) return false;
+    this._poses[slot].knock.trigger(dx, dz);
+    return true;
+  }
+
+  /** @param {string} id @returns {number} 只读测试接口：当前 x 退避补间偏移（格） */
+  knockOffsetXOf(id) {
+    const slot = this._slots.get(id);
+    return slot === undefined ? 0 : this._poses[slot].knock.offsetX;
+  }
+
+  /** @param {string} id @returns {number} 只读测试接口：当前 z 退避补间偏移（格） */
+  knockOffsetZOf(id) {
+    const slot = this._slots.get(id);
+    return slot === undefined ? 0 : this._poses[slot].knock.offsetZ;
+  }
 
   /** @param {string} id @returns {number} 只读测试接口：当前 y 缓动偏移（格，≤ 0） */
   liftOffsetOf(id) {

@@ -16,6 +16,7 @@ import { WEAPON_IDS, WEAPONS } from './weapons/weapon-catalog.js';
 import { NEST_ALIAS_BLOCK } from '../entities/zombie-nests/nest-config.js';
 import { TURRET_ALIAS_BLOCK, defaultTurretRotation } from '../entities/turrets/turret-config.js';
 import { MINECART_ITEM, MINECART_TYPE, MINECART } from '../entities/minecarts/minecart-config.js';
+import { PASSIVE_TYPE, PASSIVE } from '../entities/passive/passive-config.js';
 import { footstepSurfaceOf, FOOTSTEP_LOOPS, otherFootstepId } from './footstep-surface.js';
 
 const EYE_HEIGHT = 1.62;
@@ -101,7 +102,7 @@ export class Player {
    * @param {() => boolean} [opts.isModal] 模态谓词（M3.1）：返回 true 时 keydown 全部拦截。
    *        注入而非直接引用 Game，保持 Player 不反向依赖 core/（依赖方向 §3）
    */
-  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null }) {
+  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null, passives = null, onTouchPassive = null }) {
     this.world = world;
     this.camera = camera;
     this.scheduler = scheduler;
@@ -155,6 +156,20 @@ export class Player {
      * @type {import('../entities/minecarts/minecart-system.js').MinecartService|null}
      */
     this.minecarts = minecarts;
+    /**
+     * 被动生物服务（Game 注入，2026-12-03「用手摸小动物」）。
+     * 同 minecarts/nests/turrets 手法 —— `src/entities/**` 是同构层，Player 不得反向依赖它；
+     * 缺省 null → 徒手左键不摸动物（fixture 单独构造时安全，挖块行为逐位不变）。
+     * @type {import('../entities/passive/passive-system.js').PassiveService|null}
+     */
+    this.passives = passives;
+    /**
+     * 摸小动物的执行回调（Game 注入 `(id) => this.touchPassive(id)`）。
+     * 与 `onIgniteTnt` 同手法：方向与距离由装配层算（它持有玩家位置与实体），
+     * Player 只负责「命中了谁」。缺省 null ⇒ `touchPassive()` 返回 false。
+     * @type {((id:string)=>boolean)|null}
+     */
+    this._onTouchPassive = onTouchPassive;
     /** 乘坐状态（mc-lite Player.js 同字段语义） */
     this.ridingMinecartId = null;
     this._lastRidePos = null;          // 上帧车位（跟随增量基准）
@@ -1096,6 +1111,33 @@ export class Player {
   }
 
   /**
+   * 摸小动物的交互射线（2026-12-03）。**实体命中唯一入口 = EntityManager.raycast**
+   * （红线 6），与 DDA 方块命中做最近距离比较（M6 统一遮挡口径）：
+   * 实体更近才命中 —— 动物在墙后摸不到。相等距离按**方块优先**（与武器同口径）。
+   * ⚠️ 射程 = `PASSIVE.touchRange`（10 格，用户裁定），**不是** DDA 的 REACH=40。
+   * 留尸期由 `passiveDefinition.raycastAabb` 返回 null ⇒ 尸体摸不到。
+   * @returns {{id: string, dist: number}|null}
+   */
+  _raycastPassive() {
+    if (!this.passives) return null;
+    const pos = this.camera.position;
+    const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation);
+    const hit = this.passives.entities.raycast([pos.x, pos.y, pos.z], [dir.x, dir.y, dir.z],
+      PASSIVE.touchRange, (entity) => entity.type === PASSIVE_TYPE);
+    if (!hit) return null;
+    if (this.target && this.target.hit && !(hit.dist < this.target.dist)) return null;
+    return hit;
+  }
+
+  /**
+   * 摸一下（透传装配层）。Player 不持有方向/距离的权威 —— 与 `igniteTnt` 同手法。
+   * @param {string} id @returns {boolean} false = 未注入回调 / 装配层拒收
+   */
+  touchPassive(id) {
+    return this._onTouchPassive ? this._onTouchPassive(id) : false;
+  }
+
+  /**
    * 挖块（徒手左键）。`mods` 由 `onMouseDown` 传入修饰键快照 —— 矿车交互分流需要
    * ctrl（激活）/ shift（后退）。缺省 `{}` → 不触发任何矿车分支（fixture / 测试 API 直接调）。
    * @param {{ctrl?: boolean, shift?: boolean}} [mods]
@@ -1128,6 +1170,18 @@ export class Player {
       // 本来就会引爆（mods 根本没被检查）→ 那是功能回退。
       // mc-lite 同口径：`PlayerInteraction.js` 的 ctrl 分支先试矿车、**再试 TNT**、最后才 return。
       // 本仓库把 TNT 交给既有 digBlock 逻辑即可（不在此重写 TNT 分支）。
+    }
+    /**
+     * 摸小动物（2026-12-03 用户裁定）：徒手左键优先判动物，命中就摸、**不挖它身后的方块**。
+     * 位置在矿车分支之后（矿车优先级不变）、挖块之前。
+     * ☠️ **ctrl+左键不参与**：ctrl 是明确的「引爆 TNT / 激活矿车」修饰意图，
+     *    被摸吞掉就是功能回退（同上面矿车分支那条「ctrl 未命中不得 return」的理由）。
+     * ☠️ **未命中时不得 `return`** —— 要继续走下面的 TNT 引爆 / 挖块逻辑。
+     * 手臂挥动已在函数最前 ⇒ 摸的时候照样挥手，不另调一次。
+     */
+    if (this.passives && !mods.ctrl) {
+      const pet = this._raycastPassive();
+      if (pet) { this.touchPassive(pet.id); return; }
     }
     if (!this.target) return;
     const [x, y, z] = this.target.blockPos;

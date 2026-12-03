@@ -328,3 +328,230 @@ test('被动生物: 真实台阶上渲染 y 滞后于物理 y（三 species 逐�
     expect(x.withLift, `${x.species} 实例矩阵 y 必须含 lift 偏移`).toBeLessThan(x.noLift - 0.05);
   }
 });
+
+// ---------------------------------------------------------------------------
+// 用手摸小动物（touch，2026-12-03 用户裁定：徒手左键 / 10 格 / 只推不逃跑）
+//
+// 设计稿：docs/superpowers/specs/2026-12-03-passive-mob-touch-design.md
+//
+// ☠️ 判据选型（三条都是本轮载荷性约束）：
+//   · 红闪只有 200ms ⇒ `digBlock()` 之后**同步立刻** sync + 读 instanceColor，
+//     任何 await（含 dynamic import）都会让它过期 ⇒ 断言变成在测「过期后不红」。
+//   · 「退避是缓动不是瞬移」必须读**真实 getMatrixAt** 的平移分量（只读内部 offset
+//     会漏掉「算对了但没写进矩阵」）。
+//   · 位移与血量要在 digBlock 后**同步**读（让出帧会被 agent 自己的移动污染）。
+// ---------------------------------------------------------------------------
+
+/**
+ * 摸一下的共用夹具：刷一只 → 玩家挪到它 −Z 侧 dist 格 → setTestAim 对准它。
+ * ⚠️ 玩家必须挪到附近：否则帧循环 >60 格 despawn 会在取样间隙回收它（本 spec 已记的坑）。
+ * @returns {Promise<{id:string,pos:number[],species:string}|null>}
+ */
+async function setupTouch(page, { species = 'pig', dist = 3 } = {}) {
+  return page.evaluate(async ({ species, dist }) => {
+    const g = window.__MC_GAME__;
+    const mod = await import('/src/entities/passive/passive-spawner.js');
+    let one = null;
+    for (let a = 0; a < 200 && !one; a++) {
+      const pos = mod.findPassiveSpawnPosition(g.world, g.registry, [322, 6, 48.5], g.seed, a);
+      if (!pos) continue;
+      const id = g.passives.spawn(pos, { species });
+      if (id) one = { id, pos, species };
+    }
+    if (!one) return null;
+    const [x, y, z] = one.pos;
+    const p = g.player.physics.pos;
+    p.x = x; p.y = y; p.z = z - dist;
+    g.player.physics.vel.x = g.player.physics.vel.y = g.player.physics.vel.z = 0;
+    // ☠️ **必须俯视**（本轮探针实测的夹具错）：相机眼高 1.62 而猪身高只 0.9，
+    //    写 [0, +0.45, dist] 会算出 pitch **+0.149 = 抬头**，射线从动物头顶飞过
+    //    （实测命中 13.65 格外的方块）。目标取身体中心 y+0.45 ⇒ dy = 0.45 − 1.62 = −1.17。
+    g.player.setTestAim([0, 0.45 - 1.62, dist]);
+    return one;
+  }, { species, dist });
+}
+
+test('摸小动物: 走 digBlock 主路径 ⇒ 纯红 + 位移 1 格 + 不逃跑 + 零方块写入', async ({ page }) => {
+  await boot(page);
+  const one = await setupTouch(page);
+  if (!one) test.skip(true, '找不到可站草格');
+  const r = await page.evaluate(async ({ id }) => {
+    const g = window.__MC_GAME__;
+    const THREE = await import('three');   // ⚠️ 必须在 digBlock 之前 import 完
+    const { PASSIVE } = await import('/src/entities/passive/passive-config.js');
+    const pl = g.player;
+    const st0 = g.passives.get(id).state;
+    const pos0 = [...st0.position];
+    const hp0 = st0.health;
+    // 身后那格（视线继续延伸的方向）：摸之前记下内容，摸之后必须一样
+    const behind = [Math.floor(pos0[0]), Math.floor(pos0[1]), Math.floor(pos0[2]) + 1];
+    const behindBefore = g.world.getBlockId(...behind);
+    const now = performance.now();
+    pl.digBlock({});
+    // ⚠️ 同步立刻取样（200ms 红闪 + agent 会污染位置）
+    const st1 = g.passives.get(id).state;
+    const pos1 = [...st1.position];
+    const flashed = st1.flashedUntil;
+    const mode = st1.mode;
+    const hp1 = st1.health;
+    const behindAfter = g.world.getBlockId(...behind);
+    g.passiveRenderer.sync(g.passives.activeEntities(), now, 1 / 60);
+    const slot = g.passiveRenderer.slotOf(id);
+    const arr = g.passiveRenderer.meshesBySpecies[st1.species].body.instanceColor.array;
+    return {
+      weapon: pl.weaponController.debugState().selectedId,
+      slot, rgb: [arr[slot * 3], arr[slot * 3 + 1], arr[slot * 3 + 2]],
+      flashed, now, mode, hp0, hp1,
+      dx: pos1[0] - pos0[0], dz: pos1[2] - pos0[2],
+      touchDistance: PASSIVE.touchDistance,
+      behindBefore, behindAfter,
+    };
+  }, one);
+  expect(r.weapon, '前提：开局必须是徒手（否则左键走开火路径）').toBe('arm');
+  expect(r.slot, '前提：渲染器须已分配 slot').toBeGreaterThanOrEqual(0);
+  expect(r.flashed, '必须置红闪').toBeGreaterThan(r.now);
+  expect(r.rgb[0], '红闪必须是纯红').toBeCloseTo(1, 3);
+  expect(r.rgb[1]).toBeCloseTo(0, 3);
+  expect(r.rgb[2]).toBeCloseTo(0, 3);
+  expect(r.dz, `沿视线 +Z 推开 ${r.touchDistance} 格`).toBeCloseTo(r.touchDistance, 2);
+  expect(Math.abs(r.dx), 'x 方向不得有位移').toBeLessThan(0.02);
+  expect(r.mode, '不得进逃跑态').toBe('wander');
+  expect(r.hp1, '不扣血').toBe(r.hp0);
+  expect(r.behindAfter, '身后那格不得被挖/改').toBe(r.behindBefore);
+});
+
+test('摸小动物: 退避是补间 —— 那帧渲染位置滞后，~0.5s 内追平', async ({ page }) => {
+  await boot(page);
+  const one = await setupTouch(page, { species: 'cow' });
+  if (!one) test.skip(true, '找不到可站草格');
+  const r = await page.evaluate(async ({ id, species }) => {
+    const g = window.__MC_GAME__;
+    const THREE = await import('three');
+    const m = new THREE.Matrix4();
+    const mesh = g.passiveRenderer.meshesBySpecies[species].body;
+    const readZ = () => {
+      mesh.getMatrixAt(g.passiveRenderer.slotOf(id), m);
+      return m.elements[14];
+    };
+    const now = performance.now();
+    g.player.digBlock({});
+    const physZ = g.passives.get(id).state.position[2];
+    // 同步 sync 一次：触发当帧渲染位置仍在旧位置
+    g.passiveRenderer.sync(g.passives.activeEntities(), now, 1 / 60);
+    const renderAt0 = readZ();
+    const offsetAt0 = g.passiveRenderer.knockOffsetZOf(id);
+    // ⚠️ 等**真实时间** 500ms（帧循环每帧都在 sync；手工写的 offset 下一帧就被真实 dt 推进）
+    //    DECAY_RATE=12 + CUTOFF=0.004 ⇒ 逐帧衰减到 466.7ms 才归零，250ms 时残差仍 0.0498 格。
+    await new Promise((res) => setTimeout(res, 500));
+    const physZ2 = g.passives.get(id).state.position[2];
+    const renderLater = readZ();
+    const offsetLater = g.passiveRenderer.knockOffsetZOf(id);
+    return { physZ, renderAt0, offsetAt0, physZ2, renderLater, offsetLater };
+  }, one);
+  expect(r.offsetAt0, '前提：触发当帧须欠下补间').toBeGreaterThan(0.5);
+  expect(r.renderAt0, `触发帧渲染 z 须滞后于物理（渲染 ${r.renderAt0} / 物理 ${r.physZ}）`)
+    .toBeLessThan(r.physZ - 0.5);
+  expect(Math.abs(r.offsetLater), '0.5s 后 offset 须归零').toBeLessThan(0.01);
+  expect(Math.abs(r.renderLater - r.physZ2), '0.5s 后渲染位置须追平物理位置')
+    .toBeLessThan(0.05);
+});
+
+test('摸小动物: 超出 10 格摸不到', async ({ page }) => {
+  await boot(page);
+  const one = await setupTouch(page, { dist: 12 });
+  if (!one) test.skip(true, '找不到可站草格');
+  const r = await page.evaluate(({ id }) => {
+    const g = window.__MC_GAME__;
+    const st0 = g.passives.get(id).state;
+    const pos0 = [...st0.position];
+    // ☠️ **前提：动物真的在视线上**（否则「摸不到」是恒真）—— 拿射程 40 的同一条
+    //    实体射线必须能命中它，只是 10 格裁剪把它挡在外面。
+    const pl = g.player;
+    const cp = pl.camera.position;
+    const v = pl.camera.getWorldDirection(new cp.constructor());
+    const farHit = g.passives.entities.raycast([cp.x, cp.y, cp.z], [v.x, v.y, v.z],
+      40, (e) => e.type === 'passive');
+    g.player.digBlock({});
+    const st1 = g.passives.get(id).state;
+    return {
+      farHitId: farHit?.id ?? null, farDist: farHit?.dist ?? null,
+      flashed: st1.flashedUntil,
+      moved: Math.hypot(st1.position[0] - pos0[0], st1.position[2] - pos0[2]),
+      range: 10,
+      dist: Math.hypot(st0.position[0] - g.player.physics.pos.x, st0.position[2] - g.player.physics.pos.z),
+    };
+  }, one);
+  expect(r.farHitId, '前提：动物必须真在视线上（否则本用例恒真）').toBe(one.id);
+  expect(r.farDist, '前提：射线距离须超出 10 格').toBeGreaterThan(r.range);
+  expect(r.dist, '前提：水平距离须真的超出射程').toBeGreaterThan(r.range);
+  expect(r.flashed, '超距不得置红闪').toBe(0);
+  expect(r.moved, '超距不得位移').toBe(0);
+});
+
+test('摸小动物: 动物在墙后摸不到', async ({ page }) => {
+  await boot(page);
+  const one = await setupTouch(page);
+  if (!one) test.skip(true, '找不到可站草格');
+  const r = await page.evaluate(async ({ id, pos }) => {
+    const g = window.__MC_GAME__;
+    const stone = g.registry.idOf('stone');
+    const bx = Math.floor(pos[0]), by = Math.floor(pos[1]), bz = Math.floor(pos[2]);
+    // ☠️ **前提：立墙之前本来摸得到**（否则「墙后摸不到」是恒真）
+    const beforeWall = g.player._raycastPassive()?.id ?? null;
+    // 玩家与动物之间（z−2）立一堵四层墙：从 by−1 起，覆盖视线高度 by+1.62
+    for (let y = by - 1; y <= by + 2; y++) g.editor.setBlock({ x: bx, y, z: bz - 2, id: stone });
+    await new Promise((res) => setTimeout(res, 300));
+    g.player.setTestAim([0, 0.45 - 1.62, 3]);
+    const target = g.player.target;
+    const st0 = g.passives.get(id).state;
+    const pos0 = [...st0.position];
+    g.player.digBlock({});
+    const st1 = g.passives.get(id).state;
+    // 还原墙（不影响后续用例）
+    for (let y = by - 1; y <= by + 2; y++) g.editor.setBlock({ x: bx, y, z: bz - 2, id: 0 });
+    return {
+      beforeWall,
+      targetZ: target?.blockPos?.[2] ?? null, wallZ: bz - 2,
+      flashed: st1.flashedUntil,
+      moved: Math.hypot(st1.position[0] - pos0[0], st1.position[2] - pos0[2]),
+    };
+  }, one);
+  expect(r.beforeWall, '前提：立墙前本来必须摸得到（否则本用例恒真）').toBe(one.id);
+  expect(r.targetZ, '前提：DDA 须命中那堵墙（否则本用例无判别力）').toBe(r.wallZ);
+  expect(r.flashed, '墙后不得置红闪').toBe(0);
+  expect(r.moved, '墙后不得位移').toBe(0);
+});
+
+test('摸小动物: 贴墙被摸不进方块（二分回退，允许少走）', async ({ page }) => {
+  await boot(page);
+  const one = await setupTouch(page);
+  if (!one) test.skip(true, '找不到可站草格');
+  const r = await page.evaluate(async ({ id, pos, species }) => {
+    const g = window.__MC_GAME__;
+    const { PASSIVE_SPECIES } = await import('/src/entities/passive/passive-config.js');
+    const stone = g.registry.idOf('stone');
+    const bx = Math.floor(pos[0]), by = Math.floor(pos[1]), bz = Math.floor(pos[2]);
+    // 前进方向（+Z）紧邻立墙：bz+1 起三层
+    for (let y = by - 1; y <= by + 2; y++) g.editor.setBlock({ x: bx, y, z: bz + 1, id: stone });
+    await new Promise((res) => setTimeout(res, 300));
+    g.player.setTestAim([0, 0.45 - 1.62, 3]);
+    g.player.digBlock({});
+    const st = g.passives.get(id).state;
+    const spec = PASSIVE_SPECIES[species];
+    // 摸后动物 AABB 覆盖的格上不得有实心方块（与物理 aabbCollidesAt 同口径）
+    const [x, y, z] = st.position;
+    const x0 = Math.floor(x - spec.width), x1 = Math.floor(x + spec.width);
+    const y0 = Math.floor(y), y1 = Math.floor(y + spec.height - 0.001);
+    const z0 = Math.floor(z - spec.width), z1 = Math.floor(z + spec.width);
+    let embedded = false;
+    for (let ix = x0; ix <= x1; ix++) {
+      for (let iy = y0; iy <= y1; iy++) {
+        for (let iz = z0; iz <= z1; iz++) if (g.world.isSolid(ix, iy, iz)) embedded = true;
+      }
+    }
+    for (let yy = by - 1; yy <= by + 2; yy++) g.editor.setBlock({ x: bx, y: yy, z: bz + 1, id: 0 });
+    return { embedded, z, z0: pos[2], wallZ: bz + 1, flashed: st.flashedUntil };
+  }, one);
+  expect(r.flashed, '前提：确实摸到了（红闪置上）').toBeGreaterThan(0);
+  expect(r.embedded, '摸后动物 AABB 不得与实心方块相交').toBe(false);
+});

@@ -7,7 +7,7 @@
 // Worker 同构层（红线 8）：无 DOM、无 three、不自建 Worker。
 import { PASSIVE, PASSIVE_SPECIES } from './passive-config.js';
 import { passiveAgentUpdate } from './passive-agent.js';
-import { physicsStepAabb } from '../zombies/zombie-navigation.js';
+import { physicsStepAabb, displaceGroundEntity } from '../zombies/zombie-navigation.js';
 import { raycastAabbSlab, normalizePosition } from '../entity-types.js';
 import { columnKeyAt } from '../../voxel/constants.js';
 
@@ -194,21 +194,85 @@ export class PassiveService {
   }
 
   /**
+   * 内部：沿水平位移推开，走**与物理同一份**碰撞判据。
+   *
+   * ☠️ **不能直接加位移**（改动前的缺陷）：会把动物推进方块里，下一帧物理二分回退
+   *    把它弹回来 ⇒ 观感是抽搽。`displaceGroundEntity` 用共用 `aabbCollidesAt` +
+   *    撞墙二分回退（红线 1：不写第二份碰撞判据），**不做 step-up**。
+   *
+   * 本方法**不写 state** —— touch 与 knockback 还要写不同的东西（红闪 vs 逃跑），
+   * 由两个调用方各自经 `createPassiveState` 重建。
+   *
+   * @returns {{ok:boolean, st:object|null, next?:number[], adx?:number, adz?:number}}
+   *   ok=false 包含「未知 id / 类型不符 / 留尸期」与「完全走不动」两类，
+   *   前者 st 为 null（调用方据此早退），后者 st 非空（touch 仍要置红闪）。
+   */
+  _displace(id, dx, dz) {
+    const e = this.entities.get(id);
+    if (!e || e.type !== 'passive' || e.state.dead) return { ok: false, st: null };
+    const st = e.state;
+    const spec = PASSIVE_SPECIES[st.species] ?? PASSIVE_SPECIES.pig;
+    const next = displaceGroundEntity(this.world, st.position, dx, dz, spec.width, spec.height);
+    if (next[0] === st.position[0] && next[2] === st.position[2]) return { ok: false, st };
+    return {
+      ok: true, st, next,
+      adx: next[0] - st.position[0], adz: next[2] - st.position[2],
+    };
+  }
+
+  /**
+   * 用手摸一下（用户 2026-12-03）：置红闪 + 沿给定水平位移推开，
+   * **不扣血、不致死、不进逃跑态**（用户裁定「只推一下，不逃跑」）。
+   *
+   * ☠️ **不复用 `damage(id, 0, now)`**：它会进 flee 态，且装配层会弹伤害数字
+   *    （`_emitDamageNumber` 在 result 非空时无条件调）—— 那是「被打」而不是「被摸」。
+   * ☠️ **也不写 velocity**：水平 velocity 是 AI 意图，每步被 agent 覆写（同 knockback）。
+   *
+   * 已知副作用（复用红闪的必然结果，设计稿 §5）：摸完 200ms 内动物处于既有无敌帧；
+   * 同一只 200ms 内连摸两次不重新闪（但位移每次都发生）。
+   *
+   * @param {string} id @param {number} dx @param {number} dz 水平位移（格，已含方向与距离）
+   * @param {number} nowMs **必须 performance.now() 基准**（Date.now() 会让红闪恒真永不消退）
+   * @returns {boolean} false = 未知 id / 非 passive / 留尸期 / 完全走不动
+   *   ⚠️ 后三种情形下红闪**仍已置上**（玩家看到了回应），只有未知 id 才什么都不做。
+   */
+  touch(id, dx, dz, nowMs) {
+    const now = Number.isFinite(nowMs) ? nowMs : 0;
+    const flashedUntil = now + PASSIVE.flashMs;
+    const r = this._displace(id, dx, dz);
+    if (!r.st) return false;
+    const e = this.entities.get(id);
+    if (!r.ok) {
+      // 完全走不动（贴死墙）：只置红闪，位置不动
+      e.state = createPassiveState({ ...r.st, flashedUntil });
+      return false;
+    }
+    e.state = createPassiveState({ ...r.st, position: r.next, flashedUntil });
+    // ☠️ **必须显式 reindexColumn**：本方法在 EntityManager.update 之外改 position，
+    //    不调它实体就停在旧 column 索引上不自愈 ⇒ 旧列卸载时在玩家眼前消失。
+    this.entities.reindexColumn(id);
+    // 上报**实际**位移（撞墙二分回退后可能只走了 0.047 格）供渲染层补间
+    this._onKnockback?.(id, r.adx, r.adz);
+    return true;
+  }
+
+  /**
    * 击退（近战剑）：沿水平位移推开，并把该方向记为 fleeDir。
    * ⚠️ **必须是位置位移，不能写 velocity**：水平 velocity 是 AI 意图，
    * 每步被 agent 覆写 ⇒ 写进去的击退下一步就没了（丧尸 Epic 实测）。
+   * 碰撞 / 索引 / 实际位移上报与 touch 共用 `_displace`（红线 1）。
    */
   knockback(id, dx, dz) {
+    const r = this._displace(id, dx, dz);
+    if (!r.ok) return false;
     const e = this.entities.get(id);
-    if (!e || e.type !== 'passive' || e.state.dead) return false;
-    const st = e.state;
-    const p = [st.position[0] + dx, st.position[1], st.position[2] + dz];
     e.state = createPassiveState({
-      ...st, position: p,
+      ...r.st, position: r.next,
       fleeDir: [dx, dz],
       mode: 'flee', fleeUntil: this._nowMs + PASSIVE.fleeSeconds * 1000,
     });
-    this._onKnockback?.(id, dx, dz);
+    this.entities.reindexColumn(id);
+    this._onKnockback?.(id, r.adx, r.adz);
     return true;
   }
 
