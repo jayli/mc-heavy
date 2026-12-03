@@ -48,8 +48,12 @@ test('M3.1：物品模型 — 背包集合与 buildItemNames 一致、快捷栏�
       firstCount: inv.slots[0].count,
       selectedSlot: inv.selectedSlot,
       selectedIsAliasOfHotbarIndex: g.player.hotbarIndex === inv.selectedSlot,
-      // 快捷栏 DOM 是背包前 HOTBAR_SIZE 格的视图：图标数 = 9（v2.96），前 9 槽物品名
-      hotbarCells: document.getElementById('mc-hotbar').children.length,
+      // 快捷栏 DOM 是背包前 HOTBAR_SIZE 格的视图：可选格数 = 9（v2.96），前 9 槽物品名。
+      // ⚠️ **必须排除指示格**（v3.69）：`#mc-hotbar` 现有 10 个子元素，第 10 个是
+      //   「当前放置方块」只读指示格（恒黄框），不是可选槽。直接数 children.length
+      //   会把「九格」判据变成「十格」，而它钉的是「快捷栏 = 背包前 9 格的视图」这个不变式。
+      hotbarCells: document.querySelectorAll('#mc-hotbar > div:not(#mc-hotbar-place)').length,
+      placeCellExists: !!document.getElementById('mc-hotbar-place'),
       front9: inv.slots.slice(0, 9).map((s) => s.item),
       // 排除集合的每一项都不在物品集合内（集合口径由传入常量驱动，勿在此手写清单）
       excluded: excluded.filter((n) => items.includes(n)),
@@ -71,6 +75,7 @@ test('M3.1：物品模型 — 背包集合与 buildItemNames 一致、快捷栏�
   expect(r.selectedSlot).toBe(0);
   expect(r.selectedIsAliasOfHotbarIndex).toBe(true);
   expect(r.hotbarCells).toBe(9);
+  expect(r.placeCellExists, 'v3.69 指示格必须存在').toBe(true);
   // 前 9 项冻结（§4.5.4 + v2.96：快捷栏观感固定；纯注册序会让第 6~9 格变成 water/swamp_water/cloud/glass_block）
   // 第 9 项（2026-11-14，用户裁定）：`mine_cart` → `leaves`（矿车仍在背包里，只是不在快捷栏）
   expect(r.front9).toEqual(['stone', 'dirt', 'grass', 'sand', 'cobblestone',
@@ -159,13 +164,74 @@ test('M3.1：点击第 9 格外的槽位 → 放块用该方块（世界实际�
   // 帧间隔变长，同步读会抢在刷新之前（实测 2026-11-05：批量连跑概率性读到白色 → 红）。
   // 改用条件轮询（不是 `waitForTimeout` 硬等）：超时即真失败，语义仍是「无高亮」。
   // v2.96：选中色常量仍是 `#fff`，未选中格是 `#373737`（原版箱子描边）。
-  await page.waitForFunction(() => {
-    const borders = [...document.getElementById('mc-hotbar').children].map((c) => c.style.borderColor);
+  // ⚠️ v3.69：遍历**排除指示格** —— 它恒黄框且不参与高亮切换，算进来会让本用例恒红。
+  const CELLS = '#mc-hotbar > div:not(#mc-hotbar-place)';
+  await page.waitForFunction((sel) => {
+    const borders = [...document.querySelectorAll(sel)].map((c) => c.style.borderColor);
     return borders.every((b) => b !== 'rgb(255, 255, 255)' && b !== '#fff');
-  }, null, { timeout: 5_000, polling: 100 });
-  const hotbarBorders = await page.evaluate(() => [...document.getElementById('mc-hotbar').children]
-    .map((c) => c.style.borderColor));
+  }, CELLS, { timeout: 5_000, polling: 100 });
+  const hotbarBorders = await page.evaluate((sel) => [...document.querySelectorAll(sel)]
+    .map((c) => c.style.borderColor), CELLS);
   expect(hotbarBorders.every((b) => b !== 'rgb(255, 255, 255)' && b !== '#fff')).toBe(true);
+
+  // ---- v3.69：指示格必须显示**刚选中的那个方块**（不是首槽 stone）----
+  // 判据落在「图标 background 串 == 该方块在 manifest 里的串」上，而不是「非空」——
+  // 后者在「恒画首槽」的缺陷态下照样绿（正是本指示格最容易写错的地方）。
+  // 等帧口径同上：图标由帧循环里的 update() 刷新，点完同步读会抢在刷新之前。
+  // 参系取 **hotbar 档的 manifest 串**（指示格用的就是这一档，40px）。
+  // ☠️ **不能拿背包槽的图标做参系**：它用 inventory 档（32px），
+  //   `test-ui.js` 明写「两套尺寸的 CSS 串必须不同」⇒ 那样写是**恒假条件**（已实测超时）。
+  //   同理也不能拿快捷栏第 idx 格：那只有 9 格，idx=12 不存在。
+  const PLACE_ICON = '#mc-hotbar-place > div';
+  await page.waitForFunction(async (arg) => {
+    const { loadIconManifest } = await import('/src/ui/icons.js');
+    const m = await loadIconManifest();
+    const g = window.__MC_GAME__;
+    const item = g.player.inventory.getSelected().item;
+    const icon = document.querySelector(arg.placeSel);
+    if (!icon || !m.hotbar[item]) return false;
+    // 期望串经浏览器自身 CSS 解析归一化后再比（写入值与读回值的引号/空格可能不同）
+    const probe = document.createElement('div');
+    probe.style.background = m.hotbar[item];
+    return icon.style.background === probe.style.background;
+  }, { placeSel: PLACE_ICON }, { timeout: 5_000, polling: 100 });
+  const placeShown = await page.evaluate(async (arg) => {
+    const g = window.__MC_GAME__;
+    const { loadIconManifest } = await import('/src/ui/icons.js');
+    const manifest = await loadIconManifest();
+    const cell = document.getElementById('mc-hotbar-place');
+    const icon = cell.querySelector('div');
+    const item = g.player.inventory.getSelected().item;
+    // 期望串经浏览器自身的 CSS 解析归一化后再比（写入值与读回值的空格/引号可能不同）
+    const norm = (css) => { const p = document.createElement('div'); p.style.background = css; return p.style.background; };
+    return {
+      item,
+      expected: norm(manifest.hotbar[item]),
+      actual: icon.style.background,
+      stoneCss: norm(manifest.hotbar.stone),
+      border: cell.style.borderColor,
+      hasLabel: !!cell.querySelector('span'),
+      pointerEvents: getComputedStyle(cell).pointerEvents,
+      gap: cell.style.marginLeft,
+      // 指示格必须是栏内**最后一个**子元素（用户：「放在最右边」）
+      isLast: document.getElementById('mc-hotbar').lastElementChild === cell,
+      // 与九格同高、底边对齐（同一条横带）
+      sameRow: (() => {
+        const a = cell.getBoundingClientRect();
+        const b = document.querySelectorAll(arg.cellsSel)[0].getBoundingClientRect();
+        return Math.abs(a.top - b.top) < 0.5 && Math.abs(a.height - b.height) < 0.5;
+      })(),
+    };
+  }, { cellsSel: CELLS });
+  expect(placeShown.item, '选中的是第 13 槽（越出九格）').toBe(picked.item);
+  expect(placeShown.actual, '指示格图标必须是选中方块的图标').toBe(placeShown.expected);
+  expect(placeShown.actual, '不得停在首槽 stone 的图标上').not.toBe(placeShown.stoneCss);
+  expect(placeShown.border, '黄框 = 背包选中格同色').toBe('rgb(255, 255, 0)');
+  expect(placeShown.hasLabel, '指示格无序号 label（它不是第 10 个可选槽）').toBe(false);
+  expect(placeShown.pointerEvents, '不可点（继承栏的 none）').toBe('none');
+  expect(placeShown.gap, '与九格之间留 8px 缝').toBe('8px');
+  expect(placeShown.isLast, '指示格在栏内最右').toBe(true);
+  expect(placeShown.sameRow, '与九格同高同底边').toBe(true);
 
   // 关闭背包（放块要走真实交互路径，需解除模态）
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' })));

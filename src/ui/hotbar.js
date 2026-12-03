@@ -20,6 +20,20 @@
 //     同时**仍然写 `borderColor: '#fff'`** —— 既有 E2E（`m3-hud` / `m3-1-inventory`）
 //     读的是 `cell.style.borderColor` 这个 DOM 契约，改成只写 box-shadow 会让它们静默失效。
 // 旧的圆角 + 半透明黑底 + 半透明白边已全部移除（那套是自拟样式，不是原版）。
+//
+// **v3.69：栏内最右追加「当前放置方块」指示格**（用户 2026-12-02：「加一个槽位放在最右边，
+// 用黄色方框标识，用以标识当前如果玩家放置方块时放置的是什么方块」）。
+//   · 它**不是第 10 个可选槽**：点它不选中（栏 pointer-events:none）、数字键 0 不选它、
+//     不参与高亮切换（恒黄框）。它是 `inventory.getSelected().item` 的**只读视图** ——
+//     与 `Player.placeBlock()` 读的是同一个槽，故不引入第二份「当前方块」状态（红线 1）。
+//   · 为什么需要它：背包点第 10 格以后的槽时 `selectedSlot ≥ HOTBAR_SIZE` ⇒ 九格**全无高亮**
+//     （mc-lite 同行为，`m3-1-inventory.spec.mjs` 钉死），此时屏幕上没有任何地方告诉玩家
+//     右键会放出什么。
+//   · 黄取 `#FFFF00` —— 与 `ui/inventory.js` 的 `.mc-slot.selected` 同色（同一套 GUI 语义：
+//     黄 = 当前装备），不另调一个黄。
+//   · ⚠️ **既有「9 格」判据必须排除它**：`#mc-hotbar.children.length` 由 9 变 10，且
+//     「全格无高亮」的遍历若把它算进去会因恒黄而恒红。两个 spec 已按新事实更新
+//     （选择器 `:scope > div:not(#mc-hotbar-place)`），不是放宽判据。
 import { HOTBAR_ITEMS, HOTBAR_SIZE } from '../player/hotbar-items.js';
 
 export { HOTBAR_ITEMS, HOTBAR_SIZE };
@@ -50,6 +64,16 @@ const CELL_SHADOW_IDLE =
  */
 const CELL_SHADOW_SELECTED =
   `inset 0 0 0 3px ${CELL_BORDER_SELECTED},inset 2px 2px 0 ${CELL_EDGE_LIGHT},inset -2px -2px 0 ${CELL_EDGE_DARK}`;
+
+/** 指示格的 DOM id（既有 spec 靠它把「可选格」与「指示格」分开，勿改名） */
+export const PLACE_CELL_ID = 'mc-hotbar-place';
+/** 指示格与九格之间的缝（用户 2026-12-02 选定「隔 8px」，避免读作第 10 个可选槽） */
+const PLACE_CELL_GAP = 8;
+/** 指示格描边色 = 背包面板 `.mc-slot.selected` 的选中黄（同一套 GUI 语义） */
+const CELL_BORDER_PLACE = '#FFFF00';
+/** 指示格浮雕：白色内描边换成黄，斜面两层与其余格逐字相同 */
+const CELL_SHADOW_PLACE =
+  `inset 0 0 0 3px ${CELL_BORDER_PLACE},inset 2px 2px 0 ${CELL_EDGE_LIGHT},inset -2px -2px 0 ${CELL_EDGE_DARK}`;
 
 /**
  * 创建快捷栏 DOM（挂到 hudRoot）。**背包前 HOTBAR_SIZE 格的视图**，不是独立容器（§4.5.4）：
@@ -87,6 +111,19 @@ export function createHotbar(root, { inventory = null, items = HOTBAR_ITEMS, ico
     return items[i] ?? null;
   };
 
+  /**
+   * 指示格当前应展示的物品名 = **选中槽的物品**（`placeBlock()` 取的就是它）。
+   * 空槽 → null → 无图标（与 `placeBlock()` 的「空槽不放块」同语义）。
+   * 无 inventory 的纯展示场景退回 `items[0]`（= 开局默认放置的那一项）。
+   */
+  const itemAtPlace = () => {
+    if (inventory) {
+      const s = inventory.getSelected();
+      return s && !s.isEmpty() ? s.item : null;
+    }
+    return items[0] ?? null;
+  };
+
   /** 写入单格图标（v1.26：读预生成的 CSS 串；无条目则留空背景） */
   const paintIcon = (icon, name) => {
     const css = name === null || name === undefined ? undefined : icons?.[name];
@@ -119,11 +156,30 @@ export function createHotbar(root, { inventory = null, items = HOTBAR_ITEMS, ico
     cells.push(cell);
     iconEls.push(icon);
   }
+
+  // v3.69：指示格（第 10 个子元素，**不入 cells/iconEls** —— 那两个数组是「可选格」的权威，
+  // 高亮切换与内容同步都按它们遍历，混进来会让指示格被当成第 10 个可选槽）。
+  const placeCell = document.createElement('div');
+  placeCell.id = PLACE_CELL_ID;
+  placeCell.style.cssText =
+    `width:${CELL_SIZE}px;height:${CELL_SIZE}px;box-sizing:border-box;` +
+    `border:2px solid ${CELL_BORDER_PLACE};border-radius:0;margin-left:${PLACE_CELL_GAP}px;` +
+    `position:relative;background-color:#8b8b8b;box-shadow:${CELL_SHADOW_PLACE};`;
+  const placeIcon = document.createElement('div');
+  placeIcon.style.cssText =
+    `width:${ICON_SIZE}px;height:${ICON_SIZE}px;margin:0;position:absolute;top:0;left:0;`;
+  // ⚠️ **构造期当场画一次**：只靠 update() 的「变化才写」会让首帧空白 ——
+  // lastPlace 的初值若取当前物品名，第一次 update 就因「未变」而永不画。
+  paintIcon(placeIcon, itemAtPlace());
+  placeCell.appendChild(placeIcon);
+  el.appendChild(placeCell);
+
   root.appendChild(el);
 
   let lastSelected = -1;
   // 初值必须覆盖全部格（字面量列表在扩格数时会静默漏掉新增格 → 首帧图标不刷新）
   const lastItems = cells.map((_, i) => itemAt(i));
+  let lastPlace = itemAtPlace();
 
   return {
     el,
@@ -139,6 +195,11 @@ export function createHotbar(root, { inventory = null, items = HOTBAR_ITEMS, ico
         const now = itemAt(i);
         if (now !== lastItems[i]) { paintIcon(iconEls[i], now); lastItems[i] = now; }
       }
+      // 指示格内容同步（v3.69）：一次字符串比较，未变则零 DOM 写、零分配。
+      // 放在高亮早退**之前** —— 背包点选不改 selectedSlot 之外的东西时高亮可能早退，
+      // 而指示格必须跟着物品变（放到 return 之后会静默不刷新）。
+      const nowPlace = itemAtPlace();
+      if (nowPlace !== lastPlace) { paintIcon(placeIcon, nowPlace); lastPlace = nowPlace; }
       // 高亮：selectedSlot ≥ HOTBAR_SIZE 时两分支都落空 → 无高亮（mc-lite 同行为）
       if (sel === lastSelected) return;
       const prev = cells[lastSelected];

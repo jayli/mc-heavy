@@ -28,15 +28,44 @@ test('M3-4：HUD 元素可见（坐标/快捷栏/设置按钮/perf 面板）', a
   });
   expect(biome).toBe('CITY'); // 出生点 = 城市中心（M2-2 语义）
 
-  // 快捷栏：9 格（v2.96），图标背景已裁剪（atlas background-size 非默认）
+  // 快捷栏：9 个**可选格**（v2.96），图标背景已裁剪（atlas background-size 非默认）
+  // ⚠️ v3.69：栏内多了第 10 个子元素 = 「当前放置方块」只读指示格（恒黄框），
+  //   它**不是可选槽** ⇒ 数格数时必须排除它（否则这条判据从「九格视图」变成「十格」）。
   const hotbar = await page.evaluate(() => {
     const el = document.getElementById('mc-hotbar');
-    const cells = el.querySelectorAll(':scope > div');
+    const cells = el.querySelectorAll(':scope > div:not(#mc-hotbar-place)');
     const icons = [...cells].map((c) => c.querySelector('div').style.backgroundSize);
     return { count: cells.length, icons };
   });
   expect(hotbar.count).toBe(9);
   for (const ic of hotbar.icons) expect(ic).toMatch(/^\d+px \d+px$/);
+
+  // v3.69 指示格：**开局即显示默认放置的方块**（selectedSlot=0 → stone）。
+  // 判据是「图标串 == 首格图标串」而不是「非空」：后者在「构造期没画、首帧空白」
+  // 与「画错方块」两种缺陷下都可能蒙对；这里同时钉住「与首格一致」这个开局不变式。
+  const place = await page.evaluate(() => {
+    const cell = document.getElementById('mc-hotbar-place');
+    if (!cell) return null;
+    const bar = document.getElementById('mc-hotbar');
+    const first = bar.querySelector(':scope > div:not(#mc-hotbar-place)');
+    return {
+      icon: cell.querySelector('div').style.background,
+      firstIcon: first.querySelector('div').style.background,
+      border: cell.style.borderColor,
+      isLast: bar.lastElementChild === cell,
+      gap: cell.style.marginLeft,
+      hasLabel: !!cell.querySelector('span'),
+      selectedSlot: window.__MC_GAME__.player.inventory.selectedSlot,
+    };
+  });
+  expect(place, '指示格必须存在').not.toBeNull();
+  expect(place.selectedSlot).toBe(0);
+  expect(place.icon, '开局显示默认放置方块（与首格同图标）').toBe(place.firstIcon);
+  expect(place.icon, '图标不得为空').not.toBe('');
+  expect(place.border, '黄框').toBe('rgb(255, 255, 0)');
+  expect(place.isLast, '在栏内最右').toBe(true);
+  expect(place.gap).toBe('8px');
+  expect(place.hasLabel, '无序号 label').toBe(false);
 
   // 数字键切换 hotbar（Player 既有逻辑，UI 同步高亮）—— 顺便钉 v2.96 的 9 格上限：
   // Digit9 必须生效（旧 5 格口径下它越界、选中槽不变），Digit0 必须不产生选中。
@@ -50,6 +79,14 @@ test('M3-4：HUD 元素可见（坐标/快捷栏/设置按钮/perf 面板）', a
   await page.waitForFunction(() => window.__MC_GAME__.player.hotbarIndex === 8, null, { timeout: 5_000 });
   expect(await page.evaluate(() =>
     document.getElementById('mc-hotbar').children[8].style.borderColor)).not.toBe('');
+  // v3.69：数字键换格后指示格必须跟着换（等帧：图标由帧循环的 update() 刷新）。
+  // 参系取第 9 格自己的图标 —— 指示格与它读同一个 slots[8]，两条独立路径须同串。
+  await page.waitForFunction(() => {
+    const bar = document.getElementById('mc-hotbar');
+    const place = document.querySelector('#mc-hotbar-place > div');
+    const ninth = bar.children[8].querySelector('div');
+    return place.style.background !== '' && place.style.background === ninth.style.background;
+  }, null, { timeout: 5_000, polling: 100 });
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit0' })));
   expect(await page.evaluate(() => window.__MC_GAME__.player.hotbarIndex)).toBe(8);
 
