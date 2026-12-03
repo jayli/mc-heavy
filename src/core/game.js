@@ -116,6 +116,7 @@ import { fireballDefinition, judgeFireball } from '../entities/dragons/fireball-
 import { IGNIS_TYPE, IGNIS, IGNIS_ATTACKS, IGNIS_SPIKE, IGNIS_AOE } from '../entities/ignis/ignis-config.js';
 import { ignisDefinition, IgnisService } from '../entities/ignis/ignis-system.js';
 import { IgnisRenderer } from '../render/ignis-renderer.js';
+import { BladeSweepRenderer } from '../render/blade-sweep.js';
 import { loadIgnisAsset, IGNIS_DEATH_COLOR } from '../render/ignis-model.js';
 import { GUARDIAN_TYPE, GUARDIAN, GUARDIAN_ATTACKS } from '../entities/guardian/guardian-config.js';
 import { guardianDefinition, GuardianService } from '../entities/guardian/guardian-system.js';
@@ -1015,10 +1016,15 @@ export class Game {
       this._ignisAsset = ignisAsset;
       this.ignisRenderer = new IgnisRenderer(this.scene, ignisAsset);
       await this.ignisRenderer.loadTexture();
+      // v3.72：挥刀轨迹刀光（swing + spin 两招）。零新增贴图 —— 剑的顶点已在产物里。
+      // ⚠️ **必须在 ignisRenderer 之后建**：它每帧读渲染器已发布的骨骼姿态（红线 1：
+      // 姿态只有一份权威），不自己采样动画。
+      this.bladeSweep = new BladeSweepRenderer({ scene: this.scene, asset: ignisAsset });
     } catch (err) {
       console.warn('[ignis] 渲染器加载失败，焰魔不显示（不影响游戏）:', err);
       this.ignisRenderer = null;
       this._ignisAsset = null;
+      this.bladeSweep = null;
     }
 
     // ---- 末影守卫装配（废弃堡垒的 Boss1 + **围场的 Boss1**，v3.09）----
@@ -1966,6 +1972,17 @@ export class Game {
       if (this.dragonRenderer) this.dragonRenderer.sync(this.dragons.activeEntities(), nowMs);
       // 焰魔（v2.55）：同口径的 pose 发布（池容量 2，含脚底补偿）
       if (this.ignisRenderer) this.ignisRenderer.sync(this.ignises.activeEntities(), nowMs);
+      /**
+       * v3.72：挥刀轨迹刀光（swing + spin）。
+       * ⚠️⚠️ **必须紧跟在 `ignisRenderer.sync()` 之后**：它读的是渲染器本帧写好的
+       * 骨骼矩阵（`applyBoneTransform` + `matrixWorld`）。放前面的形态是刀光滞后一帧
+       *（轨迹与剑错开），而所有计数判据全绿。
+       * ⚠️ **常态零分配门控**：场上没焰魔时一次 `count()` 就返回（同既有三个 `_consume*`）。
+       */
+      if (this.bladeSweep && this.entities.count(IGNIS_TYPE) > 0) {
+        this.bladeSweep.sync(this.ignisRenderer, this.ignises.activeEntities(), nowMs);
+      }
+      this.bladeSweep?.update(nowMs);
       // 末影守卫：同口径的 pose 发布（池容量 1，含脚底补偿 +1.6243）
       if (this.guardianRenderer) this.guardianRenderer.sync(this.guardians.activeEntities(), nowMs);
       // 矿车 pose 发布（差集驱动 slot；只读 state）
@@ -2481,6 +2498,8 @@ export class Game {
     if (this.fireRing) hidden.push(...this.fireRing.meshes);
     // v3.23：尖锥 + 破土火星 + 余烬同理（三个 mesh）。
     if (this.spikeFx) hidden.push(...this.spikeFx.meshes);
+    // v3.72：挥刀轨迹刀光同理（逐焰魔一个 mesh）。
+    if (this.bladeSweep) hidden.push(...this.bladeSweep.meshes);
     // v3.26：落叶与萤火虫同理（各一个 mesh）—— 反射 pass 的成本主杠杆是 draw call 数。
     if (this.leafFx) hidden.push(...this.leafFx.meshes);
     if (this.fireflyFx) hidden.push(...this.fireflyFx.meshes);
@@ -5859,6 +5878,7 @@ export class Game {
     // 焰魔（v2.55）：同口径（service 回收实体后释放渲染器）
     this.ignises?.dispose();
     this.ignisRenderer?.dispose();
+    this.bladeSweep?.dispose();
     // 末影守卫：同口径（service 回收实体后释放渲染器）
     this.guardians?.dispose();
     this.guardianRenderer?.dispose();

@@ -718,3 +718,263 @@ test('焰魔特效 Tier 4：旋斩命中帧铺法阵，位置与举盾砸击同�
   expect(end.active, '寿命结束须回收').toBe(0);
   expect(end.visible, '回收后 draw call 回基线').toBe(false);
 });
+
+/**
+ * v3.72：**挥刀轨迹刀光**（剑身扫掠面）—— 用户 2026-12-03：「给焰魔的刀批砍的动作的
+ * 刀的挥动的轨迹加一个特效……增加炫酷的效果」。只做 `swing` + `spin`。
+ *
+ * ## 为什么必须像素实测（Node 27 例全绿也证明不了的部分）
+ *
+ * 刀光的形状全在 TSL 里（朝相机展开 / 火舌侵蚀 / 三段色 / 量化闪烁），GPU 求值。
+ * 数据层（`activeCount` / `emittedThisFrame` / 顶点坐标）对，**画面仍可能全错**：
+ *   · 常量色写成 `vec3(new THREE.Color(hex))` ⇒ WebGPU 输出纯黑且零报错（v3.14 实测）；
+ *   · 链式 `.mix()` ⇒ 暖色像素 78620 → 88（v3.21 实测）；
+ *   · 节点 × 裸数字 ⇒ WGSL `NaN.0` 废掉整条管线；
+ *   · 朝相机展开的叉积退化没兜底 ⇒ 整片 quad 不上屏。
+ *
+ * ## 判据四件（缺一就没有判别力）
+ *
+ * ① **藏掉焰魔本体**：它自带火焰橙皮肤，不藏则「刀光永不上屏」的注入退化仍会 PASS
+ *    （本文件头已有实测分解：本体自己就波动 ±18000 像素）。
+ * ② **差分暖色**（`redderCount`）而不是绝对色：NormalBlending 的暖橙叠在蓝天空上后
+ *    绝对色仍可能偏蓝（尖刺 spec 实测），绝对色判据零判别力。
+ * ③ **色相自身 r > g**：只数「变红」像素不够 —— 白弧在绿草地上也满足 Δr>Δg。
+ * ④ **朝向用几何投影面积不用像素**：像素对「朝向对不对」往往零判别力
+ *    （尖刺 v3.27 实测：几何面积比 6.5 而暖色像素比只 0.74，方向还反了）。
+ *
+ * ⚠️ **单变量对照 = 同帧取基线 + 让真实帧循环推进到挥砍窗口**。
+ * ⚠️ **采样必须落在发射窗口内**：`swing` 只在 t≈1.01~1.23s 发射、片寿命 180ms
+ *    ⇒ 最后一片约 1.41s 就全没了。等 `activeCount > 0` 再拍，不按墙钟赌。
+ */
+test('焰魔特效 Tier 4：挥刀轨迹刀光真的画出来了（swing，暖色 + 色相 + 朝向）', async ({ page }) => {
+  test.setTimeout(200_000);
+  await page.goto(`/?vd=3&seed=${SEED}&stats=0`);
+  await waitWorldReady(page);
+  await gotoOpenField(page);
+  const id = await setupScene(page);
+
+  // ---- 前提断言（排除「层没装配」造成的假绿）----
+  const pre = await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    const r = g.bladeSweep;
+    return {
+      hasSweep: !!r,
+      capacity: r?.capacity ?? null,
+      idleActive: r?.activeCount ?? null,
+      idleVisible: r ? r.meshes.every((m) => !m.visible) : null,
+      blending: r?.meshes[0]?.material?.blending ?? null,
+      renderOrder: r?.meshes[0]?.renderOrder ?? null,
+      frustumCulled: r?.meshes[0]?.frustumCulled ?? null,
+      hasInner: !!r?.meshes[0]?.geometry?.getAttribute('aInner'),
+      hasOuter: !!r?.meshes[0]?.geometry?.getAttribute('aOuter'),
+    };
+  });
+  expect(pre.hasSweep, '刀光层须已装配（与焰魔渲染器同段）').toBe(true);
+  expect(pre.idleActive).toBe(0);
+  expect(pre.idleVisible, '零活跃时不得提交渲染（draw call 基线）').toBe(true);
+  // ⚠️ NormalBlending(1)：暖橙 additive 会在亮背景上钳成白弧（fire-ring 那轮实测 g>r）
+  expect(pre.blending, '刀光须 NormalBlending（additive 把暖橙钳成白）').toBe(1);
+  expect(pre.renderOrder, '绘制序号须与既有特效同档 3').toBe(3);
+  expect(pre.frustumCulled, '短命特效须关视锥剔除').toBe(false);
+  expect(pre.hasInner, '几何须带 aInner（剑轴内端）').toBe(true);
+  expect(pre.hasOuter, '几何须带 aOuter（剑尖）').toBe(true);
+
+  // ---- 藏掉焰魔本体（单变量对照的关键）----
+  const hid = await page.evaluate((eid) => {
+    const g = window.__MC_GAME__;
+    const idx = g.ignises.activeEntities().findIndex((x) => x.id === eid);
+    const inst = g.ignisRenderer.instances?.[idx];
+    if (!inst?.mesh) return false;
+    inst.mesh.visible = false;
+    return true;
+  }, id);
+  expect(hid, '前置：须能藏掉焰魔渲染实例（否则判据没有判别力）').toBe(true);
+  await page.waitForTimeout(300);
+
+  // ---- 噪声底：同状态重复截图 3 次，两两做差 ----
+  const baseShots = [];
+  for (let i = 0; i < 3; i++) {
+    baseShots.push(PNG.sync.read(await shoot(page)));
+    await page.waitForTimeout(120);
+  }
+  const baseCounts = [
+    redderCount(baseShots[0], baseShots[1]),
+    redderCount(baseShots[1], baseShots[2]),
+  ];
+  const noiseFloor = Math.max(...baseCounts);
+  const baseline = baseShots[2];
+
+  // 钉 swing 起手，让**真实帧循环**推进（走真实 sync 路径，能抓装配层接线缺陷）
+  await page.evaluate((entityId) => {
+    const g = window.__MC_GAME__;
+    const e = g.entities.get(entityId);
+    e.state = {
+      ...e.state, mode: 'attack', attackKind: 'swing', attackAnimT: 0,
+      yaw: 0, velocity: [0, 0, 0], losVisible: true, losTimer: 999,
+    };
+  }, id);
+
+  // ⚠️ 按真实活跃片数等，不按墙钟赌（举刀段 0.04s 就开始发射）
+  await page.waitForFunction(() => window.__MC_GAME__.bladeSweep.activeCount > 0,
+    null, { timeout: 30_000 });
+
+  const lit = await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    const r = g.bladeSweep;
+    return {
+      active: r.activeCount,
+      visible: r.meshes.some((m) => m.visible),
+      maxSpan: r.maxQuadSpan(),
+      emitted: r.emittedThisFrame,
+    };
+  });
+  const onShot = PNG.sync.read(await shoot(page));
+
+  // 采样完毕：钉大冷却，防它在等待回收期间自然再起手（同本文件另三条的口径）
+  await page.evaluate((eid) => {
+    const g = window.__MC_GAME__;
+    const e = g.entities.get(eid);
+    e.state = { ...e.state, attackCooldown: 999 };
+  }, id);
+
+  const onLit = redderCount(baseline, onShot);
+  const hue = warmMeanRGB(baseline, onShot);
+  const onWhite = nearWhiteCount(onShot);
+  console.log('FX_BLADE_SWEEP', JSON.stringify({
+    baseCounts, noiseFloor, onLit, hue, onWhite, lit, pre,
+  }));
+
+  // ---- ① 真的提交渲染了 ----
+  expect(lit.visible, '刀光须 visible=true（否则根本没画）').toBe(true);
+  expect(lit.active, '须有活跃片').toBeGreaterThan(0);
+  // 单片跨度不得超合理上限（抓「实例复用不清历史」的跨地图 quad）
+  expect(lit.maxSpan, '单片跨度须在剑长量级内').toBeLessThan(12);
+
+  // ---- ② 画面上真的烧起来了（差分暖色，上下界都钉）----
+  expect(onLit, `刀光帧暖色像素须显著高于噪声底（base=${baseCounts}）`)
+    .toBeGreaterThan(noiseFloor + 200);
+  expect(onLit, '暖色像素过多 = 几何炸开或过曝').toBeLessThan(294000 * 0.25);
+  expect(onWhite, '不得出现大面积近白').toBeLessThan(294000 * 0.02);
+
+  /**
+   * ---- ③ 色相：是火不是白弧 ----
+   *
+   * ☠️☠️ **阈值按两侧实测取中，不是拍的**（一次性探针 `tmp-blade-hue.spec.mjs`，已删）：
+   *   · 正确态（coreSharp 4.0）：n=1683、r220.1 / g169.1 / b110.2 ⇒ **r−g = 51.0**
+   *   · 白热核放宽态（coreSharp 0.2，page.route 注入并读回确认 = 0.2）：
+   *     n=120、r164.8 / g149.0 / b127.1 ⇒ **r−g = 15.8**
+   *   ⇒ 取 **32**：缺陷态 15.8 落在线下、正确态 51.0 有 19 的余量。
+   *
+   * ☠️ **另一条预期被实测推翻（留档）**：我原以为「退回 additive 会让 g>r」——
+   * 同帧单变量 A/B 实测 additive 态 r−g = **50.7**、NormalBlending **52.0**，
+   * 几乎相同 ⇒ **色相判据对混合模式无判别力**（与 fire-ring 那轮不同：那里是大片
+   * 贴地面、这里是窄带，叠的背景不同）。混合模式由上面的 `blending` 前提断言守，
+   * 色相这条守的是**白热核宽度**。两者各管一件事，不重叠。
+   */
+  expect(hue.n, '须有足够的刀光像素可量色相').toBeGreaterThan(150);
+  expect(hue.r, `刀光像素须 r>g（白热核放宽态实测仅 +15.8）：r=${hue.r} g=${hue.g}`)
+    .toBeGreaterThan(hue.g + 32);
+  expect(hue.r, '刀光像素须明显暖于蓝通道').toBeGreaterThan(hue.b + 40);
+
+  // ---- ④ 到期回收（draw call 回基线）----
+  await page.waitForTimeout(3200);
+  const end = await page.evaluate(() => ({
+    active: window.__MC_GAME__.bladeSweep.activeCount,
+    visible: window.__MC_GAME__.bladeSweep.meshes.some((m) => m.visible),
+  }));
+  expect(end.active, '寿命结束须全部回收').toBe(0);
+  expect(end.visible, '回收后须 visible=false（draw call 回基线）').toBe(false);
+});
+
+/**
+ * v3.72：**旋斩也要出刀光**，且**剑阵下劈不得出**（用户明确排除）。
+ *
+ * 与上一条分开是因为它走**另一条招式分支**：`BLADE_SWEEP_KINDS` 若漏了 `spin`，
+ * 上一条（swing）仍全绿 —— 正是「改了却一点效果也没有」的形态（v3.09 旋斩法阵踩过）。
+ *
+ * ⚠️ **必须藏掉地面法阵**：旋斩同时铺 4 段金黄法阵，它同样满足暖色差分判据
+ * ⇒ 不藏它时量到的是法阵而不是刀光（同 fire-ring 那条的教训）。
+ */
+test('焰魔特效 Tier 4：旋斩出刀光，剑阵下劈不出（招式分支两侧都钉）', async ({ page }) => {
+  test.setTimeout(200_000);
+  await page.goto(`/?vd=3&seed=${SEED}&stats=0`);
+  await waitWorldReady(page);
+  await gotoOpenField(page, { offsetX: 1800, offsetZ: 1800 });
+  const id = await setupScene(page);
+
+  const hid = await page.evaluate((eid) => {
+    const g = window.__MC_GAME__;
+    const idx = g.ignises.activeEntities().findIndex((x) => x.id === eid);
+    const inst = g.ignisRenderer.instances?.[idx];
+    if (!inst?.mesh) return false;
+    inst.mesh.visible = false;
+    // 藏掉同色系的法阵层（旋斩会铺 4 段），并把它的 update 换空转防每帧重算 visible
+    if (g.flameSigil?.mesh) {
+      g.flameSigil.mesh.visible = false;
+      g.flameSigil.update = () => {};
+    }
+    return true;
+  }, id);
+  expect(hid).toBe(true);
+  await page.waitForTimeout(300);
+  const baseline = PNG.sync.read(await shoot(page));
+
+  // ---- 旋斩：真实帧循环推进 ----
+  await page.evaluate((eid) => {
+    const g = window.__MC_GAME__;
+    const e = g.entities.get(eid);
+    e.state = {
+      ...e.state, mode: 'attack', attackKind: 'spin', attackAnimT: 0,
+      yaw: 0, velocity: [0, 0, 0], losVisible: true, losTimer: 999,
+    };
+  }, id);
+  await page.waitForFunction(() => window.__MC_GAME__.bladeSweep.activeCount > 0,
+    null, { timeout: 30_000 });
+  const spinState = await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    return {
+      active: g.bladeSweep.activeCount,
+      visible: g.bladeSweep.meshes.some((m) => m.visible),
+      maxSpan: g.bladeSweep.maxQuadSpan(),
+    };
+  });
+  const spinShot = PNG.sync.read(await shoot(page));
+  const spinLit = redderCount(baseline, spinShot);
+  console.log('FX_BLADE_SWEEP_SPIN', JSON.stringify({ spinState, spinLit }));
+  expect(spinState.active, '旋斩须出刀光').toBeGreaterThan(0);
+  expect(spinState.visible, '旋斩刀光须真的提交渲染').toBe(true);
+  expect(spinLit, '旋斩刀光须真的上屏（差分暖色）').toBeGreaterThan(200);
+  expect(spinState.maxSpan, '单片跨度须在合理量级').toBeLessThan(12);
+
+  // ---- 剑阵下劈：等它整招播完，一片刀光都不得有 ----
+  await page.waitForTimeout(2600);
+  await page.evaluate((eid) => {
+    const g = window.__MC_GAME__;
+    const e = g.entities.get(eid);
+    // 先清空历史与在飞片（等寿命过），再钉 spikeSlash
+    e.state = {
+      ...e.state, mode: 'attack', attackKind: 'spikeSlash', attackAnimT: 0,
+      spikeSecond: false, yaw: 0, velocity: [0, 0, 0], losVisible: true, losTimer: 999,
+      attackCooldown: 999,
+    };
+  }, id);
+  const spikeBaseline = PNG.sync.read(await shoot(page));
+  // 整招 1.9667s，逐段检查「一片都不发」
+  let spikeMaxActive = 0;
+  let spikeEmits = 0;
+  for (let i = 0; i < 14; i++) {
+    await page.waitForTimeout(160);
+    const s = await page.evaluate(() => ({
+      active: window.__MC_GAME__.bladeSweep.activeCount,
+      emitted: window.__MC_GAME__.bladeSweep.emittedThisFrame,
+    }));
+    spikeMaxActive = Math.max(spikeMaxActive, s.active);
+    spikeEmits += s.emitted;
+  }
+  const spikeShot = PNG.sync.read(await shoot(page));
+  console.log('FX_BLADE_SWEEP_SPIKE', JSON.stringify({
+    spikeMaxActive, spikeEmits, lit: redderCount(spikeBaseline, spikeShot),
+  }));
+  expect(spikeEmits, '剑阵下劈一片刀光都不得发射（用户明确排除）').toBe(0);
+  expect(spikeMaxActive, '剑阵下劈期间不得有活跃刀光片').toBe(0);
+});
