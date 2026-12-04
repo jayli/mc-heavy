@@ -5178,10 +5178,197 @@ async function checkMysticalSite() {
   }
 }
 
+/**
+ * 树篱迷宫（MineColonies hedgemaze，2026-12-03）产物契约。
+ *
+ * 权威：docs/superpowers/specs/2026-12-03-hedge-maze-design.md §6.2
+ * 来源：MineColonies (ldtteam/minecolonies, GPL-3.0)
+ *
+ * ☠️ **两条核心判据都是「逐形态计数」而不是「总格数」**：
+ *   栅栏 37 格 —— 四朝向直杆方案也是 37 格 ⇒ 只数总数是**恒真判据**。
+ *   本座有 7 种连接形态，含 **4 格四向全连（mask 15）**，祭坛没这一档。
+ *   台阶 64 格 —— 写死 orient=0 也是 64 格，逐 orient 才抓得住。
+ * ☠️ **本地区间对称**（53 奇数），与祭坛的偶数边长不对称刻意不同；
+ *   用 ±25 会漏最外一圈 208 列。
+ * ☠️ **BFS 可玩性**是本座特有判据：方块计数全绿而通道被堵死，只有走进去才发现。
+ */
+async function checkHedgeMaze() {
+  const fp = await import('./hedge-maze-fingerprint.mjs');
+  const dataMod = await import('../src/gen/structures/hedge-maze-data.js');
+  const sjMod = await import('../src/gen/structures/structure-json.js');
+  const mesherMod = await import('../src/mesh/mesher.js');
+  const before = failures.length;
+  const fail = (m) => failures.push(`[树篱迷宫] ${m}`);
+
+  // ① 烘焙输入与产物存在性
+  const src = path.join(fp.HEDGE_MAZE_SOURCE_DIR, fp.HEDGE_MAZE_SOURCE_FILE);
+  if (!fs.existsSync(src)) {
+    fail(`烘焙输入缺失：${path.relative(ROOT, src)}（.blueprint 入库，缺失 = 仓库损坏）`);
+    return;
+  }
+  if (!fs.existsSync(fp.HEDGE_MAZE_JSON) || !fs.existsSync(fp.HEDGE_MAZE_META)) {
+    fail('缺 assets/structures/hedge_maze.json 或 .meta.json（跑 npm run hedgemaze）');
+    return;
+  }
+  let meta, json;
+  try {
+    meta = JSON.parse(fs.readFileSync(fp.HEDGE_MAZE_META, 'utf8'));
+    json = JSON.parse(fs.readFileSync(fp.HEDGE_MAZE_JSON, 'utf8'));
+  } catch { fail('产物不是合法 JSON（重跑 npm run hedgemaze）'); return; }
+
+  // ② 指纹
+  const cur = fp.hedgeMazeInputFingerprint();
+  if (meta.fingerprints?.input !== cur.input) {
+    fail(`产物已过期：指纹不匹配（烘焙时 "${meta.fingerprints?.input}" vs 当前 "${cur.input}"）→ 跑 npm run hedgemaze`);
+  }
+
+  // ③ 两侧变体名 + STRUCTURE_FILES 注册
+  if ([...fp.HEDGE_MAZE_VARIANTS].sort().join(',') !== [...dataMod.HEDGE_MAZE_VARIANTS].sort().join(',')) {
+    fail('HEDGE_MAZE_VARIANTS 两侧不一致（tools vs src）');
+  }
+  if (sjMod.STRUCTURE_FILES.hedgeMaze !== 'hedge_maze.json') {
+    fail(`STRUCTURE_FILES.hedgeMaze = ${sjMod.STRUCTURE_FILES.hedgeMaze} ≠ 'hedge_maze.json'`
+      + '（漏注册 → rasterizeStructure 静默 0 格）');
+  }
+
+  const M = fp.HEDGE_MAZE_METRICS.hedgeMaze;
+  const STRIDE = Number.isInteger(json.stride) ? json.stride : 4;
+  if (STRIDE !== 5) fail(`产物 stride=${STRIDE} ≠ 5 —— 栅栏连接掩码/台阶朝向没写进产物`);
+
+  // ④ floorRow 三处一致 + HEIGHT/本地区间与 bbox 同源
+  if (json.floorRow !== fp.HEDGE_MAZE_FLOOR_ROW) fail(`产物 floorRow ≠ fingerprint ${fp.HEDGE_MAZE_FLOOR_ROW}`);
+  if (dataMod.HEDGE_MAZE_FLOOR_ROW !== json.floorRow) {
+    fail(`-data.js FLOOR_ROW=${dataMod.HEDGE_MAZE_FLOOR_ROW} ≠ 产物 ${json.floorRow}`);
+  }
+  if (dataMod.HEDGE_MAZE_HEIGHT !== M.height) fail(`-data.js HEIGHT ≠ METRICS ${M.height}`);
+  // ☠️ 判据写成「LOCAL 区间跳度 = width」（与祭坛同形，便于将来复用）
+  const span = dataMod.HEDGE_MAZE_LOCAL_MAX - dataMod.HEDGE_MAZE_LOCAL_MIN + 1;
+  if (span !== M.width || span !== M.depth) {
+    fail(`-data.js 本地区间跳度 ${span} ≠ METRICS ${M.width}×${M.depth}`
+      + '（53 奇数 ⇒ 对称 [−26,26]，用 ±25 漏 208 列）');
+  }
+
+  // ⑤ 逐格统计
+  const n = json.blocks.length / STRIDE;
+  const byType = new Map();
+  const fenceMask = new Map();
+  const stairOrient = new Map();
+  const colMinNy = new Map();
+  const blocksForWalk = [];
+  let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity, mnz = Infinity, mxz = -Infinity;
+  for (let i = 0; i < json.blocks.length; i += STRIDE) {
+    const x = json.blocks[i], y = json.blocks[i + 1], z = json.blocks[i + 2];
+    const name = json.palette[json.blocks[i + 3]];
+    const dir = json.blocks[i + 4];
+    byType.set(name, (byType.get(name) || 0) + 1);
+    blocksForWalk.push({ x, y, z, type: name, direction: dir });
+    if (name === fp.HEDGE_MAZE_FENCE_BLOCK) {
+      const m = (dir >> 2) & 0xF;
+      fenceMask.set(m, (fenceMask.get(m) || 0) + 1);
+      if ((dir & 3) !== 0) fail(`栅栏 meta=${dir} 低 2 位非 0 —— 与既有 orient 语义打架`);
+    }
+    if (name === fp.HEDGE_MAZE_STAIR_BLOCK) {
+      stairOrient.set(dir, (stairOrient.get(dir) || 0) + 1);
+      if (dir < 0 || dir > 3) fail(`台阶 orient=${dir} 越界（应在 0..3）`);
+    }
+    const ck = `${x},${z}`;
+    const lo = colMinNy.get(ck);
+    if (lo === undefined || y < lo) colMinNy.set(ck, y);
+    if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+    if (y < mny) mny = y; if (y > mxy) mxy = y;
+    if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+  }
+  if (n !== M.contentCells) fail(`格数 ${n} ≠ 冻结 ${M.contentCells}`);
+  if (colMinNy.size !== M.columns) fail(`列数 ${colMinNy.size} ≠ ${M.columns}`);
+  if (json.palette.length !== M.paletteSize) fail(`palette ${json.palette.length} ≠ ${M.paletteSize}`);
+  const W = mxx - mnx + 1, H = mxy - mny + 1, D = mxz - mnz + 1;
+  if (W !== M.width || H !== M.height || D !== M.depth) fail(`bbox ${W}×${H}×${D} ≠ ${M.width}×${M.height}×${M.depth}`);
+  if (mny !== 1) fail(`归一化最低 y=${mny} ≠ 1`);
+  if (mnx !== dataMod.HEDGE_MAZE_LOCAL_MIN || mxx !== dataMod.HEDGE_MAZE_LOCAL_MAX ||
+      mnz !== dataMod.HEDGE_MAZE_LOCAL_MIN || mxz !== dataMod.HEDGE_MAZE_LOCAL_MAX) {
+    fail(`产物本地坐标 x∈[${mnx},${mxx}] z∈[${mnz},${mxz}] ≠ -data.js 区间`
+      + `[${dataMod.HEDGE_MAZE_LOCAL_MIN},${dataMod.HEDGE_MAZE_LOCAL_MAX}]`);
+  }
+  for (const [k, v] of Object.entries(M.targetCounts)) {
+    const got = byType.get(k) || 0;
+    if (got !== v) fail(`"${k}" 格数 ${got} ≠ 冻结 ${v}`);
+  }
+  // ⑥ ☠️ 核心判据 A：栅栏逐掩码计数
+  for (const [m, v] of Object.entries(M.fenceMaskCounts)) {
+    const got = fenceMask.get(Number(m)) || 0;
+    if (got !== v) {
+      fail(`栅栏掩码=${m} 格数 ${got} ≠ 冻结 ${v}`
+        + '（连接位没被消费？四朝向直杆方案会在这里红）');
+    }
+  }
+  if (fenceMask.size !== Object.keys(M.fenceMaskCounts).length) {
+    fail(`栅栏掩码种类 ${fenceMask.size} ≠ 冻结 ${Object.keys(M.fenceMaskCounts).length}`);
+  }
+  // ⑥b ☠️ 核心判据 B：台阶逐 orient 计数
+  for (const [o, v] of Object.entries(M.stairOrientCounts)) {
+    const got = stairOrient.get(Number(o)) || 0;
+    if (got !== v) {
+      fail(`台阶 orient=${o} 格数 ${got} ≠ 冻结 ${v}`
+        + '（facing 没被消费？写死 orient=0 会在这里红）');
+    }
+  }
+  if (stairOrient.size !== Object.keys(M.stairOrientCounts).length) {
+    fail(`台阶 orient 种类 ${stairOrient.size} ≠ 冻结 ${Object.keys(M.stairOrientCounts).length}`);
+  }
+  // ⑦ FENCE_SHIFT（烘焙侧）与 FENCE_CONN（mesher 侧）逐位一致
+  for (const [dir, shift] of Object.entries(fp.HEDGE_MAZE_FENCE_SHIFT)) {
+    const want = 1 << shift;
+    const got = mesherMod.FENCE_CONN[dir];
+    if (got !== want) {
+      fail(`FENCE_CONN.${dir}=${got} ≠ 烘焙侧 1<<${shift}=${want}`
+        + '（两处漂移 ⇒ 产物写一个方向、渲染转到另一个）');
+    }
+    if ((want & 3) !== 0) fail(`FENCE_CONN.${dir} 落在低 2 位 —— 那是既有 orient 语义`);
+  }
+  // ⑧ 丢弃项不得出现 + 不写显式 air
+  for (const d of fp.HEDGE_MAZE_DROP) {
+    const short = d.split(':')[1];
+    if (byType.has(short)) fail(`丢弃项 "${short}" 竞在产物里（挂牌/占位块）`);
+  }
+  if (byType.has('air')) fail('产物含 air —— ☠️ makeColumnSetter 对 air 写 id=0 会清掉该格既有内容（spec §3.7）');
+  if (meta.airCells !== M.airCells) fail(`meta.airCells=${meta.airCells} ≠ 冻结 ${M.airCells}`);
+  // colMinNy 分布（baseY 公式与墩都读它）
+  const hist = {};
+  for (const lo of colMinNy.values()) hist[lo] = (hist[lo] || 0) + 1;
+  for (const [ny, v] of Object.entries(M.colMinNyHist)) {
+    const got = hist[ny] || 0;
+    if (got !== v) fail(`colMinNy=${ny} 列数 ${got} ≠ 冻结 ${v}`);
+  }
+  // ⑨ ☠️ BFS 可玩性（本座特有）—— 转调 src 侧唯一权威，不在此写第二份
+  const walk = dataMod.walkMaze({ blocks: blocksForWalk });
+  if (walk.total !== M.walkTotal) fail(`BFS 可走格 ${walk.total} ≠ 冻结 ${M.walkTotal}`);
+  if (walk.reached !== M.walkReached) fail(`BFS 可达格 ${walk.reached} ≠ 冻结 ${M.walkReached}`);
+  if (walk.reached / walk.total < 0.99) {
+    fail(`☠️ BFS 连通率 ${(walk.reached / walk.total * 100).toFixed(1)}% < 99%（通道被堵）`);
+  }
+  // 新方块必须已注册 + 几何存在
+  const reg = await buildDefaultRegistry();
+  for (const nm of [fp.HEDGE_MAZE_STAIR_BLOCK, fp.HEDGE_MAZE_FENCE_BLOCK]) {
+    if (!reg.idOf(nm)) fail(`新方块 "${nm}" 未注册`);
+  }
+  if (!mesherMod.TEMPLATES.fence) fail('TEMPLATES.fence 不存在 ⇒ mesher 兜底成 stone');
+  if (!mesherMod.TEMPLATES.cobblestone_step) fail('TEMPLATES.cobblestone_step 不存在 ⇒ 台阶兜底成 stone');
+
+  if (failures.length === before) {
+    infos.push(`[树篱迷宫] ${n} 格 / ${W}×${H}×${D} / ${colMinNy.size} 列`
+      + ` / floorRow ${json.floorRow}（三处一致）/ 本地 x∈[${mnx},${mxx}]（53 奇数对称）`
+      + ` / 栅栏 ${byType.get(fp.HEDGE_MAZE_FENCE_BLOCK)} 格分 ${fenceMask.size} 种连接形态`
+      + ` / 台阶 ${byType.get(fp.HEDGE_MAZE_STAIR_BLOCK)} 格分 ${stairOrient.size} 朝向`
+      + ` / BFS ${walk.reached}/${walk.total}=${(walk.reached / walk.total * 100).toFixed(1)}%`
+      + ` / FENCE_CONN 与烘焙侧逐位一致 / 指纹匹配`);
+  }
+}
+
 await checkRuinedCitadel();  // 废弃堡垒：18 片拼合产物/甲板下空气格/floorRow/stride/新方块进背包契约（⚠️ 漏了本行则门禁永不执行）
 await checkJungleFortress(); // 丛林要塞：17 片 jigsaw 定版产物/房间空气格/藤蔓/floorRow 三处一致/台阶朝向（⚠️ 漏了本行则门禁永不执行）
 await checkWildenDen();      // Wilden Den：两片合体产物/格数/层序/floorRow 三处一致/短草撞车（⚠️ 漏了本行则门禁永不执行）
 await checkMysticalSite();   // 神秘祭坛：蓝图转换产物/**栅栏逐掩码计数**/floorRow 三处一致/本地区间不对称（⚠️ 同上）
+await checkHedgeMaze();      // 树篱迷宫：**栅栏逐掩码 + 台阶逐 orient + BFS 可玩性**/本地区间对称（⚠️ 同上）
 await checkShallowTarns();   // 浅水高台：5 产物/palette 白名单/源方块映射/草基准色/尺寸契约
 await checkMedievalShip();   // 中世纪船：4 旋转变体/朝向自洽/新方块声明/朝向表同源（⚠️ 漏了本行则门禁永不执行）
 checkGrassTextures();        // 草贴图：两个 16×16 产物 + 均值偏差 + 源图未改
