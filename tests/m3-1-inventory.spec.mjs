@@ -358,3 +358,73 @@ test('M3.1：背包渲染不显示 count（创造模式无限背包）', async (
   expect(r.withIcon).toBe(r.total);
   expect(r.noIcon.length).toBe(0);
 });
+
+// ---------------------------------------------------------------------------
+// 轨道单一物品 + 平面横图标（2026-12-04 用户裁定）
+//
+// ☠️ **判据选型**：「图标是不是平面横轨」只能读**真实 atlas 像素**。
+//   数值判据（FLAT_BLOCKS 含某名 / 指纹含 flat）全绿而图标仍可能是不透明立方体 ——
+//   本轮实测踩过：轨道 face0 是 `sand`，走缺省 tile 烘出一块**全不透明沙子**，
+//   而指纹照样写着 `flat`。故必须量像素的 alpha 形状与方向。
+// ---------------------------------------------------------------------------
+test('轨道: 背包只留直轨（弯轨藏起），图标是平面横轨而非立方体', async ({ page }) => {
+  const fs = await import('node:fs');
+  const { PNG } = await import('pngjs');
+  const manifest = JSON.parse(fs.readFileSync('assets/icons.json', 'utf8'));
+  const atlas = PNG.sync.read(fs.readFileSync('assets/icons-atlas.png'));
+
+  // ① 背包集合：直轨在、弯轨不在
+  const { buildItemNames } = await import('../src/player/inventory.js');
+  const reg = await buildDefaultRegistry();   // 返回 Promise（见 block-registry.js:213）
+  const items = buildItemNames(reg);
+  expect(items, '直轨必须在背包（否则无法铺轨）').toContain('sand_train_track');
+  expect(items, '弯轨不得进背包（自动连接代选形态）').not.toContain('sand_train_track_corner');
+  // 两个方块仍须存在于 registry（删声明会让 id 前移 ⇒ 清旧存档）
+  expect(reg.idOf('sand_train_track')).toBeGreaterThan(0);
+  expect(reg.idOf('sand_train_track_corner')).toBeGreaterThan(0);
+
+  // ② 图标像素：两档都必须是「透明底 + 两条横轨」
+  const measured = {};
+  for (const [tier, S] of [['inventory', 32], ['hotbar', 40]]) {
+    const css = manifest[tier].sand_train_track;
+    expect(css, `${tier} 档必须有轨道图标`).toBeTruthy();
+    const [ox, oy] = css.match(/-?\d+(?=px)/g).map(Number);
+    const x = -ox, y = -oy;
+    let opaque = 0;
+    // 行/列占用：横轨 ⇒ 「全宽行」少（枕木），「全高列」多（两条铁轨沿 x 贯穿）
+    const rowFill = [], colFill = [];
+    for (let j = 0; j < S; j++) {
+      let n = 0;
+      for (let i = 0; i < S; i++) {
+        const a = atlas.data[((y + j) * atlas.width + (x + i)) * 4 + 3];
+        if (a > 0) { n++; opaque++; }
+      }
+      rowFill.push(n / S);
+    }
+    for (let i = 0; i < S; i++) {
+      let n = 0;
+      for (let j = 0; j < S; j++) {
+        const a = atlas.data[((y + j) * atlas.width + (x + i)) * 4 + 3];
+        if (a > 0) n++;
+      }
+      colFill.push(n / S);
+    }
+    const fullRows = rowFill.filter((f) => f > 0.95).length;
+    const fullCols = colFill.filter((f) => f > 0.95).length;
+    measured[tier] = { opaquePct: +(opaque / (S * S) * 100).toFixed(1), fullRows, fullCols };
+    // 透明底（平面贴图保留 alpha）：立方体会是 100%
+    expect(opaque / (S * S), `${tier}: 图标必须留透明背景（平面而非立方体）`).toBeLessThan(0.9);
+    // 方向判据（☠️ 首轮写反过，实测纠正）：横轨的**柕木沿 x 贯穿整宽**
+    //   ⇒ 全宽**行** > 0；而铁轨沿 y 被柕木间隙打断（实测每列 8 或 28）⇒ 无全高列。
+    //   竖轨（未旋转）恰好相反：全高列 8 / 全宽行 0 ⇒ 本判据对旋转有判别力。
+    expect(fullRows, `${tier}: 横轨应有贯穿整宽的柕木行`).toBeGreaterThan(0);
+    expect(fullCols, `${tier}: 横轨不得有贯穿整高的列（那是竖轨）`).toBe(0);
+  }
+  console.log('[rail-icon] 实测值:', JSON.stringify(measured));
+
+  // ③ 指纹必须覆盖 flat 与旋转（改角度不重烘 = 静默过期）
+  const fp = manifest.fingerprints.sand_train_track;
+  expect(fp).toContain('flat');
+  expect(fp).toContain('rot:90');
+  expect(fp, 'tile 必须是轨道贴图而不是 face0 的 sand').toContain('t:sand_train_track#');
+});

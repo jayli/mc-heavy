@@ -53,6 +53,22 @@ export const RAIL_BLOCK_NAMES = Object.freeze({
 });
 
 /**
+ * 挖除时的**物品归一**（原版口径，2026-12-04 用户裁定「挖弯轨掉直轨」）。
+ *
+ * ☠️ **本仓创造模式没有掉落物/拾取系统**（全仓无 addItem / dropItem 路径）⇒
+ *   原版「掉落物归一」无处可挂。本轮把它落在**唯一真存在的等价语义**上：
+ *   `lastRemovedBlock.id` 记为直轨 id ⇒ 原位重放（`getPlacementOrientation` 分支②：
+ *   x/y/z/id 四者全等）时，玩家手里选中的直轨物品能匹配上，得到「挖掉再放回去」的连续手感。
+ *
+ * ⚠️ **将来做生存模式掉落时直接复用本表**（仍是唯一权威），不要在掉落侧再写一份映射。
+ * ⚠️ 弯轨方块**仍存在于世界**（自动连接靠两名切换），只是不进背包、挖后归一为直轨。
+ */
+export const RAIL_DROP_ITEM = Object.freeze({
+  [RAIL_BLOCK_NAMES.straight]: RAIL_BLOCK_NAMES.straight,
+  [RAIL_BLOCK_NAMES.corner]: RAIL_BLOCK_NAMES.straight,
+});
+
+/**
  * shape → { 方块名, orient }。**唯一权威**，消费方：mesher 探针 / 推导写入 / 单测。
  * orient 值由真实 mesher 实测反解（见文件头）。
  */

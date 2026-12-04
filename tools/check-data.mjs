@@ -106,6 +106,9 @@ const {
   MINECART_ITEM, TRACK_BLOCK_TYPES,
 } = await import('../src/entities/minecarts/minecart-config.js');
 
+// 轨道形态与挖后归一的唯一权威（2026-12-04）
+const { RAIL_BLOCK_NAMES, RAIL_DROP_ITEM } = await import('../src/voxel/rail-shape.js');
+
 const SKYBOX = await import('../src/render/sky-config.js');
 // 浅水高台（v2.11）：产物基名/尺寸/映射表/白名单/指纹都走共享模块（红线 1）
 const SHALLOW = await import('./shallow-tarns-fingerprint.mjs');
@@ -1619,7 +1622,7 @@ function checkPlaygroundContract() {
 /**
  * [矿车] 契约：
  * ① `mine_cart` 在背包物品集合内（可放置玩法物品，不得被移出）；
- * ② `TRACK_BLOCK_TYPES` 两项都在 registry 内且在背包内（玩家要能铺轨）；
+ * ② `TRACK_BLOCK_TYPES` 两项都在 registry 内；**背包只要直轨**、弯轨不得进背包（2026-12-04）；
  * ③ 铁轨类型集合的单一权威 = config（本门禁 import config 比对，防两处漂移）。
  *
  * ⚠️ 与 [11] `[创造台]` 环节方向相反：创造台两项**必须不在**背包（放得出来挖不掉 →
@@ -1635,7 +1638,24 @@ function checkMinecartContract() {
   const allNames = new Set(REGISTRY.all().map((e) => e.name));
   for (const name of TRACK_BLOCK_TYPES) {
     if (!allNames.has(name)) failures.push(`[矿车] 铁轨 "${name}" 不在 registry 内（拼错）`);
-    if (!items.includes(name)) failures.push(`[矿车] 铁轨 "${name}" 不在背包内（玩家无法铺轨）`);
+  }
+  // ☠️ **背包口径已变**（2026-12-04 用户：「背包里只留一个普通的轨道方块」）：
+  //   旧判据「每个轨道方块都必须在背包」已作废 —— 自动连接按邻居推导直/弯，
+  //   手动选弯轨是冗余入口。新不变式：**直轨必须可拿到**（否则真的无法铺轨），
+  //   **弯轨必须不在背包**（否则背包又多一项，用户诉求静默回退）。
+  //   ⚠️ 两个方块**仍须存在于 registry**（上面那条）—— 删声明会让 id 前移⇒清旧存档。
+  const RAIL_ITEM = RAIL_BLOCK_NAMES.straight;
+  if (!items.includes(RAIL_ITEM)) {
+    failures.push(`[矿车] 直轨 "${RAIL_ITEM}" 不在背包内（玩家无法铺轨）`);
+  }
+  if (items.includes(RAIL_BLOCK_NAMES.corner)) {
+    failures.push(`[矿车] 弯轨 "${RAIL_BLOCK_NAMES.corner}" 不得进背包（自动连接代选形态，背包只留直轨）`);
+  }
+  // 挖弯轨归一为直轨（原版口径）：本仓无掉落系统 ⇒ 落在原位重放的匹配语义上。
+  for (const name of TRACK_BLOCK_TYPES) {
+    if (RAIL_DROP_ITEM[name] !== RAIL_ITEM) {
+      failures.push(`[矿车] RAIL_DROP_ITEM["${name}"] 应归一为 "${RAIL_ITEM}"（挖弯轨掉直轨）`);
+    }
   }
   // 轨道贴面化四项声明（2026-12-04）—— 每条各钉一类静默回退：
   //   · solid:true 回退 ⇒ 轨道又成整格实心，车与轨道同格的口径碎（车悬空/玩家站错层）；
@@ -1653,7 +1673,7 @@ function checkMinecartContract() {
     if (def.geometry !== GEOM_OF[name]) failures.push(`[矿车] 轨道 "${name}" geometry 必须 ${GEOM_OF[name]}`);
   }
   if (!failures.some((f) => f.startsWith('[矿车]'))) {
-    infos.push(`[矿车] ${MINECART_ITEM} 在背包 + 铁轨 ${TRACK_BLOCK_TYPES.join('/')} 可放置`);
+    infos.push(`[矿车] ${MINECART_ITEM} 在背包 + 直轨 ${RAIL_ITEM} 可放置（弯轨藏于背包，挖后归一为直轨）`);
   }
 }
 

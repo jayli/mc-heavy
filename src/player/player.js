@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { raycastVoxel } from './raycast.js';
 import { scanPlaceCells } from './place-ray.js';
 import { findAttachmentCell } from './attach-ray.js';
+import { findRailCell } from './rail-ray.js';
+import { RAIL_DROP_ITEM } from '../voxel/rail-shape.js';
 import { PlayerPhysics } from './physics.js';
 import { StepLift } from './step-lift.js';
 import { ViewBob, BOB } from './view-bob.js';
@@ -1269,7 +1271,12 @@ export class Player {
     if (this.registry.isIndestructible(id)) return;
     // M3.2：挖前记下旧朝向（原位重放时的旋转依据）。必须在编辑之前读——
     // setBlock 会把 meta 清成 0，之后再读就丢了朝向。
-    this.lastRemovedBlock = recordRemovedBlock(x, y, z, id, this.world.getBlockMeta(x, y, z));
+    // 轨道挖后归一（2026-12-04 用户「挖弯轨掉直轨」）：本仓无掉落系统 ⇒ 落在原位重放的
+    // 匹配语义上（见 RAIL_DROP_ITEM 文件头）。⚠️ 只改**记录的 id**，世界删除仍用真实 id。
+    const removedName = this.registry.nameOf(id);
+    const dropName = RAIL_DROP_ITEM[removedName];
+    const recordId = dropName ? this.registry.idOf(dropName) : id;
+    this.lastRemovedBlock = recordRemovedBlock(x, y, z, recordId, this.world.getBlockMeta(x, y, z));
     // M4-0：改走唯一编辑路径（remesh fast path / 事件由 WorldEditor 协调）
     const removed = this.editor.setBlock({ x, y, z, id: 0 });
     // v2.51：挖掉音效（用户 2026-11-04：「销毁方块的声音… delete.mp3」）。
@@ -1447,6 +1454,20 @@ export class Player {
       const cp = this.camera.position;
       this.camera.getWorldDirection(_forward);
       const a = findAttachmentCell(this.world, this.registry,
+        [cp.x, cp.y, cp.z], [_forward.x, _forward.y, _forward.z], id);
+      if (!a.hit) return false;
+      return this._placeSingle(a.placeCell[0], a.placeCell[1], a.placeCell[2], id, a.normal);
+    }
+    // 轨道走专用扫描（2026-12-04 用户）：沿视线找**第一个实心方块的顶面**，
+    // 穿透沿途**已铺好的轨道**与一切非实心方块（藤蔓/花草/梯子）。
+    // ☠️ 不能走下面的 `hit.prevPos`：主射线「非空气即命中」⇒ 铺长轨时命中沿途轨道，
+    //   prevPos 把新轨道放到那格轨道**上方**（悬空 ⇒ 支撑规则随即让它掉落）。
+    // ⚠️ **与梯子那条分开**：`attachmentMeta` 拒顶/底面，而轨道只要顶面 ⇒ 判面语义相反，
+    //   但共用同一条 DDA（红线 6）。
+    if (SUPPORT_RULES[this.registry.nameOf(id)] === 'rail') {
+      const cp = this.camera.position;
+      this.camera.getWorldDirection(_forward);
+      const a = findRailCell(this.world, this.registry,
         [cp.x, cp.y, cp.z], [_forward.x, _forward.y, _forward.z], id);
       if (!a.hit) return false;
       return this._placeSingle(a.placeCell[0], a.placeCell[1], a.placeCell[2], id, a.normal);

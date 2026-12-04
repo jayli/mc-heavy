@@ -32,7 +32,7 @@ import { getFaceTile } from '../src/voxel/faces-data.js';
 import { buildItemNames } from '../src/player/inventory.js';
 import { buildDefaultRegistry } from '../src/voxel/block-registry.js';
 // 指纹与贴图加载走共享模块（红线 1：指纹算法只有一份权威，check:data 用同一份重算比对）
-import { fingerprint, loadTex, FLAT_BLOCKS, FLAT_ICON_TILE } from './icon-fingerprint.mjs';
+import { fingerprint, loadTex, FLAT_BLOCKS, FLAT_ICON_TILE, FLAT_ICON_ROTATE } from './icon-fingerprint.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -143,9 +143,17 @@ function bakeFlatIcon(name, size) {
   if (!tile) throw new Error(`平面图标方块 "${name}" 无 tile（faces-data 与图标表都没有）`);
   const src = loadTex(tile);
   const out = new Uint8ClampedArray(size * size * 4); // 默认全 0 = 全透明
+  // 采样旋转（用户 2026-12-04：轨道图标要横着）。源图是竖轨 ⇒ 转 90° 得横轨。
+  // ⚠️ 角度权威在 FLAT_ICON_ROTATE，**指纹也算它** —— 两侧口径必须一致（见该常量注释）。
+  const rot = FLAT_ICON_ROTATE[name] ?? 0;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const [r, g, b, a] = sampleTexAt(src, (x + 0.5) / size, 1 - (y + 0.5) / size);
+      let u = (x + 0.5) / size, v = 1 - (y + 0.5) / size;
+      // 顺时针旋转输出图 ⇒ 对源图做**逆**变换采样（否则方向反）
+      if (rot === 90) { const t = u; u = v; v = 1 - t; }
+      else if (rot === 180) { u = 1 - u; v = 1 - v; }
+      else if (rot === 270) { const t = u; u = 1 - v; v = t; }
+      const [r, g, b, a] = sampleTexAt(src, u, v);
       const o = (y * size + x) << 2;
       out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = a;
     }

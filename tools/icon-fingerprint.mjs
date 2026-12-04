@@ -90,6 +90,10 @@ export const FLAT_BLOCKS = [
   // 否则图标渲成一个坐方体（火把/梯子/小麦/树苗/蘑菇看不出是什么）。
   // ⚠️ native_snow_layer 不在此：它 solid=true，薄层仍走等轴测（与 sand_slab 同口径）。
   'native_torch', 'native_ladder', 'native_wheat',
+  // 轨道（2026-12-04）：零厚度贴顶面薄片，等轴测会渲成一个看不出是什么的坐方体
+  // （与梯子同口径）。⚠️ `sand_train_track_corner` 不在此 —— 它已进
+  // `HIDDEN_FROM_INVENTORY`（自动连接代选形态，玩家不需要手动选弯轨），无图标。
+  'sand_train_track',
   'native_sapling_oak', 'native_sapling_birch', 'native_sapling_spruce', 'native_brown_mushroom',
   // 飞地植被三件套（2026-12-02）：cross 双片几何，图标必须走平面图
   // （否则背包里渲成一个不透明立方体，看不出是蕨/花）。
@@ -100,7 +104,24 @@ export const FLAT_BLOCKS = [
 ];
 
 /** 平面路径方块名 → 手工图标 tile（其余走 faces-data 的 face 0） */
-export const FLAT_ICON_TILE = { mine_cart: 'Invicon_Minecart' };
+export const FLAT_ICON_TILE = {
+  mine_cart: 'Invicon_Minecart',
+  // ☠️ 轨道的 face0 是 `sand`（faces-data:136）—— 直接走缺省会烘出一块**不透明沙子立方体**
+  //   （实测：图标 16×16 降采样全 '#'）。轨道贴图在 **face2**（顶面）⇒ 必须显式指定。
+  sand_train_track: 'sand_train_track',
+};
+
+/**
+ * 平面图标的**采样旋转**（顺时针度数，只支持 0/90/180/270）。
+ *
+ * 用户 2026-12-04：轨道图标「最好是横着的，梯子方块是竖着的」。
+ * 源图 `sand_train_track.png` 实测是**竖**向（alpha 两条竖线在 x=2,3 / x=12,13）
+ * ⇒ 图标采样转 90° 得横轨。世界里的几何与 UV **不变**（只动背包图标）。
+ *
+ * ☠️ **必须同时进指纹**（`fingerprint()` 的 flat 分支）：指纹要覆盖「烘焙读了什么 + 怎么铺」，
+ *   否则改旋转角度不重烘 = 静默过期（同 `ISO_RENDER_VERSION` 那条教训）。
+ */
+export const FLAT_ICON_ROTATE = { sand_train_track: 90 };
 
 /**
  * 算某方块的指纹（自动判定平面/等轴测路径）。两个消费者共用的入口。
@@ -150,6 +171,8 @@ export function fingerprint(name, def, flat) {
     // 平面路径：只采 flatTile(name) 这一张（与 bakeFlatIcon 同口径）
     const tile = flatTile(name) ?? '';
     parts.push(`flat;t:${tile}${tile ? `#${texHash(tile)}` : ''}`);
+    // 旋转角度进指纹（否则改角度不重烘 = 静默过期，同 ISO_RENDER_VERSION 那条教训）
+    parts.push(`rot:${FLAT_ICON_ROTATE[name] ?? 0}`);
     return parts.join(';');
   }
   // alpha 处理模式进指纹：opaque / cutout / blend 会烘出不同 alpha（透明与否）
