@@ -208,6 +208,13 @@ export class Player {
      */
     this.carbineView = weaponRuntime?.carbineView ?? null;
     this.carbineFx = weaponRuntime?.carbineFx ?? null;
+    /**
+     * v3.74 手枪 / 加特林的枪口特效（星芒火光 + 前冲火星，Game 注入）。
+     * 缺省 null ⇒ fixture 单独构造时只玩法不出视觉。
+     * ⚠️ **与 `carbineFx` 分开**：KV-9 有自己的火光与火花（无阻力、要落地反弹），
+     * 共用池会让其中一方的轨迹静默退化（设计稿 §3.2）。
+     */
+    this.gunMuzzleFx = weaponRuntime?.gunMuzzleFx ?? null;
     /** Storm Lance 渲染器（v3.20，Game 注入；缺省 null ⇒ 只扣血不出视觉） */
     this.stormLanceRenderer = weaponRuntime?.stormLanceRenderer ?? null;
     /**
@@ -823,6 +830,35 @@ export class Player {
     }
     // v2.65 近战剑：effect 无 `tracer`（剑不发曳光）—— 判存在才 spawn，枪行为逐位不变
     if (this.tracerRenderer && effect.tracer) this.tracerRenderer.spawn(effect);
+    /**
+     * v3.74 枪口特效（手枪 / 加特林）—— 用户 2026-12-04：「把这个效果放在枪口的前面，
+     * 很好的融入到当前的机枪发射的特效中」。
+     *
+     * ⚠️ **判据是 catalog 有 `muzzleAnchor`**（同 `melee` / `carbine` 的手法）：
+     * MAG7 / 剑 / KV-9 都没有这个字段 ⇒ 它们天然不走本支，行为逐位不变。
+     * ⚠️ **两个坐标系不同**：星芒收**相机空间**锚点（挂 camera 下，甩镜头时跟着枪走），
+     * 火星收**世界**坐标（与曳光同口径，开火瞬间冻结）。取完立即展开成数组，
+     * 不持有 Vector3 引用跨越下一次调用（共享 scratch 串位的已记教训）。
+     *
+     * ☠️☠️ **不得把 `viewWeapon._recoil` 加进锚点**（本轮 spec 实测拓到）：
+     * 本方法开头已调过 `viewWeapon.onShot(effect)`，它把 `_recoil` 设成了**本发的**
+     * recoil（手枪 0.05）；而曳光起点 `effect.start` 是 controller 在 `onShot` **之前**
+     * 算好的（那一刻枪还在上一帧姿态）。加 kick 会让火光/火星比曳光起点偏后
+     * **0.05 格**（实测），违反用户要的「同源」。枪体下一帧才后退，那是 16ms 内的
+     * 事，而火光只活 45ms —— 与曳光一致比与枪体一致更重要（曳光才是弹道的参照）。
+     */
+    const muzzleAnchor = WEAPONS[effect.weaponId]?.muzzleAnchor;
+    if (this.gunMuzzleFx && muzzleAnchor) {
+      const anchor = [muzzleAnchor[0], muzzleAnchor[1], muzzleAnchor[2]];
+      const aim = this._buildAim();
+      const cp = this.camera.position;
+      const world = [
+        cp.x + aim.right[0] * anchor[0] + aim.up[0] * anchor[1] + aim.forward[0] * -anchor[2],
+        cp.y + aim.right[1] * anchor[0] + aim.up[1] * anchor[1] + aim.forward[1] * -anchor[2],
+        cp.z + aim.right[2] * anchor[0] + aim.up[2] * anchor[1] + aim.forward[2] * -anchor[2],
+      ];
+      this.gunMuzzleFx.fire(anchor, world, aim.forward, performance.now());
+    }
     if (this.audioManager) this.audioManager.play(effect.sound, effect.volume);
     // 士兵 Epic：枪响通知班组（48 格内 patrol 士兵转 search 并走向声源）。
     // ⚠️ 只枪类走到这里 —— 近战剑在上面已 return，故挥刀不会惊动士兵（上游 hearShot 同源）。
@@ -947,6 +983,11 @@ export class Player {
      * 而玩家已经拿着加特林了）。切枪即清是上游 `reset()` 的语义。
      */
     this.carbineFx?.clear();
+    /**
+     * v3.74 枪口特效也要清，而且**两个分支都走到这里**（本行在 if/else 之后）。
+     * 只清「进入」分支的形态是：切走后旧火星还在飞、旧火光还亮着（已记教训）。
+     */
+    this.gunMuzzleFx?.clear();
     this._recoilP = this._recoilY = this._recoilVP = this._recoilVY = 0;
     // 手臂与持枪视图模型互斥：arm 时显示手臂，其余隐藏（mc-lite `updateArm` 同口径）
     if (this.viewArm) this.viewArm.setWeapon(id);

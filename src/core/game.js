@@ -41,6 +41,7 @@ import { TracerRenderer } from '../render/tracer-renderer.js';
 // v3.30 KV-9 卡宾枪（上游 bj-shooting-game 移植）：程序化视图模型 + 五个特效池
 import { CarbineView } from '../render/carbine-view.js';
 import { CarbineFx } from '../render/carbine-fx.js';
+import { GunMuzzleFx } from '../render/gun-muzzle-fx.js';
 import { CARBINE } from '../player/weapons/carbine.js';
 // v3.30 雨天光影档：持续雨（雨丝/水花/雨声）—— 这一块仍是上游移植，用户裁定保留
 import { StormRain } from '../render/storm-rain.js';
@@ -1388,6 +1389,15 @@ export class Game {
         this.audioManager?.play('carbine_casing', 0.35 / bounce);
       },
     });
+    /**
+     * v3.74 手枪 / 加特林的枪口特效（用户 2026-12-04，上游 `~/ttt/a/effect.html`）。
+     *
+     * ⚠️ **两份材质都是复用**：星芒走 `muzzle-flash-material.js`（KV-9/士兵共用），
+     * 火星走 `carbine-fx-material.js` 的火花 TSL。自持的只是 **CPU 模拟**
+     *（demo 的火星带阻力，KV-9 火花没有 —— 共用会改动后者已冻结的轨迹基线）。
+     * ⚠️ `camera` 必须传：星芒挂它下面（相机空间锚点），不传会退化成世界冻结。
+     */
+    this.gunMuzzleFx = new GunMuzzleFx({ scene: this.scene, camera: this.camera });
     // 玩家出生（第一人称，眼高由 Player 管）
     this.player = new Player({
       world: this.world, camera: this.camera, scheduler: this.scheduler,
@@ -1412,6 +1422,8 @@ export class Game {
         // v3.30 KV-9：视图模型与特效池（同上，player/ 不 import render/）
         carbineView: this.carbineView,
         carbineFx: this.carbineFx,
+        // v3.74 手枪/加特林枪口特效（同上，player/ 不 import render/）
+        gunMuzzleFx: this.gunMuzzleFx,
         // hitstop / 震动的唯一入口在 Game（帧循环消费）—— 注入而非反向依赖 core/
         onHitstop: (s) => this.hitstop(s),
         onShake: (a) => this.shake(a),
@@ -2033,6 +2045,9 @@ export class Game {
         });
       }
       this.carbineFx?.update(nowMs, realDt);
+      // v3.74 手枪/加特林枪口特效：同样用 **realDt**（火光 45ms / 火星 ≤470ms 是视觉
+      // 计时，不应被 hitstop 拉长）。空载时内部早退，成本在噪声内。
+      this.gunMuzzleFx?.update(nowMs, realDt);
       // 镜头震动（trauma²）—— 叠在 player 写好的相机姿态**之后**（局部轴，同 viewBob 口径）。
       this._applyCarbineShake(nowMs);
       // v3.04：焰魔法阵推进（递延点亮 / 自转 / 末段淡出；全部结束后 visible=false）
@@ -2508,6 +2523,9 @@ export class Game {
     // ⚠️ 视图模型也要隐：它挂在 camera 下，不隐的话水里会出现一条巨大的枪。
     if (this.carbineFx) hidden.push(...this.carbineFx.meshes);
     if (this.carbineView?.mounted) hidden.push(this.carbineView.root);
+    // v3.74：手枪/加特林的枪口火光与火星同理 —— 火光挂在 camera 下，
+    // 不隐的话水里会出现一团巨大的枪口火。
+    if (this.gunMuzzleFx) hidden.push(...this.gunMuzzleFx.meshes);
     // v3.30：雨丝与水花同理（additive 粒子在镜像相机下的观感未标定，且省 draw call）
     if (this.stormRain) hidden.push(...this.stormRain.meshes);
     // ⚠️ 套 multi-draw 守卫：反射 pass 走 renderer.render ⇒ 会覆写 BatchedMesh 的
@@ -5912,6 +5930,8 @@ export class Game {
     // v3.30 KV-9：视图模型与五个特效池
     this.carbineView?.dispose();
     this.carbineFx?.dispose();
+    // v3.74：枪口特效（scene 下的火星 + camera 下的火光组，两侧都要摘）
+    this.gunMuzzleFx?.dispose();
     this.stormRain?.dispose();
     this.flameSigil?.dispose();
     this.spikeFx?.dispose();

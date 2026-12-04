@@ -25,9 +25,22 @@ import {
  * ⚠️⚠️ **径向量必须在片元算**（本仓已记的 TSL 教训）：PlaneGeometry 只有 4 个顶点，
  * 顶点算 length 插值后恒为常数 ⇒ 整片 quad 一起亮再整片消失。故用 varying 传 uv，
  * 在 colorNode（片元）里算 r 与 a。
- * ⚠️ **additive + depthTest:false**（上游同口径）：火光是自发光，不该被枪管挡住。
+ *
+ * ## `depthTest` 是**逐消费方**的口径，不是全局常量（v3.74b）
+ *
+ * 缺省 **false**（上游同口径，KV-9 与士兵逐位不变）：它们的火光锚点在枪管**后方**
+ *（KV-9 `CARBINE_ANCHORS.flash` z=−0.72，而枪管轴范围 [−0.69,−0.57]），
+ * 开深度测试会让火光被枪体吃掉 ⇒ 那是用户已验收的观感，**不得回退**。
+ *
+ * ☠️☠️ **手枪 / 加特林必须传 `{ depthTest: true }`**（用户 2026-12-04 实玩报告：
+ * 「火光盖住了枪口……枪口应该盖住火光，跟火星一样被枪口遮挡」）。
+ * 它们的锚点是**整把枪最前端**（手枪 z=−1.5133 / 加特林 −1.7242，实测无更远的顶点），
+ * 实测 quad 横向覆盖内有 **6319 / 458** 个枪体顶点比锚点更靠近相机 ⇒ 开深度测试后
+ * 那些像素会正确遮住火光，与火星（`depthTest: true`）同口径。
+ *
+ * @param {{depthTest?: boolean}} [opts] 缺省 `{ depthTest: false }`（逐位同旧行为）
  */
-export function createMuzzleFlashMaterial() {
+export function createMuzzleFlashMaterial({ depthTest = false } = {}) {
   const U = {
     uSeed: uniform(0),
     uPower: uniform(0),
@@ -80,7 +93,8 @@ export function createMuzzleFlashMaterial() {
   // ⚠️ NormalBlending（不是 additive）—— 理由见 colorNode 里的实测对照
   mat.blending = THREE.NormalBlending;
   mat.depthWrite = false;
-  mat.depthTest = false;
+  // ⚠️ 逐消费方口径，见文件头：KV-9/士兵缺省 false，手枪/加特林传 true
+  mat.depthTest = depthTest;
   mat.side = THREE.DoubleSide;
   mat.fog = false;
   // ⚠️ 自发光粒子不吃场景灯（本仓其余粒子池全部 lights=false）

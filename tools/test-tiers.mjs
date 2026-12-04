@@ -125,6 +125,7 @@ const ENTITY = [
   'carbine-tracer-origin',  // v3.30c 曳光起点必须从枪口发出（用户实玩报告偏右）
   'carbine-flash-wet',  // v3.30b 火光柔光星芒 + 湿地面反射（用户实玩报告的两个缺陷）
   'carbine',            // v3.30 KV-9：视图模型/换弹/五池/掉血口径/hitstop（含 Tier 4 枪体像素）
+  'gun-muzzle-fx',      // v3.74 手枪/加特林枪口火光+火星（接线 + 切枪清池 + Tier 4 像素）
   'gun-foliage-passthrough',  // 2026-11-25 三枪射穿装饰性非实心方块（开关关穿过 / 开关开消除 / MAG7 不变）
   'tracer-water-occlusion',
 ];
@@ -212,6 +213,8 @@ export const SPEC_TIERS = {
 export const UNIT_NODE_SAFE = [
   'test-ambient-fx.js',
   'test-carbine.js', 'test-carbine-fx.js', 'test-rain-shelter.js', 'test-storm-rain.js',
+  // 手枪/加特林枪口特效（v3.74）：纯函数 + 真实池（无 DOM）⇒ Node 可跑
+  'test-gun-muzzle-fx.js',
   'test-rain-shelter-map.js',
   'test-water-surface.js', 'test-wet-surface.js', 'test-puddle-reflect.js',
   'test-arena-gen.js', 'test-arena.js', 'test-azalea-trees-gen.js', 'test-azalea-trees.js',

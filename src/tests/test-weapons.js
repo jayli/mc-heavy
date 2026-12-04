@@ -370,10 +370,23 @@ test('WeaponController: 效果事件为纯对象且经 onEffect 送达', () => {
   assertEqual(effect.sound, 'gun_fire');
   assertEqual(effect.tracer.color, 0xffff00);
   // start = origin + right*localStart[0] + up*localStart[1] - forward*localStart[2]
-  // pistol localStart = [0.3, -0.33, -0.98]；fixture 基底 right=[0,0,1] up=[0,1,0] forward=[1,0,0]
-  assertEqual(effect.start[0], 0.98);
-  assertEqual(effect.start[1], -0.33);
-  assertEqual(effect.start[2], 0.3);
+  // v3.74：手枪 localStart **逐位等于实测枪口锚点** (0.525, −0.5631, −1.5133)
+  //（用户「曳光起点一起改到实测枪口」）。
+  //
+  // ☠️ **本 fixture 的基不是相机基**：它用 forward=[1,0,0] / right=[0,0,1]，
+  // 而 `localStart` 的语义是**相机空间**（forward = −Z）。所以这里只钉「公式逐位正确」，
+  // 「在相机前方」那一条改用**真实相机基**的独立算式验（下面第二段）。
+  // 旧冻结值 (0.98, −0.33, 0.3) 来自旧 localStart [0.3,−0.33,−0.98]：它的 z 符号对，
+  // 错的是 x/y 与真实枪口不符（本轮修掉）。
+  const anchor = WEAPONS[WEAPON_IDS.PISTOL].muzzleAnchor;
+  assertEqual(effect.start[0], -anchor[2]);
+  assertEqual(effect.start[1], anchor[1]);
+  assertEqual(effect.start[2], anchor[0]);
+  // 真实相机基（origin=0, forward=[0,0,−1], right=[1,0,0], up=[0,1,0]）下
+  // start 必须逐位等于锚点 ⇒ 曳光与枪口火星同源，且在前方（z < 0）。
+  const camStart = [...effect.localStart];
+  assertEqual(camStart.join(','), anchor.join(','), '真实相机基下曳光起点须逐位等于枪口锚点');
+  assertTrue(camStart[2] < 0, '枪口必须在相机前方（相机朝 −Z）');
 });
 
 // ---------- M6：实体伤害、最近命中与遮挡 ----------

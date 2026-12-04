@@ -89,6 +89,83 @@ const SWORD_ROTATION_Z = (-157.901 * Math.PI) / 180;
 export const MAX_ACTIVE_TRACERS = 32;
 
 /**
+ * 手枪 / 加特林的**枪口锚点**（相机空间）——
+ * 枪口火光与火星的位置、以及曳光起点的**唯一权威**。
+ *
+ * 用户 2026-12-04：「把这个效果放在枪口的前面」+「曳光起点一起改到实测枪口」。
+ *
+ * ## 两个值的来源不同，不得混用
+ *
+ * · **手枪 = 几何实测**。用**真实 `WeaponModelLoader._normalize`** 造模板 +
+ *   **真实 `ViewWeapon`**（`select(id)` 后跑 120 帧让举枪走完），取枪管 primitive
+ *   最前端面（z ≤ zmin+0.006）196 顶点的质心，中位半径 0.0619。
+ * · **加特林 = 用户调定值与枪口圆心的中点**。见下面 `MINIGUN_MUZZLE_ANCHOR` 的注释。
+ *
+ * ☠️☠️ **`_normalize` 的 `1/maxDim` 在内层 group 上，不在 `node.scale` 上**
+ * （`ViewWeapon.update` 每帧把 `node.scale` 覆写成 catalog 的 scale）。
+ * 首轮探针漏算它，得手枪枪口 `(0.307,−0.841,−0.436)` ⇒ 屏幕 y=1297（画面外），
+ * 据此会误判「枪口在屏幕外、特效看不见」。真值是 z≈−1.51，屏幕 (809,541)。
+ * 同一个坑本文件头 `SWORD_*` 注释已记过一次。
+ *
+ * ⚠️ 改这三个数就是改火光/火星/曳光三者的起点，改完跑
+ * `tests/gun-muzzle-fx.spec.mjs` 与 `src/tests/test-weapons.js` 的曳光起点用例。
+ */
+const PISTOL_MUZZLE_ANCHOR = Object.freeze([0.525, -0.5631, -1.5133]);
+
+/**
+ * 加特林枪口锚点 = **用户调定值与枪口圆心的中点**。
+ *
+ * ## 三轮用户反馈（2026-12-04，逐轮收紧）
+ * ① 初版我取实测六管环**圆心** ⇒ 用户：「发射位置应该是圆形的**偏上一点点**，
+ *   就是改造之前曳光的位置，那个是我调整正确的原始位置，确保不要动」。
+ * ② 改回用户调定值（HEAD 的 `localStart`）⇒ 用户：「曳光位置视觉效果不太好，
+ *   调整为**当前位置和加特林枪口圆心位置之间二分之一处**」。
+ * ③ 故本值 = 两端点的算术平均（下方表达式）。
+ *
+ * ## 两个端点（都是已定下的量，不得重推）
+ * · `MINIGUN_USER_TUNED`：用户亲自标定的弹道起点（= HEAD 的 `localStart`）。
+ * · `MINIGUN_BARREL_AXIS`：真实 GLB 实测的六管环轴心（每簇 ≥25 顶点聚类，
+ *   环半径 0.0758）。测量口径同手枪：真实 `_normalize` + 真实 `ViewWeapon`。
+ *
+ * 屏幕实测（1280×720 / fov 73）：用户值 y **495.14** / 本中点 y **505.06** /
+ * 圆心 y **515.42** —— 中点正在两端中间（各差 ~9.9px）。
+ *
+ * ☠️ **写成表达式而不是三个小数**：两端点的来历保持可见，且不产生第二份权威
+ *（红线 1）。将来任一端重标时中点自动跟随。
+ * ⚠️ 火光与火星**跟随本值**（三者同源）。
+ */
+const MINIGUN_USER_TUNED = Object.freeze([0.5, -0.5, -1.8]);
+const MINIGUN_BARREL_AXIS = Object.freeze([0.478, -0.5508, -1.7242]);
+const MINIGUN_MUZZLE_ANCHOR = Object.freeze(
+  MINIGUN_USER_TUNED.map((v, i) => (v + MINIGUN_BARREL_AXIS[i]) / 2),
+);
+
+/**
+ * 锚点 → `localStart`（曳光起点的相机局部坐标）。
+ *
+ * ☠️☠️ **三个分量逐位等于锚点，z 不取相反数**（本轮实测定正）。
+ * `_makeEffect` 的公式是 `origin + right·x + up·y − forward·z`，而真实相机基的
+ * `forward = (0,0,-1)` ⇒ `−forward·z = +z` ⇒ **localStart 就是相机空间坐标本身**。
+ *
+ * 旧注释（包括 KV-9 条目里那段）写的「z 取正值才能落到前方」**是错的**：
+ * 实测 z=+1.5133 时 start=(0.525,−0.5631,**+1.5133**)，沿 forward 分量 **−1.5133**
+ * ⇒ 落在相机**后方**；z=−1.5133 时 start 逐位等于锚点，沿 forward **+1.5133**（前方）。
+ * 这正是旧手枪 `localStart [0.3,−0.33,−0.98]` 真正把起点放到身后 0.98 格的机制
+ * —— 它的 z 符号是对的，错的是 x/y（与枪口不符）。
+ *
+ * ⚠️ **KV-9 条目的 `localStart` 有同样的符号隐患**（z=+1.01 而锚点是 −1.01），
+ * 但它只服务无视图模型的 fixture 路径（真实曳光走 `CARBINE_ANCHORS.muzzle`），
+ * 本轮不动它 —— 改它要连单测一起重标，属独立一步。
+ *
+ * 抽成函数只为一件事：让锚点与曳光起点**同源**，不写第二份数（红线 1）。
+ * @param {readonly number[]} anchor
+ * @returns {number[]}
+ */
+function muzzleLocalStart(anchor) {
+  return [anchor[0], anchor[1], anchor[2]];
+}
+
+/**
  * 加特林的单发伤害与射程（KV-9 卡宾枪**派生**自它们）。
  *
  * ⚠️ **为何抽成常量而不是写 `WEAPONS[MINIGUN].entityDamage`**：`WEAPONS` 正在
@@ -111,7 +188,9 @@ export const WEAPONS = freeze({
   [WEAPON_IDS.PISTOL]: {
     id: 'pistol', model: 'pistol', cooldown: 0.09, recoil: 0.05, sound: 'gun_fire', volume: 0.09,
     transform: { scale: [0.09, 0.09, 0.09], position: [0.3, -0.85, -0.4], rotation: [0, 0, 0] },
-    muzzleOffset: [0.3, -0.82, -0.44], localStart: [0.3, -0.33, -0.98],
+    /** 枪口锚点（唯一权威，实测出处见 `PISTOL_MUZZLE_ANCHOR`）—— 火光/火星/曳光共用 */
+    muzzleAnchor: PISTOL_MUZZLE_ANCHOR,
+    muzzleOffset: PISTOL_MUZZLE_ANCHOR, localStart: muzzleLocalStart(PISTOL_MUZZLE_ANCHOR),
     tracer: { color: 0xffff00, thickness: 1, lifetime: 0.025 }, automatic: true,
     // M6 增补（M6 规格 §2）：实体伤害与射程。手枪 25 → 四发致死（生命 100）
     entityDamage: 25, entityRange: 40,
@@ -131,7 +210,9 @@ export const WEAPONS = freeze({
     // 加特林视图节点在应用绕局部 x 轴的枪管旋转前必须设 rotation.order='YXZ'，
     // 避免 mc-lite 已修复的欧拉万向锁。
     transform: { scale: [0.5, 0.5, 0.5], position: [0.48, -0.56, 0.6], rotation: [-Math.PI / 2, -Math.PI / 2, -Math.PI], rotationOrder: 'YXZ' },
-    muzzleOffset: [0.3, -0.82, -0.44], localStart: [0.5, -0.5, -1.8],
+    /** 枪口锚点 = 用户调定值与枪口圆心的**中点**（出处见 `MINIGUN_MUZZLE_ANCHOR`） */
+    muzzleAnchor: MINIGUN_MUZZLE_ANCHOR,
+    muzzleOffset: MINIGUN_MUZZLE_ANCHOR, localStart: muzzleLocalStart(MINIGUN_MUZZLE_ANCHOR),
     tracer: { color: 0xffff00, thickness: 0.5, lifetime: 0.02 }, automatic: true,
     spin: { targetRadiansPerSecond: 25, shootingRetentionAt60Hz: 0.9, idleRetentionAt60Hz: 0.85 },
     // M6 增补：35 → 三发致死
