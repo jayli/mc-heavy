@@ -84,6 +84,16 @@ export const DEFAULT_SETTINGS = {
   // 这与 `fogColor` 那次的处境不同：那次是「默认值是关时顺带落盘的假值」，必须迁移；
   // 这次没有任何旧存档会写出 `pixelRatio`，所以迁移是多余的。
   pixelRatio: DEFAULT_PIXEL_RATIO_MODE,
+  /**
+   * Pad 触屏操控层（2026-12-04 用户：「在控制面板中的 TNT破坏、枪械破坏 的右侧增加一个
+   * Pad操作 的开关……开启后就显示 iPad 里的这些操控按钮，关闭就不显示」）。默认**关**。
+   *
+   * ⚠️ **默认关的理由**：桌面玩家不该看到一屏按钮；且既有 Tier 4 像素基线全部是在
+   * 无 Pad 下标定的 ⇒ 默认开会把它们全部弄红（与 stormLighting 同一理由）。
+   * ⚠️ **不需要 settingsVersion 迁移**：旧存档根本没有这个字段，缺字段自然回落新默认
+   * （与 pixelRatio / chunkPace / ambientFx 同理）。
+   */
+  padControls: false,
 };
 
 /** 每帧上传 section 数的合法范围（0 = 不限；上限取 16 —— 再大即等同不限） */
@@ -181,6 +191,7 @@ export function resolveSettings(stored, params) {
     if (typeof stored.bgm === 'boolean') s.bgm = stored.bgm;
     if (stored.chunkPace !== undefined) s.chunkPace = clampChunkPace(stored.chunkPace);
     if (stored.pixelRatio !== undefined) s.pixelRatio = normPixelRatio(stored.pixelRatio);
+    if (typeof stored.padControls === 'boolean') s.padControls = stored.padControls;
   }
   if (params) {
     if (params.has('vd')) s.viewDistance = clampVD(params.get('vd'));
@@ -207,6 +218,9 @@ export function resolveSettings(stored, params) {
     if (params.has('res')) {
       s.pixelRatio = normPixelRatio(params.get('res') === 'perf' ? 'performance' : params.get('res'));
     }
+    // ?pad=0|1（2026-12-04）：Pad 触屏操控层的玩家意图（**持久化**，面板同一个字段）。
+    // 与 ?guns / ?tntDamage 同口径：默认关 ⇒ 只有显式 '1' 才开。
+    if (params.has('pad')) s.padControls = params.get('pad') === '1';
   }
   return s;
 }

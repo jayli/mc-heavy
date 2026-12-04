@@ -1960,6 +1960,57 @@ Node 侧 8 点 × 200 次最深 **−39**。
   ⇒ `isSolid` 恒假 ⇒ 向下扫地面找不到落点（报 `no ground`）。要测 150 格外的敌人就开 `vd=12`
   并等目标列 `hasColumn` 为真（实测 vd=12 下 150 格外列已加载、groundY=5）。这不是实现缺陷。
 
+## 触屏操控层（Pad 操作，2026-12-04，全部实测）
+
+- ☠️☠️ **触屏 tap 补发的 `click` 会把刚打开的全屏模态当场关掉**（本轮最隐蔽的一条）：
+  Pad 的 Z 按钮派发真实 `keydown('KeyZ')` → 背包开成 `position:fixed; inset:0` 的遮罩；
+  紧接着触屏序列补发的那一个 `click` **命中的已经是遮罩本体** ⇒ `inventory.js:149`
+  的「点空白处关闭」当场执行。实测调用链：`toggle→open`（keydown）→ `close`（遮罩 click），
+  一次 tap 后 `isOpen` 恒 false，而**单测里只派发 pointerdown/up 的写法全绿**（零判别力）。
+  ☠️ **`pointerdown` 里的 `preventDefault()` 拦不住它**：触屏的 click 由 touch 序列合成，
+  不听 pointer 的 cancel。正解 = 在按钮的 **`click` 上同时 `preventDefault` + `stopPropagation`**
+  （只 preventDefault 不 stopPropagation 仍红，已实测）。
+- ☠️ **「位移 > 1」对方向错配零判别力**：把「上」的键码从 `KeyW` 误写成 `KeyA` 后，
+  玩家改成横向走，**位移仍是 4.93 格**⇒ E2E 照样绿（只有纯函数单测红）。
+  正解：判据落在**沿玩家前向的投影份额** `(dx·fx+dz·fz)/|d| > 0.95`
+  （前向 = `(sin(−yaw), −cos(yaw))`，取 player.js 文件头的实测坐标语义）。
+  实测：正确态 **1.0**、错配态 **−1.2e-16**。
+- ⚠️ **让位既有 HUD 时，“另一个元素的顶边”不是安全下界**：倒影调参坞宽 **232**，
+  比跳按钮（132）宽得多 ⇒ 它的左半会横向跨到**动作键竖排**上。初版按「跳顶边 + 16」
+  取 `bottom:172`，实测 1180×820 下坞占 y 615~648、「挖」占 582~648 ⇒ **真重叠**。
+  正解：下界取**动作键竖排顶边**（= bottom 24 + 3×66 + 2×8 = 238）+ 16 = **254**。
+- ⚠️ **改既有组件的态要走它自己的 API，不要直接改 class**：调参坞的 `setFolded()`
+  同时同步 `_folded` / class / 折叠图标（+/−）三处。只 `classList.add('rd-folded')`
+  会漂出「图标说 − 而面板是折叠的」，且玩家点标题条会因 `_folded` 与实际不符而反向。
+- ⚠️ **断言不得描述想象中的世界**：我写「关闭 Pad 后调参坞应展开」—— 而它**本来就默认折起**
+  （用户 2026-11-18 裁定，构造末尾 `setFolded(true)`）⇒ 那条恒假。真正的不变式是
+  「关闭后回到**开启前**的那个态」，故要先快照再比（且快照必须在**关态**下取，
+  在开启态下取会把已被折起的态当成「原态」—— 本轮又踩了一次）。
+- ⚠️ **按住型与点按型必须分开**：Ctrl 是修饰键（写 `player.keys`，按住才生效），
+  Z/X/C/V 是一次性动作（派发真实 keydown+keyup，自动继承 `!e.repeat` 与模态守卫）。
+  混了 ⇒ 「点一下 Ctrl 永久停在激活态」或「按住 Z 连开背包」。
+  ⚠️ **点按型必须配对发 keyup**：`player.js` 的 onKeyDown 会 `keys.add(e.code)`，
+  只发 down 会留下残留键。
+- ⚠️ **`setPointerCapture` 与 `pointercancel` 不可省**：手指滑出按钮范围仍要收到 up，
+  否则键永远留在 `keys` 里（玩家一直走）；iPad 来电/系统手势发的是 **cancel 不是 up**。
+  关闭开关时也要释放自己按住的键，但**不能 `keys.clear()`**（会把玩家真按着的 W 也清掉）。
+- ⚠️ **Pad 不得拆 pointer-lock 守卫**：iPad Safari 没有 pointer lock，`onMouseDown/Up/Move`
+  那三道 `document.pointerLockElement !== this.canvas` 会把触屏合成的鼠标事件全拦掉。
+  正解 = 把左键语义抽成 `Player.primaryDown/primaryUp`，**鼠标与 Pad 共用同一条**（红线 1），
+  守卫一字未动。视角另走 canvas 上的 `pointermove`（**只认 `pointerType==='touch'`**）。
+- ⚠️ **测试夹具的 canvas 必须是真实元素**：PadControls 要写 `canvas.style.touchAction`
+  并挂 pointer 监听，纯对象替身（`{addEventListener:()=>{}}`）会在这一跳 TypeError
+  —— 本轮 7 例假红全是它。用 `document.createElement('canvas')` 即可（不需挂文档）。
+- ⚠️ **测真实触摸必须 `hasTouch: true` 的独立上下文**：否则 `page.touchscreen` 直接抛，
+  且 `pointerType` 不是 `'touch'` ⇒ 拖动转视角那条路径零覆盖。
+  ☠️ **按住型不能用 `page.touchscreen.tap()` 测**：tap 是 down+up 同一帧，而移动/跳靠
+  `keys` 在物理步里被读到 ⇒ 可能一步都没跑到。用 CDP `Input.dispatchTouchEvent` 的
+  touchStart → 等 → touchEnd。
+- ⚠️ **`minimap.spec` 的 fps > 110 是负载型 flaky，不是 Pad 引入的**（本轮交替对照定性）：
+  整档跑时实测 **109.42** 红；单跑三轮改动侧 **110.69 / 109.91 / 107.73**（1 绿 2 红），
+  `git stash` 掉本改动后 HEAD 侧 **107.75 / 110.44 / 109.95**（同样 1 绿 2 红）
+  ⇒ **两侧分布完全重叠**（load average 11~19）。**未改阈值**。
+
 ## 门禁与测试
 
 - `src/tests/test-*.js` 必须同时出现在 `src/tests/index.html` 的 import 里 —— 漏注册是

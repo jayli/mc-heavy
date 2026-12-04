@@ -155,6 +155,10 @@ import { WaterReflectDock } from '../ui/water-reflect-dock.js';
 import { BossHintHUD } from '../ui/boss-hint.js';
 import { Crosshair } from '../ui/crosshair.js';
 import { SettingsPanel } from '../ui/settings-panel.js';
+// Pad 触屏操控层（2026-12-04）：左下方向键 / 右下跳 / 右上 Ctrl Z X C V。
+// ⚠️ **必须在 SettingsPanel 之前构造**：它要让位迷你地图与倒影调参坞，
+// 而那两者已在前面建好；面板本身不依赖 Pad（只调 setPadControlsEnabled）。
+import { PadControls } from '../ui/pad-controls.js';
 import { createHotbar } from '../ui/hotbar.js';
 import { InventoryPanel } from '../ui/inventory.js';
 import { loadIconManifest } from '../ui/icons.js';
@@ -1669,6 +1673,10 @@ export class Game {
     // ⚠️ 构造期已解析过（见构造器），此处保留幂等赋值作兵二。
     this.settings = this.settings || resolveSettings(loadStoredSettings(), new URLSearchParams(location.search));
     this.settingsPanel = new SettingsPanel(this._hudRoot, this, this.settings);
+    // Pad 触屏操控层（2026-12-04 用户：「开启后就显示 iPad 里的这些操控按钮，关闭就不显示」）。
+    // 默认关 ⇒ 桌面玩家与既有 Tier 4 像素基线零回归（与 stormLighting 同一理由）。
+    // 挂 `_hudRoot` 下 ⇒ 像素用例隐藏 HUD 时一并被隐藏。
+    this.padControls = new PadControls(this._hudRoot, this);
     // 启动应用视觉风格（设置持久化：null=日夜循环，M2-6）
     // ⚠️ 风格已在 `new DayNight({visualStyle})` 构造首帧生效（用户 2026-10-31）；此处只在
     // **面板/持久化的值在 start() 期间被改过**时补一次 —— 未变时不重复 apply（避免无谓的一次全量写入）。
@@ -1679,6 +1687,8 @@ export class Game {
     if (this.settings.gunBlockDamage) this.setGunBlockDamage(true);
     // 启动应用 TNT 破坏开关（M8：默认 false 已是 `canTntDestroyBlocks` 初值，仅 true 时需调）
     if (this.settings.tntDamage) this.setTntBlockDamage(true);
+    // 启动应用 Pad 触屏操控层（2026-12-04：默认 false 已是构造期初值，仅 true 时需调）
+    if (this.settings.padControls) this.setPadControlsEnabled(true);
     // 启动应用阴影开关（DR-7；默认开，仅关时需调）。**必须在 sunLight 与 dayNight 都就绪后**
     // —— `setShadowsEnabled` 同时写三处：renderWorld 材质的 uShadowStrength、sunLight.castShadow、
     // dayNight.shadowEnabled；本行已是 start() 尾部（三者早已创建）。
@@ -4871,6 +4881,16 @@ export class Game {
     return this.canTntDestroyBlocks;
   }
 
+  /**
+   * Pad 触屏操控层的显示/隐藏（2026-12-04）—— **唯一生效入口**。
+   * 面板「Pad 操作」两按钮与启动应用都调它（与 setTntBlockDamage 同口径）。
+   * @param {boolean} enabled @returns {boolean}
+   */
+  setPadControlsEnabled(enabled) {
+    this.padControls?.setEnabled(enabled);
+    return this.padControls?.enabled ?? false;
+  }
+
   /** 只读连锁队列状态（测试钩子）。@returns {{pending: number, exploded: number, scheduled: number}} */
   tntChainDebugState() {
     return { pending: this._tntChain.length, exploded: this._tntExploded, scheduled: this._tntScheduled.size };
@@ -5936,6 +5956,8 @@ export class Game {
     this._healGlow?.dispose();
     // v3.42：屏外敌人方位箭头（同口径：纯 DOM）
     this._enemyArrows?.dispose();
+    // Pad 触屏操控层（2026-12-04）：除 DOM 外还要摘 canvas 监听、释放按住的键、还原被让位的 HUD
+    this.padControls?.dispose();
     // M4：反向释放武器运行时（Player → Audio → ModelLoader → WorkerPool → renderer）
     this.player?.dispose();
     this.audioManager?.dispose();

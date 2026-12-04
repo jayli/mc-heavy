@@ -6,7 +6,7 @@
 // （组件自带样式，不依赖宿主页面；重复构造只注入一次）。
 // **布局**：沿用 mc-lite 的两列盒（`.settings-columns` + `.setting-combined-item`），
 // 但行列分配按 mc-heavy 当前档位需要重排（面板是后续功能的配置入口，须留扩展余量）：
-// 左列 = **TNT 破坏 | 枪械破坏**合盒（v3.55 定稿）/ 环境风格 /
+// 左列 = **TNT 破坏 | 枪械破坏 | Pad 操作**三列合盒（2026-12-04）/ 环境风格 /
 // 萤火虫+背景音乐合盒 / 瞬移；
 // 右列 = **视距 | 进度管理**合盒（v3.55）/ **分辨率 | 画质 | 雨天光影**三列合盒（v3.57） /
 // 帧预算 / 创造台 / 世界（新世界 + 删除缓存）。
@@ -15,6 +15,8 @@
 //   每块都是一道竖线隔开的两列、各自一共 4/5/4 个按钮。
 // ⚠️ v3.57（用户 2026-11-29）：盒③ 变**三列**（分辨率 | 画质 | 雨天光影，六按钮），
 //   雨天光影因此从左列末尾搬到右列；「画质（远处纹理）」文案按用户裁定缩为「画质」。
+// ⚠️ 2026-12-04（用户）：盒① 也变**三列**（TNT 破坏 | 枪械破坏 | Pad 操作，六按钮）——
+//   「在控制面板中的 TNT破坏、枪械破坏 的右侧增加一个 Pad操作 的开关」。
 // ⚠️「合并盒落在列首位」时有专属 CSS（`.mc-combined:not(:first-child)` 加分隔线、
 //   `:first-child` 不加）—— v3.55 起左列首位 = 盒①，右列首位 = 盒②。
 // 档位：视距（持久化+重载生效，面板 3 档）/ 画质 blur（重载生效）/ 视觉风格（运行时即时）
@@ -34,6 +36,8 @@ import { LIGHT_TUNING_PARAMS } from '../render/light-tuning-config.js';
 // 当前风格是不是 AgX 曲线（punch 两项只在那条曲线下有效）—— 从 three-free 的 config 取 id。
 import { ASHLAR_TONE_MAPPING } from '../render/ashlar-tonemap-config.js';
 import { Toast } from './toast.js';
+// Pad 触屏操控层的面板文案（单一口径：构造与断言共用一份）
+import { PAD_ROW_TITLE, PAD_LABELS } from './pad-controls-config.js';
 // 资源 URL 唯一权威（红线：禁止站点根绝对路径 —— 仓库挂子路径部署时会全 404）
 import { resourceUrl } from '../core/resource-url.js';
 
@@ -619,7 +623,7 @@ export class SettingsPanel {
     // v3.55（用户 2026-11-28 三轮沟通后的**定稿**）：「一个大方块里两列、中间一道竖线」是
     // 既有合并盒形态（`.mc-combined` + 两列 grid + `.mc-combined-col` 的右边框）。
     // 三个大方块（每块两组 = 两列）而非任何三列盒：
-    //   ① TNT 破坏 | 枪械破坏（四个按钮：关/开 + 关/开）
+    //   ① TNT 破坏 | 枪械破坏 | Pad 操作（2026-12-04 三列，六个按钮）
     //   ② 视距    | 进度管理（五个按钮：8/12/16 + 导入/导出）
     //   ③ 分辨率 | 画质（四个按钮：清晰/性能 + 像素风/平滑）
     // ⚠️ 行的宽度有限：三个盒子各占**一行**，每行只能容一个（两个方块并排就是四列了）。
@@ -1457,16 +1461,41 @@ export class SettingsPanel {
    * v3.55：「TNT 破坏 | 枪械破坏」两列合盒（用户 2026-11-28 定稿：「枪械破坏和TNT破坏作为
    * 在一个大方块里的两列而存在，这个大方块内一共四个按钮……中间有一个竖线，跟现在的样式一样」）。
    *
-   * 两组各两个按钮（关/开 × 2），左列 `border-right` 就是那道竖线——与其它合并盒完全同构。
+   * ⚠️ **2026-12-04 变三列**（用户：「在控制面板中的 TNT破坏、枪械破坏 的右侧增加一个
+   * Pad操作 的开关，有关闭和开启两个按钮」）⇒ 本盒现为 **TNT 破坏 | 枪械破坏 | Pad 操作**，
+   * 六按钮。复用右列盒③已有的 `mc-combined-triple`（三列 grid + 两道竖线 + gap:4px），
+   * **不新开一套盒子样式** —— 否则两个三列盒的方框/配色会漂开。
+   * ⚠️ `tests/tnt.spec.mjs` 的两条冻结值（4 按钮 / 2 列）已按新事实更新为 6 / 3，
+   * 并补上「第三列必须是 Pad 操作」「三列同一行」「面板无纵向滚动条」三条 —— 不是放宽判据。
    * ⚠️ 取代 v1.98 的「TNT 破坏 + 进度管理」盒（进度管理已按用户新归属搬到盒②、与视距同行）。
-   * ⚠️ 「TNT 破坏」是面板里最长的组标题之一，两列盒下每组 ~171px 绰绰有余；
-   * 不折行/不溢出由 `tnt.spec` 的 `scrollWidth ≤ clientWidth` + 行盒数实测钉住。
    */
   _combinedTntGun() {
     return this._makeCombined([
       this._rowTntDamage('mc-combined-col'),
       this._groupGunDamage(),
-    ]);
+      this._groupPadControls(),
+    ], 'mc-combined-triple');
+  }
+
+  /**
+   * 2026-12-04：「Pad 操作」开关（用户：「在控制面板中的 TNT破坏、枪械破坏 的右侧增加一个
+   * Pad操作 的开关，有关闭和开启两个按钮，开启后就显示 iPad 里的这些操控按钮，关闭就不显示」）。
+   *
+   * 开启后屏幕上出现：左下上下左右四方向键 / 右下最大的圆形「跳」/ 右上 Ctrl Z X C V 五个。
+   * 默认**关**（桌面玩家不该看到一屏按钮，且既有 Tier 4 像素基线都在无 Pad 下标定）。
+   *
+   * ⚠️ **不置灰**：无异步前置条件（同 _rowAmbientFx / _rowStormLighting 的口径）——
+   * 即使当前是桌面浏览器也能点，按钮照样显示且可用鼠标点。
+   * ⚠️ **业务逻辑在 Game**（`setPadControlsEnabled`）：面板只做 DOM 与文案。
+   */
+  _groupPadControls() {
+    return this._makeGroup(PAD_ROW_TITLE, [false, true], PAD_LABELS,
+      this.settings.padControls,
+      (v) => {
+        this.settings.padControls = v;
+        this._save();
+        this.game.setPadControlsEnabled(v);
+      }, 'mc-combined-col');
   }
 
   /**

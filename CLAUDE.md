@@ -231,9 +231,11 @@ npm run validate:weapon-assets
 - **`AGENTS.md` 是 `CLAUDE.md` 的符号链接** ⇒ 改规范一律 `git add CLAUDE.md`，
   并用 `git show --stat` 核对它真的在提交里。
 - **UI 层级不等式**（改任一层必须重核）：hotbar 40 < 迷你地图 45 < 坐标/性能面板 50 = 血心 50 <
-  **屏外敌人方位箭头 52** < 伤害数字 55 < **受伤红闪 56** < 设置按钮 60 < 设置面板 70 < 背包 80 <
+  **屏外敌人方位箭头 52** < 伤害数字 55 < **受伤红闪 56** < **Pad 触屏操控 58** < 设置按钮 60 < 设置面板 70 < 背包 80 <
   背包 hover 浮层 85 < toast 90 < 启动 loading 95 < 启动错误遮罩 100。**不得取 100+**。toast 与浮层 `pointer-events:none`
   ⇒ 判「在最上层」只能走像素。「点了没反应」先查这条。
+  ⚠️ **Pad 取 58 的两头都是硬约束**：高于红闪 56（否则受伤时按钮被染红盖住），
+  低于 ⚙ 60（⚙ 是关掉 Pad 的唯一入口，被盖住就再也关不掉）。
 
 ## 子系统路由表 —— 动手前先读
 
@@ -263,6 +265,7 @@ npm run validate:weapon-assets
 | **地形多样性（OpusCraft 候选）** | `docs/opuscraft-terrain-migration-survey.md`（2026-11-27，含成本/形态/选址/可走性实测）—— 与 Tectonic 那份是同一 Epic 的两个候选上游 |
 | **雨天光影档 / 持续雨 / 湿地面 / 后处理** | 同上设计稿 §10~§11 + `pitfalls.md`「雨雾光栅扫描与湿地面地下透射」「屏幕竖纹粗糙与关档后雨声残留」两节 + `src/render/rain-shelter.js`（遮挡权威）+ `src/render/wet-surface-config.js` + `src/render/wet-surface.js`（**湿表面零反射 RT**：反光反的是程序化天空 + 弱 Blinn-Phong，对任何朝向/高度都几何正确，零额外 pass）+ `src/render/puddle-reflect.js`（**积水真倒影只能复用 ocean 已验收的 reflector RT**：自建镜像 pass 那轮卡在 BatchedMesh + 逐实例 atlas UV 上，RT 内容错，复盘见 `docs/retro-2026-11-23-puddle-mirror-reflection.md`）。⚠️ **远景雨幕已整层移除**（MSAA 不能替代 FXAA，柱面细丝必走样）—— 不要凭直觉补齐 |
 | 面板 / HUD / 小地图 / 音效 | roadmap「面板与 UI」「渲染分辨率档位」段 + `plans/2026-10-29-minimap.md` |
+| **Pad 触屏操控（iPad 按钮层）** | `specs/2026-12-04-pad-touch-controls-design.md` + `pitfalls.md`「触屏操控层」节 + `src/ui/pad-controls-config.js`（几何/键表唯一权威）。☠️ 触屏 tap 补发的 `click` 会把刚开的全屏模态当场关掉（需 `stopPropagation`）；☠️ 挖/放必须走 `Player.primaryDown/primaryUp`（与鼠标同一条），**不得拆 pointer-lock 守卫**；☠️ 方向判据要用**沿前向投影份额**，「位移>1」对键位错配零判别力 |
 | **屏外敌人方位箭头 / 敌人计数行** | `specs/2026-11-26-enemy-arrow-intuitive-bearing-design.md`（v3.43，**现行**）+ `src/ui/enemy-arrows.js` 文件头。☠️ v3.42 的 `|cz|` 相机空间方案**已被用户实玩推翻**（抬头时身后丧尸跑到上边）—— 方位只吃 yaw，可见性才用含 pitch 的相机空间 |
 
 ## 调试入口

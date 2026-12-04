@@ -47,6 +47,8 @@ export default [
         // DOM 构造器与测量 API（M3.1 背包面板单测需派发事件、读计算样式）
         KeyboardEvent: 'readonly',
         MouseEvent: 'readonly',
+        // Pad 触屏操控层单测（2026-12-04）需派发 pointerdown/up/cancel
+        PointerEvent: 'readonly',
         Event: 'readonly',
         getComputedStyle: 'readonly',
         // v1.26 图标 manifest 单测需 decode() 图标 atlas PNG 验证其可加载与尺寸

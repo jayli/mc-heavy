@@ -20,6 +20,9 @@ import { TURRET_ALIAS_BLOCK, defaultTurretRotation } from '../entities/turrets/t
 import { MINECART_ITEM, MINECART_TYPE, MINECART, isTrackBlock } from '../entities/minecarts/minecart-config.js';
 import { PASSIVE_TYPE, PASSIVE } from '../entities/passive/passive-config.js';
 import { footstepSurfaceOf, FOOTSTEP_LOOPS, otherFootstepId } from './footstep-surface.js';
+// Pad 触屏操控层（2026-12-04）：视角增量与鼠标同源灵敏度。
+// 它是 three-free / DOM-free 的纯数据模块，不会把 UI 依赖传染进 player。
+import { padLookDelta } from '../ui/pad-controls-config.js';
 
 const EYE_HEIGHT = 1.62;
 const REACH = 40; // mc-lite 枪的 far 语义
@@ -414,20 +417,14 @@ export class Player {
     const onMouseDown = (e) => {
       // pointer-lock 守卫保留（不得为自动化移除；无头测试只走公开 API）
       if (document.pointerLockElement !== this.canvas) return;
-      if (e.button === 0) {
-        if (this.audioManager) void this.audioManager.unlock();
-        // 徒手左键挖掘；持枪左键按下式射击（手枪/加特林按住连射，MAG7 单发）
-        if (this.weaponController.debugState().selectedId === WEAPON_IDS.ARM) {
-          this.digBlock({ ctrl: e.ctrlKey, shift: e.shiftKey });
-        } else this.weaponController.pointerDown(this._buildAim());
-      }
+      if (e.button === 0) this.primaryDown({ ctrl: e.ctrlKey, shift: e.shiftKey });
       if (e.button === 2) this.placeBlock(); // 右键始终放块
     };
     const onMouseUp = (e) => {
       if (document.pointerLockElement !== this.canvas) return;
       // v3.20：传 aim —— 蓄满时 controller 靠它施放 Storm Lance。
       // （无 aim 的 `pointerUp()` 仍合法：只清状态不施法，既有单测/spec 这么调。）
-      if (e.button === 0) this.weaponController.pointerUp(this._buildAim());
+      if (e.button === 0) this.primaryUp();
     };
     const onContextMenu = (e) => e.preventDefault();
     window.addEventListener('keydown', onKeyDown);
@@ -1097,9 +1094,51 @@ export class Player {
     };
   }
 
+  /**
+   * 主键（鼠标左键 / Pad「挖」按钮）按下 —— **两条输入路径的唯一入口**（2026-12-04）。
+   *
+   * ⚠️ **为何抽出成公开方法**：iPad Safari 没有 pointer lock，`onMouseDown` 的
+   * `document.pointerLockElement !== this.canvas` 守卫会把触屏合成的鼠标事件全拦掉
+   *（那道守卫不得移除）。Pad 侧直接调本方法 ⇒ **不绕守卫、也不写第二份挖/射逻辑**
+   *（红线 1）。鼠标路径只是换了个调用点，判据与顺序逐字未动。
+   *
+   * 徒手 ⇒ `digBlock(mods)`；持枪 ⇒ `weaponController.pointerDown(aim)`
+   *（手枪/加特林按住连射由 `triggerHeld` 驱动，MAG7 单发）。
+   * @param {{ctrl?: boolean, shift?: boolean}} [mods] 修饰键快照（矿车激活 / TNT 引爆）
+   */
+  primaryDown(mods = {}) {
+    if (this.audioManager) void this.audioManager.unlock();
+    if (this.weaponController.debugState().selectedId === WEAPON_IDS.ARM) {
+      this.digBlock(mods);
+    } else this.weaponController.pointerDown(this._buildAim());
+  }
+
+  /**
+   * 主键抬起（鼠标左键 / Pad「挖」按钮）。传 aim —— 蓄满时 controller 靠它施放 Storm Lance。
+   * 与 `primaryDown` 成对，两条输入路径共用。
+   */
+  primaryUp() {
+    this.weaponController.pointerUp(this._buildAim());
+  }
+
+  /**
+   * 手指拖动→转头（Pad 专用，2026-12-04）。
+   *
+   * ⚠️ **写的是 `yaw`/`pitch` 这两个鼠标输入写的同一对字段**，不是另开一套相机状态；
+   * 灵敏度与钳制全走 `padLookDelta`（它与 `onMouseMove` 同源，单测读源码钉住）。
+   * ⚠️ **不自己重算 DDA**：下一帧 `update()` 会用新姿态重发那条唯一射线（红线 6）。
+   * @param {number} dx CSS px（右为正） @param {number} dy CSS px（下为正）
+   */
+  applyLook(dx, dy) {
+    const r = padLookDelta(dx, dy, this.yaw, this.pitch);
+    this.yaw = r.yaw;
+    this.pitch = r.pitch;
+  }
+
   _applyInput() {
     // 方向控制：WASD 与**方向键**等价（用户 v1.80 要求「asdw 可以控制方向之外，
     // 让键盘的方向键也可以控制方向」）。两套键共用同一判定 → 同时按不叠加（取 1 不取 2）。
+    // Pad 方向键（2026-12-04）写的是同一个 `keys` Set 里的 KeyW/A/S/D ⇒ 本段一字未改。
     const k = this.keys;
     const fwd = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) -
                 (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);

@@ -374,9 +374,12 @@ test('设置面板：TNT 破坏开关落在左列大方块首位、生效且持�
   await page.locator('#settings-btn').click();
   await expect(page.locator('#settings-modal')).toBeVisible();
 
-  // ⚠️ 落位断言（v3.55 定稿，用户 2026-11-28）：
-  //   ① 「枪械破坏和 TNT 破坏作为在一个大方块里的两列而存在，这个大方块内一共四个按钮……
-  //      中间有一个竖线」—— 本盒 = TNT 破坏 | 枪械破坏，各两按钮，左列 border-right 即竖线；
+  // ⚠️ 落位断言（v3.55 定稿，用户 2026-11-28；**2026-12-04 改三列**）：
+  //   ① 「枪械破坏和 TNT 破坏作为在一个大方块里的两列而存在」—— 本盒原为 TNT | 枪械；
+  //      **2026-12-04 用户：「在控制面板中的 TNT破坏、枪械破坏 的右侧增加一个 Pad操作 的开关」**
+  //      ⇒ 现为 **TNT 破坏 | 枪械破坏 | Pad 操作** 三列、六按钮、两道竖线。
+  //      下面两条冻结值（4→6 按钮、2→3 列）按新事实更新，**不是放宽判据**：
+  //      同时补上「第三列必须是 Pad 操作」与「三列同一行」（新布局的载荷性约束）；
   //   ② 「另个大方块里的两列是视距和进度管理」—— 进度管理已搬去与视距同盒（见下）；
   //   ③ 「分辨率和画质也是在一个大方块里」—— 见 `settings-resolution.spec`。
   // ⚠️ 选择器必须用 `#settings-panel-main .mc-columns`（只取「设置」页签）：
@@ -408,9 +411,18 @@ test('设置面板：TNT 破坏开关落在左列大方块首位、生效且持�
       tntBoxTitles: titlesOf(tntBox),
       // ① 枪械破坏与 TNT 破坏同盒、TNT 在左列
       gunWithTnt: titlesOf(tntBox).includes('枪械破坏'),
-      tntLeftOfGun: tntGroups.length === 2
+      tntLeftOfGun: tntGroups.length === 3
         && tntGroups[0].querySelector('.mc-title')?.textContent === 'TNT 破坏'
         && tntGroups[1].querySelector('.mc-title')?.textContent === '枪械破坏',
+      // 2026-12-04：第三列必须是「Pad 操作」（用户「右侧」），且三列同一行
+      padIsThird: tntGroups.length === 3
+        && tntGroups[2].querySelector('.mc-title')?.textContent === 'Pad 操作',
+      padLabels: tntGroups[2]
+        ? [...tntGroups[2].querySelectorAll('button')].map((b) => b.textContent) : [],
+      sameRow: tntGroups.length === 3 && (() => {
+        const tops = tntGroups.map((g) => Math.round(g.getBoundingClientRect().top));
+        return tops[0] === tops[1] && tops[1] === tops[2];
+      })(),
       tntBoxButtons: tntBox ? tntBox.querySelectorAll('button').length : 0,
       tntDivider: firstCol ? getComputedStyle(firstCol).borderRightWidth : null,
       noWrapTnt: tntGroups.every((g) => lines(g.querySelector('.mc-title')) === 1
@@ -423,11 +435,14 @@ test('设置面板：TNT 破坏开关落在左列大方块首位、生效且持�
     };
   });
   expect(placement.cols).toBe(2);
-  expect(placement.tntInLeft, 'v3.55：「TNT 破坏 | 枪械破坏」盒在左列').toBe(true);
+  expect(placement.tntInLeft, 'v3.55：「TNT 破坏 | 枪械破坏 | Pad 操作」盒在左列').toBe(true);
   expect(placement.tntInRight).toBe(false);
   expect(placement.gunWithTnt, '枪械破坏必须与 TNT 破坏同盒（用户 2026-11-28）').toBe(true);
-  expect(placement.tntLeftOfGun, 'TNT 破坏在左列、枪械破坏在右列').toBe(true);
-  expect(placement.tntBoxButtons, '该大方块内一共四个按钮').toBe(4);
+  expect(placement.tntLeftOfGun, 'TNT 破坏在左列、枪械破坏在中列').toBe(true);
+  expect(placement.padIsThird, '2026-12-04：Pad 操作必须是第三列（用户「右侧」）').toBe(true);
+  expect(placement.padLabels, 'Pad 操作两档文案').toEqual(['关闭', '开启']);
+  expect(placement.sameRow, '三列必须同一行').toBe(true);
+  expect(placement.tntBoxButtons, '该大方块内一共六个按钮（三组 × 关/开）').toBe(6);
   expect(placement.tntDivider, '两列之间必须有竖线（与现有样式一致）').toBe('1px');
   expect(placement.noWrapTnt, '该盒内的标题与四个按钮均不得折行/溢出').toBe(true);
   expect(placement.progressWithTnt, '进度管理不得再与 TNT 同盒').toBe(false);

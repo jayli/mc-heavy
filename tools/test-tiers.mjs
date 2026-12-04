@@ -81,6 +81,7 @@ const UI = [
   'boss-hint',
   'enemy-counts',      // v3.36 敌人计数行（五项存活数 / 不换行 / 窄屏压缩省略号）
   'enemy-arrows',      // v3.42 屏外敌人方位箭头（五色三角 / 背后左右不镜像 / 屏外计数 / 留尸排除）
+  'pad-controls',      // 2026-12-04 Pad 触屏操控层（面板三列 / 真实触摸驱动移动跳挖放召唤 / 布局避让 / 拖动转视角）
 ];
 
 /** 实体玩法 / AI / 武器 */
@@ -249,6 +250,8 @@ export const UNIT_NODE_SAFE = [
   // v3.51：光影微调参数表（three-free 纯数据 + 纯函数，Node 可跑）
   'test-light-tuning.js',
   'test-ocean-mask.js',
+  // Pad 触屏操控层（2026-12-04）：几何/键表/视角纯函数 + 设置项 —— three-free 无 DOM，Node 可跑
+  'test-pad-controls-config.js',
   'test-orientation.js', 'test-physics.js', 'test-pixel-ratio.js', 'test-place-ray.js',
   'test-playground.js', 'test-progress.js', 'test-projectiles.js', 'test-rain.js', 'test-raycast.js',
   'test-ruined-citadel-gen.js', 'test-runner-tiers.js', 'test-scatter.js', 'test-shadow-manager.js',
