@@ -493,16 +493,22 @@ cutout（`opaqueTable=0`）下跳过省 6 面/格，opaque（`opaqueTable=1`）�
 | **静态架构门** | `npm run check:arch` | 285ms | **每次改 `src/**`**（红线回退当场拦住） |
 | **数据契约门** | `npm run check:data` | ~2s | 改了 `faces-data` / `inventory` / `tools/` / atlas / 背包内方块的贴图或几何 / **分档清单** |
 | **lint** | `npm run lint` | 1.1s | 每次改 `src/**/*.js`（0 error，warning 可接受） |
-| **Node 单测轻档** | `npm run test:unit` | **36.0s**（104 文件 2219 例，2026-11-21 实测） | 改了 Tier 1 纯函数/协议/数据模型（**不需浏览器**） |
+| **Node 单测轻档** | `npm run test:unit` | **≈6.5min**（160 文件 / 3182 例；import 215ms + 执行 391s，2026-12-04 本机实测） | 改了 Tier 1 纯函数/协议/数据模型（**不需浏览器**） |
 | **Node 单测全量** | `npm run test:unit:all` | 轻档 + 6 个重 GEN 文件（执行期 **217.7s**） | 改了 `gen/**` 等重 GEN 对象 |
-| **浏览器轻档** | `npx playwright test tests/unit-fast.spec.mjs` | **26.8s** | 需要真浏览器语义时（DOM/Canvas 那 17 个文件） |
+| **浏览器轻档** | `npx playwright test tests/unit-fast.spec.mjs` | **26.8s**（2026-11-21 读数，未复测） | 需要真浏览器语义时（DOM/Canvas 那 22 个文件 —— `check:data` 的 `[测试分档]` 输出实际数） |
 | **浏览器默认档全集** | `npx playwright test tests/harness.spec.mjs` | 见 §6.2 | 里程碑收尾 |
 | **浏览器慢档**（全量 GEN） | `npm run test:slow` | — | 改了 `gen/**`；**`npm test` 已含它** |
 | **分档 E2E** | `npm run test:core` / `:ui` / `:entity` / `:struct` / `:pixel` | — | 按改动区域选（见 §6.1） |
 | **全量门** | `npm test` | 分钟级~十几分钟级（见 §6.0） | **仅三种情形**：用户明确要求 / 里程碑收尾发版 / 改动本身是全局基础设施。**不是「每次提交前」** ⇒ 覆盖只增不减，但日常不跑它 |
 | **性能门禁** | `npm run bench -- --check` | ~5min | **碰了热路径**（mesher / materials / render-world / scheduler / physics） |
 
-**便利入口**：`npm run check` = `check:arch` + `check:data` + `lint`（**5.4s** 实测，2026-11-21；日常改动的最小门）。
+**便利入口**：`npm run check` = `check:arch` + `check:data` + `lint`（**5.4~6.1s** 实测，2026-11-21 记 5.4s / 2026-12-04 复测 6.08s；日常改动的最小门）。
+
+> ⚠️ **上表两个「36.0s」「26.8s」是 2026-11-21 分档治理当时的读数，已随用例增长过期**：
+> 2026-12-04 复测 `npm run test:unit` 为 **160 文件 / 3182 例 / 执行 391s（≈6.5min）**。
+> 原因是白名单文件从 104 涨到 166（`UNIT_NODE_SAFE`），且 `run-unit-node.mjs` **只在全部跑完后
+> 才打汇总**（逐文件零输出）⇒ 日志几分钟无新增是正常现象，别据此判「卡住」（详见 pitfalls 门禁与测试节）。
+> `test:unit:all` 另含 6 个重 GEN 文件（执行期 217.7s）⇒ 全量约 **10min 量级**。
 
 ### 6.0 何时跑全套、何时禁止跑全套（硬规则）
 

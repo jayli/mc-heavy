@@ -7,7 +7,7 @@
 | 文档 | 内容 |
 |---|---|
 | `docs/testing-policy.md` | 测试分级判据（Tier 1~4）与门禁映射 —— **唯一权威** |
-| `docs/pitfalls.md` | **静默失效坑目录**（198 条实测教训，按子系统分节）。动某子系统前先读它那节 |
+| `docs/pitfalls.md` | **静默失效坑目录**（39 节 / 533 条实测教训，按子系统分节）。动某子系统前先读它那节 |
 | `docs/roadmap.md` | 进度、每版改了什么、实测数据与冻结常量 |
 | `docs/phase-1-engine-design.md` | 架构细节 |
 | `tools/test-tiers.mjs` | 测试分档清单 —— **唯一权威**，`check:data` 双向钉住 |
@@ -30,8 +30,10 @@
 
 ### 默认：最小充分集（绝大多数改动走这条）
 
-1. `npm run check` —— **每次改动都跑**（实测 **5.4s**：arch + data + lint）；
-2. `npm run test:unit` —— 改了纯函数 / 协议 / 数据模型才跑（实测 **36.0s**，104 文件 2219 例，无浏览器）；
+1. `npm run check` —— **每次改动都跑**（实测 **5.4~6.1s**：arch + data + lint）；
+2. `npm run test:unit` —— 改了纯函数 / 协议 / 数据模型才跑（实测 **≈6.5min**：160 文件 / 3182 例，
+   import 215ms + 执行 391s，2026-12-04 本机实测；无浏览器）。⚠️ runner **只在跑完后打汇总**，
+   中途零输出是正常的 —— 别据此判「卡住」，按 7 分钟量级用 `run_in_background` 等终态通知；
 3. **只跑消费本改动的 spec**。选法：`grep` 出哪些 `tests/*.spec.mjs` import 了被改模块（或经
    `game.js` 装配段消费它），再加上与它共享装配段的邻居 spec。单跑：
    `npx playwright test tests/ignis-spike.spec.mjs tests/ignis-fx.spec.mjs`；
@@ -45,10 +47,11 @@
 
 ```bash
 npm run test:core     # 25 spec：协议/竞态/物理/编辑/数据契约（含 harness 整页与慢档）
-npm run test:ui       # 17 spec：面板/HUD/文案/存档交互
-npm run test:entity   # 31 spec：实体玩法/AI/武器
-npm run test:struct   # 14 spec：地形与结构落地
-npm run test:pixel    # 18 spec：Tier 4 GPU 像素
+npm run test:ui       # 23 spec：面板/HUD/文案/存档交互
+npm run test:entity   # 42 spec：实体玩法/AI/武器
+npm run test:struct   # 17 spec：地形与结构落地
+npm run test:pixel    # 27 spec：Tier 4 GPU 像素
+# 五档合计 134 个 spec（= 仓库里全部非 tmp- 的 spec，互斥穷尽）
 npm run test:fast     # check + Node 轻档 + 浏览器轻档单测
 ```
 
@@ -65,8 +68,10 @@ npm run test:fast     # check + Node 轻档 + 浏览器轻档单测
    `check-*.mjs` / `src/tests/index.html` 注册 / 方块注册序 / `resource-url.js` ——
    这类改动的消费方是**全部** spec，最小集在结构上不成立。
 
-`npm test` = `node tools/run-unit-node.mjs --all`（含 6 个重 GEN 文件，执行期实测 **217.7s**）
-+ **全部 105 个 spec**（含慢档，`harness-slow` 自设 700s 窗口）。
+`npm test` = `node tools/run-unit-node.mjs --all`（轻档 160 文件 / 3182 例执行期实测 **391s**，
+再加 6 个重 GEN 文件的 **217.7s**）
++ **全部 134 个 spec**（含慢档，`harness-slow` 自设 700s 窗口；`tests/tmp-*.spec.mjs` 的
+91 个一次性探针被 `testIgnore` 排除，不进正式门）。
 **代价有实测出处**：v3.15 分档设计文档记的历史全量是常态 **3.2min**、高负载 **32.1min**；
 2026-11-21 那次跑到 **20 分钟仍未结束、被用户打断**。⇒ **它是分钟级到十几分钟级的开销，
 不是「顺手跑一下」**。
@@ -104,7 +109,7 @@ npm run test:fast     # check + Node 轻档 + 浏览器轻档单测
 
 ```bash
 npm start                       # 静态服务 http://localhost:8081（MC_PORT 可改，无构建步骤）
-npm run check                   # 日常最小门 = check:arch + check:data + lint（5.4s）
+npm run check                   # 日常最小门 = check:arch + check:data + lint（5.4~6.1s）
 npm run lint                    # eslint src tools tests
 npm test                        # 全套：Node 全量单测 + 全部 spec —— 见上节，需理由
 npx playwright test tests/dragon.spec.mjs          # 只跑一个 spec
@@ -124,9 +129,13 @@ npm run leaftextures | gianttextures | grasstextures   # 贴图压缩（之后�
 npm run stonebricks    # 石砖三变体 + 紫珀（之后要 atlas + icons）
 npm run tarn | pyramid | arena | burningarena | ruinedcitadel | junglefortress
 npm run shallowtarns | ship | azaleatrees | gianttrees
-npm run turretop | zombieskin | dragon | ignis | guardian | nightsky
+npm run hedgemaze | mysticalsite | wilden   # MineColonies / Ars Nouveau 地标
+npm run turretop | zombieskin | mobskins | dragon | ignis | guardian
+npm run nightsky | normalsky   # 天空盒（改 sky 竖图或烘焙参数后必跑）
+npm run nativeblocks    # native_ biome 方块贴图（之后要 atlas + icons）
 npm run playerskin     # 第一人称手臂皮肤（改 view-arm-data.js 的 UV 或指纹参数后必跑）
 npm run carbineaudio   # KV-9 / 雨声（改 src/render/carbine-audio-recipes.js 后必跑）
+npm run footstepwater  # 水中跑动脚步声（循环拼接，判据见 pitfalls 循环脚步声节）
 npm run validate:weapon-assets
 ```
 
@@ -142,11 +151,11 @@ npm run validate:weapon-assets
 | 目录 | 职责（括号内是唯一权威所在） |
 |---|---|
 | `src/core/` | `game.js` 装配全部子系统（最大文件）/ `scheduler.js` 任务编排与版本协议 / `worker-pool.js` / `world-editor.js`（**所有方块写入**）/ `resource-url.js`（**资源 URL**）/ `perf*.js` |
-| `src/voxel/` | `blocks-data.js` 方块声明（→ `block-registry.js` 派生各 table）/ `chunk-column.js` / `world-data.js`（**主线程体素**）/ `constants.js` / `explosion.js` |
-| `src/gen/` | `terrain.js`（`generateHeight` / `fillColumn` / 洞穴）/ `noise.js`（biome、`seededRandom`）/ `structure-index.js` / `structures/*`（`apply.js` = **结构层序**，`scatter.js` = **撒布**） |
+| `src/voxel/` | `blocks-data.js` 方块声明（→ `block-registry.js` 派生各 table）/ `faces-data.js`（贴图与几何形状映射）/ `block-support.js`（悬空支撑判据）/ `chunk-column.js` / `world-data.js`（**主线程体素**）/ `constants.js` / `explosion.js` / `rain-occlusion-data.js` + `wet-material-data.js`（雨天档的遮挡/湿材质分类） |
+| `src/gen/` | `terrain.js`（`generateHeight` / `fillColumn`）+ `terrain-params.js`（`TERRAIN_HEIGHT_PARAMS` 单一权威）/ `caves.js` / `noise.js`（biome、`seededRandom`）/ `native-biome.js`（native_ biome 斑块场）/ `et-*.js`（山地飞地：Epic-Terrain 噪声/样条/密度）/ `structure-index.js` / `structures/*`（`apply.js` = **结构层序**，`scatter.js` = **撒布**） |
 | `src/mesh/` | `mesher.js`（**形状与 UV**：`TEMPLATES`/`FACE_VERTICES`/`FACE_UVS`）/ `lighting.js` / `iso-icon.js` |
 | `src/render/` | `render-world.js`（BatchedMesh 三通道发布）/ `materials.js`（TSL）/ `sun-shade.js` + `hemi-shade.js`（光照标定常数）/ `ocean*.js` / `shadow-manager.js` / 各实体渲染器 / `audio-config.js` |
-| `src/entities/` | `entity-manager.js`（**动态实体** + AABB raycast）/ `zombies` `turrets` `minecarts` `zombie-nests` `dragons` `ignis` `guardian` `bosses` `cinder` `playground` |
+| `src/entities/` | `entity-manager.js`（**动态实体** + AABB raycast）/ `zombies` `turrets` `minecarts` `zombie-nests` `dragons` `ignis` `guardian` `bosses` `cinder` `soldiers` `passive` `creeper` `playground` |
 | `src/player/` | `player.js` / `physics.js` / `raycast.js`（体素 DDA）/ `place-ray.js` / `view-bob.js` / `orientation.js`（放置期朝向） |
 | `src/ui/` `src/save/` | HUD / 背包 / 设置面板 / 迷你地图；IndexedDB edits + entities + 进度包编解码 |
 | `src/tests/` `tests/` | 浏览器内单测（`test-*.js`，入口 `index.html` 逐条 import）/ Playwright spec（`*.spec.mjs`） |
@@ -189,7 +198,7 @@ npm run validate:weapon-assets
 自检四问（任一「是」就停下找统一入口）：引入了第二份权威或新缓存层？把生成期问题推到运行期？
 在主线程做了可后台化的重计算？绕过统一管线新开了专属 Worker/子系统？
 
-## 最高频的十几条坑（其余 198 条见 `docs/pitfalls.md`）
+## 最高频的十几条坑（其余见 `docs/pitfalls.md`，39 节 / 533 条）
 
 **静默失效的通用形态**：数值判据（格数/顶点数/指纹/draw call/帧时）全绿，而画面或玩法是错的。
 所以**判据选型比断言数量重要**，每条坑都附了已被实测推翻的写法。
@@ -252,7 +261,7 @@ npm run validate:weapon-assets
 | **第一人称手臂 / 挖块碎片 / 奔跑晃动** | `specs/2026-11-27-opuscraft-dig-fx-and-view-arm-design.md` + `pitfalls.md`「第一人称视图模型」节 + 上游 `~/jaylli/OpusCraft`（`render/handRenderer.ts` / `textures/skin.ts`）。⚠️ 三个视图模型的步态幅度唯一权威在 `render/view-bob-config.js`；手臂几何/UV 在 three-free 的 `render/view-arm-data.js` |
 | **视图模型穿模（手臂 / 剑的视图缩放）** | `specs/2026-11-30-view-arm-scale-design.md`（手臂 s=0.35）+ `specs/2026-12-02-sword-view-scale-design.md`（剑 s=0.15）。☠️ 档位必须扫**挥砍×举剑中途×bob** 三维（只扫静止会给出偏乐观的近平面余量，剑首轮 0.12 就是这么错的）；☠️ 「屏幕逐像素不变」的 A/B **背景必须无遮挡**（站地面时剑与地形边缘重叠，IoU 只 0.45；抬到高空后 0.9985）—— 改变遮挡关系正是缩放的目的 |
 | **地形多样性（OpusCraft 候选）** | `docs/opuscraft-terrain-migration-survey.md`（2026-11-27，含成本/形态/选址/可走性实测）—— 与 Tectonic 那份是同一 Epic 的两个候选上游 |
-| **雨天光影档 / 持续雨 / 湿地面 / 后处理** | 同上设计稿 §10~§11 + `pitfalls.md`「雨雾光栅扫描与湿地面地下透射」「屏幕竖纹粗糙与关档后雨声残留」两节 + `src/render/rain-shelter.js`（遮挡权威）+ `src/render/ground-reflect-config.js`（**湿地面必须独立 pass**：海平面镜面在几何上不可能正确）。⚠️ **远景雨幕已整层移除**（MSAA 不能替代 FXAA，柱面细丝必走样）—— 不要凭直觉补齐 |
+| **雨天光影档 / 持续雨 / 湿地面 / 后处理** | 同上设计稿 §10~§11 + `pitfalls.md`「雨雾光栅扫描与湿地面地下透射」「屏幕竖纹粗糙与关档后雨声残留」两节 + `src/render/rain-shelter.js`（遮挡权威）+ `src/render/wet-surface-config.js` + `src/render/wet-surface.js`（**湿表面零反射 RT**：反光反的是程序化天空 + 弱 Blinn-Phong，对任何朝向/高度都几何正确，零额外 pass）+ `src/render/puddle-reflect.js`（**积水真倒影只能复用 ocean 已验收的 reflector RT**：自建镜像 pass 那轮卡在 BatchedMesh + 逐实例 atlas UV 上，RT 内容错，复盘见 `docs/retro-2026-11-23-puddle-mirror-reflection.md`）。⚠️ **远景雨幕已整层移除**（MSAA 不能替代 FXAA，柱面细丝必走样）—— 不要凭直觉补齐 |
 | 面板 / HUD / 小地图 / 音效 | roadmap「面板与 UI」「渲染分辨率档位」段 + `plans/2026-10-29-minimap.md` |
 | **屏外敌人方位箭头 / 敌人计数行** | `specs/2026-11-26-enemy-arrow-intuitive-bearing-design.md`（v3.43，**现行**）+ `src/ui/enemy-arrows.js` 文件头。☠️ v3.42 的 `|cz|` 相机空间方案**已被用户实玩推翻**（抬头时身后丧尸跑到上边）—— 方位只吃 yaw，可见性才用含 pitch 的相机空间 |
 

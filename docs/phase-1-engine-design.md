@@ -182,7 +182,7 @@
 >
 > v1.76 修订说明：**新增 apply 阶段 2.75「Cloudland 高台」**（2026-10-24，§4.2）。
 > 素材 `~/Downloads/CLOUDLAND` 的 `Landscape/9`（20×43×21、10,712 方块）经离线烘焙成
-> `assets/structures/cloudland_mesa_small.json`（palette + 扁平数组格式，`structure-json.js`
+> `assets/structures/cloudland_mesa_small.json`（palette + 扁平数组格式，`structure-json.js`；⚠️ 该产物已随 v1.88 / DR-11 删除，现役是 `assets/structures/` 下的 tarn 系列，`npm run tarn` 重烘
 > 两种形状归一化），落点为**每块沙漠至多 1 个**（`MESA_MIN_SPACING=384` 邻域去重，实测沙漠连通块
 > 最大跨度 368 格）。层序插在撒布结构（2.7）之后、巨树（2.8）之前 —— 巨树有 `allowedAt` 可避让。
 > 方块全部映射到既有 registry（16 种，全 opaque 通道），**零新增方块/贴图/图标**，不动任何容量常量。
@@ -488,7 +488,7 @@
 
 > v1.15 修订说明：M3 实施落地口径回填（2026-09-02，实现细节详见 roadmap M3 条目与
 > `docs/m2-m3-performance-report.md`）。① §4.7 增补**雨效与天气状态机**（M3-3）：mc-lite
-> 真实实现在 `src/world/effects/RainEffect.js`（LineSegments + TSL GPU 下落，非 Engine.js
+> 真实实现在 mc-lite `src/world/effects/RainEffect.js`（LineSegments + TSL GPU 下落，非 Engine.js
 > weather 段）；mc-heavy 保留其算法与视觉参数（267 滴/半径 18/速度 24/dropLength 0.5/
 > isSolid 地面截停/30Hz 距离检查 + 64 滴每帧分批迁移削峰），并按 roadmap 验收口径新增
 > mc-lite 没有的**自动天气状态机**（晴 60~180s → 雨 30~90s 随机周期、5s 淡入淡出、
@@ -674,7 +674,7 @@
 > （当时只修台阶 + 矿车，属用户指定的范围），但**理由需更正**。这 6 个 orphan tile 在
 > v1.24 起由等轴测图标取代（见 v1.24 修订说明）。
 >
-> 方案取舍（三方案对照页 `src/tests/test-step-icon-methods.html` 实测渲染比对）：
+> 方案取舍（三方案对照页 `src/tests/test-step-icon-methods.html` 实测渲染比对；⚠️ 该对照页已在 `10b2b1f` 测试分档治理时删除，本条是当时的取舍记录）：
 > - **A 用 atlas 现成 tile（采纳）**：资产已就位、零新增文件、走既有 CSS background 裁剪路径、
 >   观感对齐 mc-lite。代价是手工贴图需随方块贴图同步维护。
 > - B canvas 合成遮罩：自动跟随贴图变化、可扩展到所有异形方块，但假明暗非真实几何光照、
@@ -3286,7 +3286,7 @@ M4 玩家武器先行实现，也同时是 TNT/爆炸的共享入口；M4 的范
 （`HUD.renderHotbar()` 读 `inventory.slots[i]`，i < 5）—— 格数有意多于 mc-lite，见下方槽位语义。
 **权威数据只有一份**：`player.inventory`，本设计不引入第二份物品状态。
 
-物品模型照搬 mc-lite `src/actors/player/Slots.js` 语义：
+物品模型照搬 mc-lite `src/actors/player/Slots.js` 语义（mc-heavy 侧对应实现是 `src/player/hotbar-items.js` + `src/player/inventory.js`）：
 
 ```js
 Slot { id, item /* string|null */, count, meta }   // set/clear/isEmpty
@@ -3409,7 +3409,7 @@ BlockRegistry 新增方块（如 `sky_stone`/`sky_grass`），属预期扩展。
 > 从五个调整成 9 个」），对齐原版 1~9 键位。前置冻结序随之从 5 项扩到 9 项（后 4 项是用户选定的
 > 常用物品，不是注册序的自然延伸）；物品集合总成员不变（仍是 registry − 排除集合），只有顺序变。
 
-背包面板（`src/ui/inventory.js`，DOM 方案照搬 mc-lite `src/style/global.css`）：
+背包面板（`src/ui/inventory.js`，DOM 方案照搬 mc-lite `src/style/global.css` 的槽位样式；本仓样式内联在 `inventory.js` 里，没有独立 CSS 文件）：
 
 | 项 | 值 |
 |---|---|
@@ -3738,7 +3738,7 @@ LOS 必须读方块，而世界数据的唯一权威在主线程（红线 1）�
 - **雨效与天气状态机（M3-3，v1.15 增补）**：`render/weather.js` 晴 → 雨 → 晴随机周期状态机
   （晴 60~180s / 雨 30~90s / 过渡 5s 线性淡入淡出，intensity∈[0,1] 为唯一消费口径；
   force 手动覆盖与自动周期共用过渡语义，判档一次锁定）。`render/rain.js` 移植 mc-lite
-  `src/world/effects/RainEffect.js`：LineSegments 每滴 2 顶点，下落/循环全在 TSL 顶点阶段
+  mc-lite `src/world/effects/RainEffect.js`：LineSegments 每滴 2 顶点，下落/循环全在 TSL 顶点阶段
   （`(uTime×speed×speedScale+phase) mod cycleHeight`），主线程只做 30Hz 距离检查 +
   64 滴/帧分批雨幕迁移（削峰）；`world.isSolid` 向下搜索 56 格做地面截停（雨滴不穿地）。
   视觉参数冻结：267 滴 / 半径 18 / 速度 24 / dropLength 0.5 / opacity 0.6。
@@ -3912,7 +3912,7 @@ mc-heavy/
   （天空盒双图交叉淡入 + 日轮月轮）/ `sky-config.js`（立方图清单）；
 - **v1.58 新增测试产物**：`src/tests/test-sun-shade.js`（浏览器内单测）+
   `tests/sun-directional.spec.mjs` / `tests/skybox.spec.mjs`（Tier 4 像素实测）。
-- **巨树景观新增 `assets/giant-trees/`**：`src/40AssortedTreesPack.schem`（烘焙输入，入库，与 `assets/sky/night-src/` 同口径：
+- **巨树景观新增 `assets/giant-trees/`**：`assets/giant-trees/src/40AssortedTreesPack.schem`（烘焙输入，入库，与 `assets/sky/night/src/` 同口径：
   **不是渲染资源**）+ 烘焙产物 `trees.json` / `trees.meta.json`（28 变体 + 尺寸与输入指纹）；`tools/bake-giant-trees.mjs`
   （`npm run gianttrees`）+ `tools/giant-trees-fingerprint.mjs`（参数与指纹单一权威，烘焙脚本与 `check:data` 共用）+
   `tools/bake-giant-textures.mjs`（`npm run gianttextures`，6 张贴图 → `assets/textures/procedural/giant_*.png`，
@@ -4067,8 +4067,8 @@ AOBridge / AOWorker / 八个 Worker 文件——它们的职责被 §4 的四个
 | OrientationUtils.js | src/voxel/meta.js + mesher 旋转模板 |
 | Engine.js（天空/雾/视觉风格/水面 shader） | src/render/*（移植，参数随视距推导） |
 | Physics.js | src/player/physics.js（语义照搬，读路径换 typed） |
-| PlayerInteraction.js | src/player/interaction.js（Raycaster → DDA 重写） |
-| RainEffect / ParticleSystem | src/render/effects/*（M3 移植） |
+| PlayerInteraction.js | src/player/raycast.js（体素 DDA，红线 6）+ `place-ray.js` / `attach-ray.js` / `rail-ray.js`（放置与附着类分流；无 `src/player/interaction.js` 这个文件） |
+| RainEffect / ParticleSystem | 无 `src/render/effects/` 目录；现役实现散放在 `src/render/`：`rain.js` / `storm-rain.js` / `explosion-sprite.js` / `block-hit-fx.js` / `leaf-fx.js` / `firefly-fx.js` |
 | Inventory/HUD/UIManager | src/ui/*（DOM 方案移植） |
 | PersistenceService/WorldStore | src/save/*（edits 模型重写） |
 | FaceCullingSystem/ChunkConsolidation/BlockScatterManager/GlobalInstancedMeshManager/AO* 全家桶 | **删除**，职责并入 meshing 管线 |
