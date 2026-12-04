@@ -140,12 +140,12 @@ test('背包 open：显示 + pushModal + 清空按键', async () => {
   });
 });
 
-test('背包 open：渲染 175 个非空槽且首槽选中', async () => {
+test('背包 open：渲染 180 个非空槽且首槽选中', async () => {
   await withPanel((panel) => {
     panel.open();
     const slots = document.querySelectorAll('#inventory-grid .mc-slot');
     // ⚠️ M9：物品集合 118 → 116（创造台两项移出 HIDDEN_FROM_INVENTORY）→
-    // 填充槽数随之变（不入包项 = chimney + 3 个床方块 + 创造台两项，共 6 项）
+    // 填充槽数随之变（不入包项 = chimney + 3 个床方块 + 创造台两项）
     // ⚠️ 浅水高台（v2.11）：两个草方块进背包 → 126 → 128
     // ⚠️ 中世纪船 Epic：两个新方块（倒置台阶 / 倒置半砖）进背包 → 128 → 130
     // ⚠️ 废弃堡垒（2026-11-10）：15 个新方块进背包 → 129 → 144
@@ -153,7 +153,12 @@ test('背包 open：渲染 175 个非空槽且首槽选中', async () => {
     // ⚠️ 石砖三变体 + 紫珀（v3.19，2026-11-19）：4 个全进背包 → 145 → 149
     // ⚠️ native_ 原版方块 20 + 3 档云杉叶（2026-11-29）：23 个全进背包 → 149 → 172
     // ⚠️ 飞地植被 fern/poppy/dandelion（2026-12-02）：3 个全进背包 → 172 → 175
-    assertEqual(slots.length, 175, '物品集合全量入包 = 175 槽（6 项不入包）');
+    // ⚠️ Wilden Den 三材（2026-12-02）：3 个全进背包 → 175 → 178
+    // ⚠️ 神秘祭坛栅栏（2026-12-02）：dark_oak_fence 进背包 → 178 → 179
+    // ⚠️ 树篱迷宫（2026-12-04）：stone_brick_step + acacia_fence → 179 → 181
+    // ⚠️ 铺轨只留一个物品（v3.75，2026-12-04）：弯轨进 HIDDEN_FROM_INVENTORY
+    //    → 181 → **180**（本处 2026-12-04 之前停在 175，与 test-inventory.js 同批过期）
+    assertEqual(slots.length, 180, '物品集合全量入包 = 180 槽（7 项不入包）');
     assertEqual(document.querySelectorAll('#inventory-grid .mc-slot.selected').length, 1);
     assertTrue(slots[0].classList.contains('selected'), 'selectedSlot=0 高亮首槽');
     assertEqual(slots[0].dataset.index, '0');
@@ -405,14 +410,14 @@ test('渲染：异形方块槽位图标裁剪参数互不相同（9 项等轴测
 test('渲染：空槽不列出（只渲染非空槽，mc-lite 同行为）', async () => {
   await withPanel((panel, game) => {
     panel.open();
-    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 175);
-    game.player.inventory.slots[174].clear(); // 清空末槽（175 项 → 下标 174）
+    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 180);
+    game.player.inventory.slots[179].clear(); // 清空末槽（180 项 → 下标 179）
     game.player.inventory.slots[5].clear();
     panel.render();
-    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 173);
+    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 178);
     const idxs = [...document.querySelectorAll('#inventory-grid .mc-slot')]
       .map((el) => Number(el.dataset.index));
-    assertFalse(idxs.includes(174), '空槽不在列');
+    assertFalse(idxs.includes(179), '空槽不在列');
     assertFalse(idxs.includes(5));
     assertEqual(idxs[0], 0, 'data-index 仍是背包真实槽索引（非渲染序号）');
     assertEqual(idxs[5], 6, '跳过空槽后索引连续但值跳号');

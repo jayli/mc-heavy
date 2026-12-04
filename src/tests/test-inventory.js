@@ -162,7 +162,7 @@ test('NON_PLACEABLE_ITEMS = 4 个功能性方块（mc-lite 背包同样排除）
     ['air', 'collider', 'calcite', 'realistic_trunk_collider']);
 });
 
-test('HIDDEN_FROM_INVENTORY = chimney + 三个床方块 + 创造台两项（6 项，可放置但不进背包）', () => {
+test('HIDDEN_FROM_INVENTORY = chimney + 三个床方块 + 创造台两项 + 弯轨（7 项，可放置但不进背包）', () => {
   // 这些方块都可放置（能放能挖），故**不能**归入 NON_PLACEABLE_ITEMS
   // （该集合语义是「非玩家可放置的功能性方块」）。它们属独立概念：可放置、但不进背包。
   // bed_head/bed_tail/bed_alias_block：床渲染存在未修复的镂空透视问题，靠「不入背包 →
@@ -170,9 +170,13 @@ test('HIDDEN_FROM_INVENTORY = chimney + 三个床方块 + 创造台两项（6 �
   // playground 两项（M9）：平台方块登记 indestructible，留在背包会产出「放得出来但挖不掉」
   // 的撕裂状态（与登记必须成对做，见 inventory.js 的注释）。
   // 巨树 8 项（giant_*）：生成期地形装饰，放出来只是「没有下文的一块树干/树叶」。
+  // ⚠️ 弯轨 `sand_train_track_corner`（v3.75，2026-12-04）：直/弯形态已按邻居自动推导
+  // （`rail-shape.js` 6 档）⇒ 手动选弯轨是冗余入口，用户裁定背包只留直轨。
+  // ☠️ **不得删方块声明**：它排 126 位、后面还有 64 个 ⇒ 删中间项会让 id 前移
+  // ⇒ 前缀指纹判据不成立 ⇒ 旧存档被清空。藏进本清单 = 「背包少一项而方块仍存在」。
   assertDeepEqual(HIDDEN_FROM_INVENTORY, [
     'chimney', 'bed_head', 'bed_tail', 'bed_alias_block',
-    'playground_block', 'playground_center_block',
+    'playground_block', 'playground_center_block', 'sand_train_track_corner',
   ]);
   // 与 NON_PLACEABLE_ITEMS 不得重叠（语义互斥，避免两处排除混淆）
   for (const n of HIDDEN_FROM_INVENTORY) {
@@ -180,7 +184,7 @@ test('HIDDEN_FROM_INVENTORY = chimney + 三个床方块 + 创造台两项（6 �
   }
 });
 
-test('buildItemNames: 181 项（191 - 4 功能性 - 6 可放置但不进背包）', () => {
+test('buildItemNames: 180 项（191 - 4 功能性 - 7 可放置但不进背包）', () => {
   const names = buildItemNames(makeRegistry());
   // ⚠️ M9：HIDDEN_FROM_INVENTORY 4 → 6（追加创造台两项）→ 物品集合 118 → 116。
   // 巨树景观：registry 126 → 134、HIDDEN 6 → 14（8 个 giant_* 全部不进背包）→ 仍是 116。
@@ -201,8 +205,11 @@ test('buildItemNames: 181 项（191 - 4 功能性 - 6 可放置但不进背包�
   // ⚠️ Wilden Den 三材（2026-12-02）：mud/coarse_dirt/绿架构原木全进背包 → 175 → 178。
   // ⚠️ 神秘祭坛栅栏（2026-12-02）：dark_oak_fence 进背包 → 178 → 179。
   // ⚠️ 树篱迷宫（2026-12-03）：stone_brick_step + acacia_fence 都进背包 → 179 → 181。
-  assertEqual(names.length, 181, '191 - 4 - 6 = 181');
-  assertEqual(new Set(names).size, 181, '无重复');
+  // ⚠️ 铺轨只留一个物品（v3.75，2026-12-04）：`sand_train_track_corner` 进
+  //    HIDDEN_FROM_INVENTORY（→ 7 项）⇒ **方块数不变（仍 191）、物品数 181 → 180**
+  //    （这是本文件唯一一次「registry 不动而物品数变」：藏清单不改注册序）。
+  assertEqual(names.length, 180, '191 - 4 - 7 = 180');
+  assertEqual(new Set(names).size, 180, '无重复');
   for (const bad of NON_PLACEABLE_ITEMS) {
     assertFalse(names.includes(bad), `${bad} 不应在物品集合内`);
   }
@@ -227,7 +234,7 @@ test('buildItemNames: 前 HOTBAR_SIZE 项 = HOTBAR_ITEMS（快捷栏顺序冻结
 test('buildItemNames: 第 HOTBAR_SIZE+1 项起按注册顺序补全且不再重复前置项', () => {
   const names = buildItemNames(makeRegistry());
   const rest = names.slice(HOTBAR_SIZE);
-  assertEqual(rest.length, 172, '181 - 9');
+  assertEqual(rest.length, 171, '180 - 9');
   const reg = makeRegistry();
   const registered = reg.all().map((e) => e.name)
     .filter((n) => !NON_PLACEABLE_ITEMS.includes(n)
@@ -252,7 +259,7 @@ test('buildItemNames: 确定性——两次构建逐项一致（红线 2：无�
 
 // --- 创造模式无限背包填充 ---
 
-test('createCreativeInventory: 181 槽全部非空且 count=DEFAULT_INVENTORY_COUNT', () => {
+test('createCreativeInventory: 180 槽全部非空且 count=DEFAULT_INVENTORY_COUNT', () => {
   const inv = createCreativeInventory(makeRegistry());
   const filled = inv.slots.filter((s) => !s.isEmpty());
   // ⚠️ M9：物品集合 118 → 116（创造台两项移出）→ 填充槽数随之变，首个空槽 = 下标 116
@@ -264,12 +271,13 @@ test('createCreativeInventory: 181 槽全部非空且 count=DEFAULT_INVENTORY_CO
   // ⚠️ Wilden Den 三材（2026-12-02）：175 → 178
   // ⚠️ 神秘祭坛栅栏（2026-12-02）：178 → 179
   // ⚠️ 树篱迷宫（2026-12-03）：179 → 181
-  assertEqual(filled.length, 181, '物品集合全量入包');
+  // ⚠️ 铺轨只留一个物品（v3.75，2026-12-04）：弯轨进 HIDDEN → 181 → 180
+  assertEqual(filled.length, 180, '物品集合全量入包');
   for (const s of filled) assertEqual(s.count, DEFAULT_INVENTORY_COUNT, `${s.item} count=1500`);
-  // 剩余槽位保持空（未来生存 Epic 的掉落/拾取可用）；首个空槽 = 下标 181
-  assertTrue(inv.slots[181].isEmpty());
+  // 剩余槽位保持空（未来生存 Epic 的掉落/拾取可用）；首个空槽 = 下标 180
+  assertTrue(inv.slots[180].isEmpty());
   assertEqual(inv.slots.length, 1000);
-  // 不入包的 6 项（= HIDDEN_FROM_INVENTORY 全量）
+  // 不入包的 7 项（= HIDDEN_FROM_INVENTORY 全量）
   for (const n of HIDDEN_FROM_INVENTORY) {
     assertFalse(inv.slots.some((s) => s.item === n), `${n} 不入包`);
   }
