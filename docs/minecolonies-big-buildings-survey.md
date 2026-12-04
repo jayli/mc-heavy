@@ -518,7 +518,7 @@ node tools/minecolonies-big-buildings-probe.mjs --ascii original/infrastructure/
 | `structurize:blocksubstitution` | 1 | — | **丢弃**（y=10 塔顶占位，不影响形态） |
 
 **产物 4848 格 / 2809 列 / palette 12 种**。
-`BLOCKS.length` **189 → 191**（末尾追加 2 项，`fingerprintOfPrefix(189) = bc34eb54` 必须不变）。
+`BLOCKS.length` **189 → 191**（末尾追加 2 项，`fingerprintOfPrefix(189) = 6fd0bc24` 必须不变）。
 
 ⚠️ **两个新方块都零新几何、零新贴图**：
 - `stone_brick_step` → `geometry:"cobblestone_step"`（照 `end_stone_brick_step` 手法）+ 贴图指 `Stone_Bricks`（已有）
