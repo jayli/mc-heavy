@@ -31,8 +31,8 @@
 ### 默认：最小充分集（绝大多数改动走这条）
 
 1. `npm run check` —— **每次改动都跑**（实测 **5.4~6.1s**：arch + data + lint）；
-2. `npm run test:unit` —— 改了纯函数 / 协议 / 数据模型才跑（实测 **≈6.5min**：160 文件 / 3182 例，
-   import 215ms + 执行 391s，2026-12-04 本机实测；无浏览器）。⚠️ runner **只在跑完后打汇总**，
+2. `npm run test:unit` —— 改了纯函数 / 协议 / 数据模型才跑（实测 **≈6.5~7min**：160 文件 / 3182 例，
+   同日两次实测 import 215ms + 执行 391s / 231ms + 416s；无浏览器）。⚠️ runner **只在跑完后打汇总**，
    中途零输出是正常的 —— 别据此判「卡住」，按 7 分钟量级用 `run_in_background` 等终态通知；
 3. **只跑消费本改动的 spec**。选法：`grep` 出哪些 `tests/*.spec.mjs` import 了被改模块（或经
    `game.js` 装配段消费它），再加上与它共享装配段的邻居 spec。单跑：
@@ -68,7 +68,7 @@ npm run test:fast     # check + Node 轻档 + 浏览器轻档单测
    `check-*.mjs` / `src/tests/index.html` 注册 / 方块注册序 / `resource-url.js` ——
    这类改动的消费方是**全部** spec，最小集在结构上不成立。
 
-`npm test` = `node tools/run-unit-node.mjs --all`（轻档 160 文件 / 3182 例执行期实测 **391s**，
+`npm test` = `node tools/run-unit-node.mjs --all`（轻档 160 文件 / 3182 例执行期实测 **391~416s**，
 再加 6 个重 GEN 文件的 **217.7s**）
 + **全部 134 个 spec**（含慢档，`harness-slow` 自设 700s 窗口；`tests/tmp-*.spec.mjs` 的
 91 个一次性探针被 `testIgnore` 排除，不进正式门）。
