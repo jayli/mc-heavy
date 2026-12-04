@@ -2929,3 +2929,36 @@ vanilla 的草/蕨是**灰度图 + 运行时 biome tint**，而 poppy/dandelion 
 写 BFS 判据时断言 `(0,±4)` 可达 ⇒ 假红。实测中心喷泉 5×5 底座在本地 `[−2,2]`，
 **半径 3 是通道（21 格可达外环）、半径 4 是叶墙**。
 ⇒ 又一次「断言描述想象中的世界」。**先在真实数据上打印再写断言**。
+
+### ☠️ DESERT 地标必须显式避开「阶段 1 地形整形」地标（雪原/冰封山/平地/海岛）
+
+自审实测：seed 88888 的迷宫原址 `(66,−545)` 落在**冰封山**内 **1325 格**
+（中心 `(49,−495)`）。冰封山在**阶段 1** 重写地表（`snow_grass`），迷宫在阶段 2.98；
+产物后写胜，但**产物未覆盖的格**（通道上方、塔旁空隙）留下 `snow_grass`/`snow_leaves`
+⇒ 实测 **14 格外来物**（`ny=2` 通道层与 `ny=9`）。
+
+**为什么妖巢/祭坛没这个问题**：它们的 `fixedBlockerAt` 同样没拦这四类，
+但 **FOREST biome 与雪原/冰封山天然互斥**；**DESERT 与冰封山不互斥** ⇒ 本座必须显式拦。
+
+**正解**：锚点层加 `terraformBlockerAt`，用 `landmarks.js` 的**导出权威**
+（`getFrozenMountainCenterInRegion` / `getPlainLandCenterInRegion` / `getIslandCenterInRegion`
++ 各自 `is*Valid` 门 + `getRegionSeededCenter`）重建中心，再交给真实 `get*Info` 判 zone。
+☠️ **不能 import `structure-layout.js`**：它已 import 锚点模块 ⇒ 循环依赖。
+
+**连带**：拒掉原址后 seed 88888 移到 `(290,−553)`，冻结表要重测。
+
+### ☠️ 撒布剔除只判「中心在占地内」会漏「足迹探进来」
+
+同一 seed 的 `uglyHouse` 中心在本地 `(23,−34)`（**占地外**，中心判据放行），
+但它的 `fp.real` z 半宽 10 ⇒ 伸进 `−26` 的占地，写出 `iron` 等 **66 格**。
+
+**正解**：用 `SCATTER_FOOTPRINT[type].real`（真实包围盒）与占地做 AABB 相交判，
+而不是只判候选中心。⚠️ `halfX/halfZ` 是保守外接，判「探进来」要用 `real`。
+
+### ☠️ 树冠守卫「只拦顶以上的叶」对平面结构不够
+
+妖巢/祭坛的 `wdVegSetter`/`msVegSetter` 拦的是「占地内 + **结构顶以上**的叶」——
+它们是塔/围栏，外来叶只可能落在顶上。迷宫是**平面结构**（墙仅 4 格高、通道露天），
+外来物落在 `ny=2` 的**通道层**⇒ 必须拦**整个占地 AABB 内的任何 y**。
+且 `snow_grass` 不匹配 `/leaves/` ⇒ 只守叶 id 集合抓不到它，要按**名字集合**拦
+（叶/干/雪草/仙人掌/枯枝）。
