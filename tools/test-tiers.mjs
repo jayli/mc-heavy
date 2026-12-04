@@ -267,6 +267,7 @@ export const UNIT_NODE_SAFE = [
   // 树篱迷宫产物契约 + 可玩性 BFS：loadStructure 走 fetch，unit-node-shim 已装 file:// 垫片
   'test-hedge-maze-contract.js',
   'test-hedge-maze-walk.js',
+  'test-hedge-maze-gen.js',
   'test-structure-json.js', 'test-structure-layout.js', 'test-sun-shade.js', 'test-tarn-altar.js',
   'test-tarn-terrain.js', 'test-tarn-zone-gen.js', 'test-tarn-zone.js', 'test-terrain.js',
   'test-tnt-chain.js', 'test-turret-top-bake.js', 'test-vegetation-leaves.js', 'test-vegetation.js',
