@@ -262,6 +262,12 @@ export const FACES_DATA = {
   // MC 原版栅栏就是采样对应木板贴图（fence_side/fence_post 模型均引 planks），
   // 且实测本仓 dark_planks.png 与上游 dark_oak_planks.png 逐字节相同 ⇒ 零新美术。
   dark_oak_fence: 'dark_planks',
+  // 树篱迷宫（MineColonies hedgemaze，2026-12-03）—— spec §3.5 / §3.8。
+  // ☠️ **零新美术**：两张 tile 都已在图集（实测顶面均色 Stone_Bricks [122,122,122] /
+  //   Acacia_Planks [169,92,51]）。MC 原版 stone_brick_stairs 采样 stone_bricks 贴图，
+  //   acacia_fence 采样 acacia_planks（fence_post/fence_side 模型均引 planks）。
+  stone_brick_step: 'Stone_Bricks',
+  acacia_fence: 'Acacia_Planks',
 };
 
 /**

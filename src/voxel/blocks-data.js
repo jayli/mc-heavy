@@ -383,4 +383,13 @@ export const BLOCKS = [
   //   设 4 会让放置期写低 2 位 ⇒ 与掩码两套口径打架。
   // ☠️ **非 box 几何必须显式 opaque:false**（否则面剔除/AO/blocklight/LOS 四项后果）。
   {"name":"dark_oak_fence","solid":true,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"fence"},
+  // 树篱迷宫（MineColonies hedgemaze，2026-12-03）的台阶与栅栏 —— spec §3.5。
+  // 来源：MineColonies (ldtteam/minecolonies, GPL-3.0)
+  // ☠️ **零新几何、零新贴图**：台阶复用 cobblestone_step 模板（照 end_stone_brick_step），
+  //   栅栏复用 fence 模板（照 dark_oak_fence）；贴图分别指既有 Stone_Bricks / Acacia_Planks。
+  // ☠️ **非 box 几何必须显式 opaque:false**（否则面剔除/AO/blocklight/炮塔 LOS 四项后果）。
+  // ☠️ **栅栏 orientationModes 必须 0**：形态由 meta 的 bit2~5 连接掩码表达（FENCE_CONN），
+  //   设 4 会让放置期写低 2 位 ⇒ 与掩码两套口径打架。
+  {"name":"stone_brick_step","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step"},
+  {"name":"acacia_fence","solid":true,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"fence"},
 ];

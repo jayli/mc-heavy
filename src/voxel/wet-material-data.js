@@ -291,6 +291,10 @@ export const WET_CLASS_DATA = Object.freeze({
   stripped_green_archwood_log: WET_CLASS.WOOD,
   // 栅栏（神秘祭坛，2026-12-02）：深色橡木 ⇒ WOOD，同 dark_planks。
   dark_oak_fence: WET_CLASS.WOOD,
+  // 树篱迷宫（MineColonies hedgemaze，2026-12-03）：石砖台阶 ⇒ STONE（同 end_stone_brick_step），
+  // 金合欢栅栏 ⇒ WOOD（同 dark_oak_fence）。
+  stone_brick_step: WET_CLASS.STONE,
+  acacia_fence: WET_CLASS.WOOD,
 });
 
 /**
