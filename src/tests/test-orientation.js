@@ -42,10 +42,10 @@ test('orientation: nextOrientation 非法输入回落 EAST（mc-lite `(current||
 
 // --- 门控集合：复用 orientationModesTable，不新增字段 ---
 
-test('orientation: 门控集合 = mc-heavy 51 项启用 / 138 项不参与旋转', () => {
+test('orientation: 门控集合 = mc-heavy 52 项启用 / 139 项不参与旋转', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 189);   // 179 + 3 档云杉变体叶（2026-11-29）+ 3 飞地植被（2026-12-02）+ 3 Wilden Den（2026-12-02）+ 1 神秘祭坛栅栏（2026-12-02）
+  assertEqual(all.length, 191);   // 179 + 3 档云杉变体叶（2026-11-29）+ 3 飞地植被（2026-12-02）+ 3 Wilden Den（2026-12-02）+ 1 神秘祭坛栅栏（2026-12-02）+ 2 树篱迷宫（2026-12-03）
   const enabled = all.filter((b) => reg.orientationModesTable[b.id] > 0);
   const disabled = all.filter((b) => reg.orientationModesTable[b.id] === 0);
   // ⚠️ 2026-11-04：realistic_oak_leaves（orientationModes=4）已删除 → 42 → 41。
@@ -60,7 +60,7 @@ test('orientation: 门控集合 = mc-heavy 51 项启用 / 138 项不参与旋转
   //    ⇒ 启用 46 → 51，不参与 113 → 128。
   //    火把/梯子虽然也有朝向，但走 **meta 手写**（由命中面法线定）而不是 orientationModes，
   //    故它们 orientationModes=0（语义见 blocks-data.js 的 native_ 注释）。
-  assertEqual(enabled.length, 51, '启用朝向的方块数（既有 46 + native_ 5 个有正面的方块）');
+  assertEqual(enabled.length, 52, '启用朝向的方块数（既有 46 + native_ 5 个有正面的方块 + 1 石砖台阶）');
   // ⚠️ 飞地植被（2026-12-02）：fern/poppy/dandelion 三项都是 orientationModes=0
   //    （照既有 native_sapling_* / native_brown_mushroom 口径：cross 植物不由玩家朝向派生）
   //    ⇒ 启用 51 不变，不参与 131 → 134。
@@ -69,7 +69,9 @@ test('orientation: 门控集合 = mc-heavy 51 项启用 / 138 项不参与旋转
   // ⚠️ 神秘祭坛栅栏（2026-12-02）：dark_oak_fence 形态由 **meta bit2~5 连接掩码**表达
   //    （FENCE_CONN），**不走 orient** ⇒ orientationModes 必须 0。
   //    ⇒ 启用 51 不变，不参与 137 → 138。
-  assertEqual(disabled.length, 138, '恒 EAST 的方块数（既有 113 + native_ 18：15 + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den + 1 栅栏）');
+  // ⚠️ 树篱迷宫（2026-12-03）：stone_brick_step **启用** 4 朝向（facing→orient）⇒ 启用 51 → 52；
+  //    acacia_fence 形态由 meta bit2~5 掩码表达 ⇒ orientationModes=0 ⇒ 不参与 138 → 139。
+  assertEqual(disabled.length, 139, '恒 EAST 的方块数（既有 113 + native_ 18：15 + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den + 1 栅栏 + 1 金合欢栅栏）');
   // 抽查：chest 启用、stone 不参与旋转、M2-7 新增的两个 sky 方块不参与旋转
   assertTrue(reg.orientationModesTable[reg.idOf('chest')] > 0, 'chest 启用朝向');
   assertEqual(reg.orientationModesTable[reg.idOf('stone')], 0, 'stone 不参与旋转');

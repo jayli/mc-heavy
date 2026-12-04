@@ -131,10 +131,10 @@ test('DEFAULT_INVENTORY_COUNT = 1500（对齐 mc-lite GameConfig）', () => {
 
 // --- BlockRegistry.all()：遍历接口（§4.1 v1.16 补记，冷路径专用） ---
 
-test('registry.all(): 按注册顺序返回 189 条 {id,name}，与 idOf/nameOf 一致', () => {
+test('registry.all(): 按注册顺序返回 191 条 {id,name}，与 idOf/nameOf 一致', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 189);  // 126 + 巨树 8 + 金字塔 2 + 浅水高台 2（dark_grass/light_grass）− 已删 realistic_oak_leaves + 飞地植被 3（fern/poppy/dandelion）+ Wilden Den 3（mud/coarse_dirt/绿架构原木）+ 神秘祭坛栅栏 1（dark_oak_fence）
+  assertEqual(all.length, 191);  // 126 + 巨树 8 + 金字塔 2 + 浅水高台 2（dark_grass/light_grass）− 已删 realistic_oak_leaves + 飞地植被 3（fern/poppy/dandelion）+ Wilden Den 3（mud/coarse_dirt/绿架构原木）+ 神秘祭坛栅栏 1（dark_oak_fence）+ 树篱迷宫 2（stone_brick_step/acacia_fence）
                                   // + 中世纪船 2（planks_step_updown/half_block_updown）
                                   // + 废弃堡垒 15（9 整块/柱 + 4 台阶 + 2 半砖，2026-11-10）
                                   // + 矮草丛 1（bush_grass，2026-11-17）
@@ -180,7 +180,7 @@ test('HIDDEN_FROM_INVENTORY = chimney + 三个床方块 + 创造台两项（6 �
   }
 });
 
-test('buildItemNames: 179 项（189 - 4 功能性 - 6 可放置但不进背包）', () => {
+test('buildItemNames: 181 项（191 - 4 功能性 - 6 可放置但不进背包）', () => {
   const names = buildItemNames(makeRegistry());
   // ⚠️ M9：HIDDEN_FROM_INVENTORY 4 → 6（追加创造台两项）→ 物品集合 118 → 116。
   // 巨树景观：registry 126 → 134、HIDDEN 6 → 14（8 个 giant_* 全部不进背包）→ 仍是 116。
@@ -200,8 +200,9 @@ test('buildItemNames: 179 项（189 - 4 功能性 - 6 可放置但不进背包�
   // ⚠️ 飞地植被三件套（2026-12-02）：fern/poppy/dandelion 全进背包 → 172 → 175。
   // ⚠️ Wilden Den 三材（2026-12-02）：mud/coarse_dirt/绿架构原木全进背包 → 175 → 178。
   // ⚠️ 神秘祭坛栅栏（2026-12-02）：dark_oak_fence 进背包 → 178 → 179。
-  assertEqual(names.length, 179, '189 - 4 - 6 = 179');
-  assertEqual(new Set(names).size, 179, '无重复');
+  // ⚠️ 树篱迷宫（2026-12-03）：stone_brick_step + acacia_fence 都进背包 → 179 → 181。
+  assertEqual(names.length, 181, '191 - 4 - 6 = 181');
+  assertEqual(new Set(names).size, 181, '无重复');
   for (const bad of NON_PLACEABLE_ITEMS) {
     assertFalse(names.includes(bad), `${bad} 不应在物品集合内`);
   }
@@ -226,7 +227,7 @@ test('buildItemNames: 前 HOTBAR_SIZE 项 = HOTBAR_ITEMS（快捷栏顺序冻结
 test('buildItemNames: 第 HOTBAR_SIZE+1 项起按注册顺序补全且不再重复前置项', () => {
   const names = buildItemNames(makeRegistry());
   const rest = names.slice(HOTBAR_SIZE);
-  assertEqual(rest.length, 170, '179 - 9');
+  assertEqual(rest.length, 172, '181 - 9');
   const reg = makeRegistry();
   const registered = reg.all().map((e) => e.name)
     .filter((n) => !NON_PLACEABLE_ITEMS.includes(n)
@@ -251,7 +252,7 @@ test('buildItemNames: 确定性——两次构建逐项一致（红线 2：无�
 
 // --- 创造模式无限背包填充 ---
 
-test('createCreativeInventory: 179 槽全部非空且 count=DEFAULT_INVENTORY_COUNT', () => {
+test('createCreativeInventory: 181 槽全部非空且 count=DEFAULT_INVENTORY_COUNT', () => {
   const inv = createCreativeInventory(makeRegistry());
   const filled = inv.slots.filter((s) => !s.isEmpty());
   // ⚠️ M9：物品集合 118 → 116（创造台两项移出）→ 填充槽数随之变，首个空槽 = 下标 116
@@ -262,10 +263,11 @@ test('createCreativeInventory: 179 槽全部非空且 count=DEFAULT_INVENTORY_CO
   // ⚠️ native_ 20 项（批次一）：149 → 169；+3 云杉变体叶 → 172；+3 飞地植被 → 175
   // ⚠️ Wilden Den 三材（2026-12-02）：175 → 178
   // ⚠️ 神秘祭坛栅栏（2026-12-02）：178 → 179
-  assertEqual(filled.length, 179, '物品集合全量入包');
+  // ⚠️ 树篱迷宫（2026-12-03）：179 → 181
+  assertEqual(filled.length, 181, '物品集合全量入包');
   for (const s of filled) assertEqual(s.count, DEFAULT_INVENTORY_COUNT, `${s.item} count=1500`);
-  // 剩余槽位保持空（未来生存 Epic 的掉落/拾取可用）；首个空槽 = 下标 179
-  assertTrue(inv.slots[179].isEmpty());
+  // 剩余槽位保持空（未来生存 Epic 的掉落/拾取可用）；首个空槽 = 下标 181
+  assertTrue(inv.slots[181].isEmpty());
   assertEqual(inv.slots.length, 1000);
   // 不入包的 6 项（= HIDDEN_FROM_INVENTORY 全量）
   for (const n of HIDDEN_FROM_INVENTORY) {
