@@ -6,7 +6,7 @@
 > **上游体量**：`src/main/java` **299 文件 / 58379 行** + `src/test` **141 文件 / 18964 行**（137 个 `*Test`）
 > **本仓核对基线**：`40a25ac`（2026-12-04），`blocks-data.js` **191** 方块 / `assets/structures` **79** 个结构 JSON + 11 个 meta
 > **许可**：**LGPL 2.1**（`LICENSE`）—— 比本仓已用的 MIT / GPL 素材更宽松，代码可移植，需保留声明
-> **姊妹报告**：[`minejs`](minejs-migration-survey.md) · [`minicraft`](minicraft-migration-survey.md) ·
+> **姊妹报告**：[`minejs`](minejs-migration-survey.md) ·
 > [`minecolonies`](minecolonies-migration-survey.md) · [`valhelsia7`](valhelsia7-migration-survey.md)
 > **本仓现有矿车规格**：[`2026-09-30-minecart-design.md`](superpowers/specs/2026-09-30-minecart-design.md)（v1.x 已交付）
 
