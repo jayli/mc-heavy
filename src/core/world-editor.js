@@ -5,6 +5,8 @@
 // Worker 同构无关：本模块只在主线程运行（依赖 Scheduler），不得被 Worker import。
 import { WORLD_MIN_Y, WORLD_MAX_Y, columnKey } from '../voxel/constants.js';
 import { unsupportedNeighbors } from '../voxel/block-support.js';
+import { isTrackBlock } from '../entities/minecarts/minecart-config.js';
+import { RAIL_DIRS, deriveShape, shapeOfMeta, railWriteFor } from '../voxel/rail-shape.js';
 
 /**
  * 支撑传播的递归上限。
@@ -82,6 +84,9 @@ export class WorldEditor {
     // 支撑传播（批次二）：挖掉支撑后邻居的火把/梯子/植物必须掉落。
     // ⚠️ **必须在 remesh 之前**：否则掉落的格不进本次 affected ⇒ 画面上火把悬空到下一次重网格。
     this._propagateSupport(x, y, z, report, 0);
+    // 轨道连接传播（2026-12-04）：铺/挖轨道后邻居自动接上。
+    // ⚠️ 同样必须在 remesh 之前（同上一条理由）。
+    this._propagateRailShape(x, y, z, id, report);
     this.scheduler.remeshSections(report.affected, { fastPath });
     this._emit(changes);
     return report;
@@ -115,6 +120,100 @@ export class WorldEditor {
       if (!report.changedColumns.includes(key)) report.changedColumns.push(key);
       this._propagateSupport(cell.x, cell.y, cell.z, report, depth + 1);
     }
+  }
+
+  /**
+   * 轨道连接传播（2026-12-04）—— 铺/挖轨道后自动处理邻居连接性。
+   *
+   * 设计稿：docs/superpowers/specs/2026-12-04-rail-attach-simplified-design.md §3
+   *
+   * **用户的两条规则**：
+   *   ① 在一节轨道旁放另一节，要自动确保能链接上；
+   *   ② **已经连接到其他轨道上的，不再改变它的贴图**。
+   *
+   * ☠️ **规则②的判据是「除本次变更格之外还有没有别的轨道邻居」**，
+   *   不是「它的 shape 是不是默认值」—— 孤立的 NS 轨恰好也是默认档，
+   *   用后者判会漏掉「NS 孤立轨在南北向被接上」。
+   *
+   * ☠️ **挖除时规则②不适用**：连接已经断了，必须重算（与放置**不对称**）。
+   *   否则挖掉中间一节后两端还指着断口。
+   *
+   * ☠️ **一层，不递归**：shape 只依赖邻居的**存在性**不依赖邻居的 shape
+   *   ⇒ 改 Q 不会引发 Q 的邻居再变。这与 `_propagateSupport`（支撑失效会连锁掉落，
+   *   必须递归 + SUPPORT_MAX_DEPTH）**本质不同**，不要照搬它的递归结构。
+   *
+   * ⚠️ **只写 meta / 必要时换 id**（直轨↔转角是两个方块名），走 world.setBlock
+   *   ⇒ 天然进 edits + version bump + affected，不新造持久化路径。
+   *
+   * @param {number} x @param {number} y @param {number} z 刚变更的格
+   * @param {number} newId 变更后的方块 id（0 = 挖除）
+   * @param {EditReport} report 累积进同一份报告
+   */
+  _propagateRailShape(x, y, z, newId, report) {
+    const reg = this.world.registry;
+    const isRail = (id) => isTrackBlock(id, reg);
+    const nowRail = isRail(newId);
+
+    // 本次变更格自身是轨道 ⇒ 先定它自己的 shape（规则①）。
+    // ⚠️ 放在邻居循环**之前**：邻居的「是否已连接」判定要把本格算进去。
+    if (nowRail) {
+      const dirs = this._railNeighborDirs(x, y, z);
+      const cur = shapeOfMeta(this.world.getBlockMeta(x, y, z));
+      const shape = deriveShape(dirs, cur);
+      this._writeRailShape(x, y, z, shape, report);
+    }
+
+    // 四邻：逐格处理
+    for (const d of RAIL_DIRS) {
+      const nx = x + d.dx, nz = z + d.dz;
+      const cell = this.world.readCell(nx, y, nz);
+      if (!cell.column || !isRail(cell.id)) continue;
+      const neighborDirs = this._railNeighborDirs(nx, y, nz);
+      let shape;
+      if (nowRail) {
+        // 放置：规则② —— 除本格之外还有别的轨道邻居 ⇒ 已连接，不动。
+        const others = neighborDirs.filter((k) => {
+          const dd = RAIL_DIRS.find((v) => v.key === k);
+          return !(nx + dd.dx === x && nz + dd.dz === z);
+        });
+        if (others.length > 0) continue;
+        shape = deriveShape(neighborDirs, shapeOfMeta(cell.meta));
+      } else {
+        // 挖除：连接已断，全量重算（规则②不适用）。
+        shape = deriveShape(neighborDirs, shapeOfMeta(cell.meta));
+      }
+      this._writeRailShape(nx, y, nz, shape, report);
+    }
+  }
+
+  /** 该格四邻中是轨道的方向键集合。 */
+  _railNeighborDirs(x, y, z) {
+    const reg = this.world.registry;
+    const out = [];
+    for (const d of RAIL_DIRS) {
+      const cell = this.world.readCell(x + d.dx, y, z + d.dz);
+      if (cell.column && isTrackBlock(cell.id, reg)) out.push(d.key);
+    }
+    return out;
+  }
+
+  /**
+   * 写一格的 shape（必要时换方块名：直轨↔转角）。
+   * no-change 时**零写入**（否则每次铺轨都会把已正确的邻居再写一遍 ⇒ 多余 remesh）。
+   */
+  _writeRailShape(x, y, z, shape, report) {
+    const w = railWriteFor(shape, 0);
+    const id = this.world.registry.idOf(w.name);
+    const cell = this.world.readCell(x, y, z);
+    if (!cell.column) return;
+    if (cell.id === id && cell.meta === w.meta) return;   // no-change
+    const write = this.world.setBlock(x, y, z, id, w.meta);
+    report.changes.push({
+      x, y, z, oldId: cell.id, oldMeta: cell.meta, newId: id, newMeta: w.meta,
+    });
+    report.affected.push(...write.affected);
+    const key = columnKey(Math.floor(x / 16), Math.floor(z / 16));
+    if (!report.changedColumns.includes(key)) report.changedColumns.push(key);
   }
 
   /**
@@ -153,6 +252,8 @@ export class WorldEditor {
     // 支撑传播（批次二）：批量破坏（MAG7 / TNT）与单块挖放**同口径**。
     // 逐变更格传播；递归有界，且 unsupportedNeighbors 对已清空的格返回空 ⇒ 不会重复删。
     for (const c of report.changes) this._propagateSupport(c.x, c.y, c.z, report, 0);
+    // 轨道连接传播：与单块挖放**同口径**（否则 TNT 炸轨不重算 ⇒ 静默不一致）。
+    for (const c of report.changes) this._propagateRailShape(c.x, c.y, c.z, c.newId, report);
     for (const key of new Set(report.affected.map(({ cx, cz }) => columnKey(cx, cz)))) {
       const [cx, cz] = key.split(',').map(Number);
       this.scheduler.enqueueLight(cx, cz);

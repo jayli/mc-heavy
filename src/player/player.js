@@ -1321,12 +1321,12 @@ export class Player {
     if (this._selectedPlaceable) {
       const hit = this.target.blockPos;
       if (hit) {
-        // 矿车是单格实体 → origin 用 prevPos（命中面的相邻空气格）；
-        // 多格结构（巢穴/炮塔）→ blockPos（结构最低层落在命中格）。
+        // 矿车（2026-12-04 口径变更）：轨道现在是**贴在支撑方块顶面的零厚度薄片**，
+        // 车与轨道**同格** ⇒ origin 用**命中格本身**（blockPos），不再用 prevPos。
+        // ☠️ 用 prevPos 会落到轨道格**再往前一格**（那里没轨道）⇒ place 恒拒 no-track。
+        // 多格结构（巢穴/炮塔）仍用 blockPos（结构最低层落在命中格）。
         // ⚠️ 两条放置路径（本分支与背包分流）的 origin 语义必须一致。
-        // ⚠️ prevPos 可能为 null（射线起点就在方块内的极端情况）—— 判空后再调。
-        const origin = this._selectedPlaceable === MINECART_ITEM
-          ? this.target.prevPos : hit;
+        const origin = hit;
         if (origin) this._placeSpecialSwing(this._selectedPlaceable, [origin[0], origin[1], origin[2]]);
       }
       // 成功或失败都不回落到背包槽 —— 选中态期间玩家意图明确是放巢穴，不是放石头
@@ -1346,12 +1346,11 @@ export class Player {
       // 多格结构（巢穴/炮塔）：origin = **命中方块所在格**（`blockPos`），不是 `prevPos`：
       // 结构最低层要落在玩家脚下的地面上（mc-lite `generateBlocks` 的 `y + block.y - 1`
       // 同口径）。用 prevPos 会让结构悬空一格（最低层落在 prevPos+1）。
-      // 矿车是单格实体 → origin 用 prevPos（命中面的相邻空气格，设计文档 §4.1）。
+      // 矿车（2026-12-04）：轨道是贴顶面薄片、车与轨道同格 ⇒ **也用 blockPos**。
       // ⚠️ 两条放置路径（本分支与 selectPlaceable 测试 API）的 origin 语义必须一致。
       const hit = this.target.blockPos;
       if (hit) {
-        // ⚠️ prevPos 可能为 null（射线起点就在方块内的极端情况）—— 判空后再调。
-        const origin = slot.item === MINECART_ITEM ? this.target.prevPos : hit;
+        const origin = hit;
         if (origin) this._placeSpecialSwing(slot.item, [origin[0], origin[1], origin[2]]);
       }
       return; // 分流后不回落到单格放置
@@ -1565,10 +1564,10 @@ export class Player {
       }
       return true;
     }
-    // 矿车分支。⚠️ **origin 语义与巢穴/炮塔不同**：矿车是**单格实体**，放在
-    // `target.prevPos`（命中面的相邻空气格）—— 玩家准心对着铁轨顶面时 prevPos 正是
-    // 铁轨上方的空气格（设计文档 §4.1）。调用方传入的 origin 由 placeBlock 决定：
-    // 见 `placeBlock()` 的 origin 分流（矿车用 prevPos，其余用 blockPos）。
+    // 矿车分支。⚠️ **2026-12-04 口径变更**：轨道是贴在支撑方块顶面的零厚度薄片，
+    // 车与轨道**同格** ⇒ origin 是**命中的轨道格本身**（blockPos）。
+    // 旧口径用 `target.prevPos`（轨道上方空气格），已作废 —— 那会落到轨道再往前一格。
+    // 调用方传入的 origin 由 placeBlock 决定（矿车与结构现在均用 blockPos）。
     if (id === MINECART_ITEM) {
       if (!this.minecarts) return false;
       const result = this.minecarts.place({ cell: origin });

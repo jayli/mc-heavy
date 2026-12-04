@@ -63,11 +63,15 @@ async function layTrackNearPlayer(page, length = 8) {
         }
         // ⚠️ 地面必须实心（排除水面：water 非空气但 solid=false，轨道不能铺在水面上）
         if (groundY === null || !g.world.isSolid(ox, groundY, oz)) continue;
-        // 轨道层（groundY+1）与其上方一格必须全空
+        // 轨道层（groundY+1）与其上方一格必须全空，
+        // ☠️ **且每一格的 groundY 层都必须实心**（2026-12-04）：轨道现在是
+        //   solid:false 薄片，下方无支撑时 place 会拒（no-support）、玩家也会穿过去掉下来。
+        //   旧口径只查「轨道层空气」，选到过悬空 spot（实测轨道 y=18 而地面 y=15）。
         let clear = true;
         for (let i = 0; i < len && clear; i++) {
           const x = ox + i;
           if (!g.world.hasColumn(Math.floor(x / 16), Math.floor(oz / 16))) { clear = false; break; }
+          if (!g.world.isSolid(x, groundY, oz)) clear = false;
           if (g.world.getBlockId(x, groundY + 1, oz) !== 0) clear = false;
           if (g.world.getBlockId(x, groundY + 2, oz) !== 0) clear = false;
         }
@@ -75,7 +79,9 @@ async function layTrackNearPlayer(page, length = 8) {
         for (let i = 0; i < len; i++) {
           g.editor.setBlock({ x: ox + i, y: groundY + 1, z: oz, id: trackId, meta: 0 });
         }
-        return { cell: [ox + 1, groundY + 2, oz], trackY: groundY + 1 };
+        // ☠️ 2026-12-04 口径变更：轨道是贴顶面薄片、**车与轨道同格**
+        //   ⇒ cell 的 y 就是轨道层 groundY+1（旧口径是 groundY+2）。
+        return { cell: [ox + 1, groundY + 1, oz], trackY: groundY + 1 };
       }
     }
     return null;
@@ -91,9 +97,11 @@ test('放置：背包选中 mine_cart 右键 → 矿车实体出现并被渲染'
     // 走背包选中路径（M7 教训：不能只测 selectPlaceable API）
     const slotIdx = g.player.inventory.slots.findIndex((s) => s.item === 'mine_cart');
     g.player.inventory.selectSlot(slotIdx);
+    // ☠️ 2026-12-04 口径变更：轨道是贴顶面薄片、车与轨道同格
+    //   ⇒ 准心命中的**就是轨道格**（blockPos = cell），不再是一个更低的格。
     g.player.target = {
-      hit: true, blockPos: [cell[0], cell[1] - 1, cell[2]],
-      prevPos: cell, dist: 2, normal: [0, 1, 0],
+      hit: true, blockPos: cell,
+      prevPos: [cell[0], cell[1] + 1, cell[2]], dist: 2, normal: [0, 1, 0],
     };
     g.player.placeBlock();
     const cars = g.minecarts.cars();
@@ -436,6 +444,7 @@ test('乘坐穿低矮隧道：障碍检测阻止玩家被埋进实心块', async
         for (let i = 0; i < 8 && clear; i++) {
           const x = ox + i;
           if (!g.world.hasColumn(Math.floor(x / 16), Math.floor(oz / 16))) { clear = false; break; }
+          if (!g.world.isSolid(x, groundY, oz)) clear = false;   // 轨道支撑（同上）
           // 轨道层 + 上方 3 格净空（玩家高 1.8 站在车顶上需要）
           for (let dy = 1; dy <= 4; dy++) {
             if (g.world.getBlockId(x, groundY + dy, oz) !== 0) clear = false;
@@ -446,14 +455,16 @@ test('乘坐穿低矮隧道：障碍检测阻止玩家被埋进实心块', async
     }
     if (!spot) return { skipped: true };
     const { ox, oz, groundY } = spot;
-    const cartY = groundY + 2;
+    // ☠️ 2026-12-04：车与轨道同格 ⇒ cartY = groundY+1（旧口径 +2）
+    const cartY = groundY + 1;
     // 铺 8 格轨
     for (let i = 0; i < 8; i++) {
       g.editor.setBlock({ x: ox + i, y: groundY + 1, z: oz, id: trackId, meta: 0 });
     }
-    // 天花板只盖隧道内部（i=2..7），高度 = groundY+3 —— 玩家身体跨 +2~+4.7，必被挡
+    // 天花板只盖隧道内部（i=2..7），高度 = groundY+2 —— 车在 +1、玩家脚底 +1.9、
+    // 身体跨 +1.9~+3.7 ⇒ 必被 +2 的天花板挡（口径随 cartY 下移一格，判别力不变）
     for (let i = 2; i < 8; i++) {
-      g.editor.setBlock({ x: ox + i, y: groundY + 3, z: oz, id: stoneId });
+      g.editor.setBlock({ x: ox + i, y: groundY + 2, z: oz, id: stoneId });
     }
     // 车放在隧道口（i=0），玩家站在它顶上绑定（此处无天花板，净空足够）
     const { ok, id } = g.minecarts.place({ cell: [ox, cartY, oz] });
@@ -578,29 +589,26 @@ test('乘坐跨模态暂停：钳制跟随增量，玩家不瞬移且自动下�
   expect(r.embedded).toBe(false);
 });
 
-test('乘坐中被相向碰撞回弹：乘客跟随车一起退，不被甩下车（最终评审 P1）', async ({ page }) => {
-  // ⚠️ **本用例是「钳制修法」的回归防线**（流程教训：新修法必须补一条能抓住它**新引入**
-  // 行为的断言）。相向碰撞把车**整格回弹到 `lastTrack`**（`planMinecartStep` 的相向分支），
-  // 而 `lastTrack` 只在「进入新格」时更新 → 回弹是**真·单帧位移**（实测 1.9986 格，
-  // dt=1/60）—— 不是跳帧。任何「按位移大小钳制」的修法（曾经用
-  // `minecart-config.js` 的一个步长倍数常量实现过，已删）都会把乘客削到偏离阈值 0.6
-  // 之外 → 同帧甩下车。
-  // 判据必须同时覆盖两侧（只测「没被甩下车」会被「玩家压根没动」蒙混过关）：
-  // ① `ejected === false`；② `maxPlayerJump > 1.0`（乘客**确实跟随了回弹**）。
+test('乘坐中撞上他车：两车各自停住，乘客不被甩下车（2026-12-04 新语义）', async ({ page }) => {
+  // ⚠️ **2026-12-04 用户裁定简化**：不再做碰撞反弹 —— 唯一场景是「遇障就停」。
+  //   原用例钉的是「相向回弹到 lastTrack 是真·单帧位移 1.9986 格，乘客必须跟随」，
+  //   那条行为已随裁定删除 ⇒ 本用例改为钉**新行为**：
+  //   ① 两车都停（碰撞确实发生）；② 乘客仍在车上（停车不得甩人）；
+  //   ③ 两车不重叠同格（停车位置合法）。
+  //
+  // ☠️ **保留「不得加位移阈值钳制」的防线**：即使现在没有回弹，停车瞬间仍有
+  //   「吸附到格中心」的位移；任何按位移大小钳制跟随的修法都会把乘客削到
+  //   偏离阈值 0.6 之外 ⇒ 同帧甩下车。故 ② 仍是有效回归防线。
   await boot(page);
   const spot = await layTrackNearPlayer(page, 14);
   expect(spot).not.toBeNull();
   const r = await page.evaluate(async ({ cell }) => {
     const g = window.__MC_GAME__;
-    // `cell` = [轨首+1, groundY+2, oz]（车放置点；车下方一格是轨）
     const [cx, carY, oz] = cell;
-    // 车必须在**轨格中心**（`place` 的 occupied 判据 + `carAtRound` 索引都是整格基）：
-    // 放置点 = 轨格上方的空气格。a = 轨首（cell 下一格）+1 格，b 再东 6 格。
     const ax = cx + 1, bx = cx + 7;
     const a = g.minecarts.place({ cell: [ax, carY, oz] });
     const b = g.minecarts.place({ cell: [bx, carY, oz] });
     if (!a.ok || !b.ok) return { skipped: `place-failed:${a.reason ?? ''}/${b.reason ?? ''}` };
-    // 玩家站到 a 车顶并等绑定（`ridingCarFor` 判据：脚下格有车 + 脚底在车顶 ±0.3）
     g.player.physics.pos.x = ax + 0.5;
     g.player.physics.pos.y = carY + 0.9;
     g.player.physics.pos.z = oz + 0.5;
@@ -609,7 +617,7 @@ test('乘坐中被相向碰撞回弹：乘客跟随车一起退，不被甩下�
       await new Promise((r) => requestAnimationFrame(r));
     }
     if (g.player.ridingMinecartId !== a.id) return { skipped: 'not-bound' };
-    // 两车相向（a 向东、b 向西）→ 碰撞分支把两车各自回弹到 lastTrack
+    // 两车相向（a 向东、b 向西）→ 谁先跨中心谁先停，另一车撞上它也会停
     g.minecarts.activate(a.id, false);
     g.minecarts.activate(b.id, true);
     const t0 = performance.now();
@@ -623,34 +631,35 @@ test('乘坐中被相向碰撞回弹：乘客跟随车一起退，不被甩下�
       prevPX = p.x;
       if (g.player.ridingMinecartId === null && ejectedAt === null) {
         ejectedAt = Math.round(performance.now() - t0);
-        break;   // 只在我们确实被甩下车时提前退出；正常情况跑满 8s 让两车停稳
+        break;
+      }
+      const sa = g.entities.get(a.id)?.state, sb = g.entities.get(b.id)?.state;
+      if (sa?.movementState === 'idle' && sb?.movementState === 'idle') {
+        // 两车都停稳后再跑 30 帧确认乘客仍在车上
+        for (let i = 0; i < 30; i++) await new Promise((r) => requestAnimationFrame(r));
+        break;
       }
     }
     const sa = g.entities.get(a.id)?.state;
     const sb = g.entities.get(b.id)?.state;
     const rx = (v) => (v === undefined ? null : Number(v.toFixed(3)));
     return {
-      skipped: false,
-      ax,
+      skipped: false, ax,
       ejected: g.player.ridingMinecartId === null,
       ejectedAtMs: ejectedAt,
-      // ⚠️ 钳制阈值（若残留）= `speed*dt*2` ≈ 0.067，正常行驶单帧 = 0.0333
-      // → 「实际最大单帧位移」直接读出钳制是否生效（钳制在位时实测 0.0336）
       maxPlayerJump: Number(maxPlayerJump.toFixed(4)),
       playerX: Number(g.player.physics.pos.x.toFixed(3)),
       aPosX: rx(sa?.position[0]), bPosX: rx(sb?.position[0]),
       aState: sa?.movementState ?? null, bState: sb?.movementState ?? null,
     };
   }, spot);
-  console.log('[bounce-ride] 实测值:', JSON.stringify(r));
-  if (r.skipped) test.skip(true, `无法建立相向碰撞场景：${r.skipped}`);
-  // 前置：两车都停稳了（碰撞确实发生且已收敛 —— 否则下面的断言是无效盲区）
+  console.log('[stop-ride] 实测值:', JSON.stringify(r));
+  if (r.skipped) test.skip(true, `无法建立碰撞场景：${r.skipped}`);
+  // 前置：两车都停（碰撞确实发生且收敛 —— 否则下面是无效盲区）
   expect(r.aState).toBe('idle');
   expect(r.bState).toBe('idle');
-  // ① 乘客没被甩下车
+  // ① 乘客没被甩下车（停车不得甩人；也是「位移钳制」的回归防线）
   expect(r.ejected).toBe(false);
-  // ② 乘客**确实跟随了回弹**（不是「压根没动」的恒真盲区）：无钳制实测 1.9986
-  expect(r.maxPlayerJump).toBeGreaterThan(1.0);
-  // ③ 两车终态分开且都在 a 车起始格之后（碰撞逻辑未被玩家侧改动影响）
-  expect(r.bPosX).toBeGreaterThan(r.aPosX);
+  // ② 两车不重叠同格
+  expect(Math.abs(r.aPosX - r.bPosX)).toBeGreaterThanOrEqual(1);
 });

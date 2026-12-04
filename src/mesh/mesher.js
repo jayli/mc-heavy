@@ -376,6 +376,22 @@ export const TEMPLATES = {
   // 详见 §4.3（有意偏离 mc-lite 第 ④ 项）。
   // (x,z) 序 (0,1),(1,1),(1,0),(0,0) = FACE_VERTICES[2] 口径（缺口朝向与 mc-lite 一致）
   lilypad: [{ v: [[0.1,-0.48,0.9],[0.9,-0.48,0.9],[0.9,-0.48,0.1],[0.1,-0.48,0.1]], face: 2, ds: true }],
+  // 轨道（原版 rail 语义，2026-12-04）：**零厚度水平片贴在方块顶面之上 1/16 格**。
+  //
+  // 权威：原版 `blocks_models.json` 的 `rail_flat.elements[0]` = `from [0,1,0] to [16,1,16]`
+  // （只有 up/down 两个面）⇒ y 恒 1/16、满格幅、无侧面。
+  // 设计稿：docs/superpowers/specs/2026-12-04-rail-attach-simplified-design.md §2.4
+  //
+  // ⚠️ **顶点序照 `FACE_VERTICES[2]`（+Y 面）**：(x,z) 序 (0,1),(1,1),(1,0),(0,0)，
+  //   否则贴图横躺（ladder / lilypad 注释里记的同一条坑）。
+  // ⚠️ `ds:true` 双面：从下方（如挖开支撑方块后）也要可见。
+  // ⚠️ **满格水平片的几何旋转不变** ⇒ 6 档形态全靠 **UV 随 orient 转**产出，
+  //   不是靠几何变形。故 orient 映射**只能用真实 mesher 实测反解**（见 rail-shape.js），
+  //   照抄原版 blockstate 的 y 值会把 SW/NE 弄反（实测：本仓 rotateOffset 与原版 y 转向相反）。
+  rail: [{ v: [[0,1/16,1],[1,1/16,1],[1,1/16,0],[0,1/16,0]], face: 2, ds: true }],
+  // 转角轨道：**几何与直轨逐位相同**（原版 `rail_curved` 与 `rail_flat` 的 elements 实测一致），
+  // 只有贴图不同（rail_corner 的连接边是「贴图底 + 贴图右」）。
+  rail_corner: [{ v: [[0,1/16,1],[1,1/16,1],[1,1/16,0],[0,1/16,0]], face: 2, ds: true }],
   // 仙人掌：主干 0.65² + 四侧枝（geoCactus 逐盒复刻）
   cactus: [
     ...boxQuads(0.175, 0, 0.175, 0.825, 1, 0.825),

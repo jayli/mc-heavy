@@ -5,13 +5,17 @@
 // `MinecartLinkDetector`（设计文档 §3）；**架构不搬**（红线 1/6，设计文档 §6 偏离表）。
 //
 // ⚠️ 与 mc-lite 的结构性差异：mc-lite 是单管理器循环直接改对象；本仓库的
-// `EntityManager.update` 逐实体调 `definition.update` 且要求**返回全新 state**
-// （M6 活跃约束）。故对他车的写入一律进 `deferred` 队列，由 service 在循环后统一生效。
+// `EntityManager.update` 逐实体调 `definition.update` 且要求**返回全新 state**（M6 活跃约束）。
+//
+// ⚠️ **2026-12-04 简化（用户裁定）**：不再做碰撞反弹/激活静止车/连挂列车
+//    ⇒ **没有任何跨车写入** ⇒ deferred 队列与 applyDeferred 已整块删除。
+//    现在唯一的碰撞语义是「前方有车或实心 ⇒ 自己停」（只写自己的 state）。
 import {
   MINECART, MOVEMENT, MINECART_AABB, MINECART_TYPE, directionOf, leftOf, rightOf,
   isTrackBlock, hasTrackAt, hasSolidAt,
 } from './minecart-config.js';
 import { normalizePosition, raycastAabbSlab } from '../entity-types.js';
+import { supportSatisfied } from '../../voxel/block-support.js';
 
 /** 位置索引键（floor 后拼串，mc-lite `getPositionKey` 同口径）。 */
 export function cellKey(x, y, z) {
@@ -20,11 +24,13 @@ export function cellKey(x, y, z) {
 
 /**
  * 车所在格的四邻可用轨道方向（mc-lite `getAvailableTrackDirections`）。
- * ⚠️ **铁轨在车下方一格**（`trackY = carY - 1`）。
+ * ⚠️ **轨道与车同格**（`trackY = carY`，2026-12-04 改）：轨道现在是贴在支撑方块
+ * 顶面的零厚度薄片（`solid:false`），车站的是支撑方块的顶面 ⇒ 车与薄片共处同一格。
+ * 旧口径是「轨道是整格实心方块、车在它上方一格」（`carY - 1`），已作废。
  * @returns {number[]} 可用朝向（0-3），可能为空
  */
 export function availableTrackDirections(world, registry, carX, carY, carZ) {
-  const trackY = carY - 1;
+  const trackY = carY;
   const out = [];
   for (let orientation = 0; orientation < 4; orientation++) {
     const d = directionOf(orientation, MOVEMENT.FORWARD);
@@ -54,14 +60,14 @@ export function alignToTrack(world, registry, orientation, carX, carY, carZ) {
 /**
  * 转弯检测（mc-lite `checkTurn`）。**左优先**：只有左侧不可走才试右侧。
  * ⚠️ 后退时左右互换（mc-lite 同口径）。
- * @param {{x:number,y:number,z:number}} trackPos 车所在格（y 是车的 y，不是轨道 y）
+ * @param {{x:number,y:number,z:number}} trackPos 车所在格（轨道薄片与车同格）
  * @returns {{turn: 'left'|'right'|null, newOrientation: number|null}}
  */
 export function checkTurn(world, registry, orientation, movementState, trackPos) {
   const backward = movementState === MOVEMENT.BACKWARD;
   const left = backward ? rightOf(orientation) : leftOf(orientation);
   const right = backward ? leftOf(orientation) : rightOf(orientation);
-  const trackY = trackPos.y - 1;
+  const trackY = trackPos.y;   // 轨道薄片与车同格（2026-12-04）
   if (hasTrackAt(world, registry, trackPos.x + left.x, trackY, trackPos.z + left.z)) {
     return { turn: 'left', newOrientation: (orientation + 1) % 4 };
   }
@@ -72,121 +78,14 @@ export function checkTurn(world, registry, orientation, movementState, trackPos)
 }
 
 /**
- * 相向判定（mc-lite `isHeadOn`）：A 的前方格是 B 所在格，且 B 的前方格是 A 所在格。
- * 任一方 idle → false（mc-lite 首行门控）。
- *
- * ⚠️ **相邻判据用 `round` 而非 mc-lite 的 `floor`（有意偏离，fix round 2）**：本仓库找前方车
- * 用 `frontX = round(position) + dir`（轨道中心基准），若相邻判定用 floor 则两个判据基准不一致
- * —— 浮点累积让车停在 4.9999999999999964 时 `round=5 / floor=4`，于是「找到了前方车」却判不出
- * 相向（`floor+1=5 ≠ 6`）→ 落「前车仍在运动 → 等待」分支 → **两车互等永久死锁**
- * （controller 实测，`repro-headon-deadlock.mjs`）。统一到 round 后两个判据同源。
- * mc-lite 不会踩到是因为它的 `getMinecartAt` 索引与前方格查询同为 floor 基（自洽）。
- */
-export function isHeadOn(a, b) {
-  if (a.movementState === MOVEMENT.IDLE || b.movementState === MOVEMENT.IDLE) return false;
-  const da = directionOf(a.orientation, a.movementState);
-  const db = directionOf(b.orientation, b.movementState);
-  const ax = Math.round(a.position[0]), az = Math.round(a.position[2]);
-  const bx = Math.round(b.position[0]), bz = Math.round(b.position[2]);
-  return (ax + da.x === bx && az + da.z === bz) && (bx + db.x === ax && bz + db.z === az);
-}
-
-/**
- * 静止车能否被激活（mc-lite `canActivateStaticMinecart`）：
- * ① 继承运动车方向后，前方格不得有实心阻挡；② 前方有轨道，**或**左右任一侧可转向。
- */
-export function canActivateStatic(world, registry, moving, staticCar) {
-  const d = directionOf(moving.orientation, moving.movementState);
-  // mc-lite 用 round 取轨道格（避免 floor 的 0.5 格偏差）
-  const trackX = Math.round(staticCar.position[0]);
-  const trackY = Math.floor(staticCar.position[1]);
-  const trackZ = Math.round(staticCar.position[2]);
-  const railY = trackY - 1;
-  if (hasSolidAt(world, registry, trackX + d.x, trackY, trackZ + d.z)) return false;
-  if (hasTrackAt(world, registry, trackX + d.x, railY, trackZ + d.z)) return true;
-  const backward = moving.movementState === MOVEMENT.BACKWARD;
-  const left = backward ? rightOf(moving.orientation) : leftOf(moving.orientation);
-  const right = backward ? leftOf(moving.orientation) : rightOf(moving.orientation);
-  return hasTrackAt(world, registry, trackX + left.x, railY, trackZ + left.z)
-    || hasTrackAt(world, registry, trackX + right.x, railY, trackZ + right.z);
-}
-
-/**
- * 连挂递归（mc-lite `MinecartLinkDetector.findAllLinked`）：沿朝向找**相邻格、同朝向**的车。
- * 用显式栈而非递归（mc-lite 是递归 + visited，行为等价；栈版无调用深度风险）。
- * @param {Map<string, object>} byId id → state
- * @param {string} startId
- * @returns {string[]} 含自身，长度 ≤ `MINECART.maxLinked`
- */
-export function findLinked(byId, startId) {
-  const visited = new Set();
-  const stack = [startId];
-  while (stack.length > 0 && visited.size < MINECART.maxLinked) {
-    const id = stack.pop();
-    if (visited.has(id)) continue;
-    const c = byId.get(id);
-    if (!c) continue;
-    visited.add(id);
-    const d = directionOf(c.orientation, MOVEMENT.FORWARD);
-    const cx = Math.floor(c.position[0]);
-    const cy = Math.floor(c.position[1]);
-    const cz = Math.floor(c.position[2]);
-    for (const [dx, dz] of [[d.x, d.z], [-d.x, -d.z]]) {
-      const key = cellKey(cx + dx, cy, cz + dz);
-      for (const [otherId, other] of byId) {
-        if (otherId === id || visited.has(otherId)) continue;
-        if (cellKey(other.position[0], other.position[1], other.position[2]) !== key) continue;
-        if (other.orientation !== c.orientation) continue;   // 同朝向才连挂
-        stack.push(otherId);
-      }
-    }
-  }
-  return [...visited];
-}
-
-/**
  * 轨道格键（**round 基**）：与 `frontX = round(position) + dir` 同源。
- * ⚠️ 与 `cellKey`（floor 基，位置索引/预占位用）**不是一个口径**，两者不得混用：
- * 车在 5.9667 时 floor 索引为 cell5、round 索引为 cell6 —— 跨车「前方有车吗」必须用
- * round 基，否则与 frontX 的基准对不上（fix round 2 实测：两车互相穿过）。
+ * ⚠️ 与 `cellKey`（floor 基，位置索引用）**不是一个口径**：
+ * 车在 5.9667 时 floor 索引为 cell5、round 索引为 cell6。
+ * 「前方有车吗」两个都要查（见 planMinecartStep 的④），否则车间距恰好跨在
+ * floor/round 分界上时会漏查 ⇒ 互相穿过。
  */
 function roundKey(x, y, z) {
   return `${Math.round(x)},${Math.floor(y)},${Math.round(z)}`;
-}
-
-/**
- * 本帧跨车视图。**优先读帧前快照**（`service.carsView()`，Task 3 的 `beginFrame()` 捕获），
- * 回落 `service.cars()`。
- *
- * 为什么快照是**顺序无关**的关键：`EntityManager.update` 里 `entity.state = next` 立即生效，
- * 若跨车读取实时 state，则先跑的车停下后，后跑的车同帧看到它已 idle → `isHeadOn` 因
- * 「任一方 idle」早退 false → 走「运动撞静止 → 激活」把刚停下的车**重新推走**
- * （fix round 2 实测：`round + live` 下 [a,b] ❌ / [b,a] ✅ —— 行为依赖遍历顺序）。
- * 读帧前快照则两车看到彼此「都还在动」→ 各自判出相向 → 各自停 + 各自排队对方停。
- *
- * ⚠️ `reservations` 仍是同帧可变（它是同帧协调，不是状态读取）。
- * @returns {Array<{id: string, state: object}>}
- */
-function frameView(service) {
-  if (!service) return [];
-  if (typeof service.carsView === 'function') return service.carsView() ?? [];
-  return typeof service.cars === 'function' ? service.cars() ?? [] : [];
-}
-
-/**
- * round 基前方车查询。优先 `service.carAtRound`（Task 3 的索引版），否则在帧视图上线性找
- * —— **不得回落 `service.carAt`**（那是 floor 基索引，与 frontX 的 round 基不同源）。
- * @returns {{id: string, state: object}|null}
- */
-function carInFront(service, x, y, z) {
-  if (!service) return null;
-  if (typeof service.carAtRound === 'function') return service.carAtRound(x, y, z) ?? null;
-  const key = roundKey(x, y, z);
-  for (const other of frameView(service)) {
-    if (!other || !other.state) continue;
-    if (roundKey(...other.state.position) === key) return other;
-  }
-  return null;
 }
 
 /** 深拷贝 state（**position/lastTrack 数组必须是新的** —— M6 活跃约束）。 */
@@ -228,19 +127,18 @@ function resolvePlayerBlocking(world, registry, state, player, frontX, frontZ) {
  *
  * **为什么返回计划而不是直接改 state**：`EntityManager.update` 逐实体调
  * `definition.update`，跨车写入必须排队（见文件头 ⚠️）。本函数只读 world / service，
- * 输出 `{state, deferred, liftPlayer}`。
+ * 输出 `{state, liftPlayer}`。
  *
  * 判定顺序照 mc-lite 逐条搬（**顺序不得调整**）：
  * ① idle 早退 → ② 跨中心时检查前方轨道 → ③ 转弯 → ④ 声明冲突 → ⑤ 前方车
  * → ⑥ 前方玩家 → ⑦ 前方实心 → ⑧ 声明目标格 → ⑨ 帧预占位 → ⑩ 位移。
  */
 export function planMinecartStep({ state, dt, world, registry, service, selfId, player = null }) {
-  const deferred = [];
   // ① idle 不动。仍返回全新对象（M6 约束）
   if (state.movementState === MOVEMENT.IDLE) {
     return {
       state: cloneState({ ...state, pendingTargetCell: null }),
-      deferred, liftPlayer: null,
+      liftPlayer: null,
     };
   }
 
@@ -251,7 +149,7 @@ export function planMinecartStep({ state, dt, world, registry, service, selfId, 
   const currentX = Math.floor(state.position[0]);
   const currentY = Math.floor(state.position[1]);
   const currentZ = Math.floor(state.position[2]);
-  const trackY = currentY - 1;
+  const trackY = currentY;   // 轨道薄片与车同格（2026-12-04）
 
   // 到达已声明目标格 → 清声明（避免长期占位）
   let pendingTargetCell = state.pendingTargetCell;
@@ -300,90 +198,68 @@ export function planMinecartStep({ state, dt, world, registry, service, selfId, 
         // 可转弯：更新朝向，**本帧不推进**（mc-lite 同口径）
         return {
           state: cloneState({ ...state, orientation: turn.newOrientation, pendingTargetCell: null }),
-          deferred, liftPlayer: null,
+          liftPlayer: null,
         };
       }
       return {
-        state: stopped(currentTrackX, currentTrackZ), deferred, liftPlayer: null,
+        state: stopped(currentTrackX, currentTrackZ), liftPlayer: null,
       };
     }
 
-    // ④ 跨帧目标格声明冲突（读帧前快照 → 顺序无关）
+    // ④ 前方有车 / 即将入格有车 → **停**（2026-12-04 用户裁定的唯一碰撞场景）。
+    //
+    // ☠️ **不再做相向回弹 / 激活静止车 / 追尾等待 / 连挂列车**（用户：「先不考虑
+    //   碰撞反弹的情况，只做一个场景，就是遇到障碍物后就停止，包括碰撞后就停止」）。
+    //   随之删除：isHeadOn / canActivateStatic / findLinked / frameView 帧前快照 /
+    //   pendingTargetCell 跨帧声明 / reservations 同帧预占位 / deferred 跨车写入队列。
+    //
+    // ☠️ **必须查三个格，不能只查 frontX**（实测缺陷，2026-12-04）：
+    //   A 在 x=5.99、B 在 x=6 时，`round(A)=6` ⇒ `frontX=7` **越过了 B**
+    //   ⇒ 只查 frontX 会漏判，A 直接开进 B（实测：movementState 仍 forward）。
+    //   故同时查：
+    //     · frontX（round 基前方格）—— 远处障碍
+    //     · 本格 round（currentTrackX）—— 上例那种「两车 round 格相同」
+    //     · 即将进入的 floor 格（nextCellX/Z）—— 位移后的落点
+    //   三者任一有他车即停。这是「遇障就停」语义的完整覆盖，不是相向判据。
     if (service) {
-      for (const other of frameView(service)) {
-        if (!other || other.id === selfId) continue;
-        if (other.state.movementState === MOVEMENT.IDLE) continue;
-        const claim = other.state.pendingTargetCell;
-        if (!claim) continue;
-        if (claim.x === frontX && claim.y === currentY && claim.z === frontZ) {
-          return { state: held(), deferred, liftPlayer: null };
+      const nextFloorX = Math.floor(newX), nextFloorZ = Math.floor(newZ);
+      const candidates = [
+        [frontX, frontZ],
+        [currentTrackX, currentTrackZ],
+        [nextFloorX, nextFloorZ],
+      ];
+      for (const [cx, cz] of candidates) {
+        const ahead = service.carAt(cx, currentY, cz)
+          ?? (typeof service.carAtRound === 'function'
+            ? service.carAtRound(cx, currentY, cz) : null);
+        if (ahead && ahead.id !== selfId) {
+          // ☠️ **停车吸附不得与邻车重叠**（实测缺陷，2026-12-04）：
+          //   两车相向接近时各自的 round 格可能**相同**（a 在 6.7→round 7、
+          //   b 在 7.3→round 7）⇒ 都吸附到 7 ⇒ **重叠同格**
+          //   （Node 实测：a.x=7, b.x=7）。旧代码用 lastTrack 回弹解决这个问题，
+          //   删回弹时必须把「分开」的保证一并保留下来。
+          //   修法：就近吸附 —— round 格 → floor 格（本车实际占据格，更近）
+          //   → lastTrack（兜底，两车各自不同）。三级都避开他车。
+          //   ⚠️ floor 优先于 lastTrack：实测 lastTrack 优先会让车从 6.7 退到 5
+          //   （跳 1.7 格），而 floor=6 就在旁边且空闲 ⇒ 就近停下观感更自然。
+          const occupied = (gx, gz) => {
+            const c = service.carAt(gx, currentY, gz)
+              ?? (typeof service.carAtRound === 'function'
+                ? service.carAtRound(gx, currentY, gz) : null);
+            return !!c && c.id !== selfId;
+          };
+          let snapX = currentTrackX, snapZ = currentTrackZ;
+          if (occupied(snapX, snapZ)) {
+            const lt = state.lastTrack;
+            if (!occupied(currentX, currentZ)) {
+              snapX = currentX; snapZ = currentZ;
+            } else if (lt && !occupied(lt[0], lt[2])) {
+              snapX = lt[0]; snapZ = lt[2];
+            }
+          }
+          return { state: stopped(snapX, snapZ), liftPlayer: null };
         }
       }
-    }
-
-    // ⑤ 前方有车（**round 基**查询，与 frontX 同源）
-    let otherCar = carInFront(service, frontX, currentY, frontZ);
-    let sameCellHeadOn = false;
-    if (!otherCar) {
-      // ⚠️ **偶数间距对称接近的缝**（fix round 2 实测，controller 裁定选项 A）：
-      // 两车从 cell4/cell6 对称接近时 round 格距从 2 **直接跳到 0**（round(a)=4 要求 x<0.5
-      // 而 round(b)=5 要求 x>0.5，互斥）→ frontX 永远查不到对方 → 互相穿过。
-      // 回查本车当前 round 格：**反向**运动车视同相向（都停 + 回弹 lastTrack，回弹把两车
-      // 分开，重叠自解）；**同向**车忽略（那是跟车不是撞车，正常间距逻辑处理 ——
-      // 若让它等待会造出新死锁）。同格 idle 车不触发（只处理反向运动车）。
-      const sameCell = carInFront(service, currentTrackX, currentY, currentTrackZ);
-      if (sameCell && sameCell.id !== selfId
-          && sameCell.state.movementState !== MOVEMENT.IDLE) {
-        const dOther = directionOf(sameCell.state.orientation, sameCell.state.movementState);
-        if (dir.x === -dOther.x && dir.z === -dOther.z) {
-          otherCar = sameCell;
-          sameCellHeadOn = true;   // 同格不能用相邻判据的 isHeadOn，直接走相向分支
-        }
-      }
-    }
-    if (otherCar) {
-      const otherState = otherCar.state;
-      // 相向 → 两车都停 + 各自回弹 lastTrack（设计文档 §3.1 第 7 条 / §3.2）
-      if (sameCellHeadOn || isHeadOn(state, otherState)) {
-        // ⚠️ 回弹到各自的 lastTrack 而非 round(position)：两车相遇时 round 可能同为 cell5
-        // → 都吸附到 5 → **重叠同格**（fix round 2 实测）。lastTrack 是各自最后经过的轨道格
-        // （a=cell4 / b=cell6）→ 天然分开。mc-lite `bounceToLastTrack` 同语义。
-        const oBounce = otherState.lastTrack
-          ?? [Math.round(otherState.position[0]), Math.floor(otherState.position[1]),
-            Math.round(otherState.position[2])];
-        deferred.push({
-          id: otherCar.id,
-          patch: {
-            movementState: MOVEMENT.IDLE,
-            position: [oBounce[0], otherState.position[1], oBounce[2]],
-            lastTrack: oBounce,
-            pendingTargetCell: null,
-          },
-        });
-        const selfBounce = state.lastTrack ?? [currentTrackX, currentY, currentTrackZ];
-        return { state: stopped(selfBounce[0], selfBounce[2]), deferred, liftPlayer: null };
-      }
-      // 运动撞静止 → 尝试激活
-      if (otherState.movementState === MOVEMENT.IDLE
-          && canActivateStatic(world, registry, state, otherState)) {
-        deferred.push({
-          id: otherCar.id,
-          patch: {
-            orientation: state.orientation,
-            movementState: state.movementState,
-            lastTrack: otherState.lastTrack ?? [Math.floor(otherState.position[0]),
-              Math.floor(otherState.position[1]), Math.floor(otherState.position[2])],
-          },
-        });
-        // 本帧不推进自己（避免与刚激活的车重叠入格）
-        return { state: held(), deferred, liftPlayer: null };
-      }
-      // 前车仍在运动（非相向）→ 等待
-      if (otherState.movementState !== MOVEMENT.IDLE) {
-        return { state: held(), deferred, liftPlayer: null };
-      }
-      // 其余（激活失败）→ 自己停
-      return { state: stopped(currentTrackX, currentTrackZ), deferred, liftPlayer: null };
     }
 
     // ⑥ 前方玩家
@@ -391,63 +267,41 @@ export function planMinecartStep({ state, dt, world, registry, service, selfId, 
     if (player) {
       const playerResult = resolvePlayerBlocking(world, registry, state, player, frontX, frontZ);
       if (playerResult === 'stop') {
-        return { state: stopped(currentTrackX, currentTrackZ), deferred, liftPlayer: null };
+        return { state: stopped(currentTrackX, currentTrackZ), liftPlayer: null };
       }
       if (typeof playerResult === 'number') liftPlayer = playerResult;
     }
 
     // ⑦ 前方实心（即使有轨道也不能穿）
     if (hasSolidAt(world, registry, frontX, currentY, frontZ)) {
-      return { state: stopped(currentTrackX, currentTrackZ), deferred, liftPlayer };
+      return { state: stopped(currentTrackX, currentTrackZ), liftPlayer };
     }
 
-    // ⑧ 声明下一目标格
-    pendingTargetCell = { x: frontX, y: currentY, z: frontZ };
-
-    // ⑨ 同帧预占位
-    if (service && (nextCellX !== currentX || nextCellZ !== currentZ)) {
-      const reservationKey = cellKey(nextCellX, currentY, nextCellZ);
-      const holder = service.reservations.get(reservationKey);
-      if (holder && holder !== selfId) {
-        return { state: held(), deferred, liftPlayer };
-      }
-      service.reservations.set(reservationKey, selfId);
-    }
-
-    // ⑩ 位移（进新格时更新 lastTrack）
+    // ⑧ 位移（进新格时更新 lastTrack）。
+    // ☠️ 旧⑧「声明下一目标格」与旧⑨「同帧预占位」已删（2026-12-04）：
+    //   它们防的是「两车并发入同格穿模」，而现在前方有车就停 ⇒ 天然不会并发入格。
     const enteredNewCell = Math.floor(newX) !== currentX || Math.floor(newZ) !== currentZ;
     return {
       state: cloneState({
         ...state,
         position: [newX, state.position[1], newZ],
         lastTrack: enteredNewCell ? [currentX, currentY, currentZ] : state.lastTrack,
-        pendingTargetCell,
+        pendingTargetCell: null,
       }),
-      deferred,
       liftPlayer,
     };
   }
 
-  // 未跨中心：直接位移（⑨ 预占位同样适用）
-  let liftPlayer = null;
-  if (service && (nextCellX !== currentX || nextCellZ !== currentZ)) {
-    const reservationKey = cellKey(nextCellX, currentY, nextCellZ);
-    const holder = service.reservations.get(reservationKey);
-    if (holder && holder !== selfId) {
-      return { state: held(), deferred, liftPlayer: null };
-    }
-    service.reservations.set(reservationKey, selfId);
-  }
+  // 未跨中心：直接位移
   const enteredNewCell = Math.floor(newX) !== currentX || Math.floor(newZ) !== currentZ;
   return {
     state: cloneState({
       ...state,
       position: [newX, state.position[1], newZ],
       lastTrack: enteredNewCell ? [currentX, currentY, currentZ] : state.lastTrack,
-      pendingTargetCell,
+      pendingTargetCell: null,
     }),
-    deferred,
-    liftPlayer,
+    liftPlayer: null,
   };
 }
 
@@ -455,7 +309,7 @@ export function planMinecartStep({ state, dt, world, registry, service, selfId, 
 
 /**
  * 新建一份合法 state。**每次都返回全新对象 + 全新数组**（M6 活跃约束）。
- * 瞬态字段（pendingTargetCell / linked）保留 —— `activate`/`applyDeferred` 都经本函数重建，
+ * 瞬态字段（pendingTargetCell / linked）保留 —— `activate` 经本函数重建，
  * 不保留会让每次重建都清掉目标格声明（同丧尸 `_physAccum` 的理由）。
  */
 function createState({ position, orientation, movementState, lastTrack, pendingTargetCell, linked }) {
@@ -480,19 +334,18 @@ function createState({ position, orientation, movementState, lastTrack, pendingT
 
 /**
  * 每帧推进（由 `EntityManager.update` 驱动）。
- * ⚠️ **跨车写入不在此生效** —— 进 service 的待生效队列，由 game.js 在
- * `entities.update(...)` 之后紧邻一行调 `applyDeferred()`。放进本函数会在遍历中改动
- * 被遍历的集合（设计文档 §3.4）。
+ * ⚠️ **只写自己的 state**：2026-12-04 碰撞简化后没有任何跨车写入
+ * （前方有车或实心 ⇒ 自己停），故不再需要待生效队列。
+ * 抬玩家仍是「意图上报 + 装配层执行」（service.liftPlayer → game.js 消费）。
  */
 function update(entity, dt, context) {
   const service = context?.minecarts;
   if (!service || !context?.world) return entity.state;
-  const { state, deferred, liftPlayer } = planMinecartStep({
+  const { state, liftPlayer } = planMinecartStep({
     state: entity.state, dt, world: context.world,
     registry: context.registry ?? context.world.registry,
     service, selfId: entity.id, player: context.player ?? null,
   });
-  if (deferred.length > 0) service.queueDeferred(deferred);
   if (liftPlayer !== null) service.liftPlayer(liftPlayer);
   return state;
 }
@@ -529,7 +382,7 @@ export const minecartDefinition = Object.freeze({
  *
  * **不持有第二份实体集合**（红线 1）：state 权威在 `EntityManager`，本类只持有
  * ① 派生位置索引 `Map<"x,y,z", id>`（可 `syncIndex()` 全量重建）；
- * ② 每帧瞬态（reservations / deferred 队列 / 抬玩家意图）。
+ * ② 每帧瞬态（抬玩家意图）。
  */
 export class MinecartService {
   /**
@@ -561,10 +414,6 @@ export class MinecartService {
      * 故 **`carsView()` 必须实现，不得省略**。
      */
     this._frameView = [];
-    /** 每帧目标格预占位：`"x,y,z"` → id（mc-lite frameReservations 同物） */
-    this.reservations = new Map();
-    /** 跨车写入待生效队列 */
-    this._deferred = [];
     /** 本帧「把玩家脚底抬到 y」的意图（game.js 消费后清空） */
     this.pendingPlayerLift = null;
   }
@@ -575,8 +424,6 @@ export class MinecartService {
    * 否则 `carsView()` 读到的是半更新状态 → 顺序无关性失效。
    */
   beginFrame() {
-    this.reservations.clear();
-    this._deferred.length = 0;
     this.pendingPlayerLift = null;
     // 帧前快照：只存 id + state 引用（state 在本帧内会被替换成新对象，引用本身不被改写）
     this._frameView = [];
@@ -599,7 +446,7 @@ export class MinecartService {
    * （fix round 2 实测的第四机制）。
    * ⚠️ `_frameView` 只在 `beginFrame()` 重建，故若 `place()`/`destroy()` 发生在上次
    * `beginFrame()` 之后，`carAtRound` 可能返回 null 而 `_roundIndex` 仍持有该 id ——
-   * 规定的帧序（beginFrame → update → applyDeferred → syncIndex）下无害，
+   * 规定的帧序（beginFrame → update → syncIndex）下无害，
    * 但调用方不得把 null 当作「这里没车」。
    * @returns {{id: string, state: object}|null}
    */
@@ -614,41 +461,13 @@ export class MinecartService {
     return this._frameView.find((e) => e.id === id) ?? null;
   }
 
-  /** definition.update 调用：登记跨车写入意图 */
-  queueDeferred(list) {
-    for (const item of list) this._deferred.push(item);
-  }
-
   /** definition.update 调用：登记抬玩家意图（多车同帧取最高值） */
   liftPlayer(y) {
     if (this.pendingPlayerLift === null || y > this.pendingPlayerLift) this.pendingPlayerLift = y;
   }
 
   /**
-   * 统一生效跨车写入。**必须在 `entities.update(...)` 之后调**（设计文档 §3.4）。
-   * 每条 patch 都经 `createState` 重建全新 state（M6 约束）。
-   * @returns {number} 生效条数
-   */
-  applyDeferred() {
-    let n = 0;
-    const queue = this._deferred;
-    this._deferred = [];
-    for (const { id, patch } of queue) {
-      const entity = this.entities.get(id);
-      if (!entity || entity.type !== MINECART_TYPE) continue;
-      const next = createState({ ...entity.state, ...patch });
-      if (!next) continue;
-      entity.state = next;
-      // ⚠️ 回弹 lastTrack 可能跨 column，而本方法在 EntityManager.update 之外 →
-      // 必须显式校准派生索引，否则旧 column 卸载会误回收这辆车（见 reindexColumn 注释）
-      this.entities.reindexColumn(id);
-      n++;
-    }
-    return n;
-  }
-
-  /**
-   * **每帧全量重建位置索引**（game.js 在 `applyDeferred()` 之后调）。
+   * **每帧全量重建位置索引**（game.js 在 `entities.update()` 之后调）。
    * 为什么全量而非增量：50 辆车 × 每帧一次可忽略，且不会漏 —— 增量要在 definition
    * 里回调 service，把同构层与玩法入口耦合成环。不同步会让 `carAt` 读到过期格
    * （前方车判定失效 → 车互相穿过）。
@@ -700,25 +519,39 @@ export class MinecartService {
   }
 
   /**
-   * 放置矿车（设计文档 §4.1）。预检顺序：no-column → not-air → no-track → occupied → limit。
+   * 放置矿车。预检顺序：no-column → not-rail → occupied → limit。
    * ⚠️ 任何失败都在 `spawn` 之前返回 —— 失败路径零副作用。
+   *
+   * ☠️ **2026-12-04 口径变更：车与轨道同格**。轨道现在是贴在支撑方块顶面的
+   *   零厚度薄片（`solid:false`），车站的是支撑方块的顶面 ⇒ 车就在**轨道那一格**。
+   *   旧口径是「目标格必须是空气 + 下方一格是铁轨」（轨道是整格实心方块），已作废。
+   *   ⇒ **不再查 not-air**：目标格本来就有轨道方块（非空气），查空气会恒拒。
+   *   矿车是实体不是方块，与轨道方块共格不冲突（同旧口径下车与空气共格）。
    * @param {{cell: [number,number,number], orientation?: number|null}} req
-   *        `orientation` 缺省时取下方铁轨的 meta 朝向（mc-lite `getTrackOrientation`）
+   *        `orientation` 缺省时取**本格**轨道的 meta 朝向
    */
   place({ cell, orientation = null }) {
     const [x, y, z] = cell;
     if (!this.world.hasColumn(Math.floor(x / 16), Math.floor(z / 16))) {
       return { ok: false, reason: 'no-column' };
     }
-    if (this.world.getBlockId(x, y, z) !== 0) return { ok: false, reason: 'not-air' };
-    if (!isTrackBlock(this.world.getBlockId(x, y - 1, z), this.registry)) {
+    if (!isTrackBlock(this.world.getBlockId(x, y, z), this.registry)) {
       return { ok: false, reason: 'no-track' };
+    }
+    // ☠️ **轨道下方必须有实心支撑**（2026-12-04，实测缺陷）：
+    //   轨道改成 `solid:false` 薄片后，悬空轨道不再托住车与玩家
+    //   ⇒ 玩家穿过薄片掉到下方地面、而车仍在轨道格 ⇒ 车悬空、乘客够不到
+    //   （实测 playerY=16 而 carTopY=18.9）。旧口径轨道 solid:true 自己就是支撑，
+    //   所以从未暴露。判据走 `supportSatisfied` 单一权威（与挖支撑自动掉落同源）。
+    if (!supportSatisfied(this.world, this.registry, x, y, z,
+      this.world.getBlockId(x, y, z), this.world.getBlockMeta(x, y, z))) {
+      return { ok: false, reason: 'no-support' };
     }
     if (this._index.has(cellKey(x, y, z))) return { ok: false, reason: 'occupied' };
     if (this.count() >= MINECART.maxMinecarts) return { ok: false, reason: 'limit' };
 
-    // 朝向：缺省取铁轨 meta，再按可用轨道方向修正（mc-lite `createMinecart` 的 bestDir）
-    let orient = orientation ?? this.world.getBlockMeta(x, y - 1, z);
+    // 朝向：缺省取本格轨道 meta 的低 2 位（orient），再按可用轨道方向修正
+    let orient = orientation ?? (this.world.getBlockMeta(x, y, z) & 3);
     const aligned = alignToTrack(this.world, this.registry, orient, x, y, z);
     if (aligned !== null) orient = aligned;
 
@@ -744,17 +577,22 @@ export class MinecartService {
     return { ok: true, id };
   }
 
-  /** 拾取：断连挂 + despawn + 清索引。**不加回背包**（创造模式口径，设计文档 §6 偏离 3）。 */
+  /**
+   * 拾取：despawn + 清索引。**不加回背包**（创造模式口径）。
+   * ⚠️ 2026-12-04：不再 breakLinks —— 连挂列车已随碰撞简化一并删除。
+   */
   pickUp(id) {
     const entity = this.entities.get(id);
     if (!entity || entity.type !== MINECART_TYPE) return false;
-    this.breakLinks(id);
     return this.destroy(id);
   }
 
   /**
-   * 激活（ctrl+左键）。**可走才激活**（`alignToTrack` 返回 null 即无邻轨 → 拒绝），
-   * 并按 `findLinked` 带出整列车（mc-lite `activateLinkedMinecarts` 语义）。
+   * 激活（ctrl+左键）。**可走才激活**（`alignToTrack` 返回 null 即无邻轨 → 拒绝）。
+   *
+   * ⚠️ 2026-12-04：**只激活这一辆**，不再带出连挂列车（用户裁定简化：
+   *   「先不考虑碰撞反弹的情况，只做一个场景，就是遇到障碍物后就停止」）。
+   *   多节刚性列车属另一个 Epic，本次不做。
    * @param {string} id @param {boolean} backward shift 键 → 后退
    * @returns {boolean}
    */
@@ -766,50 +604,13 @@ export class MinecartService {
     const aligned = alignToTrack(this.world, this.registry, entity.state.orientation,
       Math.floor(x), Math.floor(y), Math.floor(z));
     if (aligned === null) return false;   // 无可用轨道 → 不激活
-
-    const byId = new Map();
-    for (const c of this.cars()) byId.set(c.id, c.state);
-    const linkedIds = findLinked(byId, id);
-    for (const linkedId of linkedIds) {
-      const linked = this.entities.get(linkedId);
-      if (!linked) continue;
-      // 领头车用 align 结果；连挂车按「领头朝向优先，其次反向，其次任一可用」
-      let orient = aligned;
-      if (linkedId !== id) {
-        const [lx, ly, lz] = linked.state.position;
-        const dirs = availableTrackDirections(this.world, this.registry,
-          Math.floor(lx), Math.floor(ly), Math.floor(lz));
-        if (dirs.includes(aligned)) orient = aligned;
-        else if (dirs.includes((aligned + 2) % 4)) orient = (aligned + 2) % 4;
-        else if (dirs.length > 0) orient = dirs[0];
-        else continue;   // 该车无可用轨道 → 不激活它
-      }
-      const next = createState({
-        ...linked.state, orientation: orient, movementState: movement,
-        linked: linkedIds.filter((other) => other !== linkedId),
-        lastTrack: linked.state.lastTrack ?? [Math.floor(linked.state.position[0]),
-          Math.floor(linked.state.position[1]), Math.floor(linked.state.position[2])],
-      });
-      if (!next) continue;   // createState 校验失败 → 跳过该车（与 applyDeferred 的守卫同口径）
-      linked.state = next;
-    }
+    const next = createState({
+      ...entity.state, orientation: aligned, movementState: movement,
+      lastTrack: entity.state.lastTrack ?? [Math.floor(x), Math.floor(y), Math.floor(z)],
+    });
+    if (!next) return false;
+    entity.state = next;
     return true;
-  }
-
-  /** 断开连挂：连挂车全部停 + 清 linked（mc-lite `breakLinks`）。 */
-  breakLinks(id) {
-    const entity = this.entities.get(id);
-    if (!entity || entity.type !== MINECART_TYPE) return;
-    for (const linkedId of entity.state.linked ?? []) {
-      const linked = this.entities.get(linkedId);
-      if (!linked) continue;
-      const next = createState({
-        ...linked.state, movementState: MOVEMENT.IDLE,
-        linked: (linked.state.linked ?? []).filter((other) => other !== id),
-      });
-      if (!next) continue;   // createState 校验失败 → 跳过该车（与 applyDeferred 的守卫同口径）
-      linked.state = next;
-    }
   }
 
   /** 移除矿车（拾取 / 爆炸共用）。@returns {boolean} */
@@ -913,7 +714,5 @@ export class MinecartService {
     for (const c of this.cars()) this.entities.despawn(c.id, 'dispose');
     this._index.clear();
     this._roundIndex.clear();   // 两份索引同时清（与 place/destroy/syncIndex 同一口径）
-    this.reservations.clear();
-    this._deferred.length = 0;
   }
 }

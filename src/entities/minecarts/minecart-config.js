@@ -179,8 +179,10 @@ export function isTrackBlock(id, registry) {
 }
 
 /**
- * 指定格是否铁轨。⚠️ **「铁轨在车下方一格」（`trackY = carY - 1`）是调用方的责任**，
- * 本函数只判「这一格是不是铁轨」—— mc-lite `hasTrackAt` 同口径。
+ * 指定格是否轨道。⚠️ **轨道薄片与车同格**（`trackY = carY`，2026-12-04 改）：
+ * 轨道现在是贴在支撑方块顶面的零厚度薄片（`solid:false`），车站的是支撑方块顶面
+ * ⇒ 车与薄片共处同一格。旧口径「铁轨在车下方一格」（`carY - 1`）已作废。
+ * 本函数只判「这一格是不是轨道」，y 的选取仍是调用方责任。
  * `registry` 缺省时从 `world.registry` 取（`WorldData` 构造期持有）。
  */
 export function hasTrackAt(world, registry, x, y, z) {

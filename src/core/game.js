@@ -179,7 +179,8 @@ import {
 import { computeEnclaveZone, enclaveTeleportPoint, inEnclaveRadius } from '../gen/structures/enclave-zone.js';
 import { shallowTarnSurfaceYAt } from '../gen/structures/shallow-water-terrain.js';
 import { tarnSurfaceYAt } from '../gen/structures/tarn-terrain.js';
-import { WORLD_MAX_Y, WORLD_MIN_Y, SEA_Y } from '../voxel/constants.js';
+import { WORLD_MAX_Y, WORLD_MIN_Y, SEA_Y, decodeBlockIndex } from '../voxel/constants.js';
+import { RAIL_DIRS, deriveShape, shapeOfMeta, railWriteFor } from '../voxel/rail-shape.js';
 
 /**
  * 「标记位置」的 localStorage key（v1.92）。
@@ -792,6 +793,11 @@ export class Game {
       // 矿车：恢复持久实体后立即重建位置索引（否则本帧 place() 的 occupied 检查读不到
       // 刚恢复的车 → 同格双重放置；syncIndex 是 O(车数) 全量重建，50 辆规模无感）
       if (this.minecarts && snapshots.length > 0) this.minecarts.syncIndex();
+      // 轨道旧 meta 纠正（2026-12-04）：轨道从「整格实心 + orient 四档」改成
+      // 「贴顶面薄片 + shape 位」后，旧存档里那些轨道格的 meta 是**旧 orient 值**，
+      // 新语义下会被读成 shape 位 ⇒ 形态可能错。这里按邻居重算一次，
+      // **不写存档迁移代码**（轨道仍是 edits 里的方块，重算结果自然进下次 flush）。
+      this._fixRailShapesInColumn(key, column);
       // M7：为该 column 内的巢穴锚点创建 controller（闭包延迟引用 this.nests，
       // 注册时尚未创建，column 真正 ready 时已装配完成 —— 与上方 this.zombies 同手法）。
       this._createNestControllers(key, column);
@@ -1832,8 +1838,9 @@ export class Game {
       // 苦力怕：编排（消费 exploded ⇒ 爆炸 + 回收）+ 渲染同步
       this.creepers?.update(dt, { playerPosition: [pp.x, pp.y, pp.z], nowMs });
       this.creeperRenderer?.sync(this.creepers?.activeEntities() ?? [], nowMs, dt);
-      // 跨车写入统一生效 + 位置索引同步（设计文档 §3.4：必须在 entities.update 之后）
-      this.minecarts.applyDeferred();
+      // 位置索引同步（必须在 entities.update 之后）。
+      // ⚠️ 2026-12-04：`applyDeferred()` 已删 —— 碰撞简化后**没有任何跨车写入**
+      //   （唯一的碰撞语义是「前方有车或实心 ⇒ 自己停」，只写自己的 state）。
       this.minecarts.syncIndex();
       // 抬玩家：矿车把玩家顶到车顶（mc-lite checkPlayerCollision 的落地动作）
       if (this.minecarts.pendingPlayerLift !== null) {
@@ -4952,6 +4959,51 @@ export class Game {
       onInvalidated: (nid) => this._invalidateNest(nid),
     });
     this.nests.setController(id, controller);
+  }
+
+  /**
+   * 轨道旧 meta 纠正（2026-12-04，column ready 路径）。
+   *
+   * 轨道从「整格实心 + orient 四档」改成「贴顶面薄片 + shape 位」后，
+   * 旧存档里的轨道格 meta 是旧 orient 值，新语义下会被读成 shape 位。
+   * 这里按邻居重算一次 ⇒ 旧档自动纠正，**无需存档迁移代码**。
+   *
+   * ⚠️ **只写 column 本地 typed array + edits，不走 WorldEditor**：
+   *   column 刚 ready、网格尚未发布，此时走 editor 会触发多余的 remesh/version bump；
+   *   直接写 array 后由随后的首次 MESH 自然带上正确形态。
+   * ⚠️ **邻居可能尚未加载**（跳 column 边界）⇒ 那些方向暂不算连接，
+   *   邻居 column ready 时会再跑一次本方法（各自纠正自己那侧）；
+   *   且玩家后续铺轨时 `_propagateRailShape` 会再纠一次 ⇒ 最终收敛。
+   * @param {string} key @param {import('../voxel/chunk-column.js').ChunkColumn} column
+   */
+  _fixRailShapesInColumn(key, column) {
+    if (!column) return;
+    const reg = this.registry;
+    const railIds = new Set();
+    for (const n of ['sand_train_track', 'sand_train_track_corner']) {
+      const id = reg.idOf(n);
+      if (id !== undefined) railIds.add(id);
+    }
+    if (railIds.size === 0) return;
+    // 先收集再写：边扫边改会让后面的格读到已改的 id（虽然 id 集合不变，但保持快照语义）。
+    const pending = [];
+    for (let i = 0; i < column.blocks.length; i++) {
+      if (!railIds.has(column.blocks[i])) continue;
+      const { lx, y, lz } = decodeBlockIndex(i);
+      const wx = column.cx * 16 + lx, wz = column.cz * 16 + lz;
+      const dirs = [];
+      for (const d of RAIL_DIRS) {
+        if (railIds.has(this.world.getBlockId(wx + d.dx, y, wz + d.dz))) dirs.push(d.key);
+      }
+      const shape = deriveShape(dirs, shapeOfMeta(column.meta[i]));
+      const w = railWriteFor(shape, 0);
+      const id = reg.idOf(w.name);
+      if (column.blocks[i] === id && column.meta[i] === w.meta) continue;
+      pending.push({ i, lx, y, lz, id, meta: w.meta });
+    }
+    for (const p of pending) {
+      column.set(p.lx, p.y, p.lz, p.id, p.meta);
+    }
   }
 
   /**

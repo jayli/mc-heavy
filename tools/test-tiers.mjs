@@ -153,6 +153,7 @@ const STRUCT = [
 
 /** Tier 4：GPU 像素实测 */
 const PIXEL = [
+  'rail-render',        // 2026-12-04 轨道薄片：6 档形态在 GPU 上各不相同 + 镂空真生效
   'ambient-fx',
   'ao-visual',
   'ao-corner-visual',

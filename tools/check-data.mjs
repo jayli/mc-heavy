@@ -1529,6 +1529,9 @@ function checkShadowCastContract() {
     'native_sapling_oak', 'native_sapling_birch', 'native_sapling_spruce', 'native_brown_mushroom',
     // 飞地植被三件套（2026-12-02）：cross 双片几何，与既有 flower/short_grass 同口径。
     'native_fern', 'native_poppy', 'native_dandelion',
+    // 轨道薄片（2026-12-04）：零厚度水平片，与 lilypad 同口径 ——
+    // 投影会在地面留下一条硬边（而不是轨道影）。原版 rail 也不投影。
+    'sand_train_track', 'sand_train_track_corner',
   ]);
 
   // ① 声明侧：shadowCast:false 的集合必须恰好等于期望清单
@@ -1633,6 +1636,21 @@ function checkMinecartContract() {
   for (const name of TRACK_BLOCK_TYPES) {
     if (!allNames.has(name)) failures.push(`[矿车] 铁轨 "${name}" 不在 registry 内（拼错）`);
     if (!items.includes(name)) failures.push(`[矿车] 铁轨 "${name}" 不在背包内（玩家无法铺轨）`);
+  }
+  // 轨道贴面化四项声明（2026-12-04）—— 每条各钉一类静默回退：
+  //   · solid:true 回退 ⇒ 轨道又成整格实心，车与轨道同格的口径碎（车悬空/玩家站错层）；
+  //   · opaque 非 false ⇒ 非 box 几何被误判占满整格去剔邻居面（四项后果）；
+  //   · cullMode 非 cutout ⇒ alphaTest=0，镂空贴图变实心块；
+  //   · orientationModes 非 0 ⇒ 放置期写低 2 位，与 meta 的 shape 位打架。
+  const GEOM_OF = { sand_train_track: 'rail', sand_train_track_corner: 'rail_corner' };
+  for (const name of TRACK_BLOCK_TYPES) {
+    const def = BLOCKS.find((b) => b.name === name);
+    if (!def) continue;
+    if (def.solid !== false) failures.push(`[矿车] 轨道 "${name}" solid 必须是 false（贴顶面薄片，车与它同格）`);
+    if (def.opaque !== false) failures.push(`[矿车] 轨道 "${name}" 必须显式 opaque:false（非 box 几何）`);
+    if (def.cullMode !== 'cutout') failures.push(`[矿车] 轨道 "${name}" cullMode 必须 cutout（贴图 112/148 全透明）`);
+    if (def.orientationModes !== 0) failures.push(`[矿车] 轨道 "${name}" orientationModes 必须 0（形态走 meta shape 位）`);
+    if (def.geometry !== GEOM_OF[name]) failures.push(`[矿车] 轨道 "${name}" geometry 必须 ${GEOM_OF[name]}`);
   }
   if (!failures.some((f) => f.startsWith('[矿车]'))) {
     infos.push(`[矿车] ${MINECART_ITEM} 在背包 + 铁轨 ${TRACK_BLOCK_TYPES.join('/')} 可放置`);

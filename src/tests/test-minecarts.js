@@ -18,8 +18,7 @@ import {
   isTrackBlock, hasTrackAt, hasSolidAt,
 } from '../entities/minecarts/minecart-config.js';
 import {
-  cellKey, availableTrackDirections, alignToTrack, checkTurn, isHeadOn,
-  canActivateStatic, findLinked, planMinecartStep,
+  cellKey, availableTrackDirections, alignToTrack, checkTurn, planMinecartStep,
   minecartDefinition, MinecartService,
 } from '../entities/minecarts/minecart-system.js';
 
@@ -121,8 +120,9 @@ test('hasTrackAt / hasSolidAt: 读真实世界数据', () => {
   // 缺这条则「忽略 solidTable 恒返 true」的注入抓不到（testing-policy §2.7）。
   assertFalse(hasSolidAt(world, registry, 6, 10, 4), '水声明 solid:false → 不实心');
   assertFalse(hasSolidAt(world, registry, 9, 10, 9), '空气不实心');
-  // 铁轨声明 solid:true（blocks-data.js:165）→ 判为实心。这是事实断言，不是同义反复。
-  assertTrue(hasSolidAt(world, registry, 4, 10, 4), '铁轨声明 solid:true → 判为实心');
+  // 轨道现在声明 solid:false（2026-12-04 贴顶面薄片）→ **不判为实心**。
+  // 这与下面 water/cloud 两条构成一真一假对照对：缺任一条都抓不到「忽略 solidTable」的注入。
+  assertFalse(hasSolidAt(world, registry, 4, 10, 4), '轨道声明 solid:false → 不实心（薄片不拦人）');
   // v1.96：cloud 改 solid:true → 矿车「前方实心不能穿」与「玩家头顶净空」都会把云算进去。
   // 与水那条构成**一真一假对照对**：缺任一条都抓不到「忽略 solidTable」的注入。
   world.setBlock(7, 10, 4, registry.idOf('cloud'), 0);
@@ -143,26 +143,35 @@ function car(x, y, z, orientation = 0, movementState = MOVEMENT.IDLE, extra = {}
   };
 }
 
-/** 铺一段铁轨：从 (x0,y,z0) 沿 (dx,dz) 铺 n 格。 */
+/**
+ * 铺一段轨道：从 (x0,y,z0) 沿 (dx,dz) 铺 n 格。
+ *
+ * ☠️ **2026-12-04 口径变更**：`y` 参数仍是**旧轨道层**（调用方沿用 10），
+ *   但轨道现在铺在 **y+1**（= 车所在格）—— 轨道成了贴顶面薄片、车与它同格。
+ *   同时在 y 层补 stone 支撑（薄片 solid:false，车站在支撑方块顶面）。
+ *   这样既有用例的车坐标（y=11）一个字不用改，判据口径却跟着生产代码走了。
+ */
 function layTrack(world, registry, x0, y, z0, dx, dz, n, name = 'sand_train_track') {
   const trackId = registry.idOf(name);
-  for (let i = 0; i < n; i++) world.setBlock(x0 + dx * i, y, z0 + dz * i, trackId, 0);
+  const stoneId = registry.idOf('stone');
+  for (let i = 0; i < n; i++) {
+    const x = x0 + dx * i, z = z0 + dz * i;
+    world.setBlock(x, y, z, stoneId, 0);        // 支撑
+    world.setBlock(x, y + 1, z, trackId, 0);    // 轨道薄片（与车同格）
+  }
 }
 
 /**
  * 最小 service stub。**形状必须与真实 MinecartService 一致**（`carAt` 返回 `{id,state}`
  * 包装、`cars()` 返回数组）—— fake 与真实接线口径不一致会让断言恒真
  * （CLAUDE.md 活跃约束：M6 的 fake pool 盲区）。
- * `carsView`/`carAtRound` 是 fix round 2 新增的跨车读取接口（帧前快照 + round 基）；
- * stub 无帧循环 → 快照即实时。
+ * `carAtRound` 是 round 基查询（生产的④分支同时查 floor/round/即将入格三处）。
  */
 function makeServiceStub(cars = []) {
   const list = cars.map((c, i) => ({ id: c.id ?? `stub${i}`, state: c }));
   const roundKey = (x, y, z) => `${Math.round(x)},${Math.floor(y)},${Math.round(z)}`;
   return {
-    reservations: new Map(),
     cars: () => list,
-    carsView: () => list,                       // stub 无帧循环 → 快照即实时
     carAt: (x, y, z) => list.find((e) => cellKey(e.state.position[0], e.state.position[1], e.state.position[2]) === cellKey(x, y, z)) ?? null,
     carAtRound: (x, y, z) => list.find((e) => roundKey(...e.state.position) === roundKey(x, y, z)) ?? null,
   };
@@ -178,18 +187,21 @@ test('cellKey: floor 后拼串（负坐标同样正确）', () => {
   assertEqual(cellKey(-1.2, 5, -3.8), '-2,5,-4', '负坐标 floor 到更小的整数');
 });
 
-test('availableTrackDirections: 只统计车下方一格的四邻铁轨', () => {
+test('availableTrackDirections: 只统计**车同层**的四邻轨道（2026-12-04 口径）', () => {
   const { world, registry } = makeWorld();
-  layTrack(world, registry, 3, 10, 4, 1, 0, 3);      // 车在 (4,11,4) → 铁轨层 y=10
+  layTrack(world, registry, 3, 10, 4, 1, 0, 3);      // layTrack 内部 +1 ⇒ 轨道在 y=11 = 车层
   const dirs = availableTrackDirections(world, registry, 4, 11, 4);
   assertTrue(dirs.includes(0), '东邻有轨 → 含 EAST');
   assertTrue(dirs.includes(2), '西邻有轨 → 含 WEST');
   assertFalse(dirs.includes(1), '南邻无轨');
   assertFalse(dirs.includes(3), '北邻无轨');
-  // 负向：铁轨铺在车同层（y=11）不算 —— 判据必须是下方一格
+  // ☠️ **负向已随口径反转**：现在「车下方一格有轨」不算（旧口径正是它算）。
+  //   缺这条则「判据退回 carY-1」的注入抓不到。
   const w2 = makeWorld();
-  layTrack(w2.world, w2.registry, 3, 11, 4, 1, 0, 3);
-  assertEqual(availableTrackDirections(w2.world, w2.registry, 4, 11, 4).length, 0, '同层铁轨不算');
+  // 手写：只在 y=10（车下方一格）铺轨，车层 y=11 留空
+  for (let x = 3; x <= 5; x++) w2.world.setBlock(x, 10, 4, w2.registry.idOf('sand_train_track'), 0);
+  assertEqual(availableTrackDirections(w2.world, w2.registry, 4, 11, 4).length, 0,
+    '下方一格的轨道不算（判据必须是车同层）');
 });
 
 test('alignToTrack: 可走原样返回；不可走选最近可用；全不可走返回 null', () => {
@@ -206,14 +218,15 @@ test('checkTurn: 左优先 —— 左右都有轨时必转左', () => {
   const { world, registry } = makeWorld();
   // ⚠️ 左右按 `leftOf(0) = {x:0, z:1}` 定：**左 = +z**（z=5）、右 = -z（z=3）。
   // （mc-lite 的注释把 leftOf 说成「顺时针」，但公式给出的是这一侧 —— 照公式不照注释）
-  world.setBlock(4, 10, 5, registry.idOf('sand_train_track'), 0);   // 左（+z）
-  world.setBlock(4, 10, 3, registry.idOf('sand_train_track'), 0);   // 右（-z）
+  // ☠️ 2026-12-04：轨道与车同格 ⇒ 轨道放 y=11（车传的 y），不再是 10
+  world.setBlock(4, 11, 5, registry.idOf('sand_train_track'), 0);   // 左（+z）
+  world.setBlock(4, 11, 3, registry.idOf('sand_train_track'), 0);   // 右（-z）
   const r = checkTurn(world, registry, 0, MOVEMENT.FORWARD, { x: 4, y: 11, z: 4 });
   assertEqual(r.turn, 'left', '左右都有轨 → 左优先（mc-lite 统一转向优先级）');
   assertEqual(r.newOrientation, 1, 'EAST 左转 → SOUTH（(0+1)%4）');
   // 只有右轨（-z 侧）→ 转右
   const w2 = makeWorld();
-  w2.world.setBlock(4, 10, 3, w2.registry.idOf('sand_train_track'), 0);
+  w2.world.setBlock(4, 11, 3, w2.registry.idOf('sand_train_track'), 0);
   const r2 = checkTurn(w2.world, w2.registry, 0, MOVEMENT.FORWARD, { x: 4, y: 11, z: 4 });
   assertEqual(r2.turn, 'right');
   assertEqual(r2.newOrientation, 3, 'EAST 右转 → NORTH（(0+3)%4）');
@@ -225,75 +238,12 @@ test('checkTurn: 左优先 —— 左右都有轨时必转左', () => {
 test('checkTurn: 后退时左右反转（mc-lite 同口径）', () => {
   const { world, registry } = makeWorld();
   // 只在 +z 侧（前进口径的「左」）放轨：前进 → left；后退 → 左右互换 → right
-  world.setBlock(4, 10, 5, registry.idOf('sand_train_track'), 0);
+  world.setBlock(4, 11, 5, registry.idOf('sand_train_track'), 0);
   const fwd = checkTurn(world, registry, 0, MOVEMENT.FORWARD, { x: 4, y: 11, z: 4 });
   const bwd = checkTurn(world, registry, 0, MOVEMENT.BACKWARD, { x: 4, y: 11, z: 4 });
   assertEqual(fwd.turn, 'left', '前进时 +z 侧算左');
   assertEqual(bwd.turn, 'right', '后退时同一侧算右（左右互换）');
   assertEqual(bwd.newOrientation, 3, '后退转右 → (0+3)%4');
-});
-
-test('isHeadOn: 只有「A 前方是 B 且 B 前方是 A」才判相向', () => {
-  // ⚠️ 判据用 **round(position)**（fix round 2 改；**不是** mc-lite 的 floor），故相邻必须是
-  // round 后的整数格相邻。为何有意偏离 mc-lite：mc-lite 自身 floor/round **混用**
-  // （`MinecartCollisionSystem.js:55` 的 isHeadOn 用 floor，`MinecartMovementSystem.js:479`
-  // 的前方格用 round）→ 它自己有相向碰撞死锁（controller 实测核实源码）。本仓库统一 round
-  // 是对齐其**意图**（「相向 → 两车都停」）而非其 bug。
-  // ⚠️ **勿把实现改回 floor** —— 那会重新引入死锁（本 Epic 花了 2 轮 fix round 才修掉）。
-  // 详见 `minecart-system.js` 的 `isHeadOn` 注释。
-  const a = car(4, 11, 4, 0, MOVEMENT.FORWARD);      // 朝东，round=4，前方 round=5
-  const b = car(5, 11, 4, 2, MOVEMENT.FORWARD);      // 朝西，round=5，前方 round=4
-  assertTrue(isHeadOn(a, b), '面对面 → 相向');
-  assertFalse(isHeadOn(a, car(5, 11, 4, 0, MOVEMENT.FORWARD)), '同向追尾不是相向');
-  assertFalse(isHeadOn(a, car(5, 11, 4, 2, MOVEMENT.IDLE)), 'idle 不判相向');
-  assertFalse(isHeadOn(a, car(9, 11, 4, 2, MOVEMENT.FORWARD)), '不相邻不判相向');
-  // ⚠️ **小数位判据的基准是 round（fix round 2 改）**：原断言用 floor 口径写
-  // 「4.99/5.01 → floor 同为 4/5 → 仍判相向」，但 `planMinecartStep` 找前方车用
-  // `frontX = round(position) + dir`，两个基准不一致会在浮点累积下漏判相向 → 永久死锁
-  // （controller 实测）。统一到 round 后：round(4.99)=5 与 round(5.01)=5 **同格**，
-  // 不再是「相邻」→ isHeadOn 判 false（同格相向由 planMinecartStep 的同格回查分支处理，
-  // 见「浮点位置相向碰撞（偶数间距）」用例）。**判据意图不变**：小数位只要 round 到
-  // 相邻格就仍判相向。
-  assertTrue(isHeadOn(car(4.6, 11, 4, 0, MOVEMENT.FORWARD), car(5.6, 11, 4, 2, MOVEMENT.FORWARD)),
-    'round 同为 5/6（相邻）→ 仍判相向');
-  assertTrue(isHeadOn(car(4.4, 11, 4, 0, MOVEMENT.FORWARD), car(5.4, 11, 4, 2, MOVEMENT.FORWARD)),
-    'round 同为 4/5（相邻）→ 仍判相向');
-  // 负向：round 到同一格 → 不是「相邻」，isHeadOn 判 false（同格相向另有分支）
-  assertFalse(isHeadOn(car(4.99, 11, 4, 0, MOVEMENT.FORWARD), car(5.01, 11, 4, 2, MOVEMENT.FORWARD)),
-    'round 同为 5/5（同格非相邻）→ isHeadOn 判 false');
-});
-
-test('canActivateStatic: 前方实心阻挡则不可激活；前方有轨或可转则可', () => {
-  const { world, registry } = makeWorld();
-  layTrack(world, registry, 3, 10, 4, 1, 0, 4);      // (3..6, 10, 4)
-  const moving = car(4, 11, 4, 0, MOVEMENT.FORWARD);
-  const staticCar = car(5, 11, 4, 0, MOVEMENT.IDLE);
-  assertTrue(canActivateStatic(world, registry, moving, staticCar), '前方 (6,10,4) 有轨 → 可激活');
-  world.setBlock(6, 11, 4, registry.idOf('stone'), 0);
-  assertFalse(canActivateStatic(world, registry, moving, staticCar), '前方格实心阻挡 → 不可激活');
-});
-
-test('findLinked: 沿朝向递归找相邻同朝向车，含自身', () => {
-  const cars = [];
-  for (let i = 0; i < 5; i++) cars.push(car(2 + i, 11, 4, 0, MOVEMENT.IDLE, { id: `c${i}` }));
-  const byId = new Map(cars.map((c) => [c.id, c]));
-  const linked = findLinked(byId, 'c2');
-  assertEqual(linked.length, 5, '中间那辆应带出整列 5 辆');
-  assertTrue(linked.includes('c0') && linked.includes('c4'), '两端都要含');
-  // 朝向不同的车不连挂（且隔断后面的车）
-  cars[3].orientation = 1;
-  const linked2 = findLinked(byId, 'c2');
-  assertFalse(linked2.includes('c3'), '朝向不同 → 不连挂');
-  assertFalse(linked2.includes('c4'), 'c4 被 c3 隔断 → 不连挂');
-});
-
-test('findLinked: 超过 maxLinked 截断（不得无限递归）', () => {
-  const cars = [];
-  for (let i = 0; i < MINECART.maxLinked + 5; i++) {
-    cars.push(car(i, 11, 4, 0, MOVEMENT.IDLE, { id: `c${i}` }));
-  }
-  const byId = new Map(cars.map((c) => [c.id, c]));
-  assertEqual(findLinked(byId, 'c0').length, MINECART.maxLinked, '截断到上限');
 });
 
 test('planMinecartStep: idle 车不动，且返回全新对象与全新数组', () => {
@@ -303,7 +253,6 @@ test('planMinecartStep: idle 车不动，且返回全新对象与全新数组', 
   assertEqual(out.state.position[0], 4, 'idle 不移动');
   assertTrue(out.state !== s, '必须返回全新 state 对象（M6 活跃约束）');
   assertTrue(out.state.position !== s.position, '必须返回全新 position 数组');
-  assertEqual(out.deferred.length, 0);
   assertNull(out.liftPlayer);
 });
 
@@ -338,51 +287,6 @@ test('planMinecartStep: 前方实心方块（即使有轨道）→ 停', () => {
   assertEqual(out.state.movementState, MOVEMENT.IDLE, '前方实心 → 停');
 });
 
-test('planMinecartStep: 相向碰撞 → 两车都停（对方经 deferred 排队，不原地改）', () => {
-  const { world, registry } = makeWorld();
-  layTrack(world, registry, 0, 10, 4, 1, 0, 12);
-  // ⚠️ **a 必须在整数位 5.0，不能是 4.99**：本仓库的 `isHeadOn` 用 **`round(position)`** 判相邻
-  // （fix round 2 改；mc-lite 用 floor 而它的前方格查询用 round —— 两者混用正是它自己相向
-  // 碰撞死锁的根因，本仓库统一 round 是有意偏离其 bug），前方格用 `round(position)+dir`
-  // → 两个判据同源。a=4.99 时 round=5、frontX=6，与 b（round=6）**同格**而非相邻 →
-  // `isHeadOn` 判 false（同格相向由 planMinecartStep 的同格回查分支处理，见「浮点位置相向
-  // 碰撞（偶数间距）」用例）。a=5.0 时 round=5、frontX=6 → `5+1 === 6` ✓；且 localX=0、
-  // newLocalX>0 → 触发跨中心检查。
-  // ⚠️ **勿把实现改回 floor** —— 那会重新引入死锁（详见 `isHeadOn` 注释）。
-  const a = car(5.0, 11, 4, 0, MOVEMENT.FORWARD, { lastTrack: [5, 11, 4] });
-  const b = car(6, 11, 4, 2, MOVEMENT.FORWARD, { lastTrack: [6, 11, 4], id: 'c1' });
-  const out = step(makeServiceStub([b]), a, 'c0', 0.1, world, registry);
-  assertEqual(out.state.movementState, MOVEMENT.IDLE, '本车停');
-  assertEqual(out.deferred.length, 1, '对方须有一条待生效写入');
-  assertEqual(out.deferred[0].id, 'c1');
-  assertEqual(out.deferred[0].patch.movementState, MOVEMENT.IDLE, '对方也停');
-  // ⚠️ 负向验证的关键断言：不得原地改对方 state
-  assertEqual(b.movementState, MOVEMENT.FORWARD, '对方 state 不得被原地改写（排队语义）');
-});
-
-test('planMinecartStep: 运动车撞静止车 → 激活对方（deferred），本帧不推进自己', () => {
-  const { world, registry } = makeWorld();
-  layTrack(world, registry, 0, 10, 4, 1, 0, 12);
-  const a = car(4.99, 11, 4, 0, MOVEMENT.FORWARD, { lastTrack: [4, 11, 4] });
-  const b = car(6, 11, 4, 0, MOVEMENT.IDLE, { id: 'c1' });
-  const out = step(makeServiceStub([b]), a, 'c0', 0.1, world, registry);
-  assertEqual(out.state.position[0], 4.99, '激活成功时本帧不推进自己（避免重叠入格）');
-  assertEqual(out.deferred.length, 1);
-  assertEqual(out.deferred[0].patch.movementState, MOVEMENT.FORWARD, '对方继承前进');
-  assertEqual(out.deferred[0].patch.orientation, 0, '对方继承朝向');
-});
-
-test('planMinecartStep: 前方格被他车声明 pendingTargetCell → 本帧等待但不停车', () => {
-  const { world, registry } = makeWorld();
-  layTrack(world, registry, 0, 10, 4, 1, 0, 12);
-  const other = car(8, 11, 4, 0, MOVEMENT.FORWARD,
-    { pendingTargetCell: { x: 6, y: 11, z: 4 }, id: 'c1' });
-  const out = step(makeServiceStub([other]),
-    car(4.99, 11, 4, 0, MOVEMENT.FORWARD, { lastTrack: [4, 11, 4] }), 'c0', 0.1, world, registry);
-  assertEqual(out.state.position[0], 4.99, '声明冲突 → 本帧不动');
-  assertEqual(out.state.movementState, MOVEMENT.FORWARD, '但不停车（下一帧再试）');
-});
-
 test('planMinecartStep: 玩家在前方且头顶有空间 → 抬起玩家，车继续走', () => {
   const { world, registry } = makeWorld();
   layTrack(world, registry, 0, 10, 4, 1, 0, 12);
@@ -406,21 +310,11 @@ test('planMinecartStep: 玩家在前方但头顶被堵 → 停车且不抬', () 
   assertEqual(out.state.movementState, MOVEMENT.IDLE, '停车');
 });
 
-test('planMinecartStep: 同帧 reservations 防并发入同格', () => {
-  const { world, registry } = makeWorld();
-  layTrack(world, registry, 0, 10, 4, 1, 0, 12);
-  const service = makeServiceStub();
-  service.reservations.set(cellKey(5, 11, 4), 'other');   // 另一辆车已预占目标格
-  const out = step(service, car(4.6, 11, 4, 0, MOVEMENT.FORWARD, { lastTrack: [4, 11, 4] }),
-    'c0', 0.5, world, registry);
-  assertEqual(out.state.position[0], 4.6, '目标格被预占 → 本帧不进入');
-});
-
 test('planMinecartStep: 转弯 —— 前方无轨但左侧有轨 → 改朝向且本帧不推进', () => {
   const { world, registry } = makeWorld();
   layTrack(world, registry, 0, 10, 4, 1, 0, 6);              // 东西向到 x=5
-  // 左侧 = +z（`leftOf(0) = {x:0,z:1}`）→ 在 (5,10,5) 放轨；前方 (6,10,4) 无轨 → 转左
-  world.setBlock(5, 10, 5, registry.idOf('sand_train_track'), 0);
+  // 左侧 = +z（`leftOf(0) = {x:0,z:1}`）→ 在 (5,11,5) 放轨（车同层）；前方 (6,11,4) 无轨 → 转左
+  world.setBlock(5, 11, 5, registry.idOf('sand_train_track'), 0);
   const out = step(makeServiceStub(), car(4.99, 11, 4, 0, MOVEMENT.FORWARD, { lastTrack: [4, 11, 4] }),
     'c0', 0.1, world, registry);
   assertEqual(out.state.orientation, 1, 'EAST 左转 → SOUTH（(0+1)%4）');
@@ -428,123 +322,58 @@ test('planMinecartStep: 转弯 —— 前方无轨但左侧有轨 → 改朝向�
 });
 
 /**
- * 多帧循环 fixture（模拟 Task 3 的真实 service 接线）：每帧
- * `reservations.clear()` → 捕获帧前快照 → 按 order 逐车 `planMinecartStep`
- * → 收集 deferred → 统一 apply（等价 `service.applyDeferred()`）。
+ * 多帧循环 fixture（模拟真实 service 接线）：按 order 逐车 `planMinecartStep`。
  *
- * ⚠️ **跨车读取必须走帧前快照**（`carsView`/`carAtRound`）—— 实时读会让行为依赖
- * 遍历顺序（先停的车被后跑的车当「静止车」重新激活），fix round 2 实测。
+ * ⚠️ **2026-12-04 简化**：碰撞改为「遇障就停」后**没有任何跨车写入**
+ *   ⇒ 不再需要 reservations / deferred 队列 / 帧前快照。
+ *   保留 `carAt`（floor 基）与 `carAtRound`（round 基）两个查询 ——
+ *   生产的④分支同时查两者 + 即将进入的 floor 格（实测：只查 frontX 会漏判
+ *   「A 在 5.99、B 在 6」那种两车 round 格相同的情形）。
  * @param {Array<[string, object]>} initial [id, state] 列表
  * @param {string[]} order 遍历顺序
  */
 function runFrames(world, registry, initial, order, frames = 60, dt = 1 / 60) {
   const cars = new Map(initial.map(([id, state]) => [id, { id, state }]));
   const roundKey = (x, y, z) => `${Math.round(x)},${Math.floor(y)},${Math.round(z)}`;
-  let snapList = [];
-  let snapRound = new Map();
-  // ⚠️ 忠实口径（与 Task 3 真实 service 一致）：`cars()`/`carAt()` 读**实时** state
-  // （既有方法），`carsView()`/`carAtRound()` 读**帧前快照**（fix round 2 新增）。
-  // 若 carAt 也读快照，则「退回实时读 / 退回 floor 基」的回归抓不到（无效盲区）。
-  const liveFloor = () => {
-    const m = new Map();
-    for (const [id, c] of cars) m.set(cellKey(...c.state.position), { id, state: c.state });
-    return m;
-  };
   const service = {
-    reservations: new Map(),
     cars: () => [...cars.values()],
-    carsView: () => snapList,
-    carAt: (x, y, z) => liveFloor().get(cellKey(x, y, z)) ?? null,
-    carAtRound: (x, y, z) => snapRound.get(roundKey(x, y, z)) ?? null,
+    carAt: (x, y, z) => {
+      for (const [id, c] of cars) {
+        if (cellKey(...c.state.position) === cellKey(x, y, z)) return { id, state: c.state };
+      }
+      return null;
+    },
+    carAtRound: (x, y, z) => {
+      for (const [id, c] of cars) {
+        if (roundKey(...c.state.position) === roundKey(x, y, z)) return { id, state: c.state };
+      }
+      return null;
+    },
   };
-  let deferredTotal = 0;
   for (let f = 0; f < frames; f++) {
-    service.reservations.clear();
-    snapList = [...cars.values()].map((c) => ({ id: c.id, state: c.state }));
-    snapRound = new Map();
-    for (const c of snapList) snapRound.set(roundKey(...c.state.position), c);
-    const pending = [];
     for (const id of order) {
       const c = cars.get(id);
       const out = planMinecartStep({
         state: c.state, dt, world, registry, service, selfId: id, player: null,
       });
       c.state = out.state;
-      pending.push(...out.deferred);
-    }
-    deferredTotal += pending.length;
-    for (const { id, patch } of pending) {
-      const c = cars.get(id);
-      if (c) c.state = { ...c.state, ...patch };
     }
   }
   const fin = {};
   for (const [id, c] of cars) fin[id] = c.state;
-  return { fin, deferredTotal };
+  return { fin };
 }
 
-/** 断言两车都停且不重叠（相向碰撞的验收口径，设计文档 §3.2）。 */
+/**
+ * 断言两车都停且不重叠（**新语义**：谁先跨中心谁先停，另一车随后撞上它也会停）。
+ * ⚠️ 不再有「回弹」—— 停车位置就是各自跨中心时的当前轨道格。
+ */
 function assertBothStoppedApart(r, msg) {
   assertEqual(r.fin.a.movementState, MOVEMENT.IDLE, `${msg}: a 须停`);
   assertEqual(r.fin.b.movementState, MOVEMENT.IDLE, `${msg}: b 须停`);
   assertNotEqual(cellKey(...r.fin.a.position), cellKey(...r.fin.b.position),
     `${msg}: 两车不得重叠同格`);
 }
-
-test('planMinecartStep: 浮点位置相向碰撞（偶数间距）→ 两车都停且不重叠，与遍历顺序无关', () => {
-  // ⚠️ 回归用例（fix round 2）：真实玩法里车是**连续移动的浮点位置**（会累积成
-  // 4.9999999999999964），不是整数位。旧实现在此场景下**永久死锁**（a 卡在 4.9999…
-  // 仍 forward、b 完全没动、deferred=0），而整数位用例因 floor==round 恰好通过 ——
-  // 典型「断言描述想象中的世界」（testing-policy §2.6 ⑤）。
-  // 偶数间距（cell4↔cell6）是最坑的场景：round 格距从 2 **直接跳到 0**，永远不等于 1。
-  const { world, registry } = makeWorld();
-  layTrack(world, registry, 0, 10, 4, 1, 0, 12);
-  const initial = () => [
-    ['a', car(4, 11, 4, 0, MOVEMENT.FORWARD, { lastTrack: [4, 11, 4] })],
-    ['b', car(6, 11, 4, 2, MOVEMENT.FORWARD, { lastTrack: [6, 11, 4] })],
-  ];
-  const ab = runFrames(world, registry, initial(), ['a', 'b']);
-  assertBothStoppedApart(ab, 'order=[a,b]');
-  // 回弹到各自 lastTrack（a→cell4、b→cell6）—— 不是都吸附到相遇格 cell5
-  assertEqual(ab.fin.a.position[0], 4, 'a 回弹到自己的 lastTrack（cell4）');
-  assertEqual(ab.fin.b.position[0], 6, 'b 回弹到自己的 lastTrack（cell6）');
-  // 顺序无关：[b,a] 必须收敛到同一结果
-  const ba = runFrames(world, registry, initial(), ['b', 'a']);
-  assertBothStoppedApart(ba, 'order=[b,a]');
-  assertEqual(ba.fin.a.position[0], ab.fin.a.position[0], 'a 终态与遍历顺序无关');
-  assertEqual(ba.fin.b.position[0], ab.fin.b.position[0], 'b 终态与遍历顺序无关');
-});
-
-test('planMinecartStep: 浮点位置相向碰撞（奇数间距）→ 走原 frontX 路径，同样都停不重叠', () => {
-  // 奇数间距（cell4↔cell5）的 round 格距会经过 1 → 走「frontX 查到对方 + isHeadOn」
-  // 原路径（与偶数间距的「同 round 格回查」是两条不同路径，两条都要绿）。
-  const { world, registry } = makeWorld();
-  layTrack(world, registry, 0, 10, 4, 1, 0, 12);
-  const initial = () => [
-    ['a', car(4, 11, 4, 0, MOVEMENT.FORWARD, { lastTrack: [4, 11, 4] })],
-    ['b', car(5, 11, 4, 2, MOVEMENT.FORWARD, { lastTrack: [5, 11, 4] })],
-  ];
-  for (const order of [['a', 'b'], ['b', 'a']]) {
-    const r = runFrames(world, registry, initial(), order);
-    assertBothStoppedApart(r, `order=[${order}]`);
-  }
-  assertEqual(runFrames(world, registry, initial(), ['a', 'b']).fin.a.position[0], 4,
-    'a 回弹到 cell4');
-});
-
-test('planMinecartStep: 同向同格不误伤 —— 同 round 格但同向时不得互停', () => {
-  // 边界防护（controller 裁定）：同 round 格回查**只对反向**触发相向；同向车必须忽略
-  // （那是「跟车」不是「撞车」）。若误伤会让同向列车互等 → 新死锁。
-  const { world, registry } = makeWorld();
-  layTrack(world, registry, 0, 10, 4, 1, 0, 12);
-  const r = runFrames(world, registry, [
-    ['a', car(5.0, 11, 4, 0, MOVEMENT.FORWARD, { lastTrack: [5, 11, 4] })],
-    ['b', car(5.2, 11, 4, 0, MOVEMENT.FORWARD, { lastTrack: [5, 11, 4] })],
-  ], ['a', 'b'], 20);
-  assertEqual(r.fin.a.movementState, MOVEMENT.FORWARD, '同向同格 → a 不得被停');
-  assertEqual(r.fin.b.movementState, MOVEMENT.FORWARD, '同向同格 → b 不得被停');
-  assertEqual(r.deferredTotal, 0, '同向同格 → 不得产生任何跨车写入');
-});
 
 // ---------------------------------------------------------------- Task 3：definition + service
 
@@ -613,10 +442,10 @@ test('definition: raycastAabb 用矿车 AABB（1.0×0.9×1.0，position 是格�
   assertNull(minecartDefinition.raycastAabb(s, [4.5, 20, 4.5], [1, 0, 0], 20), 'y=20 不在盒内');
 });
 
-test('service.place: 铁轨上方空气格放置成功，朝向取铁轨 meta', () => {
+test('service.place: 轨道格放置成功（车与轨道同格），朝向取本格 meta', () => {
   const f = makeServiceFixture();
   layTrack(f.world, f.registry, 3, 10, 4, 1, 0, 4);
-  f.world.setBlock(4, 10, 4, f.registry.idOf('sand_train_track'), 2);   // meta 朝向 2
+  f.world.setBlock(4, 11, 4, f.registry.idOf('sand_train_track'), 2);   // meta 低2位=2（车同层）
   const r = f.service.place({ cell: [4, 11, 4] });
   assertTrue(r.ok, `放置须成功，实得 ${JSON.stringify(r)}`);
   assertEqual(f.service.count(), 1);
@@ -678,23 +507,98 @@ test('service.pickUp: 移除实体 + 清索引；重复拾取返回 false', () =
   assertFalse(f.service.pickUp(a.id), '重复拾取返回 false');
 });
 
-test('service.activate: 可走才激活；带出整列连挂车；后退参数生效', () => {
+test('service.activate: 可走才激活；**只激活自己**（不再连挂）；后退参数生效', () => {
   const f = makeServiceFixture();
   layTrack(f.world, f.registry, 0, 10, 4, 1, 0, 12);
   const a = f.service.place({ cell: [4, 11, 4] });
-  const b = f.service.place({ cell: [3, 11, 4] });   // 相邻同朝向 → 连挂
+  const b = f.service.place({ cell: [3, 11, 4] });   // 相邻同朝向（旧口径会连挂）
   assertTrue(f.service.activate(a.id, false));
   assertEqual(f.entities.get(a.id).state.movementState, MOVEMENT.FORWARD);
-  assertEqual(f.entities.get(b.id).state.movementState, MOVEMENT.FORWARD, '连挂车一起激活');
+  // ☠️ 2026-12-04 用户裁定简化：不做连挂列车 ⇒ 邻车必须仍 idle。
+  //   这条是**新行为的回归防线**（旧实现会让它变 FORWARD）。
+  assertEqual(f.entities.get(b.id).state.movementState, MOVEMENT.IDLE, '邻车不得被带着激活');
   const c = f.service.place({ cell: [8, 11, 4] });
   assertTrue(f.service.activate(c.id, true));
   assertEqual(f.entities.get(c.id).state.movementState, MOVEMENT.BACKWARD, 'shift → 后退');
-  // 孤格铁轨（四周无邻轨）→ 不可激活
-  f.world.setBlock(30, 10, 4, f.registry.idOf('sand_train_track'), 0);
+  // 孤格轨道（四周无邻轨）→ 不可激活
+  layTrack(f.world, f.registry, 30, 10, 4, 1, 0, 1);
   const e = f.service.place({ cell: [30, 11, 4] });
-  assertTrue(e.ok, '孤格铁轨上可放置');
+  assertTrue(e.ok, '孤格轨道上可放置');
   assertFalse(f.service.activate(e.id, false), '孤格无邻轨 → 不可激活');
   assertEqual(f.entities.get(e.id).state.movementState, MOVEMENT.IDLE);
+});
+
+// ---- 2026-12-04 新碰撞语义：遇障就停（唯一场景，无回弹）----
+
+test('碰撞新语义: 相向两车各自停且不重叠（无回弹，与遍历顺序无关）', () => {
+  const { world, registry } = makeWorld();
+  layTrack(world, registry, 0, 10, 4, 1, 0, 12);
+  // a 在 4 向东、b 在 7 向西（奇数间距）
+  const mk = (x, o) => car(x, 11, 4, o, MOVEMENT.FORWARD);
+  for (const order of [['a', 'b'], ['b', 'a']]) {
+    const r = runFrames(world, registry, [['a', mk(4, 0)], ['b', mk(7, 2)]], order, 180);
+    assertBothStoppedApart(r, `order=${order.join(',')}`);
+  }
+});
+
+test('碰撞新语义: 偶数间距相向（round 格距会 2→0）也不得互相穿过', () => {
+  const { world, registry } = makeWorld();
+  layTrack(world, registry, 0, 10, 4, 1, 0, 12);
+  const mk = (x, o) => car(x, 11, 4, o, MOVEMENT.FORWARD);
+  for (const order of [['a', 'b'], ['b', 'a']]) {
+    const r = runFrames(world, registry, [['a', mk(4, 0)], ['b', mk(6, 2)]], order, 180);
+    assertBothStoppedApart(r, `偶数间距 order=${order.join(',')}`);
+  }
+});
+
+test('碰撞新语义: 停车吸附不得与邻车重叠（round 格相同时退 floor 格）', () => {
+  // ☠️ 实测缺陷回归（2026-12-04）：a 在 6.7→round 7、b 在 7.3→round 7
+  //   ⇒ 两车都吸附到 7 ⇒ 重叠同格（Node 实测 a.x=7, b.x=7）。
+  //   旧代码靠 lastTrack 回弹分开，删回弹时必须保留「分开」的保证。
+  //   修法：round 被占 → floor 格（更近）→ lastTrack（兜底）。
+  const { world, registry } = makeWorld();
+  layTrack(world, registry, 0, 10, 4, 1, 0, 16);
+  for (const order of [['a', 'b'], ['b', 'a']]) {
+    const r = runFrames(world, registry, [
+      ['a', car(4, 11, 4, 0, MOVEMENT.FORWARD)],
+      ['b', car(10, 11, 4, 2, MOVEMENT.FORWARD)],
+    ], order, 400);
+    assertBothStoppedApart(r, `吸附分离 order=${order.join(',')}`);
+    // 就近停下：两车应相邻（差 1 格），不是各自退很远
+    assertEqual(Math.abs(r.fin.a.position[0] - r.fin.b.position[0]), 1,
+      '两车应停在相邻格（就近吸附，不是退到 lastTrack 的远处）');
+  }
+});
+
+test('碰撞新语义: 运动车撞静止车 → 自己停，**不激活对方**', () => {
+  const { world, registry } = makeWorld();
+  layTrack(world, registry, 0, 10, 4, 1, 0, 12);
+  const r = runFrames(world, registry, [
+    ['a', car(4, 11, 4, 0, MOVEMENT.FORWARD)],
+    ['b', car(7, 11, 4, 0, MOVEMENT.IDLE)],
+  ], ['a', 'b'], 180);
+  assertEqual(r.fin.a.movementState, MOVEMENT.IDLE, '撞静止车 → 自己停');
+  assertEqual(r.fin.b.movementState, MOVEMENT.IDLE, '☠️ 静止车不得被激活（旧行为会推走它）');
+  assertNotEqual(cellKey(...r.fin.a.position), cellKey(...r.fin.b.position), '不得重叠');
+});
+
+test('碰撞新语义: 追尾运动车 → 后车停（不再等待跟随）', () => {
+  const { world, registry } = makeWorld();
+  layTrack(world, registry, 0, 10, 4, 1, 0, 12);
+  const r = runFrames(world, registry, [
+    ['a', car(4, 11, 4, 0, MOVEMENT.FORWARD)],
+    ['b', car(6, 11, 4, 0, MOVEMENT.FORWARD)],
+  ], ['a', 'b'], 240);
+  assertEqual(r.fin.a.movementState, MOVEMENT.IDLE, '后车最终停（撞上或到轨端）');
+  assertNotEqual(cellKey(...r.fin.a.position), cellKey(...r.fin.b.position), '不得重叠');
+});
+
+test('碰撞新语义: 单车长直轨必须一路走到头（查本格不得误停自己）', () => {
+  const { world, registry } = makeWorld();
+  layTrack(world, registry, 0, 10, 4, 1, 0, 12);   // 轨道 x 0..11，车在 y=11
+  const r = runFrames(world, registry, [['a', car(1, 11, 4, 0, MOVEMENT.FORWARD)]], ['a'], 400);
+  assertEqual(r.fin.a.movementState, MOVEMENT.IDLE, '到轨端才停');
+  assertEqual(r.fin.a.position[0], 11, '停在最后一格轨道中心（证明中途没误停）');
 });
 
 test('service.destroyInRadius: 爆炸中心距车中心 ≤ 半径才摧毁（mc-lite 偏移口径）', () => {
@@ -716,7 +620,6 @@ test('service: EntityManager.update 驱动移动 + 跨 column 索引迁移', () 
   for (let i = 0; i < 200; i++) {
     f.service.beginFrame();
     f.entities.update(1 / 60, { world: f.world, registry: f.registry, minecarts: f.service });
-    f.service.applyDeferred();
     f.service.syncIndex();
   }
   const st = f.entities.get(r.id).state;
@@ -755,7 +658,6 @@ test('definition.update: 带真实 player context（{position}）不抛错且抬
   f.service.beginFrame();
   try {
     f.entities.update(0.1, ctx);
-    f.service.applyDeferred();
   } catch (e) { threw = e; }
   assertNull(threw, `definition.update 带 {position} context 不得抛错，实得 ${threw}`);
   assertNotNull(f.service.pendingPlayerLift, '玩家应被抬起（pendingPlayerLift 非 null）');
@@ -776,43 +678,11 @@ test('service: 两阶段卸载 —— 冻结期不推进，commit 后实体回�
   const frozenX = f.entities.get(r.id).state.position[0];
   f.service.beginFrame();
   f.entities.update(1 / 60, { world: f.world, registry: f.registry, minecarts: f.service });
-  f.service.applyDeferred();
   assertEqual(f.entities.get(r.id).state.position[0], frozenX, '冻结期不得推进');
   unload.commit();
   assertNull(f.entities.get(r.id), 'commit 后须回收');
   f.service.syncIndex();
   assertNull(f.service.carAt(4, 11, 4), 'service 索引须同步清');
-});
-
-test('service: applyDeferred 生效跨车写入（相向碰撞双方都停且不重叠）', () => {
-  const f = makeServiceFixture();
-  layTrack(f.world, f.registry, 0, 10, 4, 1, 0, 12);
-  const a = f.service.place({ cell: [4, 11, 4] });
-  const b = f.service.place({ cell: [6, 11, 4] });
-  f.service.activate(a.id, false);
-  // b 改成朝西前进（面对面）—— 经 definition.create 重建（守新对象约束）
-  const bEntity = f.entities.get(b.id);
-  bEntity.state = minecartDefinition.create({
-    ...bEntity.state, orientation: 2, movementState: MOVEMENT.FORWARD,
-  });
-  let deferredTotal = 0;
-  for (let i = 0; i < 60; i++) {
-    f.service.beginFrame();
-    f.entities.update(1 / 60, { world: f.world, registry: f.registry, minecarts: f.service });
-    deferredTotal += f.service.applyDeferred();
-    f.service.syncIndex();
-  }
-  assertEqual(f.entities.get(a.id).state.movementState, MOVEMENT.IDLE, 'A 须停');
-  assertEqual(f.entities.get(b.id).state.movementState, MOVEMENT.IDLE, 'B 须停（deferred 生效）');
-  // ⚠️ 必须证明是**跨车 deferred 路径**让两车停下，而不是各自撞到轨道尽头碰巧停
-  // （reviewer Minor ⑤：同 round 格相向为单侧检出，另一侧靠对方 deferred patch 停）。
-  assertTrue(deferredTotal >= 1, `须至少生效一条跨车写入，实得 ${deferredTotal}`);
-  const ax = Math.round(f.entities.get(a.id).state.position[0]);
-  const bx = Math.round(f.entities.get(b.id).state.position[0]);
-  assertTrue(ax !== bx, `两车不得停在同格，实得 ${ax} / ${bx}`);
-  // 回弹 lastTrack：a 回 cell4、b 回 cell6（不是都吸到相遇格 5）
-  assertEqual(ax, 4, 'A 回弹到自己的 lastTrack（cell4）');
-  assertEqual(bx, 6, 'B 回弹到自己的 lastTrack（cell6）');
 });
 
 test('service.ridingCarFor: 站在车顶才返回（绑定容差 0.3）', () => {
@@ -836,46 +706,6 @@ test('service.ridingCarFor: 玩家嵌在车体内（脚底格 == 车格）也返
   // 负向：车在邻格不误绑
   assertNull(f.service.ridingCarFor([5.5, 11.0, 4.5]), '车在邻格 → 不命中');
   assertNull(f.service.ridingCarFor([4.5, 12.5, 4.5]), '脚底在车格上方一格 → 不命中');
-});
-
-test('service: 相向回弹跨 column 后 EntityManager 派生索引随之迁移（reindexColumn）', () => {
-  // ⚠️ 回归用例：`applyDeferred` 在 EntityManager.update 循环**之外**写 position
-  // （相向回弹 lastTrack 可跨 column 边界），绕过 update 的 before/after 索引迁移 →
-  // 索引永久停在旧 column（车 idle 后 before===after 不自愈）→ 旧 column 卸载会误回收
-  // 实际已离开的车。probe 实测（.tmp-probe-column-index.mjs）：修复前 entitiesInColumn
-  // 报告 B 在 '1,0'（STALE），真实位置 column 是 '0,0'。
-  const f = makeServiceFixture();
-  // 直轨跨 column 边界：x=10..20（cx 0 覆盖 x 0..15，cx 1 覆盖 x 16..31）
-  layTrack(f.world, f.registry, 10, 10, 4, 1, 0, 11);
-  const a = f.service.place({ cell: [15, 11, 4] });   // cx 0
-  const b = f.service.place({ cell: [16, 11, 4] });   // cx 1
-  f.service.activate(a.id, false);
-  // B 改成朝西前进，位置推到 16.4（cx 1），lastTrack 记在 cell15（cx 0）——
-  // 相向回弹会把它拉回 cx 0（与 probe 场景逐位一致）
-  const bEntity = f.entities.get(b.id);
-  bEntity.state = minecartDefinition.create({
-    ...bEntity.state, orientation: 2, movementState: MOVEMENT.FORWARD,
-    position: [16.4, 11, 4], lastTrack: [15, 11, 4],
-  });
-  f.service.syncIndex();
-  let deferredTotal = 0;
-  for (let i = 0; i < 10; i++) {
-    f.service.beginFrame();
-    f.entities.update(1 / 60, { world: f.world, registry: f.registry, minecarts: f.service });
-    deferredTotal += f.service.applyDeferred();
-    f.service.syncIndex();
-  }
-  assertTrue(deferredTotal >= 1, `须走跨车 deferred 路径，实得 ${deferredTotal}`);
-  const bState = f.entities.get(b.id).state;
-  assertEqual(bState.movementState, MOVEMENT.IDLE, 'B 须停');
-  assertEqual(Math.round(bState.position[0]), 15, 'B 回弹到 lastTrack（cell15，cx 0）');
-  // 派生 column 索引必须跟随回弹迁移
-  const inOld = [];
-  for (const entity of f.entities.entitiesInColumn('1,0')) inOld.push(entity.id);
-  assertFalse(inOld.includes(b.id), '旧 column（1,0）索引须已清');
-  const inNew = [];
-  for (const entity of f.entities.entitiesInColumn('0,0')) inNew.push(entity.id);
-  assertTrue(inNew.includes(b.id), '新 column（0,0）索引须已建');
 });
 
 // ---------------------------------------------------------------- fix round 1：store 单删
@@ -909,25 +739,6 @@ test('service: 拾取的车 reload 后不复活', () => {
     const res = restored.restorePersistent([...f.persistence.entitiesCache.values()]);
     assertEqual(res.restored, 0, '已拾取的车不得从 cache 复活');
   });
-});
-
-test('service: carsView/carAtRound 返回帧前快照（帧内改 state 不影响跨车读取）', () => {
-  // 直接钉住快照语义（fix round 1 Minor 1）：此前只被相向测试**间接**覆盖（单一插入顺序）。
-  // 若把 carAtRound 改成返回实时 state 本用例 FAIL —— 正是它要钉住的。
-  const f = makeServiceFixture();
-  layTrack(f.world, f.registry, 0, 10, 4, 1, 0, 12);
-  const r = f.service.place({ cell: [4, 11, 4] });
-  f.service.activate(r.id, false);   // 让帧前 state 是 FORWARD（place 出来是 IDLE）
-  f.service.beginFrame();   // 捕获快照
-  const snapState = f.service.carAtRound(4, 11, 4)?.state;
-  assertNotNull(snapState, '快照里须能查到车');
-  // 帧内带外改 entity.state（模拟 EntityManager.update 立即生效）
-  const entity = f.entities.get(r.id);
-  entity.state = minecartDefinition.create({ ...entity.state, movementState: MOVEMENT.IDLE });
-  // 跨车读取必须仍返回**帧前**的 state（不是刚改的）
-  const after = f.service.carAtRound(4, 11, 4)?.state;
-  assertTrue(after === snapState, 'carAtRound 须返回帧前快照对象（顺序无关的关键）');
-  assertNotEqual(after.movementState, MOVEMENT.IDLE, '快照里的 movementState 是帧前的 forward');
 });
 
 // ── Task 4：渲染器（几何 / 纹理 / InstancedMesh 池 / sync 差集驱动）─────────────
@@ -1037,4 +848,18 @@ test('renderer.sync: 朝向 3 的 yaw 反解不折叠（负向验证 atan2 口�
   const ok = Math.abs(yaw - Math.PI * 1.5) < 1e-6 || Math.abs(yaw + Math.PI / 2) < 1e-6;
   assertTrue(ok, `朝向 3 的 yaw 反解须为 3π/2 或 −π/2，实得 ${yaw}`);
   r.dispose();
+});
+
+test('service.place: 悬空轨道（下方无实心）→ no-support 拒放', () => {
+  const f = makeServiceFixture();
+  // 只铺轨道薄片、**不铺支撑**（layTrack 会补 stone，故这里手写）
+  const trackId = f.registry.idOf('sand_train_track');
+  f.world.setBlock(4, 11, 4, trackId, 0);
+  const r = f.service.place({ cell: [4, 11, 4] });
+  assertFalse(r.ok, '☠️ 悬空轨道上不得放车（车会悬空、玩家够不到）');
+  assertEqual(r.reason, 'no-support');
+  // 补上支撑后可放
+  f.world.setBlock(4, 10, 4, f.registry.idOf('stone'), 0);
+  const r2 = f.service.place({ cell: [4, 11, 4] });
+  assertTrue(r2.ok, '有支撑后可放');
 });

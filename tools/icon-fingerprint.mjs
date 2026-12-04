@@ -94,6 +94,9 @@ export const FLAT_BLOCKS = [
   // 飞地植被三件套（2026-12-02）：cross 双片几何，图标必须走平面图
   // （否则背包里渲成一个不透明立方体，看不出是蕨/花）。
   'native_fern', 'native_poppy', 'native_dandelion',
+  // 轨道薄片（2026-12-04）：solid=false 的零厚度水平片 ⇒ 图标必须走平面图，
+  // 否则等轴测立方体把轨道渲成一个不透明坐方体（看不出是轨道）。
+  'sand_train_track', 'sand_train_track_corner',
 ];
 
 /** 平面路径方块名 → 手工图标 tile（其余走 faces-data 的 face 0） */

@@ -214,8 +214,19 @@ export const BLOCKS = [
   {"name":"bed_head","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"half_block"},
   {"name":"bed_tail","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"half_block"},
   {"name":"bed_alias_block","solid":false,"cullMode":"none","orientationModes":0,"geometry":"box"},
-  {"name":"sand_train_track","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
-  {"name":"sand_train_track_corner","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  // 轨道（2026-12-04）：**零厚度水平片贴方块顶面**，不是整格实心沙地。
+  // ☠️ 四项声明缺一不可（每条都有本仓实测出处）：
+  //   · solid:false —— 原版 rail 无碰撞；车站的是**下面那格支撑方块**的顶面
+  //     ⇒ 车与轨道薄片**同格**（旧口径是车在轨道上方一格）。
+  //   · opaque:false —— 非 box 几何必须显式声明，否则面剔除/AO/blocklight/LOS 四项后果。
+  //   · cullMode:'cutout' —— 原版 rail.png 实测 112/256 全透明、corner 148/256
+  //     ⇒ opaque 通道 alphaTest=0 会让镂空变实心块。
+  //   · orientationModes:0 —— 形态由 meta 的 shape 位表达（rail-shape.js）；
+  //     设 4 会让放置期写低 2 位 ⇒ 与 shape 位打架（栅欄同一条坑）。
+  // ☠️ **只做 6 档（2 直 + 4 转角），不做原版那 4 个坡道档**：实测现有矿车全部位移
+  //   都是 `[newX, state.position[1], newZ]`，y 从不改变 ⇒ 矿车本来就不会上下坡（用户裁定）。
+  {"name":"sand_train_track","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"rail","shadowCast":false},
+  {"name":"sand_train_track_corner","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"rail_corner","shadowCast":false},
   {"name":"mine_cart","solid":false,"cullMode":"none","orientationModes":0,"geometry":"box"},
   {"name":"hanging_lamp","solid":false,"cullMode":"cutout","emissive":15,"orientationModes":0,"geometry":"hanging_lamp","shadowCast":false},
   // M2-7 空岛岛体（mc-lite Island.js：sky_stone 岛身 + sky_grass 顶层）

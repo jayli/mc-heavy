@@ -57,6 +57,13 @@ export const SUPPORT_RULES = Object.freeze({
   oxeye_daisy: 'plant',
   dead_bush: 'plant',
   red_mushroom: 'mushroom',
+  // 轨道（2026-12-04）：贴顶面零厚度薄片，**下方必须有实心支撑**（原版 rail 同语义）。
+  // ☠️ 不加这条会有真缺陷（实测）：轨道改成 solid:false 后，铺在悬空处的轨道
+  //   不再托住玩家/车 ⇒ 玩家穿过薄片掉到下方地面、而车仍在轨道格
+  //   ⇒ 车悬空、玩家够不到（实测 playerY=16 而 carTopY=18.9）。
+  //   旧口径下轨道 solid:true 自己就是支撑，所以从未暴露。
+  sand_train_track: 'rail',
+  sand_train_track_corner: 'rail',
 });
 
 /** 植物可扎根的地表（草/土族 + 耕地） */
@@ -94,6 +101,9 @@ export function supportSatisfied(world, registry, x, y, z, id, meta) {
     return world.isSolid(x + d[0], y, z + d[1]);
   }
   if (y - 1 < WORLD_MIN_Y) return false;
+  // 轨道：下方实心即可（玻璃算 —— 同火把地上档口径）。
+  // ⚠️ 用 isSolid 而不是 PLANT_SOIL：轨道可铺在任何实心方块顶面（原版同语义）。
+  if (rule === 'rail') return world.isSolid(x, y - 1, z);
   const belowName = registry.nameOf(world.getBlockId(x, y - 1, z));
   if (rule === 'crop') return belowName === 'native_farmland';
   if (rule === 'plant') return PLANT_SOIL.has(belowName);

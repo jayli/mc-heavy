@@ -108,7 +108,14 @@ test('矿车 Tier 4：车斗金属灰 + 朝向 0/1 投影不同（车轮带）+ 
       for (let dy = 1; dy <= 7; dy++) g.editor.setBlock({ x: ox + dx, y: gy + dy, z: oz + dz, id: 0 });
     }
     const trackY = gy + 1;
+    // ☠️ 2026-12-04：轨道是 solid:false 薄片 ⇒ **每格下方必须有实心支撑**，
+    //   否则 place 拒 no-support。十字四臂的 gy 层可能与中心不同高（地形起伏）
+    //   ⇒ 逐格补 stone 支撑（不改中心地面，保持背景隔离）。
+    const stoneId = g.registry.idOf('stone');
     for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      if (!g.world.isSolid(ox + dx, gy, oz + dz)) {
+        g.editor.setBlock({ x: ox + dx, y: gy, z: oz + dz, id: stoneId });
+      }
       g.editor.setBlock({ x: ox + dx, y: trackY, z: oz + dz, id: trackId, meta: 0 });
     }
     // 冻结玩家（pushModal → game.js 帧循环跳过 player.update → 相机不再被物理挪走）
@@ -122,7 +129,8 @@ test('矿车 Tier 4：车斗金属灰 + 朝向 0/1 投影不同（车轮带）+ 
     g.camera.position.set(ox + 0.5 + 2.4, trackY + 2.0, oz + 0.5 + 2.4);
     g.camera.lookAt(ox + 0.5, trackY + 1.45, oz + 0.5);
     g.camera.updateMatrixWorld();
-    return { failed: false, cx: ox, cz: oz, trackY, carY: trackY + 1 };
+    // ☠️ 2026-12-04：轨道是贴顶面薄片、**车与轨道同格** ⇒ carY = trackY
+    return { failed: false, cx: ox, cz: oz, trackY, carY: trackY };
   });
   expect(setup.failed, '须找到可隔离的地面').toBe(false);
 

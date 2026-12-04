@@ -403,7 +403,13 @@ test('physics: 云上对 solid 台阶仍走 _tryStepUp（云是实心地面）',
  */
 function makeMinecartWorld() {
   const { world, reg } = makeWorld();
-  for (let x = 2; x <= 14; x++) world.setBlock(x, 1, 4, reg.idOf('sand_train_track'), 0);
+  // ☠️ 2026-12-04 口径变更：轨道是贴顶面薄片、**车与轨道同格**。
+  //   故轨道铺在 y=2（车所在层），y=1 补 stone 支撑（薄片 solid:false 需支撑）。
+  //   旧口径是轨道 y=1、车 y=2，已作废。
+  for (let x = 2; x <= 14; x++) {
+    world.setBlock(x, 1, 4, reg.idOf('stone'), 0);
+    world.setBlock(x, 2, 4, reg.idOf('sand_train_track'), 0);
+  }
   const entities = new EntityManager();
   entities.registerType(MINECART_TYPE, minecartDefinition);
   const service = new MinecartService({ entities, world, registry: reg });
