@@ -42,6 +42,7 @@
     "validate:weapon-assets": "node tools/validate-weapon-assets.mjs",
     "survey:minecolonies": "node tools/minecolonies-blueprint-probe.mjs",
     "survey:minecolonies-big": "node tools/minecolonies-big-buildings-probe.mjs",
+    "hedgemaze": "node tools/bake-hedge-maze.mjs",
     "grasstextures": "node tools/bake-grass-textures.mjs",
     "shallowtarns": "node tools/bake-shallow-tarns.mjs",
     "ship": "node tools/bake-medieval-ship.mjs",

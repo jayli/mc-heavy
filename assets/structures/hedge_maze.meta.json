@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "width": 53,
+  "height": 11,
+  "depth": 53,
+  "blocks": 4848,
+  "columns": 2809,
+  "floorRow": 1,
+  "airCells": 0,
+  "paletteSize": 12,
+  "localRange": [
+    -26,
+    26
+  ],
+  "targetCounts": {
+    "grass": 2207,
+    "leaves": 1503,
+    "native_log_spruce": 537,
+    "native_leaves_spruce_deep": 324,
+    "dirt": 65,
+    "stone_brick_step": 64,
+    "polished_diorite": 40,
+    "acacia_fence": 37,
+    "native_torch": 31,
+    "water": 29,
+    "stone_bricks": 8,
+    "cobblestone": 3
+  },
+  "fenceMaskCounts": {
+    "0": 10,
+    "1": 7,
+    "2": 4,
+    "4": 7,
+    "5": 1,
+    "8": 4,
+    "15": 4
+  },
+  "stairOrientCounts": {
+    "0": 15,
+    "1": 17,
+    "2": 15,
+    "3": 17
+  },
+  "colMinNyHist": {
+    "1": 2809
+  },
+  "droppedCells": 2,
+  "origin": {
+    "minY": 0,
+    "centerX": 26,
+    "centerZ": 26
+  },
+  "fingerprints": {
+    "input": "8dae5c472374:86da0b7160f9",
+    "sourceSha256": "8dae5c47237470c96f4ff795ee20d0d3e99045f5eff88993349a7273bd9e8e5f",
+    "paramsSha256": "86da0b7160f9d912211f1e478d501f04374899a8a4d9b5730b32a7985846232f",
+    "origin": "MineColonies (ldtteam/minecolonies, GPL-3.0)"
+  }
+}
