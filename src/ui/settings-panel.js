@@ -224,6 +224,10 @@ export const TELEPORT_WILDEN_LABEL = '妖巢';
  *  ☠️ **用户 2026-12-02：「就放在妖巢的右侧」** ⇒ 在 `_rowTeleport2` 里紧跟妖巢之后。
  *  文案取 2 字（同第二排既有口径）。 */
 export const TELEPORT_MYSTICAL_LABEL = '祭坛';
+/** 「迷宫」= **树篱迷宫**（MineColonies hedgemaze，City 北方第一块沙漠的最平 53×53 窗，2026-12-03）。
+ *  ☠️ **用户 2026-12-03：「祭坛右侧」** ⇒ 在 `_rowTeleport2` 里紧跟祭坛之后。
+ *  文案取 2 字（同第二排既有口径）。 */
+export const TELEPORT_HEDGE_MAZE_LABEL = '迷宫';
 
 /**
  * v3.30：「雨天光影」行的标题与两个档位文案（用户 2026-11-22 需求）。
@@ -1327,6 +1331,11 @@ export class SettingsPanel {
     mk2(TELEPORT_MYSTICAL_LABEL, 'btn-teleport-mystical-site', () => {
       this._teleportThenAutoClose(this.game.teleportToMysticalSite());
     });
+    // 树篱迷宫（MineColonies hedgemaze，2026-12-03）—— 用户裁定「祭坛右侧」。
+    // 落点 = 占地**南缘**外 6 格的地表（唯一权威 `hedgeMazeTeleportPoint`）。
+    mk2(TELEPORT_HEDGE_MAZE_LABEL, 'btn-teleport-hedge-maze', () => {
+      this._teleportThenAutoClose(this.game.teleportToHedgeMaze());
+    });
     return row;
   }
 
@@ -1401,6 +1410,7 @@ export class SettingsPanel {
       case 'no-ruined-citadel': return '这个世界里没有生成堡垒';
       case 'no-jungle-fortress': return '这个世界里没有生成丛林要塞';
       case 'no-mystical-site': return '这个世界里没有生成祭坛';
+      case 'no-hedge-maze': return '这个世界里没有生成迷宫';
       case 'no-mountain': return '这个世界里没有山地';
       case 'no-lake': return '这个世界里没有生成浅水高台';
       default: return '操作失败';

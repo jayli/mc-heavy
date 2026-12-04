@@ -36,7 +36,7 @@ spec 蕴含但各 Task 的测试不直接覆盖、最可能咬到实玩用户的
 
 1. **榕树打穿叶墙** ⇒ `giant-trees.js` 的 banyan 路径在 PLAINS/DESERT 交界 ±32 生成，且在**阶段 2.8** 自己写方块（实测 6/8 seed 触及交界）。只加阶段 3 的管理区拦不住。Task 6 断言 `giantAllowedAtFor` 在管理区内返 false。
 2. **迷宫看着对但走不通** ⇒ 台阶/栅栏映射错会把通道堵死，而方块计数全绿。Task 2 的纯产物 BFS + Task 8 的真实世界 BFS 双钉。
-3. **瞬移落地悬空** ⇒ 落点比台面低 2~3 格，用 `baseY+1` 会让玩家浮在沙地上方。Task 7 断言落点 y == `hedgeMazeSurfaceYAt + 1` 且 `onGround`。
+3. **瞬移落地悬空** ⇒ 落点比台面低 3~5 格，用 `baseY+1` 会让玩家浮在沙地上方。Task 7 断言落点 y == `hedgeMazeSurfaceYAt + 1` 且 `onGround`。
 4. **旧存档清档** ⇒ 方块插进中间而非末尾。Task 1 断言 `fingerprintOfPrefix(189) === '6fd0bc24'`。
 5. **沙地上出现棕土台** ⇒ 墩材质照抄祭坛的 `dirt`。Task 5 断言墩格全是 `sand`（`SURFACE_BY_BIOME.DESERT` 是 `[sand, sand]`）。
 
@@ -583,7 +583,7 @@ git commit -m "feat: 树篱迷宫 GEN 装配（阶段 2.98）与巨树/植被两
 // 落点 = 占地**南缘**外 6 格（结构在城北 ⇒ 落点靠城那一侧），x 取锚点中线
 const p = hedgeMazeTeleportPoint(seed);
 assertEqual(p.x, a.wx && p.z === a.wz + HEDGE_MAZE_LOCAL_MAX + 6);
-// ☠️ y 必须是地表权威+1，不是 baseY+1（落点比台面低 2~3 格，用 baseY 会悬空）
+// ☠️ y 必须是地表权威+1，不是 baseY+1（落点比台面低 3~5 格，用 baseY 会悬空）
 assertEqual(p.y, hedgeMazeSurfaceYAt(p.x, p.z, seed, a) + 1);
 assertNotEqual(p.y, a.floorY + 1, '☠️ 不得用 baseY+1');
 // 8 seed 普查：落点全 DESERT、5×5 邻域全干燥

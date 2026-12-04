@@ -269,6 +269,7 @@ export const UNIT_NODE_SAFE = [
   'test-hedge-maze-walk.js',
   'test-hedge-maze-gen.js',
   'test-hedge-maze-piers.js',
+  'test-hedge-maze-teleport.js',
   'test-structure-json.js', 'test-structure-layout.js', 'test-sun-shade.js', 'test-tarn-altar.js',
   'test-tarn-terrain.js', 'test-tarn-zone-gen.js', 'test-tarn-zone.js', 'test-terrain.js',
   'test-tnt-chain.js', 'test-turret-top-bake.js', 'test-vegetation-leaves.js', 'test-vegetation.js',

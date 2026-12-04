@@ -39,6 +39,7 @@ import {
 } from './jungle-fortress.js';
 import { computeWildenDenAnchor, WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z } from './wilden-den.js';
 import { computeMysticalSiteAnchor, MYSTICAL_SITE_LOCAL_MAX } from './mystical-site.js';
+import { hedgeMazeSurfaceYAt } from './hedge-maze-terrain.js';
 import {
   HEDGE_MAZE_HALF_X, HEDGE_MAZE_HALF_Z, HEDGE_MAZE_FLOOR_ROW,
   HEDGE_MAZE_LOCAL_MIN, HEDGE_MAZE_LOCAL_MAX,
@@ -421,3 +422,42 @@ export function inHedgeMazeFootprint(wx, wz, anchors) {
 //   它要 import `hedgeMazeSurfaceYAt`（Task 5 的 -terrain.js），在本 Task 就写会形成
 //   T4 → T5 的提前依赖（实测：模块不存在 ⇒ import 失败）。
 //   祭坛同形：它的 teleport 也在锚点模块里，但那是同一个 Epic 全部写完后的状态。
+
+/**
+ * 瞬移落点与占地**南缘**的水平净距（格）。
+ *
+ * 结构在 City 北侧 ⇒ 落点在其**南**缘（靠城那一侧），玩家面朝北就能看到迷宫。
+ * 取 6 的理由同妖巢/祭坛/废弃堡垒：离缘太近被结构挡视线，太远失去方位感。
+ */
+export const HEDGE_MAZE_TELEPORT_GAP = 6;
+
+/**
+ * 瞬移到树篱迷宫的落点（设置面板「迷宫」按钮，用户 2026-12-03：「祭坛右侧」）。
+ *
+ * 落点 = 占地**南缘**再向南 `HEDGE_MAZE_TELEPORT_GAP` 格、x 取锚点中线。
+ *
+ * ⚠️ **y 必须用「地表权威」+ 1，不能用 baseY**：
+ * 落点比迷宫台面低 2~3 格（实测 8 seed），用 baseY+1 会让玩家**悬空**。
+ * 判据转调 `hedgeMazeSurfaceYAt`（地表唯一权威，红线 1），不在此复算。
+ *
+ * ⚠️ **为什么落点取中线而不对准开口**：南缘正中（本地 x=0）是实心叶墙，
+ * 最近的宽开口中心在本地 x=±9。对准它要引入「魔法偏移 −9」（上游开口段的派生值）。
+ * 取中线零魔法数、与既有 7 个地标同构，玩家落地后横向走 ≤13 格找门。
+ *
+ * ⚠️ **不做引道**（spec N4）：落点低 2~3 格 ⇒ 玩家仰视 3~4 格高叶墙，
+ * 那**正是迷宫该有的观感**（走进去才知道路）。祭坛同形且用户已验收。
+ *
+ * ⚠️ **唯一权威**：`Game.teleportToHedgeMaze` 与 E2E 都消费本函数，不得各自复算。
+ *
+ * @param {number} seed
+ * @returns {{x:number, y:number, z:number}|null} 该 seed 没有迷宫时返回 null
+ */
+export function hedgeMazeTeleportPoint(seed) {
+  const a = computeHedgeMazeAnchor(seed);
+  if (!a) return null;
+  const x = a.wx;
+  const z = a.wz + HEDGE_MAZE_LOCAL_MAX + HEDGE_MAZE_TELEPORT_GAP;
+  const y = hedgeMazeSurfaceYAt(x, z, seed, a) + 1;
+  if (![x, y, z].every((v) => Number.isFinite(v))) return null;
+  return { x, y, z };
+}

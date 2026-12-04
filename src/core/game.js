@@ -170,6 +170,7 @@ import { ruinedCitadelTeleportPoint } from '../gen/structures/ruined-citadel.js'
 import { jungleFortressTeleportPoint } from '../gen/structures/jungle-fortress.js';
 import { wildenDenTeleportPoint } from '../gen/structures/wilden-den.js';
 import { mysticalSiteTeleportPoint } from '../gen/structures/mystical-site.js';
+import { hedgeMazeTeleportPoint } from '../gen/structures/hedge-maze.js';
 import {
   computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS,
   BEACH_WIDTH, SLOPE_WIDTH, shallowTarnShapePhase, shallowTarnLakeRadiusAt,
@@ -3118,6 +3119,21 @@ export class Game {
     if (!p) return { ok: false, reason: 'no-mystical-site' };
     this._teleportTo(p.x, p.y, p.z);
     return { ok: true, kind: 'mystical-site', ...p };
+  }
+
+  /**
+   * 瞬移到树篱迷宫（设置面板「迷宫」按钮，用户 2026-12-03：「祭坛右侧」）。
+   *
+   * 落点唯一权威 = `hedgeMazeTeleportPoint(seed)`（占地**南缘**外 6 格，
+   * y 由 `hedgeMazeSurfaceYAt(...) + 1` 给出）—— 不得在此复算。
+   * ☠️ 用 baseY 会让玩家悬空（落点比沙台低 3~5 格，那里无墩）。
+   */
+  teleportToHedgeMaze() {
+    if (!this.player?.physics?.pos) return { ok: false, reason: 'no-player' };
+    const p = hedgeMazeTeleportPoint(this.seed);
+    if (!p) return { ok: false, reason: 'no-hedge-maze' };
+    this._teleportTo(p.x, p.y, p.z);
+    return { ok: true, kind: 'hedge-maze', ...p };
   }
 
   /**
