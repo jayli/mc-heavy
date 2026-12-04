@@ -56,6 +56,15 @@ import {
 } from './mystical-site-terrain.js';
 import { mysticalSiteBaseY, inMysticalSiteFootprint } from './mystical-site.js';
 import {
+  HEDGE_MAZE_VARIANTS, HEDGE_MAZE_HALF_X, HEDGE_MAZE_HALF_Z, HEDGE_MAZE_FLOOR_ROW,
+  HEDGE_MAZE_LOCAL_MIN, HEDGE_MAZE_LOCAL_MAX,
+} from './hedge-maze-data.js';
+import {
+  noteHedgeMazeData, fillHedgeMazePiers, inHedgeMazeVegZone,
+  HEDGE_MAZE_VEG_BAND, hedgeMazeGeometry,
+} from './hedge-maze-terrain.js';
+import { hedgeMazeBaseY, inHedgeMazeFootprint } from './hedge-maze.js';
+import {
   inJungleFortressTerraform, jungleFortressSurfaceYAt, fillJungleFortressPiers,
   fillJungleFortressSkirt, noteJungleFortressData, jungleFortressVegIndex,
   JUNGLE_FORTRESS_SLOPE_BAND,
@@ -557,6 +566,7 @@ export function giantAllowedAtFor(layouts, cityLayout, seed) {
   // 高台地带的占地让路走 `pointContext` 的 `kind:'tarn'`（一个分支覆盖全部下游消费者）。
   const wdAnchors = layouts.map((l) => l.wildenDen).filter(Boolean);
   const msAnchorsForGiant = layouts.map((l) => l.mysticalSite).filter(Boolean);
+  const hmAnchorsForGiant = layouts.map((l) => l.hedgeMaze).filter(Boolean);
   return (wx, wz) => {
     // Wilden Den 植被管理区（2026-12-02）：区内不长巨树/杜鹃 ——
     // 它们的树冠高达 20+ 格、AABB 达 17×17，会直接打穿塔顶（实测 115 片叶穿顶）。
@@ -564,6 +574,10 @@ export function giantAllowedAtFor(layouts, cityLayout, seed) {
     if (inWildenDenVegZone(wx, wz, wdAnchors)) return false;
     // 神秘祭坛（2026-12-02）：同理 —— 17×17 的巨树 AABB 会盖死 16×16 的祭坛。
     if (inMysticalSiteVegZone(wx, wz, msAnchorsForGiant)) return false;
+    // 树篱迷宫（2026-12-03）：☠️ **DESERT 不是「无树」** —— 榕树带（banyan）判据是
+    // PLAINS/DESERT 交界 ±32（`giant-trees.js` 的 isBiomeEdge），实测 6/8 seed 的
+    // 迷宫外扩 32 格内触及 PLAINS ⇒ 榕树会打穿叶墙。只加阶段 3 的管理区拦不住它。
+    if (inHedgeMazeVegZone(wx, wz, hmAnchorsForGiant)) return false;
     const kind = pointContext(wx, wz, layouts, cityLayout, seed).kind;
     return kind === 'normal' || kind === 'water';
   };
@@ -988,6 +1002,7 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   const jungleFortressAnchors = layouts.map((l) => l.jungleFortress);
   // 神秘祭坛锚点列表（同上手法，同一判据函数消费）
   const mysticalSiteAnchors = layouts.map((l) => l.mysticalSite);
+  const hedgeMazeAnchors = layouts.map((l) => l.hedgeMaze);
   for (const arr of scatterCandidates) {
     for (let i = 0; i < arr.length; i += SCATTER_STRIDE) {
       const x = arr[i], y = arr[i + 1], z = arr[i + 2];
@@ -1034,6 +1049,8 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       // ☠️ 祭坛在阶段 2.97，比撒布 2.7 **后写胜** —— 但被埋的花坛/亭子会有一半
       //   露在祭坛围栏外面（与巨型金字塔/围场完全同形的缺陷）⇒ 必须在候选层就剔除。
       if (inMysticalSiteFootprint(x, z, mysticalSiteAnchors)) continue;
+      // 树篱迷宫占地内的撒布候选一律不落地（同上手法，阶段 2.98）。
+      if (inHedgeMazeFootprint(x, z, hedgeMazeAnchors)) continue;
       const fp = SCATTER_FOOTPRINT[type];
       if (!fp) continue;
       if (!placementIntersects({ x, z }, fp.halfX, fp.halfZ, column.cx, column.cz)) continue;
@@ -1379,6 +1396,34 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     fillMysticalSitePiers(column, anchor, seed, registry, msData);
   }
 
+  // ---- 阶段 2.98：树篱迷宫（MineColonies hedgemaze，2026-12-03）----
+  //
+  // 层序理由（spec §5）：必须在植被（阶段 3）之前 —— 仙人掌要长在迷宫周围而不是穿过它；
+  // 必须在撒布（2.7）之后 —— 迷宫要压住撒布物。紧跟祭坛 2.97，三者同构。
+  //
+  // ☠️ **baseY 在这里算**（同妖巢/祭坛）：layout 是同步纯函数、跑在 preload 之前，
+  //    拿不到产物几何（colMinNy）。本阶段已 await loadStructure ⇒ 此处才能算对。
+  // ☠️ **墩必须在光栅化之后**：墩逐格守 blocks[idx]===0。
+  // ☠️ **不补 groundSupport**（第 9 参 false）：那套是「贴地层向下探 ≤5 格」，语义不同。
+  // ☠️ **墩材质是 sand 不是 dirt**：沙漠地表是 [sand,sand]，观感是「沙丘自己托起迷宫」。
+  const hmAnchors = layouts.map((l) => l.hedgeMaze).filter(Boolean);
+  const hmData = hmAnchors.length ? await loadStructure('hedgeMaze') : null;
+  if (hmData) noteHedgeMazeData(hmData);
+  const hmGeo = hmData ? hedgeMazeGeometry(hmData) : null;
+  for (const hm of hmAnchors) {
+    const hmBX = HEDGE_MAZE_HALF_X + HEDGE_MAZE_VEG_BAND;
+    const hmBZ = HEDGE_MAZE_HALF_Z + HEDGE_MAZE_VEG_BAND;
+    if (!placementIntersects({ x: hm.wx, z: hm.wz }, hmBX, hmBZ, column.cx, column.cz)) continue;
+    const baseY = Number.isFinite(hm.floorY) ? hm.floorY : hedgeMazeBaseY(hm.wx, hm.wz, seed, hmGeo);
+    if (!Number.isFinite(baseY)) continue;
+    const anchor = { wx: hm.wx, wz: hm.wz, floorY: baseY };
+    // ① 光栅化：FLOOR_ROW 层坐在 baseY 上（用 -data.js 冻结常量，不用 floorRowOf）
+    rasterizeStructure('hedgeMaze', hm.wx, baseY - (HEDGE_MAZE_FLOOR_ROW - 1), hm.wz,
+      setBlock, column, registry, seed, false);
+    // ② 逐列 sand 石墩托底
+    fillHedgeMazePiers(column, anchor, seed, registry, hmData);
+  }
+
   // ---- 阶段 2.5：空中结构（M2-7：Y=55 单云 + 空岛，层序先云后岛；mc-lite 空中内容后写）----
   const skyCandidates = layouts.map((l) => l.sky).filter(Boolean);
   if (skyCandidates.length > 0) {
@@ -1410,6 +1455,10 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       const inWildenDen = inWildenDenVegZone(wx, wz, wdAnchors);
       // 神秘祭坛植被管理区（2026-12-02）：同样只抑制树，不抑制单格植物。
       const inMysticalSite = inMysticalSiteVegZone(wx, wz, msAnchors);
+      // 树篱迷宫植被管理区（2026-12-03）：同样只抑制树，不抑制单格植物。
+      // ☠️ DESERT 的原生植被是仙人掌 1% + 枯枝 0.5%（零树），但榕树带会在交界生成
+      //   —— 后者已在 giantAllowedAtFor 里拦（阶段 2.8），这里拦的是阶段 3 的仙人掌/枯枝。
+      const inHedgeMaze = inHedgeMazeVegZone(wx, wz, hmAnchors);
 
       if (inColumn && ctx.kind === 'water' && ctx.biome === 'SWAMP' && seededRandom(wx, wz, seed + 12) < 0.08) {
         // 睡莲放在水面格的**上一格**（SEA_Y+1，原本是空气），不是 SEA_Y：
@@ -1461,7 +1510,7 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
             !(inGiant && column.blocks[blockIndex(wx - minX, ctx.h + 1, wz - minZ)] !== 0)) {
           setBlock(wx, ctx.h + 1, wz, roll.plant);
         }
-        if (roll.tree && !inWildenDen && !inMysticalSite) { tree = roll.tree; baseY = ctx.h + 1; }
+        if (roll.tree && !inWildenDen && !inMysticalSite && !inHedgeMaze) { tree = roll.tree; baseY = ctx.h + 1; }
       } else if (ctx.kind === 'city') {
         // pavilion 占地区（外扩 2×树冠半径）内不生成城市树（v2.2，见 `buildPavilionCovers`）。
         // 必须判在 `rollCityTree` 之前 —— 它挡的是「基部在这里、树冠会伸进亭子」的树。

@@ -20,7 +20,7 @@
 //   · baseY 漏 FLOOR_ROW 项 ⇒ 差几格、建筑被埋
 //   · 与既有 8 类地标重叠（用 max 当「净距」读会误判）
 import { test } from './runner.js';
-import { assertEqual, assertTrue, assertNotNull } from './assert.js';
+import { assertEqual, assertTrue, assertNotNull, assertFalse } from './assert.js';
 import {
   computeHedgeMazeAnchor, hedgeMazeCandidateValid, hedgeMazeBaseY,
   hedgeMazeOverlapsRegion, inHedgeMazeFootprint, clearHedgeMazeCache,
@@ -34,10 +34,16 @@ import {
 import { getCityBoundsForSeed } from '../gen/structures/city-layout.js';
 import { CITY_TRANSITION_SIZE, REGION_SIZE } from '../gen/structures/region-config.js';
 import { getBiome } from '../gen/noise.js';
-import { generateHeight } from '../gen/terrain.js';
+import { generateHeight, fillColumn } from '../gen/terrain.js';
 import { nativeHeightOf } from '../gen/native-biome.js';
-import { SEA_Y } from '../voxel/constants.js';
-import { loadStructure } from '../gen/structures/structure-json.js';
+import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../voxel/constants.js';
+import { loadStructure, preloadStructures } from '../gen/structures/structure-json.js';
+import { computeRegionLayout, regionsForColumn } from '../gen/structures/structure-layout.js';
+import { giantAllowedAtFor, applyStructuresToColumn } from '../gen/structures/apply.js';
+import { hedgeMazeGeometry } from '../gen/structures/hedge-maze-terrain.js';
+import { buildDefaultRegistry } from '../voxel/block-registry.js';
+import { ChunkColumn } from '../voxel/chunk-column.js';
+import { carveCaves } from '../gen/caves.js';
 import {
   computeJungleFortressAnchor, JUNGLE_FORTRESS_HALF_X, JUNGLE_FORTRESS_HALF_Z,
 } from '../gen/structures/jungle-fortress.js';
@@ -245,4 +251,91 @@ test('hedge-maze 常量: 搜索参数与设计文档一致', () => {
   assertEqual(HEDGE_MAZE_EXACT_BUDGET, 40);
   assertEqual(HEDGE_MAZE_HALF_X, 26);
   assertEqual(HEDGE_MAZE_HALF_Z, 26);
+});
+// ============================ Task 6：GEN 装配 ============================
+//
+// ☠️ **巨树/榕树让路必须在 giantAllowedAtFor 里加**：榕树带（banyan）判据是
+//    PLAINS/DESERT 交界 ±32，且它在**阶段 2.8** 自己写方块，不走阶段 3 的 treeSetter。
+//    实测 6/8 seed 的迷宫外扩 32 格内触及 PLAINS ⇒ 只加阶段 3 的管理区拦不住。
+
+test('hedge-maze 装配: layout 在占地触及的每个 region 携带 hedgeMaze', () => {
+  clearHedgeMazeCache();
+  const a = computeHedgeMazeAnchor(SEED);
+  const rxLo = Math.floor((a.wx + HEDGE_MAZE_LOCAL_MIN) / REGION_SIZE);
+  const rxHi = Math.floor((a.wx + HEDGE_MAZE_LOCAL_MAX) / REGION_SIZE);
+  const rzLo = Math.floor((a.wz + HEDGE_MAZE_LOCAL_MIN) / REGION_SIZE);
+  const rzHi = Math.floor((a.wz + HEDGE_MAZE_LOCAL_MAX) / REGION_SIZE);
+  for (let rx = rxLo; rx <= rxHi; rx++) {
+    for (let rz = rzLo; rz <= rzHi; rz++) {
+      const l = computeRegionLayout(rx, rz, SEED);
+      assertNotNull(l.hedgeMaze, `region (${rx},${rz}) 的 layout 必须携带 hedgeMaze`);
+      assertEqual(l.hedgeMaze.wx, a.wx);
+      assertEqual(l.hedgeMaze.wz, a.wz);
+    }
+  }
+  // 远处 region 不得携带
+  const far = computeRegionLayout(rxHi + 3, rzHi + 3, SEED);
+  assertEqual(far.hedgeMaze, null, '远处 region 不得携带');
+});
+
+test('hedge-maze 装配: ☠️ giantAllowedAtFor 在植被管理区内返 false（榕树阶段 2.8）', () => {
+  clearHedgeMazeCache();
+  const a = computeHedgeMazeAnchor(SEED);
+  const layouts = [];
+  const rxLo = Math.floor((a.wx + HEDGE_MAZE_LOCAL_MIN) / REGION_SIZE);
+  const rxHi = Math.floor((a.wx + HEDGE_MAZE_LOCAL_MAX) / REGION_SIZE);
+  const rzLo = Math.floor((a.wz + HEDGE_MAZE_LOCAL_MIN) / REGION_SIZE);
+  const rzHi = Math.floor((a.wz + HEDGE_MAZE_LOCAL_MAX) / REGION_SIZE);
+  for (let rx = rxLo; rx <= rxHi; rx++) {
+    for (let rz = rzLo; rz <= rzHi; rz++) layouts.push(computeRegionLayout(rx, rz, SEED));
+  }
+  const allowed = giantAllowedAtFor(layouts, null, SEED);
+  assertFalse(allowed(a.wx, a.wz),
+    '☠️ 只加阶段 3 的管理区拦不住榕树 —— 巨树在阶段 2.8 自己写方块');
+  assertFalse(allowed(a.wx + 26 + 8, a.wz), '管理区边界内也要拦');
+  assertFalse(allowed(a.wx - 26 - 8, a.wz - 26 - 8), '负向边界内也要拦');
+  assertTrue(allowed(a.wx + 26 + 9, a.wz), '管理区外不得误拦');
+});
+
+test('hedge-maze 装配: 真实 applyStructuresToColumn 写出产物 + sand 墩', async () => {
+  const reg = await buildDefaultRegistry();
+  await preloadStructures(['hedgeMaze']);
+  const data = await loadStructure('hedgeMaze');
+  const geo = hedgeMazeGeometry(data);
+  clearHedgeMazeCache();
+  const bare = computeHedgeMazeAnchor(SEED);
+  const baseY = hedgeMazeBaseY(bare.wx, bare.wz, SEED, geo);
+  const cx = Math.floor(bare.wx / 16), cz = Math.floor(bare.wz / 16);
+  const col = new ChunkColumn(cx, cz);
+  fillColumn(col, SEED, reg);
+  carveCaves(col, SEED);
+  const layouts = [];
+  for (const { regionX, regionZ } of regionsForColumn(cx, cz)) {
+    layouts.push(computeRegionLayout(regionX, regionZ, SEED));
+  }
+  await applyStructuresToColumn(col, SEED, reg, layouts);
+  // 本 column 内的产物格必须逐格保真
+  let present = 0, wrong = 0;
+  for (const b of data.blocks) {
+    const wx = bare.wx + b.x, wz = bare.wz + b.z;
+    const lx = wx - cx * 16, lz = wz - cz * 16;
+    if (lx < 0 || lx > 15 || lz < 0 || lz > 15) continue;
+    const wy = baseY + (b.y - HEDGE_MAZE_FLOOR_ROW);
+    if (wy < WORLD_MIN_Y || wy >= WORLD_MAX_Y) continue;
+    present++;
+    if (col.blocks[blockIndex(lx, wy, lz)] !== reg.idOf(b.type)) wrong++;
+  }
+  assertTrue(present > 0, `本 column 必须含产物格（实得 ${present}）`);
+  assertEqual(wrong, 0, '☠️ 阶段 2.98 必须逐格写出产物（漏接线 ⇒ 静默 0 格）');
+});
+
+test('hedge-maze 装配: 撒布剔除用 inHedgeMazeFootprint（占地内不撒布）', () => {
+  clearHedgeMazeCache();
+  const a = computeHedgeMazeAnchor(SEED);
+  // 占地内任一点都必须被判为「在占地内」⇒ apply 阶段 2.7 会 continue
+  for (const [dx, dz] of [[0, 0], [26, 26], [-26, -26], [10, -20]]) {
+    assertTrue(inHedgeMazeFootprint(a.wx + dx, a.wz + dz, [a]),
+      `占地内 (${dx},${dz}) 必须被撒布剔除`);
+  }
+  assertTrue(!inHedgeMazeFootprint(a.wx + 27, a.wz, [a]), '占地外不得误剔');
 });

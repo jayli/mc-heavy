@@ -33,6 +33,8 @@ import { computeWildenDenAnchor, wildenDenOverlapsRegion } from './wilden-den.js
 import { wildenDenGeometry } from './wilden-den-terrain.js';
 import { computeMysticalSiteAnchor, mysticalSiteOverlapsRegion } from './mystical-site.js';
 import { mysticalSiteGeometry } from './mystical-site-terrain.js';
+import { computeHedgeMazeAnchor, hedgeMazeOverlapsRegion } from './hedge-maze.js';
+import { hedgeMazeGeometry } from './hedge-maze-terrain.js';
 import { peekStructure } from './structure-json.js';
 import { isTarnZone, computeTarnZone, inTarnRadius } from './tarn-zone.js';
 import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
@@ -159,6 +161,12 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   const mysticalSiteAll = computeMysticalSiteAnchor(seed, mysticalSiteGeoOrNull());
   const mysticalSite = mysticalSiteOverlapsRegion(mysticalSiteAll, regionX, regionZ)
     ? mysticalSiteAll : null;
+
+  // 树篱迷宫（2026-12-03）：City **北方**第一块沙漠的最平 53×53 窗，全世界唯一一处。
+  // ☠️ 同祭坛：必须带 geo 算 baseY；且 53×53 可跨 2×2 region，不能只在锚点所在 region 携带。
+  const hedgeMazeAll = computeHedgeMazeAnchor(seed, hedgeMazeGeoOrNull());
+  const hedgeMaze = hedgeMazeOverlapsRegion(hedgeMazeAll, regionX, regionZ)
+    ? hedgeMazeAll : null;
 
   // ⚠️ 三个地基级结构（浅水高台 / 大竞技场 / 废弃堡垒）的压制项**取并集**：它们彼此已在
   // 锚点层互斥（`fixedBlockerAt` 里互相避让），故同一 region 至多被其中一个压，但判据仍要
@@ -306,7 +314,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   return {
     regionX, regionZ, pyramidRaw, pyramid, frozenMountain, snowLand, plainLand,
     island, city, sky, scatter, giantTrees, azaleaTrees, giantPyramid, arena, tarn, shallowTarn, enclave,
-    burningArena, ruinedCitadel, jungleFortress, wildenDen, mysticalSite,
+    burningArena, ruinedCitadel, jungleFortress, wildenDen, mysticalSite, hedgeMaze,
   };
 }
 
@@ -325,6 +333,12 @@ function wildenDenGeoOrNull() {
 function mysticalSiteGeoOrNull() {
   const data = peekStructure('mysticalSite');
   return data ? mysticalSiteGeometry(data) : null;
+}
+
+/** 取已预载的树篱迷宫产物几何（同上理由）。 */
+function hedgeMazeGeoOrNull() {
+  const data = peekStructure('hedgeMaze');
+  return data ? hedgeMazeGeometry(data) : null;
 }
 
 /**

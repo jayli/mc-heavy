@@ -130,6 +130,9 @@ test('hedge-maze 石墩: ☠️ 补墩后占地内零露空列，且墩材质全
 });
 
 test('hedge-maze 石墩: 永不覆盖产物格（迷宫不被沙糊掉）', async () => {
+  // ☠️ **本判据的有效注入是「循环上界 baseWy-1→baseWy」+ 「去掉 blocks[idx]===0 守卫」两条一起**：
+  //   当前循环上界 baseWy-1 严格低于产物最低实心 baseWy ⇒ 守卫**单独去掉不会红**
+  //   （它不可达，是防将来 baseY 公式改动的纵深防御）。本轮实测确认过这一点。
   const { reg, data, anchor, cols } = await genFootprint();
   let clobbered = 0;
   for (const b of data.blocks) {
