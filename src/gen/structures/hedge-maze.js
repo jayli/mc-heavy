@@ -26,7 +26,13 @@ import { generateHeight } from '../terrain.js';
 import { nativeHeightOf } from '../native-biome.js';
 import { SEA_Y } from '../../voxel/constants.js';
 import { getCityBoundsForSeed } from './city-layout.js';
-import { CITY_TRANSITION_SIZE, REGION_SIZE } from './region-config.js';
+import {
+  getSnowLandInfo, getFrozenMountainInfo, getFrozenMountainCenterInRegion,
+  getPlainLandInfo, getPlainLandCenterInRegion, isPlainLandValid,
+  getIslandInfo, getIslandCenterInRegion, isIslandValid,
+} from './landmarks.js';
+import { getRegionSeededCenter } from './region-center.js';
+import { LANDMARK_OFFSET, CITY_TRANSITION_SIZE, REGION_SIZE } from './region-config.js';
 import { isTarnZone, computeTarnZone, TARN_ZONE_RADIUS } from './tarn-zone.js';
 import { computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS } from './shallow-water-tarns.js';
 import { computeArenaAnchor, ARENA_HALF_X, ARENA_HALF_Z } from './arena.js';
@@ -152,8 +158,7 @@ function flatnessEstimate(wx, wz, seed) {
  * ☠️ **AABB 重叠是两轴 AND**：只有一轴超阈值就不重叠。
  *   把 `max(dx−thx, dz−thz)` 当「最近净距」读会误判（本轮设计阶段真实踩过）。
  */
-function fixedBlockerAt(wx, wz, city, shallow, arena, burningArena, citadel, jungle, wd, ms, seed) {
-  if (wz + HEDGE_MAZE_LOCAL_MAX >= city.minZ - CITY_CLEARANCE) return 'city';
+function fixedBlockerAt(wx, wz, city, shallow, arena, burningArena, citadel, jungle, wd, ms, seed) {  if (wz + HEDGE_MAZE_LOCAL_MAX >= city.minZ - CITY_CLEARANCE) return 'city';
   if (shallow &&
       Math.hypot(shallow.wx - wx, shallow.wz - wz) <= SHALLOW_TARN_OUTER_RADIUS + HEDGE_MAZE_HALF_X) {
     return 'shallowTarn';
@@ -206,6 +211,57 @@ function fixedBlockerAt(wx, wz, city, shallow, arena, burningArena, citadel, jun
 }
 
 /**
+ * ☠️ **阶段 1 地形整形类地标的占地冲突**（雪原 / 冰封山 / 平地 / 海岛）。
+ *
+ * 本轮自审实测抓到的真缺陷：seed 88888 的占地内有 **1325 格**落在冰封山
+ * （中心 (49,−495)）—— 它在**阶段 1** 就重写地表（snow_grass），而迷宫在阶段 2.98；
+ * 产物后写胜但**产物未覆盖的格**会留下 snow_grass/snow_leaves ⇒ 实测 9~14 格外来物。
+ *
+ * ⚠️ **妖巢/祭坛没拦这四类**（它们靠 FOREST biome 间接避开）；
+ *   **DESERT 与冰封山不互斥** ⇒ 本座必须显式拦。
+ *
+ * ☠️ **不能 import `structure-layout.js`**：它已 import 本文件 ⇒ 循环依赖。
+ *   改用与它同源的**纯几何重建**：`getRegionSeededCenter` + `LANDMARK_OFFSET`
+ *   （`structure-layout.js` 自己就是这么算 snowLand/frozenMountain 中心的），
+ *   再交给 `landmarks.js` 的真实 `get*Info` 判 zone（红线 1：不自写 zone 判据）。
+ *
+ * ⚠️ 只扫占地触及的 region（最多 2×2），每 region 算一次中心 ⇒ 成本极低。
+ */
+function terraformBlockerAt(wx, wz, seed) {
+  const rxLo = Math.floor((wx + HEDGE_MAZE_LOCAL_MIN) / REGION_SIZE);
+  const rxHi = Math.floor((wx + HEDGE_MAZE_LOCAL_MAX) / REGION_SIZE);
+  const rzLo = Math.floor((wz + HEDGE_MAZE_LOCAL_MIN) / REGION_SIZE);
+  const rzHi = Math.floor((wz + HEDGE_MAZE_LOCAL_MAX) / REGION_SIZE);
+  const probes = [[0, 0],
+    [HEDGE_MAZE_LOCAL_MIN, HEDGE_MAZE_LOCAL_MIN], [HEDGE_MAZE_LOCAL_MAX, HEDGE_MAZE_LOCAL_MIN],
+    [HEDGE_MAZE_LOCAL_MIN, HEDGE_MAZE_LOCAL_MAX], [HEDGE_MAZE_LOCAL_MAX, HEDGE_MAZE_LOCAL_MAX]];
+  for (let rx = rxLo; rx <= rxHi; rx++) {
+    for (let rz = rzLo; rz <= rzHi; rz++) {
+      const c = getRegionSeededCenter(rx, rz, seed);
+      const snow = {
+        cx: c.centerX + LANDMARK_OFFSET.SNOW_LAND_X, cz: c.centerZ + LANDMARK_OFFSET.SNOW_LAND_Z,
+      };
+      // ☠️ 冰封山中心走**导出权威**（它带 clampCenterToRegion，自算会漂）
+      const fm = getFrozenMountainCenterInRegion(rx, rz, seed);
+      // 平地 / 海岛：同样走导出权威 + 各自的 valid 门（与 structure-layout 同口径）
+      const pl = getPlainLandCenterInRegion(rx, rz, seed);
+      const plainLand = isPlainLandValid(pl.cx, pl.cz, seed) ? pl : null;
+      const ic = getIslandCenterInRegion(rx, rz, seed);
+      const island = isIslandValid(ic.islandCx, ic.islandCz, seed)
+        ? { cx: ic.islandCx, cz: ic.islandCz } : null;
+      for (const [dx, dz] of probes) {
+        const px = wx + dx, pz = wz + dz;
+        if (getSnowLandInfo(px, pz, snow, seed)) return 'snowLand';
+        if (getFrozenMountainInfo(px, pz, fm, seed)) return 'frozenMountain';
+        if (plainLand && getPlainLandInfo(px, pz, plainLand)) return 'plainLand';
+        if (island && getIslandInfo(px, pz, island, seed)) return 'island';
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * 一个候选点是否**完全合法**（导出供单测复用同一份判据 —— 红线 1）。
  * @returns {{ok:true, minH:number, maxH:number, span:number}|{ok:false, why:string}}
  */
@@ -217,6 +273,8 @@ export function hedgeMazeCandidateValid(wx, wz, seed) {
     computeJungleFortressAnchor(seed), computeWildenDenAnchor(seed),
     computeMysticalSiteAnchor(seed), seed);
   if (blocker) return { ok: false, why: blocker };
+  const tf = terraformBlockerAt(wx, wz, seed);
+  if (tf) return { ok: false, why: tf };
   const f = exactFootprint(wx, wz, seed);
   if (!f) return { ok: false, why: 'footprint' };
   return { ok: true, minH: f.minH, maxH: f.maxH, span: f.span };
@@ -366,6 +424,7 @@ export function computeHedgeMazeAnchor(seed, geo = null) {
       if (exact >= HEDGE_MAZE_EXACT_BUDGET) break;
       exact++;
       if (blockerAt(c.wx, c.wz)) continue;
+      if (terraformBlockerAt(c.wx, c.wz, seed)) continue;
       const f = exactFootprint(c.wx, c.wz, seed);
       if (!f) continue;
       if (!best || f.span < best.span ||

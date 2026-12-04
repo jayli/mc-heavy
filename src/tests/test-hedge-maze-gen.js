@@ -64,10 +64,12 @@ import {
   computeMysticalSiteAnchor, MYSTICAL_SITE_LOCAL_MAX,
 } from '../gen/structures/mystical-site.js';
 
-/** spec §4.3 冻结表（8/8 seed 有解，全部设计阶段实测） */
+/** spec §4.3 冻结表（8/8 seed 有解）。
+ *  ☠️ seed 88888 从 (66,−545) 改为 (290,−553)：原址落在**冰封山**内（1325 格），
+ *  阶段 1 地形整形会写 snow_grass 到产物未覆盖的格 ⇒ 自审加了 terraformBlockerAt。 */
 const FROZEN = [
   [12345, -57, -665], [31337, 615, -235], [777, 209, -403], [2026, 215, -396],
-  [99999, 265, -348], [424242, -393, -379], [1, 535, -315], [88888, 66, -545],
+  [99999, 265, -348], [424242, -393, -379], [1, 535, -315], [88888, 290, -553],
 ];
 const SEED = 12345;
 
@@ -382,4 +384,60 @@ test('hedge-maze 装配: ☠️ 管理区内单格植物也要抑制（DESERT �
   }
   assertEqual(bad.length, 0,
     `☠️ 全 ${data.blocks.length} 格产物必须逐格保真（植被/墩不得覆盖）：${bad.slice(0, 5).join('; ')}`);
+});
+
+test('hedge-maze 装配: ☠️ 区外树的树冠/地表覆盖不得探进占地（雪原树实测 14 格）', async () => {
+  // ☠️ **本轮自审抓到的真缺陷**：seed 88888 的占地内有 14 格 snow_leaves / snow_grass。
+  //   来源是**占地外雪原的树**（雪原中心 (358,-495)，与占地零重叠）——
+  //   `ctx.kind === 'snow'` 分支不判 inHedgeMaze，且树冠会外溢。
+  //   祭坛/妖巢用 treeSetter 逐格守，但它们只拦「顶以上的叶」；
+  //   迷宫的外来物在 ny=2（**通道层**）与 ny=9 ⇒ 必须拦整个占地 AABB 内的树相关写入。
+  //   且 snow_grass 不匹配 /leaves/ ⇒ 只守叶 id 抓不到它。
+  const reg = await buildDefaultRegistry();
+  await preloadStructures(['hedgeMaze']);
+  const data = await loadStructure('hedgeMaze');
+  const geo = hedgeMazeGeometry(data);
+  const SEEDS_SNOW = [88888, 12345, 424242];
+  for (const seed of SEEDS_SNOW) {
+    clearHedgeMazeCache();
+    const bare = computeHedgeMazeAnchor(seed);
+    const baseY = hedgeMazeBaseY(bare.wx, bare.wz, seed, geo);
+    const prod = new Map();
+    for (const b of data.blocks) prod.set(`${b.x},${b.y},${b.z}`, b.type);
+    const cxLo = Math.floor((bare.wx + HEDGE_MAZE_LOCAL_MIN) / 16);
+    const cxHi = Math.floor((bare.wx + HEDGE_MAZE_LOCAL_MAX) / 16);
+    const czLo = Math.floor((bare.wz + HEDGE_MAZE_LOCAL_MIN) / 16);
+    const czHi = Math.floor((bare.wz + HEDGE_MAZE_LOCAL_MAX) / 16);
+    const foreign = [];
+    for (let cx = cxLo; cx <= cxHi; cx++) {
+      for (let cz = czLo; cz <= czHi; cz++) {
+        const col = new ChunkColumn(cx, cz);
+        fillColumn(col, seed, reg);
+        carveCaves(col, seed);
+        const layouts = [];
+        for (const { regionX, regionZ } of regionsForColumn(cx, cz)) {
+          layouts.push(computeRegionLayout(regionX, regionZ, seed));
+        }
+        await applyStructuresToColumn(col, seed, reg, layouts);
+        for (let lx = 0; lx < 16; lx++) {
+          for (let lz = 0; lz < 16; lz++) {
+            const wx = cx * 16 + lx, wz = cz * 16 + lz;
+            const dx = wx - bare.wx, dz = wz - bare.wz;
+            if (dx < HEDGE_MAZE_LOCAL_MIN || dx > HEDGE_MAZE_LOCAL_MAX ||
+                dz < HEDGE_MAZE_LOCAL_MIN || dz > HEDGE_MAZE_LOCAL_MAX) continue;
+            for (let wy = baseY; wy <= baseY + 11; wy++) {
+              if (wy < WORLD_MIN_Y || wy >= WORLD_MAX_Y) continue;
+              const id = col.blocks[blockIndex(lx, wy, lz)];
+              if (id === 0) continue;
+              const nm = reg.nameOf(id);
+              const want = prod.get(`${dx},${wy - baseY + 1},${dz}`);
+              if (want === undefined && nm !== 'sand') foreign.push(`${dx},${wy - baseY + 1},${dz}:${nm}`);
+            }
+          }
+        }
+      }
+    }
+    assertEqual(foreign.length, 0,
+      `☠️ seed ${seed} 占地内不得有非产物非 sand 的外来格（区外树冠/雪原地表）：${foreign.slice(0, 5).join('; ')}`);
+  }
 });

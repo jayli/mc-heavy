@@ -317,6 +317,44 @@ function msVegSetter(setBlock, anchor, colMaxNy, leafIds, registry) {
 }
 
 /**
+ * 树篱迷宫专用：树写入守卫（2026-12-03）。
+ *
+ * ☠️ **与妖巢/祭坛刻意不同：拦整个占地 AABB 内的任何 y，而不只是「顶以上」**。
+ *   本轮自审实测：seed 88888 占地内有 **14 格** snow_leaves / snow_grass，
+ *   位置在 ny=2（**通道层**，玩家脚位）与 ny=9。来源是占地**外**的雪原树
+ *   （雪原中心 (358,-495)，与占地零重叠）—— `ctx.kind === 'snow'` 分支不判管理区，
+ *   且树冠会外溢。只拦「顶以上的叶」拦不住 ny=2 那些。
+ *
+ * ☠️ **也不能只守叶 id**：`snow_grass` 不匹配 `/leaves/`，而它是雪原树的地表覆盖。
+ *   故本守卫拦的是**全部树相关方块**（叶/干/雪草/仙人掌/枯枝）。
+ *
+ * ⚠️ **为何可以一律拦**：迷宫自带 1827 格树叶 + 2207 格草，它就是绿洲；
+ *   占地内不需要任何外部植被。而区外（管理区外缘）仍照常长 —— 用户要的
+ *   「周围有原生植被」不受影响。
+ */
+function hmVegSetter(setBlock, anchor, registry) {
+  return (wx, y, wz, name, meta = 0) => {
+    const px = wx - anchor.wx, pz = wz - anchor.wz;
+    if (px >= HEDGE_MAZE_LOCAL_MIN && px <= HEDGE_MAZE_LOCAL_MAX &&
+        pz >= HEDGE_MAZE_LOCAL_MIN && pz <= HEDGE_MAZE_LOCAL_MAX) {
+      if (HM_TREE_BLOCK_NAMES.has(name)) return;   // 占地内一律不写树相关方块
+    }
+    setBlock(wx, y, wz, name, meta);
+  };
+}
+
+/**
+ * 树相关方块名（叶/干/雪原覆盖/沙漠植物）—— `hmVegSetter` 的拦截集合。
+ *
+ * ⚠️ **用名字而不是 id**：守卫拿到的 `name` 就是方块名，比逐次 idOf 更快（热路径）。
+ * ⚠️ 从 BLOCKS 派生叶/干类（新增树叶方块自动覆盖），非叶类显式列出。
+ */
+const HM_TREE_BLOCK_NAMES = new Set([
+  ...BLOCKS.filter((b) => /leaves|_log$|^wood$|^log$|sapling/.test(b.name)).map((b) => b.name),
+  'snow_grass', 'cactus', 'dead_bush', 'vine', 'short_grass', 'bush_grass',
+]);
+
+/**
  * 神秘祭坛锚点 baseY 的进程内缓存（同 `wdBaseYFor` 理由）。
  * 本结构只 256 列（比妖巢 1113 小），但仍在逐植被点热循环里 ⇒ 同样缓存。
  */
@@ -1053,6 +1091,15 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       if (inHedgeMazeFootprint(x, z, hedgeMazeAnchors)) continue;
       const fp = SCATTER_FOOTPRINT[type];
       if (!fp) continue;
+      // ☠️ **中心在占地外但足迹探进来也要剔**（本轮自审实测）：
+      //   seed 88888 的 uglyHouse 中心在本地 (23,−34)（占地外）但 z 半宽 10
+      //   ⇒ 伸进 −26 的占地，写出 iron 等方块。只判中心会漏。
+      //   用 `fp.real`（真实包围盒）而不是 halfX/halfZ（后者是保守外接）。
+      if (hedgeMazeAnchors.some((a) => a &&
+          x + fp.real.maxX >= a.wx + HEDGE_MAZE_LOCAL_MIN &&
+          x + fp.real.minX <= a.wx + HEDGE_MAZE_LOCAL_MAX &&
+          z + fp.real.maxZ >= a.wz + HEDGE_MAZE_LOCAL_MIN &&
+          z + fp.real.minZ <= a.wz + HEDGE_MAZE_LOCAL_MAX)) continue;
       if (!placementIntersects({ x, z }, fp.halfX, fp.halfZ, column.cx, column.cz)) continue;
       // 代码生成类型走映射表（house/ship），其余走 JSON 光栅化。
       // 用映射表而非 if/else if 链 —— 加第三个代码生成类型时不用改分支逻辑。
@@ -1499,6 +1546,19 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
           if (Number.isFinite(baseY2)) {
             treeSetter = msVegSetter(setBlock,
               { wx: near.wx, wz: near.wz, floorY: baseY2 }, msGeo.colMaxNy, wdLeafIds(registry), registry);
+          }
+        }
+      }
+      // 树篱迷宫：逐格守区外树的树冠/地表覆盖外溢。
+      // ☠️ **不能只拦「顶以上的叶」**：实测 seed 88888 有 14 格 snow_leaves/snow_grass
+      //   落在 ny=2（通道层）与 ny=9，来自占地外的雪原树（snow 分支不判管理区）。
+      if (!treeSetter && hmAnchors.length) {
+        const near = hmAnchors.find((a) => inHedgeMazeVegZone(wx, wz, [a]));
+        if (near) {
+          const baseY2 = Number.isFinite(near.floorY)
+            ? near.floorY : hedgeMazeBaseY(near.wx, near.wz, seed, hmGeo);
+          if (Number.isFinite(baseY2)) {
+            treeSetter = hmVegSetter(setBlock, { wx: near.wx, wz: near.wz, floorY: baseY2 }, registry);
           }
         }
       }
