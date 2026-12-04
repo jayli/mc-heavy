@@ -137,6 +137,7 @@ const STRUCT = [
   'jungle-fortress',
   'wilden-den',
   'mystical-site',
+  'hedge-maze',
   'giant-pyramid',
   'giant-trees',
   'azalea-trees',

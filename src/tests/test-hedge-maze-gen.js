@@ -339,3 +339,47 @@ test('hedge-maze 装配: 撒布剔除用 inHedgeMazeFootprint（占地内不撒�
   }
   assertTrue(!inHedgeMazeFootprint(a.wx + 27, a.wz, [a]), '占地外不得误剔');
 });
+
+test('hedge-maze 装配: ☠️ 管理区内单格植物也要抑制（DESERT 原生植被就是单格植物）', async () => {
+  // ☠️ **本座与 FOREST 地标刻意不同**：DESERT 的原生植被是仙人掌 1% + 枯枝 0.5%、**零树**
+  //   ⇒ 只拦 roll.tree 拦不到任何东西。实测缺陷：1 格仙人掌盖掉迷宫地板
+  //   （local (−2,1,−26)，ctx.h+1 = nat+1 = baseY = 产物 ny=1 那一层）。
+  //   本例在真实 applyStructuresToColumn 后逐格核对，任何植被覆盖产物都会红。
+  const reg = await buildDefaultRegistry();
+  await preloadStructures(['hedgeMaze']);
+  const data = await loadStructure('hedgeMaze');
+  const geo = hedgeMazeGeometry(data);
+  clearHedgeMazeCache();
+  const bare = computeHedgeMazeAnchor(SEED);
+  const baseY = hedgeMazeBaseY(bare.wx, bare.wz, SEED, geo);
+  const cxLo = Math.floor((bare.wx + HEDGE_MAZE_LOCAL_MIN) / 16);
+  const cxHi = Math.floor((bare.wx + HEDGE_MAZE_LOCAL_MAX) / 16);
+  const czLo = Math.floor((bare.wz + HEDGE_MAZE_LOCAL_MIN) / 16);
+  const czHi = Math.floor((bare.wz + HEDGE_MAZE_LOCAL_MAX) / 16);
+  const cols = new Map();
+  for (let cx = cxLo; cx <= cxHi; cx++) {
+    for (let cz = czLo; cz <= czHi; cz++) {
+      const col = new ChunkColumn(cx, cz);
+      fillColumn(col, SEED, reg);
+      carveCaves(col, SEED);
+      const layouts = [];
+      for (const { regionX, regionZ } of regionsForColumn(cx, cz)) {
+        layouts.push(computeRegionLayout(regionX, regionZ, SEED));
+      }
+      await applyStructuresToColumn(col, SEED, reg, layouts);
+      cols.set(`${cx},${cz}`, col);
+    }
+  }
+  const bad = [];
+  for (const b of data.blocks) {
+    const wx = bare.wx + b.x, wz = bare.wz + b.z;
+    const wy = baseY + (b.y - HEDGE_MAZE_FLOOR_ROW);
+    if (wy < WORLD_MIN_Y || wy >= WORLD_MAX_Y) continue;
+    const col = cols.get(`${Math.floor(wx / 16)},${Math.floor(wz / 16)}`);
+    const lx = wx - col.cx * 16, lz = wz - col.cz * 16;
+    const got = reg.nameOf(col.blocks[blockIndex(lx, wy, lz)]);
+    if (got !== b.type) bad.push(`${b.x},${b.y},${b.z}: want ${b.type} got ${got}`);
+  }
+  assertEqual(bad.length, 0,
+    `☠️ 全 ${data.blocks.length} 格产物必须逐格保真（植被/墩不得覆盖）：${bad.slice(0, 5).join('; ')}`);
+});

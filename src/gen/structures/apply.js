@@ -1506,7 +1506,13 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
         const roll = rollVegetation(wx, wz, ctx.biome, seed);
         // 单格植物：覆盖区内若目标格已被巨树方块占用（树干底格/贴地叶）则不覆盖 —— 否则单树干的树
         // 会被一朵花顶掉唯一的底格而悬空。目标格是空气则照常生成（树下长草合理）。
-        if (inColumn && roll.plant &&
+        //
+        // ☠️ **树篱迷宫管理区内连单格植物也要抑制**（与 FOREST 地标刻意不同）：
+        //   DESERT 的原生植被**就是单格植物**（仙人掌 1% + 枯枝 0.5%，零树）
+        //   ⇒ 只拦 roll.tree 根本拦不到任何东西。实测：1 格仙人掌盖掉了迷宫地板
+        //   （local (−2,1,−26)，ctx.h+1 = nat+1 = baseY = 产物 ny=1 那一层）。
+        //   FOREST 地标只拦树是因为那里「树下长草合理」；沙地上仙人掌直接顶掉地板不合理。
+        if (inColumn && roll.plant && !inHedgeMaze &&
             !(inGiant && column.blocks[blockIndex(wx - minX, ctx.h + 1, wz - minZ)] !== 0)) {
           setBlock(wx, ctx.h + 1, wz, roll.plant);
         }

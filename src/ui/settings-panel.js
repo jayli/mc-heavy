@@ -1395,6 +1395,7 @@ export class SettingsPanel {
         case 'jungle-fortress': return `已瞬移到丛林要塞：${r.x}, ${r.y}, ${r.z}`;
         case 'wilden-den': return `已瞬移到妖巢：${r.x}, ${r.y}, ${r.z}`;
         case 'mystical-site': return `已瞬移到祭坛：${r.x}, ${r.y}, ${r.z}`;
+        case 'hedge-maze': return `已瞬移到迷宫：${r.x}, ${r.y}, ${r.z}`;
         case 'mountain': return `已瞬移到山地：${r.x}, ${r.y}, ${r.z}`;
         case 'lake': return `已瞬移到浅水高台：${r.x}, ${r.y}, ${r.z}`;
         // 未打 kind 的返回值（将来新增入口忘了打）也不得静默变成空提示
