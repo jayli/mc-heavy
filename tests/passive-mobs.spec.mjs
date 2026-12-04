@@ -555,3 +555,50 @@ test('摸小动物: 贴墙被摸不进方块（二分回退，允许少走）', 
   expect(r.flashed, '前提：确实摸到了（红闪置上）').toBeGreaterThan(0);
   expect(r.embedded, '摸后动物 AABB 不得与实心方块相交').toBe(false);
 });
+
+test('摸小动物: 动物站在轨道上仍摸得到（轨道薄片不得当遮挡物，2026-12-04）', async ({ page }) => {
+  // ☠️ 与矿车 Ctrl+左键同一根因：轨道改成贴顶面薄片后与实体同格，
+  //   DDA 默认判据「非空气即命中」不看 solid ⇒ 沿途薄片把实体判成「被挡住」。
+  //   修法在 _entityOcclusionDist（遮挡比较忽略轨道），矿车与动物共用。
+  await boot(page);
+  const one = await setupTouch(page);
+  if (!one) test.skip(true, '找不到可站草格');
+  const r = await page.evaluate(async ({ id, pos }) => {
+    const g = window.__MC_GAME__;
+    const trackId = g.registry.idOf('sand_train_track');
+    const stone = g.registry.idOf('stone');
+    const bx = Math.floor(pos[0]), by = Math.floor(pos[1]), bz = Math.floor(pos[2]);
+    // 前提：铺轨道前本来摸得到
+    const before = g.player._raycastPassive()?.id ?? null;
+    // 在玩家与动物之间铺两格轨道（支撑用 stone，轨道与动物同层）
+    const cells = [[bx, by, bz - 1], [bx, by, bz - 2]];
+    for (const [x, y, z] of cells) {
+      g.editor.setBlock({ x, y: y - 1, z, id: stone });
+      g.editor.setBlock({ x, y, z, id: trackId, meta: 0 });
+    }
+    await new Promise((res) => setTimeout(res, 300));
+    g.player.setTestAim([0, 0.45 - 1.62, 3]);
+    const targetName = g.player.target?.hit
+      ? g.registry.nameOf(g.world.getBlockId(...g.player.target.blockPos)) : null;
+    const rayHit = g.player._raycastPassive()?.id ?? null;
+    const st0 = g.passives.get(id).state;
+    const pos0 = [...st0.position];
+    g.player.digBlock({});
+    const st1 = g.passives.get(id).state;
+    const moved = Math.hypot(st1.position[0] - pos0[0], st1.position[2] - pos0[2]);
+    const flashed = st1.flashedUntil;
+    // 还原（不影响后续用例）
+    for (const [x, y, z] of cells) {
+      g.editor.setBlock({ x, y, z, id: 0 });
+      g.editor.setBlock({ x, y: y - 1, z, id: 0 });
+    }
+    return { before, rayHit, targetName, flashed, moved };
+  }, one);
+  console.log('[touch-on-rail] 实测值:', JSON.stringify(r));
+  expect(r.before, '前提：铺轨道前本来摸得到').toBe(one.id);
+  // 前提：DDA 确实命中了轨道（否则本用例恒真 —— 轨道没进视线）
+  expect(r.targetName, '前提：主射线须命中沿途轨道薄片').toBe('sand_train_track');
+  expect(r.rayHit, '☠️ 轨道薄片不得把动物判成被遮挡').toBe(one.id);
+  expect(r.flashed, '站在轨道上的动物必须被摸到（置红闪）').toBeGreaterThan(0);
+  expect(r.moved, '必须产生位移').toBeGreaterThan(0);
+});

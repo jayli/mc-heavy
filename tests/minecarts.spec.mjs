@@ -663,3 +663,88 @@ test('乘坐中撞上他车：两车各自停住，乘客不被甩下车（2026-
   // ② 两车不重叠同格
   expect(Math.abs(r.aPosX - r.bPosX)).toBeGreaterThanOrEqual(1);
 });
+
+// ---------------------------------------------------------------------------
+// Ctrl+左键启动（2026-12-04 用户实玩报告的缺陷回归）
+//
+// ☠️ **必须走 digBlock({ctrl:true}) 玩家真实入口**，不能只调 minecarts.activate() API：
+//   本轮 13 条 spec 全绿却漏掉这个 bug，就是因为激活用例全部直接调 API，
+//   绕过了 _raycastMinecart 的遮挡比较（memory：接线类测试必须从真实入口进入）。
+//
+// 根因（实测）：轨道改成贴顶面薄片后**车与轨道同格**，且沿途每格都是轨道薄片。
+//   DDA 默认判据「非空气且非水即命中」**不看 solid** ⇒ 薄片仍挡交互射线，
+//   在车之前 0.98 格就命中（实测 DDA 1.706 vs 实体 2.683）
+//   ⇒ `!(hit.dist < target.dist)` 成立 ⇒ _raycastMinecart 返回 null
+//   ⇒ activate 从未被调用，且 ctrl 未命中不 return ⇒ 落回 digBlock 挖掉沿途轨道。
+// ---------------------------------------------------------------------------
+
+/** 铺轨 + 放车 + 玩家站到车西侧并对准车斗中心（俯视）。 */
+async function setupCtrlActivate(page) {
+  const spot = await layTrackNearPlayer(page, 8);
+  if (!spot) return null;
+  return page.evaluate(async ({ cell }) => {
+    const g = window.__MC_GAME__;
+    const placed = g.minecarts.place({ cell });
+    if (!placed.ok) return { skipped: 'place:' + placed.reason };
+    // 玩家在车西侧 3 格、脚底与车同层
+    const p = g.player.physics.pos;
+    p.x = cell[0] - 3 + 0.5; p.y = cell[1]; p.z = cell[2] + 0.5;
+    g.player.physics.vel.y = 0;
+    g.player.keys.clear();
+    // 对准车斗中心：眼高 1.62，车斗中心约 0.45 ⇒ dy = 0.45 − 1.62
+    g.player.setTestAim([3, 0.45 - 1.62, 0]);
+    for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+    const t = g.player.target;
+    return {
+      skipped: false, id: placed.id, cell,
+      targetName: t?.hit ? g.registry.nameOf(g.world.getBlockId(...t.blockPos)) : null,
+      targetDist: t?.dist ?? null,
+    };
+  }, spot);
+}
+
+test('Ctrl+左键对准矿车 ⇒ 矿车启动（走 digBlock 真实入口，不被沿途轨道薄片挡住）', async ({ page }) => {
+  await boot(page);
+  const s = await setupCtrlActivate(page);
+  expect(s).not.toBeNull();
+  if (s.skipped) test.skip(true, s.skipped);
+  const r = await page.evaluate(({ id }) => {
+    const g = window.__MC_GAME__;
+    const before = g.entities.get(id).state.movementState;
+    const rayHit = g.player._raycastMinecart();
+    // ☠️ 玩家真实入口：Ctrl+左键（onMouseDown 就是这么调的）
+    g.player.digBlock({ ctrl: true, shift: false });
+    const after = g.entities.get(id).state.movementState;
+    return {
+      before, after,
+      rayHit: rayHit ? rayHit.id : null,
+      // 沿途轨道是否被误挖（ctrl 未命中会落回 digBlock）
+      trackStillThere: g.world.getBlockId(...g.player.target.blockPos) !== 0,
+    };
+  }, s);
+  console.log('[ctrl-activate] 实测值:', JSON.stringify({ ...r, targetName: s.targetName, targetDist: s.targetDist }));
+  expect(r.before).toBe('idle');
+  // ① 交互射线必须命中车（不被沿途薄片挡住）
+  expect(r.rayHit, 'Ctrl+左键的实体射线必须命中矿车').toBe(s.id);
+  // ② 车必须真的启动
+  expect(r.after, '矿车必须进入 forward').toBe('forward');
+});
+
+test('Ctrl+左键启动不得误挖沿途轨道（回归：未命中会落回 digBlock）', async ({ page }) => {
+  await boot(page);
+  const s = await setupCtrlActivate(page);
+  expect(s).not.toBeNull();
+  if (s.skipped) test.skip(true, s.skipped);
+  const r = await page.evaluate(({ cell }) => {
+    const g = window.__MC_GAME__;
+    // 记录车前一格轨道的 id（用户报告「车背后方块被消除」就是它）
+    const prevCell = [cell[0] - 1, cell[1], cell[2]];
+    const beforeId = g.world.getBlockId(...prevCell);
+    g.player.digBlock({ ctrl: true, shift: false });
+    const afterId = g.world.getBlockId(...prevCell);
+    return { beforeId, afterId, prevCell };
+  }, s);
+  console.log('[ctrl-no-dig] 实测值:', JSON.stringify(r));
+  expect(r.beforeId).not.toBe(0);
+  expect(r.afterId, 'Ctrl+左键命中车时不得挖掉任何方块').toBe(r.beforeId);
+});

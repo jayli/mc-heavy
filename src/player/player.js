@@ -15,7 +15,7 @@ import { WeaponController } from './weapons/weapon-controller.js';
 import { WEAPON_IDS, WEAPONS } from './weapons/weapon-catalog.js';
 import { NEST_ALIAS_BLOCK } from '../entities/zombie-nests/nest-config.js';
 import { TURRET_ALIAS_BLOCK, defaultTurretRotation } from '../entities/turrets/turret-config.js';
-import { MINECART_ITEM, MINECART_TYPE, MINECART } from '../entities/minecarts/minecart-config.js';
+import { MINECART_ITEM, MINECART_TYPE, MINECART, isTrackBlock } from '../entities/minecarts/minecart-config.js';
 import { PASSIVE_TYPE, PASSIVE } from '../entities/passive/passive-config.js';
 import { footstepSurfaceOf, FOOTSTEP_LOOPS, otherFootstepId } from './footstep-surface.js';
 
@@ -1131,6 +1131,34 @@ export class Player {
   }
 
   /**
+   * 实体交互的「方块遮挡距离」—— **忽略轨道薄片**（2026-12-04）。
+   *
+   * ☠️ **为何不能用 `this.target.dist`**（用户实玩报告的缺陷，实测）：
+   *   轨道改成贴顶面零厚度薄片后，**车与轨道同格**且沿途每格都是轨道。
+   *   主射线 DDA 的默认判据是「非空气且非水即命中」—— **不看 solid**，
+   *   所以薄片虽不挡人/不挡子弹，却仍挡**交互射线**：
+   *   实测 DDA 在车前 0.98 格就命中沿途轨道（1.706 vs 实体 2.683）
+   *   ⇒ `!(hit.dist < target.dist)` 成立 ⇒ 永远判「车被方块挡住」
+   *   ⇒ Ctrl+左键不启动，且落回 digBlock 把沿途轨道挖了。
+   *
+   * **修法（方案 B）**：只放宽**实体交互的遮挡比较**，主射线一律不动
+   *   ⇒ 挖/放方块仍能正常命中轨道（落点不跑偏）。
+   *   ⚠️ 曾评估过「让主射线穿透轨道」（方案 A），实测否定：薄片零厚度，
+   *   斜掠视线会掠过整条轨道 ⇒ 命中点从 1.83 格跳到 4.78 格外那格。
+   *
+   * ⚠️ **不是第二份射线实现**（红线 1/6）：仍调同一个 `raycastVoxel`，
+   *   只传不同的 `occludes`（弹丸的 `isProjectileOccluding` 已是这个用法）。
+   * @param {number[]} origin @param {number[]} dir @returns {number} 遮挡距离（无遮挡 → Infinity）
+   */
+  _entityOcclusionDist(origin, dir) {
+    const reg = this.registry;
+    const waterId = reg.idOf('water');
+    const r = raycastVoxel(this.world, origin, dir, REACH,
+      (id) => id !== 0 && id !== waterId && !isTrackBlock(id, reg));
+    return r.hit ? r.dist : Infinity;
+  }
+
+  /**
    * 矿车交互射线（拾取/激活共用）。**实体命中唯一入口 = EntityManager.raycast**
    * （红线 6），与 DDA 方块命中做最近距离比较（M6 统一遮挡口径）：
    * 实体更近才命中 —— 矿车在墙后点不到。
@@ -1146,8 +1174,10 @@ export class Player {
     const hit = entities.raycast([pos.x, pos.y, pos.z], [dir.x, dir.y, dir.z],
       MINECART.interactRange, (entity) => entity.type === MINECART_TYPE);
     if (!hit) return null;
-    // 方块遮挡：DDA 命中更近 → 矿车被挡住
-    if (this.target && this.target.hit && !(hit.dist < this.target.dist)) return null;
+    // 方块遮挡：DDA 命中更近 → 矿车被挡住。
+    // ⚠️ **遮挡距离忽略轨道薄片**（见 _entityOcclusionDist）：轨道与车同格，
+    //   用 this.target.dist 会把沿途轨道当成遮挡物 ⇒ Ctrl+左键永远点不到车。
+    if (!(hit.dist < this._entityOcclusionDist([pos.x, pos.y, pos.z], [dir.x, dir.y, dir.z]))) return null;
     return hit;
   }
 
@@ -1166,7 +1196,8 @@ export class Player {
     const hit = this.passives.entities.raycast([pos.x, pos.y, pos.z], [dir.x, dir.y, dir.z],
       PASSIVE.touchRange, (entity) => entity.type === PASSIVE_TYPE);
     if (!hit) return null;
-    if (this.target && this.target.hit && !(hit.dist < this.target.dist)) return null;
+    // ⚠️ 与矿车同一根因：动物站在轨道上时，沿途薄片会把它判成「被挡住」。
+    if (!(hit.dist < this._entityOcclusionDist([pos.x, pos.y, pos.z], [dir.x, dir.y, dir.z]))) return null;
     return hit;
   }
 
