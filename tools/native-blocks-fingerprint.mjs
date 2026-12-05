@@ -3,6 +3,17 @@
 // 上游：~/ttt/mc/Minecraft-by-fable-5（MineJS，MIT）js/textures.js 的程序化绘制语义。
 // **只提取参数与算法，不搬架构**（它的 Painter/atlas 组织方式与本仓不同）。
 //
+// ## 例外：`native_torch` 走 vanilla 原图（2026-12-05）
+//
+// 源图 = `assets/native-blocks/src/torch.png`（`minecraft-assets-1/data/1.21.11/blocks/torch.png`
+// 逐字节搬，PrismarineJS 抽取的 vanilla 贴图）。**烘焙 = 格式转换，不新增美术资源**。
+// 为什么换：原版贴图与 `template_torch_wall` 的 `uv [7,6,9,16]` / `[7,6,9,8]` 是**同一套
+// 像素坐标系**（实测：原版只有 x∈{7,8} 两列、y∈6..15 十行不透明，火焰在 y=6..7），
+// 而程序化版把火焰画在 y=3..6 —— 两侧的 `uvRegion` 口径对不上（见 mesher.js 的
+// TORCH_*_REGION 注释）。
+// ⚠️ 源图目录**绝不能放 `assets/textures/`**（`build-atlas` 递归扫描所有 PNG；
+// 同 `assets/grass-textures/src/` 的处置）。
+//
 // 两个消费方共用本文件（红线 1）：
 //   ① tools/bake-native-blocks.mjs（产 PNG）
 //   ② tools/check-data.mjs（守过期）
@@ -23,6 +34,9 @@ export const TEXTURES_DIR = path.join(REPO_ROOT, 'assets/textures');
 
 /** 上游源文件（指纹的一部分：它改了说明绘制语义可能变了） */
 export const UPSTREAM_TEXTURES = path.resolve(REPO_ROOT, '../ttt/mc/Minecraft-by-fable-5/js/textures.js');
+
+/** vanilla 源图目录（16×16 原尺寸，**不入 atlas**，仅 `native_torch` 消费） */
+export const VANILLA_SRC_DIR = path.join(REPO_ROOT, 'assets', 'native-blocks', 'src');
 
 /**
  * 20 个方块的贴图清单。
@@ -66,7 +80,9 @@ export function tileOutputPath(tile) {
  * 每项 = 一个 tile 的画法描述，bake 脚本按 kind 派发。
  */
 export const PAINT_SPECS = Object.freeze({
-  native_torch: { op: 'torch' },
+  // ⚠️ `op:'copy'` = 直接用 vanilla 原字节（不做任何着色）。与程序化画法**互斥**：
+  //   改回 `op:'torch'` 会静默退回旧程序化贴图（火焰在 y=3..6，与 mesher 的 uvRegion 不匹配）。
+  native_torch: { op: 'copy', source: 'torch.png' },
   native_ladder: { op: 'ladder' },
   native_furnace_side: { op: 'furnaceSide' },
   native_furnace_top: { op: 'furnaceSide' },
@@ -138,6 +154,12 @@ export function nativeBlocksInputFingerprint() {
   const parts = [crypto.createHash('sha256').update(payload).digest('hex')];
   // 上游文件可能不在（别人的机器）⇒ 缺失时记 'absent'，不 throw（check:data 要能跑）
   parts.push(fs.existsSync(UPSTREAM_TEXTURES) ? fileSha256(UPSTREAM_TEXTURES) : 'absent');
+  // vanilla 源图（`op:'copy'` 项）也算指纹 —— 换了源图必须重烘
+  for (const spec of Object.values(PAINT_SPECS)) {
+    if (spec.op !== 'copy') continue;
+    const f = path.join(VANILLA_SRC_DIR, spec.source);
+    parts.push(fs.existsSync(f) ? fileSha256(f) : 'absent');
+  }
   return { input: crypto.createHash('sha256').update(parts.join('|')).digest('hex') };
 }
 

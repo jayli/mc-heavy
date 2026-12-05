@@ -13,8 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
 import {
-  TILE_SIZE, NATIVE_BLOCKS_META, TEXTURES_DIR, NATIVE_BLOCK_TEXTURES, ALL_TILES, PAINT_SPECS,
-  tileOutputPath, tileRand, nativeBlocksInputFingerprint, fileSha256, meanRgb,
+  TILE_SIZE, NATIVE_BLOCKS_META, TEXTURES_DIR, VANILLA_SRC_DIR, NATIVE_BLOCK_TEXTURES, ALL_TILES,
+  PAINT_SPECS, tileOutputPath, tileRand, nativeBlocksInputFingerprint, fileSha256, meanRgb,
 } from './native-blocks-fingerprint.mjs';
 
 const T = TILE_SIZE;
@@ -195,6 +195,19 @@ function paintSapling(p, c1, c2) {
 }
 
 const OPS = {
+  // `copy`：直接用 vanilla 原字节（与 grass-textures 的 copy 同口径）。
+  // ⚠️ 源图必须存在且为 16×16 —— 尺寸不符要硬失败（静默缩放会让 tile 在 atlas 里错位）。
+  copy: (p, s) => {
+    const src = path.join(VANILLA_SRC_DIR, s.source);
+    if (!fs.existsSync(src)) {
+      throw new Error(`native-blocks: vanilla 源图不存在：${s.source}（期望 ${src}）`);
+    }
+    const png = PNG.sync.read(fs.readFileSync(src));
+    if (png.width !== T || png.height !== T) {
+      throw new Error(`native-blocks: ${s.source} 尺寸 ${png.width}×${png.height} ≠ ${T}×${T}`);
+    }
+    p.img.set(png.data);
+  },
   noiseTile: (p, s) => p.noiseTile(s.pal, s.cells, s.jitter),
   planks: (p, s) => paintPlanks(p, s.base),
   ore: (p, s) => paintOre(p, s.c1, s.c2),
@@ -245,6 +258,9 @@ const OPS = {
     p.px(5, 9, '#ffe45c'); p.px(8, 9, '#ffe45c'); p.px(11, 9, '#ffe45c');
     p.px(6, 12, '#ffd83a'); p.px(9, 12, '#ffd83a');
   },
+  // ☠️ `torch` 已停用（2026-12-05 迁到 vanilla 原图，见 PAINT_SPECS.native_torch）。
+  // 保留这段画法仅作历史记录；**不要**把 PAINT_SPECS 改回 `op:'torch'` ——
+  // 它的火焰在 y=3..6，而 mesher 的 TORCH_TOP_REGION 现在按 vanilla 取 y 6..8。
   torch: (p) => {
     p.fill([0, 0, 0, 0]);
     p.rect(7, 6, 2, 10, '#6d4d2c');

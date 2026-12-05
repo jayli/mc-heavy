@@ -3,6 +3,7 @@ import { assertEqual, assertTrue, assertNull, assertDeepEqual } from './assert.j
 import { resourceUrl } from '../core/resource-url.js';
 import { buildSectionMesh } from '../mesh/mesher.js';
 import { computeSkylightColumn } from '../mesh/lighting.js';
+import { supportSatisfied } from '../voxel/block-support.js';
 import { WorldData } from '../voxel/world-data.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
 import { createRegistry } from '../voxel/block-registry.js';
@@ -1383,4 +1384,99 @@ test('碰撞形状: 三个跨格几何的盒真的越出 [0,1]（扫描余量的
   assertTrue(rail.max[0] > 1 || rail.max[2] > 1, '栏杆把手伸出格外');
   const cactus = boxesBBox(collisionBoxesOf('cactus'));
   assertTrue(cactus.min[0] < 0 || cactus.max[1] > 1, '仙人掌侧枝伸出格外');
+});
+
+// ---------------------------------------------------------------------------
+// 墙火把斜插（2026-12-05，迁自 vanilla `template_torch_wall`）
+//
+// ☠️ **为什么必须走真实 `buildSectionMesh` 而不是只断言 TEMPLATES**：
+//   模板对但「档位选择」或「meta→orient 映射」错时，模板断言全绿而世界里的火把
+//   贴错墙或根本不斜（实测：把 `ATTACH_ORIENT.torch` 改成 ladder 的表 → 模板不变、
+//   顶点数 24 不变、meta2/meta4 的火把贴到另一面墙）。
+//   故判据读 **mesh 产出的真实顶点**，逐 meta 判「柄根贴哪面墙 + 火焰是否远离墙」。
+// ---------------------------------------------------------------------------
+
+const TORCH_WALL_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]]; // 与 block-support.js WALL_DIRS 同表
+
+/** 在真实 mesher 路径上放一根火把（meta 由调用方定），返回格内 0..1 的顶点 */
+function meshTorchVerts(reg, meta, wallDir) {
+  const world = new WorldData(reg);
+  const col = new ChunkColumn(0, 0);
+  const LX = 8, LZ = 8, Y = WORLD_MIN_Y + 8;
+  if (wallDir) col.blocks[blockIndex(LX + wallDir[0], Y, LZ + wallDir[1])] = reg.idOf('stone');
+  const ti = blockIndex(LX, Y, LZ);
+  col.blocks[ti] = reg.idOf('native_torch');
+  col.meta[ti] = meta;
+  world.add(col);
+  const view = world.getSectionView(0, 0, 0);
+  const ch = buildSectionMesh(view, reg, TORCH_ATLAS, 0, 0, 0).cutout;
+  // 实测：positions 是 section 局部坐标，y 以 WORLD_MIN_Y 为 0
+  const y0 = Y - WORLD_MIN_Y;
+  const vs = [];
+  for (let i = 0; i < ch.vertexCount; i++) {
+    vs.push([ch.positions[i * 3] - LX, ch.positions[i * 3 + 1] - y0, ch.positions[i * 3 + 2] - LZ]);
+  }
+  return { vs, support: supportSatisfied(world, reg, LX, Y, LZ, reg.idOf('native_torch'), meta) };
+}
+
+/** 柄根（y 最低）与火焰端（y 最高）的水平中心 */
+function torchEnds(vs) {
+  const ys = vs.map((v) => v[1]);
+  const lo = Math.min(...ys), hi = Math.max(...ys);
+  const mid = (a, k) => (Math.min(...a.map((v) => v[k])) + Math.max(...a.map((v) => v[k]))) / 2;
+  const bot = vs.filter((v) => Math.abs(v[1] - lo) < 1e-6);
+  const top = vs.filter((v) => Math.abs(v[1] - hi) < 1e-6);
+  return { lo, hi, bx: mid(bot, 0), bz: mid(bot, 2), tx: mid(top, 0), tz: mid(top, 2) };
+}
+
+const TORCH_ATLAS = { native_torch: { u0: 0, v0: 0, u1: 1, v1: 1 }, stone: { u0: 0, v0: 0, u1: 0.01, v1: 0.01 } };
+
+test('墙火把: meta=0 仍是立地中心细柱（贴墙档不得影响立地档）', () => {
+  const reg = makeRegistry();
+  const { vs } = meshTorchVerts(reg, 0, null);
+  assertEqual(vs.length, 24, '6 面 24 顶点');
+  const b = quadsBBox([{ v: vs }]);
+  assertTrue(Math.abs(b.min[1]) < 1e-9 && Math.abs(b.max[1] - 0.625) < 1e-9,
+    `立地档 y ∈ [0, 0.625]（实测 ${b.min[1]}..${b.max[1]}）`);
+  assertTrue(Math.abs(b.min[0] - 7 / 16) < 1e-9 && Math.abs(b.max[0] - 9 / 16) < 1e-9, '中心细柱 x ∈ [7/16, 9/16]');
+});
+
+test('墙火把: 四个贴墙档都真斜插，柄根贴墙、火焰远离墙（真实 mesh 顶点）', () => {
+  const reg = makeRegistry();
+  for (let meta = 1; meta <= 4; meta++) {
+    const dir = TORCH_WALL_DIRS[meta - 1];
+    const { vs, support } = meshTorchVerts(reg, meta, dir);
+    assertEqual(vs.length, 24, `meta=${meta} 顶点数`);
+    assertTrue(support, `meta=${meta} 贴墙档支撑必须成立`);
+    const e = torchEnds(vs);
+    // 斜插：底端离地 3.5/16（0.1948），顶端 13.5/16 投影（0.8201）；跨度 > 中心柱的 0.125
+    assertTrue(Math.abs(e.lo - 0.1948) < 1e-3, `meta=${meta} 底端 y ≈ 0.1948（实测 ${e.lo}）`);
+    assertTrue(Math.abs(e.hi - 0.8201) < 1e-3, `meta=${meta} 顶端 y ≈ 0.8201（实测 ${e.hi}）`);
+    const expect = dir[0] > 0 ? '+x' : dir[0] < 0 ? '-x' : dir[1] > 0 ? '+z' : '-z';
+    let wall;
+    if (Math.abs(e.bx) < 0.15) wall = '-x'; else if (Math.abs(e.bx - 1) < 0.15) wall = '+x';
+    else if (Math.abs(e.bz) < 0.15) wall = '-z'; else if (Math.abs(e.bz - 1) < 0.15) wall = '+z';
+    else wall = '?';
+    assertEqual(wall, expect, `meta=${meta} 柄根必须贴在 ${expect} 侧墙面（实测 ${wall}）`);
+    // 火焰必须远离墙（☠️ 符号写反会让火把钻进墙里 —— 这正是首版算错的那一项）
+    const away = (expect === '-x' && e.tx > e.bx) || (expect === '+x' && e.tx < e.bx)
+      || (expect === '-z' && e.tz > e.bz) || (expect === '+z' && e.tz < e.bz);
+    assertTrue(away, `meta=${meta} 火焰端必须远离墙（底 ${e.bx},${e.bz} 顶 ${e.tx},${e.tz}）`);
+  }
+});
+
+test('墙火把: 基准档几何 ≡ vanilla template_torch_wall（22.5° 倾角，bbox 逐项钉）', async () => {
+  const { TEMPLATES } = await import('../mesh/mesher.js');
+  // 权威：minecraft-assets-1/data/1.21.11/blocks_models.json
+  //   from [-1,3.5,7] → to [1,13.5,9]，rotation {origin:[0,3.5,8], axis:'z', angle:-22.5}
+  // 照原版旋转公式实算的 8 角 bbox（16 分格 → 0..1）：
+  const b = quadsBBox(TEMPLATES.wall_torch);
+  const want = [-0.0577, 0.1948, 0.4375, 0.2969, 0.8201, 0.5625];
+  const got = [...b.min, ...b.max];
+  for (let k = 0; k < 6; k++) {
+    assertTrue(Math.abs(got[k] - want[k]) < 1e-4, `bbox[${k}] = ${got[k]} ≠ vanilla ${want[k]}`);
+  }
+  // 越界是真实语义：柄根嵌进墙面 1/16、火焰端外伸 —— 与 cactus/handrail 同类
+  assertTrue(b.min[0] < 0, '柄根必须嵌进墙面那格（x < 0）');
+  assertTrue(b.max[0] > 0.25, '火焰端必须外伸出本格（x > 0.25）');
 });

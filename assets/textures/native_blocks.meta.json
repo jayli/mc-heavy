@@ -2,7 +2,7 @@
   "generator": "tools/bake-native-blocks.mjs",
   "upstream": "MineJS (RobinVico, MIT) js/textures.js 的程序化绘制语义",
   "fingerprints": {
-    "input": "6b8c0e06d433952d2ce11390593a79fc2cc424fc7a3c5cfa3e532fb0ac848d1e"
+    "input": "77de9536c59912e3433a2899f911467b90d320faf0139b9cc0714744e760f97d"
   },
   "blocks": [
     {
@@ -463,11 +463,11 @@
       "name": "native_torch",
       "size": 16,
       "meanRgb": [
-        142.42,
-        105.58,
-        57.38
+        138.85,
+        113.4,
+        63.95
       ],
-      "sha256": "dc72ff22521b8eae018dc7f85dd1c60c7995e2e1078a298c1991f66373a4928e"
+      "sha256": "c16a4e4dba5e68e11eeabef79902474dea8bb0ce0f900b1c15974cd8e51b6fc3"
     },
     {
       "name": "native_wheat_0",

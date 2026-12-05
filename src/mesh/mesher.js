@@ -453,18 +453,82 @@ export const TEMPLATES = {
 //
 // 火把：细柱 x,z ∈ [7/16, 9/16]、y ∈ [0, 10/16]（上游 mesher.js case 'torch'）。
 // 6 面 = 24 顶点。贴图本身就是「中间一条竖柄 + 顶部火焰」的 16×16，
-// 故侧面取整张图的中窄条（x 7..9）、顶面取火焰那两行（y 3..6）。
+// 故侧面取整张图的中窄条（x 7..9）、顶面取火焰那两行（y 6..8，见下）。
 // ⚠️ uvRegion 的 v 轴是 **1 - y/16**（atlas 的 flipY 口径，照 LAMP_* 同手法）。
 // 写在 TEMPLATES 字面量**之后**：两个 REGION 常量声明靠后，对象字面量里引用会拿 undefined。
+//
+// ## 贴图已迁到原版（2026-12-05）
+//
+// 源图 = `assets/native-blocks/src/torch.png`（vanilla `block/torch`，1.21.11，逐字节搬）。
+// 实测原版贴图只有 **x ∈ {7,8} 两列**、**y ∈ 6..15 十行**不透明：
+//   y=6  #ffd800 / #ff8f00（火焰下沿）
+//   y=7  #ffff97 / #ffffff（火焰亮芯）
+//   y=8..15 木柄（#9f7f50 / #6d5736 系）
+// ⇒ 侧面取 **x 7..9 / y 6..16**（与原版 `template_torch` 的 `uv [7,6,9,16]` 同口径），
+//   顶面取火焰那两行 **y 6..8**（原版 `uv [7,6,9,8]`）——旧程序化贴图的火焰在 y 3..6，
+//   迁到原版后必须同步改 region，否则顶面采到全透明行 ⇒ 顶面不可见（静默失效）。
 
-// 火把贴图的子区域（tile 内归一化，v = 1 - y/16）
+// 火把贴图的子区域（tile 内归一化，v = 1 - y/16）。
+// 三档逐项对应 vanilla `template_torch` 的 faces uv（1.21.11 实测）：
+//   侧面 north/east/south/west = uv [7, 6, 9, 16]  → 整条柄 + 火焰
+//   顶面 up                    = uv [7, 6, 9, 8]   → 火焰两行
+//   底面 down                  = uv [7, 13, 9, 15] → 柄底两行（木色）
 const TORCH_SIDE_REGION = [7 / 16, 1 - 16 / 16, 9 / 16, 1 - 6 / 16];
-const TORCH_TOP_REGION = [7 / 16, 1 - 6 / 16, 9 / 16, 1 - 3 / 16];
+const TORCH_TOP_REGION = [7 / 16, 1 - 8 / 16, 9 / 16, 1 - 6 / 16];
+const TORCH_BOTTOM_REGION = [7 / 16, 1 - 15 / 16, 9 / 16, 1 - 13 / 16];
 
-// 火把：细柱 6 面（侧面取柄部窄条、顶面取火焰）。
+/**
+ * 火把贴图的面 region。
+ *
+ * ☠️ **底面必须单独一档**（不能走侧面 region）：侧面 region 含火焰行（y 6..7），
+ *   而火把底端是木柄。原版 `template_torch` 的 down 面用的是 `uv [7,13,9,15]`。
+ *   贴墙档尤其明显 —— 斜插后底面朝外下方，玩家看得见，采错会看到火焰色。
+ */
+function torchRegions(quads) {
+  return quads.map((q) => ({
+    ...q,
+    uvRegion: q.face === 2 ? TORCH_TOP_REGION : q.face === 3 ? TORCH_BOTTOM_REGION : TORCH_SIDE_REGION,
+  }));
+}
+
+// 火把（**立地档**，meta=0）：细柱 6 面（侧面取柄部窄条、顶面取火焰）。
 // 直接写进 TEMPLATES 而不是在上方对象字面量里算 —— 常量声明顺序靠后。
-TEMPLATES.torch = boxQuads(7 / 16, 0, 7 / 16, 9 / 16, 10 / 16, 9 / 16)
-  .map((q) => ({ ...q, uvRegion: q.face === 2 ? TORCH_TOP_REGION : TORCH_SIDE_REGION }));
+TEMPLATES.torch = torchRegions(boxQuads(7 / 16, 0, 7 / 16, 9 / 16, 10 / 16, 9 / 16));
+
+// 火把（**贴墙档**，meta=1..4）：**斜插**，倾角 22.5°（2026-12-05 迁自 vanilla）。
+//
+// 权威：`minecraft-assets-1/data/1.21.11/blocks_models.json` 的 `template_torch_wall`：
+//   element `from [-1, 3.5, 7] → to [1, 13.5, 9]`
+//   rotation `{ origin: [0, 3.5, 8], axis: 'z', angle: -22.5 }`
+// 照原版旋转公式实算（16 分格 → 格内 0..1），**基准档 = 墙在 −x 侧**（与原版
+// `facing=east` 的 y=0 档同向）：底部中心 x=0（柄根钉在墙面）、顶部中心 x=+0.2392。
+//   bbox: x ∈ [−0.0577, +0.2969]  y ∈ [0.1948, 0.8201]  z ∈ [0.4375, 0.5625]
+// ⚠️ **顶部朝远离墙的方向倾斜**（不是钻进墙）。柄根有 1/16（0.0577 格）嵌进墙面那格，
+//   火焰那端外伸 0.2969 格 —— 与 cactus(1.05) / handrail(1.125) 同属「几何越出本格」，
+//   碰撞侧由 physics 的 `CELL_PAD` 扫描带覆盖（mesher 不做面剔除，无越界剔面问题）。
+// ⚠️ **只定义这一档基准**（墙在 −x），其余三面由既有 orient 旋转路径产出
+//   （照 ladder 手法，不写第二份旋转公式 —— 红线 1）。orient 映射见 `ATTACH_ORIENT.torch`。
+// ⚠️ `ds:false`：细柱是闭合六面体，与立地档同口径。
+//
+// ☠️ **绕线与 UV 角点序必须由 `boxQuads` 派生，不得手写 quad 下标**：
+//   初版手推 8 角下标（bit 编码写错成 bit1=y/bit2=z，实为 bit1=z/bit2=y），
+//   **6 个面的绕线全部与 `boxQuads` 口径不符** —— 面的朝向与 `FACE_UVS` 角点对应全乱，
+//   而面数/顶点数/bbox 三项数值判据全绿（静默失效）。改为「先用 boxQuads 生成未旋转六面体，
+//   再逐顶点绕 z 轴旋转」后，绕线权威仍只有 boxQuads 一份。
+TEMPLATES.wall_torch = (() => {
+  const [ox, oy] = [0 / 16, 3.5 / 16];
+  const ang = (-22.5 * Math.PI) / 180;
+  const c = Math.cos(ang), s = Math.sin(ang);
+  return torchRegions(
+    boxQuads(-1 / 16, 3.5 / 16, 7 / 16, 1 / 16, 13.5 / 16, 9 / 16).map((q) => ({
+      ...q,
+      v: q.v.map(([x, y, z]) => {
+        const dx = x - ox, dy = y - oy;
+        return [ox + dx * c - dy * s, oy + dx * s + dy * c, z];
+      }),
+    })),
+  );
+})();
 
 // 薄雪层：1/8 高整幅（上游 `sh = 0.125`）。6 面 = 24 顶点。
 // 侧面取贴图底部两行（y 14..16），否则薄层侧面会拉伸出整张雪图的纹理。
@@ -553,15 +617,26 @@ TEMPLATES.fence = FENCE_QUADS[0];
  * 把基准 +x 依次转到 **[+x, −z, −x, +z]** —— **两套顺序不同**。
  * 直接用 `meta & 3` 当 orient 会让梯子贴错墙（实测 meta1 的片面跑到 z=8.063 而非 x=8.063）。
  *
- * ⚠️ **火把为什么没暴露这个问题**：它的几何是**中心对称细柱**，转到哪一面看起来都一样；
+ * ⚠️ **火把为什么以前没暴露这个问题**：它的几何是**中心对称细柱**，转到哪一面看起来都一样；
  * 梯子是**单片**，方向错了立刻可见。这就是「朝向映射只能实测定」那条红线的又一例。
  *
- * 值由 `rotateOffset` 实测反解（不是推导）：meta0→o0 / meta1→o2 / meta2→o3 / meta3→o1。
- * ⚠️ 不改 `rotateOffset` 本体 —— 它是台阶/栏杆/床等**全部**既有朝向的唯一权威，
- * 改它会静默旋转世界里所有既有建筑。
+ * ## `torch`（2026-12-05，墙火把斜插档）
+ *
+ * ⚠️ 贴墙档的**基准模板墙在 −x**（`TEMPLATES.wall_torch` 注释），而 ladder 的基准墙在 **+x**，
+ * 故两者的映射表**不同**。实测反解（柄根所在端 = 墙侧）：
+ *   orient 0→墙 −x / 1→墙 +z / 2→墙 +x / 3→墙 −z
+ *   而 `WALL_DIRS[meta-1]` 是 meta1→+x / meta2→−x / meta3→+z / meta4→−z
+ *   ⇒ meta1→o2 / meta2→o0 / meta3→o1 / meta4→o3，按 `rawOrient = meta & 3` 索引即 `[3,2,0,1]`。
+ *
+ * ⚠️ **不得用 `rawOrient` 区分立地/贴墙**：`meta=4`（墙 −z）与 `meta=0`（立地）的
+ *   `meta & 3` **同为 0** —— 模板档位必须读**完整 meta**（见 `buildSectionMesh` 的 `rawMeta`）。
+ *
+ * 值由 `rotateOffset` 实测反解（不是推导）。⚠️ 不改 `rotateOffset` 本体 —— 它是台阶/栏杆/床等
+ * **全部**既有朝向的唯一权威，改它会静默旋转世界里所有既有建筑。
  */
 const ATTACH_ORIENT = Object.freeze({
   ladder: Object.freeze([0, 2, 3, 1]),
+  torch: Object.freeze([3, 2, 0, 1]),
 });
 
 // ---------------------------------------------------------------------------
@@ -847,7 +922,10 @@ export function buildSectionMesh(view, registry, atlasMeta, _cx, _sy, _cz) {
         const geom = registry.geometryNameOf(id);
         // 朝向：meta 低 2 位（view 未打包 meta 时兜底 0——旧调用方/单测）
         // ⚠️ **附着类几何需 meta→orient 重映射**，见 ATTACH_ORIENT 注释。
-        const rawOrient = meta ? (meta[viewIdx(vx, vy, vz)] & 3) : 0;
+        // ⚠️ **完整 meta 也要读**：火把的立地/贴墙两档只在**完整 meta** 上可分
+        //   （meta=4 与 meta=0 的 `& 3` 同为 0），而贴墙档要走 ATTACH_ORIENT.torch。
+        const rawMeta = meta ? meta[viewIdx(vx, vy, vz)] : 0;
+        const rawOrient = rawMeta & 3;
         // ☠️ **栅栏必须跳过 orient 旋转**：它的形态已由连接掩码完全表达，
         //   再转一次会把臂转到错方向（实测：orient=1 时东西直杆变成南北）。
         //   它的 orientationModes 恒 0 ⇒ 生产环境低位本应恒 0，但这里显式钉死，
@@ -856,9 +934,10 @@ export function buildSectionMesh(view, registry, atlasMeta, _cx, _sy, _cz) {
           : (ATTACH_ORIENT[geom] ? ATTACH_ORIENT[geom][rawOrient] : rawOrient);
         // 栅栏：形态由 meta 的 bit2~5 连接掩码表达，**不走 orient**（见 FENCE_CONN）。
         // ☠️ 只读模板常量会拿到孤柱兑底档 ⇒ 56 格栅栏全变孤柱（方块层面看不出）。
+        // 火把：meta=0 立地（中心细柱）/ meta≠0 贴墙（22.5° 斜插档，见 TEMPLATES.wall_torch）。
         const template = geom === 'fence'
-          ? FENCE_QUADS[meta ? (meta[viewIdx(vx, vy, vz)] >> 2) & 0xF : 0]
-          : TEMPLATES[geom];
+          ? FENCE_QUADS[(rawMeta >> 2) & 0xF]
+          : (geom === 'torch' && rawMeta !== 0 ? TEMPLATES.wall_torch : TEMPLATES[geom]);
         if (template) {
           const selfLight = light[viewIdx(vx, vy, vz)];
           let emitted = 0;
