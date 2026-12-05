@@ -247,11 +247,146 @@
 
     if (typeof boundsProbe.dispose === 'function') boundsProbe.dispose();
 
+    // ── 上传风暴治理（issue #4，2026-12-05）─────────────────────────────────
+    // 根因（探针实测，不是 uploadSection）：`BatchedMesh.optimize()` 全堆重排时给每个
+    // 被移动的几何往 4 个 attribute 各推一条 updateRange（three.core.js:26881/26902），
+    // 一次重排 ~2400 个几何 ⇒ ~9600 条 range ⇒ three 的 `updateAttribute` **逐条**发一次
+    // `queue.writeBuffer`（three.webgpu.js:81198）⇒ 单帧 8798~10521 次调用 / 36~43MB。
+    // 实测：`chunkpace` 只节流 uploadSection，对 optimize 零作用 ⇒ 限流治不了它。
+    //
+    // ① **range 合并**：相邻/重叠区间并成连续段。搬运的字节集合不变（下方逐位判据），
+    //    只是把 N 次小 writeBuffer 合成 1 次大 writeBuffer ⇒ 调用次数塌缩、长帧消失。
+    // ③ **indirect 子行上传**：三通道每帧全图 writeTexture（78×78 Uint32），而有效数据
+    //    只有前 `_multiDrawCount` 项 ⇒ 实测 90~98% 是白传。只传 ⌈n/W⌉ 行。
+
+    /** 参照实现：**逐下标标记**求覆盖段，与「排序+合并」不共用任何逻辑。
+     *  两侧同错会得出「一致」的假结论（testing-policy §2.6 ⑥），故刻意用最朴素的写法。 */
+    const coverByMarking = (ranges, span) => {
+      const cov = new Uint8Array(span);
+      for (const r of ranges) for (let i = r.start; i < r.start + r.count; i++) cov[i] = 1;
+      const segs = []; let i = 0;
+      while (i < span) {
+        if (!cov[i]) { i++; continue; }
+        const s = i; while (i < span && cov[i]) i++;
+        segs.push([s, i]);
+      }
+      return segs;
+    };
+    const segsOf = (ranges) => ranges.map((r) => [r.start, r.start + r.count]);
+    const sameSegs = (a, b) => a.length === b.length
+      && a.every((s, i) => s[0] === b[i][0] && s[1] === b[i][1]);
+
+    // ①-a 合并算法本身：边界用例 + 随机用例，全部与逐下标参照逐段比对。
+    //    ⚠️ 手工边界用例是必需的：随机区间很难命中「首尾相接」（nxt.start === cur.end），
+    //    而那正是合并判据 `<` 与 `<=` 的分界 —— 写错会把连续段切成两段（多一次调用，不致错）
+    //    或把有间隙的两段并起来（**会漏传中间那段 ⇒ 画面错**）。
+    const mergeCases = [
+      [{ start: 0, count: 5 }, { start: 5, count: 5 }],                              // 首尾相接
+      [{ start: 0, count: 5 }, { start: 3, count: 5 }],                              // 部分重叠
+      [{ start: 0, count: 10 }, { start: 2, count: 3 }],                             // 完全包含
+      [{ start: 10, count: 5 }, { start: 0, count: 5 }],                             // 逆序 + 相接
+      [{ start: 0, count: 1 }, { start: 2, count: 1 }],                              // 有间隙（**不得合并**）
+      [{ start: 5, count: 5 }, { start: 5, count: 5 }],                              // 完全重复
+      [{ start: 0, count: 5 }, { start: 10, count: 5 }, { start: 4, count: 7 }],      // 桥接两段
+      [{ start: 7, count: 3 }],                                                      // 单段
+    ];
+    for (let t = 0; t < 200; t++) {
+      const n = 1 + Math.floor(Math.random() * 24);
+      const rs = [];
+      for (let i = 0; i < n; i++) rs.push({ start: Math.floor(Math.random() * 200), count: 1 + Math.floor(Math.random() * 30) });
+      mergeCases.push(rs);
+    }
+    let mergeBad = 0;
+    const mergeDetails = [];
+    for (const rs of mergeCases) {
+      const span = Math.max(...rs.map((r) => r.start + r.count)) + 1;
+      const ref = coverByMarking(rs, span);
+      const work = rs.map((r) => ({ start: r.start, count: r.count }));
+      RenderWorld._mergeUpdateRanges(work);
+      if (!sameSegs(ref, segsOf(work))) {
+        mergeBad++;
+        if (mergeDetails.length < 3) mergeDetails.push(JSON.stringify({ in: rs, ref, got: segsOf(work) }));
+      }
+    }
+    check(`上传合并: ${mergeCases.length} 组区间与逐下标参照逐段相同`, mergeBad === 0);
+    if (mergeBad) results.errors.push('合并明细: ' + mergeDetails.join(' | '));
+
+    // ①-b 合并必须**真的减少段数**（防「实现了个什么都不做的函数」恒真）
+    const shrinkCase = [{ start: 0, count: 5 }, { start: 5, count: 5 }, { start: 10, count: 5 }];
+    RenderWorld._mergeUpdateRanges(shrinkCase);
+    check('上传合并: 三段连续区间并成一段（改动落地判据）', shrinkCase.length === 1
+      && shrinkCase[0].start === 0 && shrinkCase[0].count === 15);
+
+    // ①-c 钩子接线：optimize() 之后、render 之前，attribute 上的 range 必须已被合并。
+    //    判据落在**真实 attribute**（不是算法函数），因为「算法对但没接上」是本次的主要风险。
+    const stormProbe = new RenderWorld({
+      scene: new THREE.Scene(), atlasTexture: texture, viewDistance: 2,
+      capacity: { opaque: { active: 2, avgVerts: 64 } },
+    });
+    // 铺满小预算 → delete+add 循环制造空洞 → optimize 触发重排（与真实跑动同一条路径）
+    for (let i = 0; i < 12; i++) {
+      stormProbe.uploadSection(i, 1, 0, 'opaque', quadData, 1);
+      stormProbe.removeSection(i, 1, 0);
+    }
+    for (let i = 0; i < 6; i++) stormProbe.uploadSection(i, 2, 0, 'opaque', quadData, 1);
+    // 人为把 range 打散成「逐顶点一条」，模拟 optimize 后的碎片形态
+    const bmStorm = stormProbe.meshes.opaque;
+    const posAttr = bmStorm.geometry.getAttribute('position');
+    posAttr.clearUpdateRanges();
+    for (let i = 0; i < 40; i++) posAttr.addUpdateRange(i * 3, 3);   // 40 条首尾相接
+    const rangesBeforeHook = posAttr.updateRanges.length;
+    check('上传合并: 前提 —— 碎片 range 已铺好（防恒真）', rangesBeforeHook === 40);
+    stormProbe.meshes.opaque.onBeforeRender(renderer, scene, camera, bmStorm.geometry, bmStorm.material);
+    const rangesAfterHook = posAttr.updateRanges.length;
+    check(`上传合并: onBeforeRender 后 40 条碎片并成 1 条（实测 ${rangesAfterHook}）`, rangesAfterHook === 1);
+    // 覆盖不变式在**真实 attribute** 上再验一次（算法对了但接线时传错数组也会被抓）
+    check('上传合并: 钩子产物覆盖 [0,120) 且不越界',
+      posAttr.updateRanges[0].start === 0 && posAttr.updateRanges[0].count === 120);
+    if (typeof stormProbe.dispose === 'function') stormProbe.dispose();
+
+    // ③-a indirect 子行裁剪：n 项 → ⌈n/W⌉ 行，且**首帧不得缩**。
+    //    ☠️ 缺陷注入实测：首帧就缩 image.height 会让 createTexture 建成 16x1（而非 16x16）
+    //    ⇒ shader 的 textureSize 解码错 ⇒ 几何跑到错误位置。故必须等纹理建好。
+    // ⚠️ **用独立 scene**：`RenderWorld.dispose()` 会把 `_indirectTexture` 置 null 但
+    //    **不从 scene 里移除 mesh** ⇒ 沿用主 scene 再 render 会读到 null.image 而抛错
+    //    （本轮实测踩到：TypeError: Cannot read properties of null (reading 'image')）。
+    const rowsScene = new THREE.Scene();
+    const rowsProbe = new RenderWorld({
+      scene: rowsScene, atlasTexture: texture, viewDistance: 2,
+      capacity: { opaque: { active: 8, avgVerts: 64 } },
+    });
+    const bmRows = rowsProbe.meshes.opaque;
+    const texRows = bmRows._indirectTexture;
+    const fullH = texRows.image.height;
+    const fullW = texRows.image.width;
+    // 首帧（纹理尚未建）：即使 n 很小也必须保持全尺寸
+    rowsProbe.uploadSection(0, 1, 0, 'opaque', quadData, 1);
+    bmRows.onBeforeRender(renderer, scene, camera, bmRows.geometry, bmRows.material);
+    check('indirect 裁剪: 首帧保持全尺寸 height（防 GPU 纹理被建小）',
+      texRows.image.height === fullH);
+    // 让 three 真正建纹理 + 上传一次（走完整 render）
+    renderer.render(rowsScene, camera);
+    const nNow = bmRows._multiDrawCount;
+    check('indirect 裁剪: 前提 —— 首帧后纹理已初始化（防恒真）',
+      renderer.backend.get(texRows)?.initialized === true);
+    // 第二帧起：height 应被缩到有效行数
+    bmRows.onBeforeRender(renderer, scene, camera, bmRows.geometry, bmRows.material);
+    const wantRows = Math.max(1, Math.ceil(nNow / fullW));
+    check(`indirect 裁剪: 第二帧 height 缩到 ⌈n/W⌉=${wantRows}（实测 ${texRows.image.height}，n=${nNow}, W=${fullW}）`,
+      texRows.image.height === wantRows);
+    check('indirect 裁剪: width 不变（bytesPerRow 依赖它）', texRows.image.width === fullW);
+    // onAfterRender 必须把 height 还原 —— 否则下次 createTexture/其他消费者读到小尺寸
+    bmRows.onAfterRender(renderer, scene, camera, bmRows.geometry, bmRows.material);
+    check('indirect 裁剪: onAfterRender 还原 height', texRows.image.height === fullH);
+    // 前提：wantRows 必须真的小于 fullH，否则上面那条是恒真
+    check('indirect 裁剪: 前提 —— 有效行数确实小于全高（防恒真）', wantRows < fullH);
+    if (typeof rowsProbe.dispose === 'function') rowsProbe.dispose();
+
     renderer.dispose();
     renderer.domElement.remove();
     window.__RENDER_WORLD_RESULTS__ = results;
   }
-  run().catch((e) => { window.__RENDER_WORLD_RESULTS__ = { passed: 0, failed: 1, errors: [String(e)] }; });
+  run().catch((e) => { window.__RENDER_WORLD_RESULTS__ = { passed: 0, failed: 1, errors: [String(e), String(e && e.stack || '')] }; });
 </script>
 </body>
 </html>

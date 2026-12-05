@@ -50,7 +50,49 @@ const CAPACITY = {
 
 function slotKey(cx, sy, cz, channel) { return `${cx},${sy},${cz},${channel}`; }
 
+/**
+ * 把 `BufferAttribute.updateRanges` 里的**相邻/重叠**区间并成连续段（原地修改）。
+ *
+ * **为什么需要**（issue #4 实测根因，2026-12-05）：`BatchedMesh.optimize()` 重排整堆时，
+ * 给每个被移动的几何往 position/uv/packed/index **各推一条** updateRange
+ * （three.core.js:26881 / 26902）。vd12 跑动时一次重排 ~2400 个几何 ⇒ ~9600 条 range，
+ * 而 three 的 `updateAttribute` 对 updateRanges **逐条**发一次 `queue.writeBuffer`
+ * （three.webgpu.js:81198）⇒ 单帧 8798~10521 次调用、36~43MB、render 帧时 65~160ms。
+ * 这些 range 绝大多数首尾相接（optimize 按 vertexStart 升序紧凑重排），合并后只剩个位数段。
+ *
+ * ⚠️ **搬运的字节集合必须逐一不变**：合并只改「分几次传」，不改「传哪些下标」。
+ * 判据在 `test-render-world.html`：与**逐下标标记**的参照实现逐段比对（208 组，含
+ * 首尾相接 / 完全包含 / 有间隙 / 桥接 / 逆序）。`nxt.start <= cur.start + cur.count`
+ * 的 `<=` 是载荷性的：写 `<` 会把首尾相接的段切开（多几次调用，不致错），
+ * 而把判据放宽到「有间隙也合并」会**漏传中间那段 ⇒ 画面错**。
+ *
+ * 复杂度 O(n log n)（排序主导）。稳态 n ≤ 4 时直接早退，零成本。
+ * @param {Array<{start:number,count:number}>} ranges three 的 updateRanges 数组（原地改）
+ */
+function mergeUpdateRanges(ranges) {
+  const n = ranges.length;
+  if (n < 2) return;
+  ranges.sort((a, b) => a.start - b.start);
+  let w = 0;
+  for (let i = 1; i < n; i++) {
+    const cur = ranges[w];
+    const nxt = ranges[i];
+    const curEnd = cur.start + cur.count;
+    if (nxt.start <= curEnd) {
+      // 重叠或首尾相接 → 取并集右端（nxt 可能完全被 cur 包含，故用 max）
+      const end = Math.max(curEnd, nxt.start + nxt.count);
+      cur.count = end - cur.start;
+    } else {
+      ranges[++w] = nxt;
+    }
+  }
+  ranges.length = w + 1;
+}
+
 export class RenderWorld {
+  /** 上传区间合并（导出供浏览器内单测直接验算法；运行时由 _installUploadOptimizer 调用） */
+  static _mergeUpdateRanges = mergeUpdateRanges;
+
   /**
    * @param {Object} opts
    * @param {THREE.Scene} opts.scene
@@ -110,10 +152,75 @@ export class RenderWorld {
         if (bm.castShadow) this._installShadowListGuard(bm);
       }
       this._initAttributeLayout(bm);
+      this._installUploadOptimizer(bm);
       scene.add(bm);
       this.meshes[channel] = bm;
       this._capacity[channel] = { maxVertexCount: maxVerts, maxIndexCount: maxIdx };
     }
+  }
+
+  /**
+   * 上传路径优化（issue #4，2026-12-05）—— 两项都是**像素恒等**的纯上传优化，
+   * 挂在 `onBeforeRender` / `onAfterRender`（与阴影/反射守卫同一对钩子，不新增拦截层）。
+   *
+   * **一帧内的真实调用序**（钩子实测，探针 15）：
+   *   `onBeforeRender` → `queue.writeBuffer` ×N → `queue.writeTexture` → `onAfterRender`
+   * ⇒ 在 onBeforeRender 里改 updateRanges / image.height 都赶得上上传，且不影响剔除结果。
+   * 三项钩子互不干扰：本函数只动 updateRanges 与 indirect 的 image.height，
+   * 阴影/反射守卫只动 `_multiDraw*` 与 indirect 的 **内容**。
+   *
+   * ① **range 合并**：见 `mergeUpdateRanges`。对 position/uv/packed/index 四个 attribute 各做一次。
+   * ③ **indirect 子行上传**：三通道每帧全图 `writeTexture`（如 78×78 Uint32 = 24KB），
+   *    而有效数据只有前 `_multiDrawCount` 项 ⇒ 实测浪费 90.0% / 96.8% / 98.2%
+   *    （合计 158.7MB / 16s，有效只 7.95MB）。`writeTexture` 的搬运量 =
+   *    `bytesPerRow × extent.height`，而 three 的 extent 取自 `texture.image`
+   *    （three.webgpu.js:77283-77305）⇒ 临时把 `image.height` 缩到 ⌈n/W⌉ 行即可。
+   *    shader 侧 `getIndirectIndex` 用的是 **GPU 纹理**的 textureSize（不是 image.height），
+   *    且 `drawIndex < _multiDrawCount` 只读前 ⌈n/W⌉ 行 ⇒ 解码与可见几何均不变。
+   *
+   * ☠️ **首帧不得缩**（缺陷注入实测）：`createTexture` 用 `getSize(texture)` 读
+   *    `image.width/height` 建 GPU 纹理（three.webgpu.js:34255-34259），而它发生在本钩子
+   *    **之后**。首帧就缩 height 会把纹理建成 `16x1`（而非 16x16）⇒ textureSize 错
+   *    ⇒ indirect 索引解码全错。故用 `backend.get(tex).initialized` 门控：
+   *    只有纹理已按全尺寸建好并完成过一次上传，才允许缩。
+   * ⚠️ **height 必须在 onAfterRender 还原**：不还原会让后继消费者（包括将来可能的
+   *    纹理重建）读到小尺寸。还原只改回数字，**不**置 needsUpdate（否则白多一次上传）。
+   * @param {THREE.BatchedMesh} bm
+   */
+  _installUploadOptimizer(bm) {
+    const origBefore = bm.onBeforeRender;
+    const origAfter = bm.onAfterRender;
+    /** 被缩过的 image 与其原高；null = 本帧未缩。
+     *  ⚠️ **按帧读 `this._indirectTexture`，不在构造期缓存句柄与尺寸**：
+     *  three 的 `setMaxInstanceCount` / `clone` / ObjectLoader 会**整个换掉**
+     *  该纹理对象（three.core.js:27255 / 27432 / 49508）。缓存旧句柄会让优化
+     *  静默失效，缓存旧 fullHeight 更会把 height 还原成**错尺寸**。本仓当前不调
+     *  那三条路径，但按帧读只多一次属性访问，代价为零而免疫这类漂移。 */
+    let shrunk = null;
+    bm.onBeforeRender = function (...args) {
+      const r = origBefore.apply(this, args);
+      // ① 合并四个 attribute 的上传区间（稳态 n≤1 时 mergeUpdateRanges 直接早退）
+      const geo = this.geometry;
+      for (const name in geo.attributes) mergeUpdateRanges(geo.attributes[name].updateRanges);
+      if (geo.index) mergeUpdateRanges(geo.index.updateRanges);
+      // ③ indirect 只传有效行。renderer 由钩子首参传入（与 three 同口径）。
+      const renderer = args[0];
+      const backend = renderer && renderer.backend;
+      const tex = this._indirectTexture;
+      if (backend && tex && backend.get(tex)?.initialized === true) {
+        const img = tex.image;
+        // 全高由 data 长度与 width 派生（= _initIndirectTexture 的 size²），
+        // 不依赖「构造期看到的那个 height」⇒ 纹理被换掉也自洽。
+        const fullHeight = img.data.length / img.width;
+        const rows = Math.max(1, Math.ceil(this._multiDrawCount / img.width));
+        if (rows < fullHeight) { shrunk = { img, fullHeight }; img.height = rows; }
+      }
+      return r;
+    };
+    bm.onAfterRender = function (...args) {
+      if (shrunk) { shrunk.img.height = shrunk.fullHeight; shrunk = null; }
+      return origAfter.apply(this, args);
+    };
   }
 
   /**
