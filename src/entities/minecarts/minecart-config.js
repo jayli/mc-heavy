@@ -12,10 +12,10 @@
  * 「照搬前逐项核对是否乘 dt」是 CLAUDE.md 的活跃约束（M8 已沉淀）。
  */
 export const MINECART = Object.freeze({
-  /** 移动速度 2.0 格/秒（mc-lite `GameConfig.MINECART_SPEED`） */
-  speed: 2.0,
-  /** 全局上限 50 辆（mc-lite `MAX_MINECARTS`）。判定来源 = entities store，见 service */
-  maxMinecarts: 50,
+  /** 移动速度 3.0 格/秒（用户 2026-12-06 裁定由 2.0 上调；原值来自 mc-lite `GameConfig.MINECART_SPEED`） */
+  speed: 3.0,
+  /** 全局上限 30 辆（用户 2026-12-06 裁定由 50 下调；原值来自 mc-lite `MAX_MINECARTS`）。判定来源 = entities store，见 service */
+  maxMinecarts: 30,
   /** 连挂列车上限 10 辆（mc-lite `MAX_LINKED_MINECARTS`） */
   maxLinked: 10,
   /** 碰撞盒 1.0×0.9×1.0（mc-lite `MINECART_CONFIG.BOUNDING_BOX`） */
