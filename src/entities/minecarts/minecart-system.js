@@ -127,11 +127,18 @@ function resolvePlayerBlocking(world, registry, state, player, frontX, frontZ) {
  *
  * **为什么返回计划而不是直接改 state**：`EntityManager.update` 逐实体调
  * `definition.update`，跨车写入必须排队（见文件头 ⚠️）。本函数只读 world / service，
- * 输出 `{state, liftPlayer}`。
+ * 输出 `{state, liftPlayer, detonateTnt}`。
  *
  * 判定顺序照 mc-lite 逐条搬（**顺序不得调整**）：
  * ① idle 早退 → ② 跨中心时检查前方轨道 → ③ 转弯 → ④ 声明冲突 → ⑤ 前方车
  * → ⑥ 前方玩家 → ⑦ 前方实心 → ⑧ 声明目标格 → ⑨ 帧预占位 → ⑩ 位移。
+ *
+ * ## ⑦b 撞到 TNT 即引爆（2026-12-06 用户新增）
+ *
+ * `detonateTnt` 是**意图上报**，不是写世界：同构层不得改世界（红线 8/装配层职责），
+ * 由 `MinecartService` 排队、`game.js` 消费后调 `explodeTnt()`（去重权威在那）。
+ * ☠️ **只在车处于运动态时上报**（idle 车贴着 TNT 不得引爆 —— 那是「相邻」不是「碰撞」）。
+ * ☠️ **所在格也算**：玩家可以在车已经停着的格子里补放 TNT。
  */
 export function planMinecartStep({ state, dt, world, registry, service, selfId, player = null }) {
   // ① idle 不动。仍返回全新对象（M6 约束）
@@ -139,6 +146,7 @@ export function planMinecartStep({ state, dt, world, registry, service, selfId, 
     return {
       state: cloneState({ ...state, pendingTargetCell: null }),
       liftPlayer: null,
+      detonateTnt: null,
     };
   }
 
@@ -150,6 +158,30 @@ export function planMinecartStep({ state, dt, world, registry, service, selfId, 
   const currentY = Math.floor(state.position[1]);
   const currentZ = Math.floor(state.position[2]);
   const trackY = currentY;   // 轨道薄片与车同格（2026-12-04）
+
+  /**
+   * ⑦b 撞到 TNT 即引爆（2026-12-06 用户新增）。
+   *
+   * 判据：车**所在格**或**前方格**（round 基，与 ② 的 frontX 同口径）是 tnt。
+   * 所在格也算 —— 玩家可以在车已经占着的格子里补放 TNT。
+   *
+   * ☠️ **必须在 ②「前方无轨道」之前算**：tnt 声明 `solid:true` 且它**占了轨道那一格**
+   *   ⇒ 前方是 TNT 时 ② 会先判「无轨道」→ 转弯或停车 → 后面任何 TNT 检查都**永不执行**
+   *   （本轮单测实测抓到的缺陷：车停在 TNT 前一格、detonateTnt 恒 null）。
+   * ☠️ **只上报意图，不写世界**（同构层职责，红线 8）：`MinecartService` 排队、
+   *   `game.js` 消费后调 `explodeTnt()`（去重权威在装配层）。
+   * ⚠️ **不因此 return**：引爆是异步的，车本帧照旧按下面的轨道/碰撞逻辑走。
+   */
+  const tntId = registry ? registry.idOf('tnt') : undefined;
+  let detonateTnt = null;
+  if (tntId !== undefined) {
+    const aheadX = currentTrackX + dir.x, aheadZ = currentTrackZ + dir.z;
+    if (world.getBlockId(currentX, currentY, currentZ) === tntId) {
+      detonateTnt = [currentX, currentY, currentZ];
+    } else if (world.getBlockId(aheadX, currentY, aheadZ) === tntId) {
+      detonateTnt = [aheadX, currentY, aheadZ];
+    }
+  }
 
   // 到达已声明目标格 → 清声明（避免长期占位）
   let pendingTargetCell = state.pendingTargetCell;
@@ -199,10 +231,11 @@ export function planMinecartStep({ state, dt, world, registry, service, selfId, 
         return {
           state: cloneState({ ...state, orientation: turn.newOrientation, pendingTargetCell: null }),
           liftPlayer: null,
+          detonateTnt,
         };
       }
       return {
-        state: stopped(currentTrackX, currentTrackZ), liftPlayer: null,
+        state: stopped(currentTrackX, currentTrackZ), liftPlayer: null, detonateTnt,
       };
     }
 
@@ -257,7 +290,7 @@ export function planMinecartStep({ state, dt, world, registry, service, selfId, 
               snapX = lt[0]; snapZ = lt[2];
             }
           }
-          return { state: stopped(snapX, snapZ), liftPlayer: null };
+          return { state: stopped(snapX, snapZ), liftPlayer: null, detonateTnt };
         }
       }
     }
@@ -267,14 +300,14 @@ export function planMinecartStep({ state, dt, world, registry, service, selfId, 
     if (player) {
       const playerResult = resolvePlayerBlocking(world, registry, state, player, frontX, frontZ);
       if (playerResult === 'stop') {
-        return { state: stopped(currentTrackX, currentTrackZ), liftPlayer: null };
+        return { state: stopped(currentTrackX, currentTrackZ), liftPlayer: null, detonateTnt };
       }
       if (typeof playerResult === 'number') liftPlayer = playerResult;
     }
 
     // ⑦ 前方实心（即使有轨道也不能穿）
     if (hasSolidAt(world, registry, frontX, currentY, frontZ)) {
-      return { state: stopped(currentTrackX, currentTrackZ), liftPlayer };
+      return { state: stopped(currentTrackX, currentTrackZ), liftPlayer, detonateTnt };
     }
 
     // ⑧ 位移（进新格时更新 lastTrack）。
@@ -289,6 +322,7 @@ export function planMinecartStep({ state, dt, world, registry, service, selfId, 
         pendingTargetCell: null,
       }),
       liftPlayer,
+      detonateTnt,
     };
   }
 
@@ -302,6 +336,7 @@ export function planMinecartStep({ state, dt, world, registry, service, selfId, 
       pendingTargetCell: null,
     }),
     liftPlayer: null,
+    detonateTnt,
   };
 }
 
@@ -341,12 +376,13 @@ function createState({ position, orientation, movementState, lastTrack, pendingT
 function update(entity, dt, context) {
   const service = context?.minecarts;
   if (!service || !context?.world) return entity.state;
-  const { state, liftPlayer } = planMinecartStep({
+  const { state, liftPlayer, detonateTnt } = planMinecartStep({
     state: entity.state, dt, world: context.world,
     registry: context.registry ?? context.world.registry,
     service, selfId: entity.id, player: context.player ?? null,
   });
   if (liftPlayer !== null) service.liftPlayer(liftPlayer);
+  if (detonateTnt) service.queueTntDetonation(detonateTnt);
   return state;
 }
 
@@ -416,6 +452,12 @@ export class MinecartService {
     this._frameView = [];
     /** 本帧「把玩家脚底抬到 y」的意图（game.js 消费后清空） */
     this.pendingPlayerLift = null;
+    /**
+     * 本帧「撞到 TNT」的意图队列（2026-12-06）。
+     * 同构层只上报、不写世界；`game.js` 消费后调 `explodeTnt()`（去重权威在装配层）。
+     * @type {Array<[number, number, number]>}
+     */
+    this.pendingTntDetonations = [];
   }
 
   /**
@@ -425,6 +467,7 @@ export class MinecartService {
    */
   beginFrame() {
     this.pendingPlayerLift = null;
+    this.pendingTntDetonations.length = 0;
     // 帧前快照：只存 id + state 引用（state 在本帧内会被替换成新对象，引用本身不被改写）
     this._frameView = [];
     for (const entity of this.entities.entities()) {
@@ -464,6 +507,20 @@ export class MinecartService {
   /** definition.update 调用：登记抬玩家意图（多车同帧取最高值） */
   liftPlayer(y) {
     if (this.pendingPlayerLift === null || y > this.pendingPlayerLift) this.pendingPlayerLift = y;
+  }
+
+  /**
+   * definition.update 调用：登记「撞到 TNT」意图。
+   * ⚠️ **同格去重**：多辆车同帧撞到同一格 TNT 时只排一次
+   * （`explodeTnt` 自带去重，但这里少排一次就少一轮无谓的 `computeExplosion`）。
+   * @param {[number, number, number]} cell
+   */
+  queueTntDetonation(cell) {
+    const key = cellKey(cell[0], cell[1], cell[2]);
+    for (const c of this.pendingTntDetonations) {
+      if (cellKey(c[0], c[1], c[2]) === key) return;
+    }
+    this.pendingTntDetonations.push([cell[0], cell[1], cell[2]]);
   }
 
   /**

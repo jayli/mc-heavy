@@ -35,7 +35,7 @@ REG.freeze();
 
 // ---------- 分类覆盖（Review Focus #1）----------
 
-test('wet class: 全部 opaque/cutout 方块都已显式分类（182 项）', () => {
+test('wet class: 全部 opaque/cutout 方块都已显式分类（183 项）', () => {
   const target = BLOCKS.filter((b) => b.cullMode === 'opaque' || b.cullMode === 'cutout');
   // native_ 20 项（批次一）：opaque +13（12 box + snow_layer）/ cutout +7
   // 同日 +3 档云杉变体叶（cutout）⇒ 170 → 173
@@ -43,7 +43,8 @@ test('wet class: 全部 opaque/cutout 方块都已显式分类（182 项）', ()
   // Wilden Den 塔身三材 +3（opaque，2026-12-02）⇒ 176 → 179
   // 神秘祭坛栅栏 +1（cutout，2026-12-02）⇒ 179 → 180
   // 树篱迷宫 +2（cutout：stone_brick_step/acacia_fence，2026-12-03）⇒ 180 → 182
-  assertEqual(target.length, 182, 'opaque 121 + cutout 61');
+  // 烟花方块 +1（opaque：firework_block，2026-12-06）⇒ 182 → 183
+  assertEqual(target.length, 183, 'opaque 120 + cutout 63');
   const missing = target.filter((b) => WET_CLASS_DATA[b.name] === undefined).map((b) => b.name);
   assertEqual(missing.join(','), '', '未分类方块');
   const names = new Set(target.map((b) => b.name));

@@ -69,6 +69,13 @@ import {
   ExplosionSpriteRenderer, loadExplosionSpriteTexture,
 } from '../render/explosion-sprite.js';
 import { computeExplosion, EXPLOSION_DAMAGE_RADIUS, EXPLOSION_DAMAGE } from '../voxel/explosion.js';
+// 烟花方块（2026-12-06）：粒子池 + 发射系统 + 状态位判据。
+import { FireworkFxRenderer } from '../render/firework-fx.js';
+import { FIREWORK_TYPES, FIREWORK_PAIRS } from '../render/firework-fx-config.js';
+import { FireworkSystem } from './firework-system.js';
+import {
+  isFireworkBlock, isFireworkOn, setFireworkOn, FIREWORK_BLOCK_NAME,
+} from '../voxel/firework-state.js';
 import { stormLanceSweep, stormLanceAxis, stormChargeProgress, cinderChargeProgress } from '../player/weapons/storm-lance.js';
 import { StormLanceRenderer } from '../render/storm-lance-renderer.js';
 // v3.21：第三秒大招 Cinder Fall（飞行的燃烧岩石）
@@ -807,6 +814,9 @@ export class Game {
       this._createNestControllers(key, column);
       // M8：炮塔锚点同理（同一闭包延迟引用手法 —— 注册回调时 this.turrets 尚未创建）
       this._createTurretControllers(key, column);
+      // 烟花方块：从 edits 稀疏层恢复开启态登记（重启后仍开启的唯一保证）。
+      // 只扫 edits（玩家放的烟花方块必然是 edit），不扫整列 32768 格。
+      if (this.fireworks) this.fireworks.scanColumnEdits(column);
       // 解卡（传送/出生被埋的主修复点，见 `_resolvePlayerStuck`）：传送不等 column，
       // 玩家可能已掉到世界底，而本 column 的「底部补实」刚把那段填成实心 → 加载完成的
       // 这一刻把玩家抬出来。内部先做「column 与玩家 AABB 相交」门控，远处 column 零成本。
@@ -1212,6 +1222,20 @@ export class Game {
       scene: this.scene, texture: this._explosionSpriteTexture,
     });
 
+    // ---- 烟花方块（2026-12-06 用户）----
+    // 粒子池（环形缓冲；空闲 visible=false）+ 发射系统（节拍 / 火箭升空 / 碰撞即爆）。
+    // ⚠️ **构造顺序**：先 renderer 后 system —— system 的回调闭包引用 renderer，
+    //   反序会在「已创建但未赋值」的窗口里读到 undefined（同丧尸 renderer/service 的理由）。
+    this.fireworkRenderer = new FireworkFxRenderer({ scene: this.scene });
+    this.fireworks = new FireworkSystem({
+      world: this.world,
+      registry: this.registry,
+      editor: this.editor,
+      onTrail: (x, y, z, life) => this.fireworkRenderer.trail(x, y, z, life),
+      onBurst: (x, y, z, type, pair) => this.fireworkRenderer.burst(x, y, z, type, pair),
+    });
+    this.fireworks.setPalette(FIREWORK_TYPES, FIREWORK_PAIRS);
+
     /**
      * v1.64：枪击方块命中的特效（白闪 / 碎块）。
      *
@@ -1470,6 +1494,9 @@ export class Game {
       // 真的引爆了（false = 去重命中）。左键挖块与枪击命中两条路径都经此函数落到
       // `explodeTnt()`（去重集合的单一权威在本类，见其注释）。
       onIgniteTnt: (x, y, z) => this.explodeTnt(x, y, z),
+      // 烟花方块开关切换路由（2026-12-06）：ctrl+左键命中 firework_block 时调。
+      // 与 `onIgniteTnt` 同手法 —— Player 不反向依赖 core/。
+      onToggleFirework: (x, y, z) => this.fireworks?.toggle(x, y, z) ?? null,
       // v3.38：跑动脚步声的「雨天湿地」判据（用户 2026-11-24）。
       // 注入而非让 `player/` import `render/`（依赖方向 §3，与 isModal 同手法）。
       isRainWetGround: () => this._isOnRainWetGround(),
@@ -1895,6 +1922,15 @@ export class Game {
       // M8：连锁引爆推进。放在巢穴之后、scheduler 之前 —— 爆炸写世界经 editor，
       // scheduler 本帧才能把受影响 column 送进 REMESH/light 队列。
       this._updateTntChain(nowMs);
+      // 烟花：矿车撞到 TNT 的引爆意图（2026-12-06）—— 必须在 `_updateTntChain` **之后**，
+      // 让同帧到期的连锁项与新触发的引爆走同一个去重权威。
+      for (const [tx, ty, tz] of this.minecarts.pendingTntDetonations) {
+        this.explodeTnt(tx, ty, tz);
+      }
+      this.minecarts.pendingTntDetonations.length = 0;
+      // 烟花方块：发射节拍 + 火箭升空 + 碰撞/到高爆炸。
+      // ⚠️ **时间基准必须 performance.now()**（禁 Date.now() —— 相差约 17 亿毫秒）。
+      this.fireworks.update(nowMs, dt);
       // 光源跟随（mc-lite Game.js:537 口径）：玩家移动超 5 格（distSq > 25）才重新定位
       // 光源/target —— 阴影相机 ±30 覆盖 60 格直径，5 格滞后内几何仍全覆盖，省掉每帧
       // target.updateMatrixWorld 的开销。重定位后必须 request()：autoUpdate=false 下
@@ -2033,6 +2069,8 @@ export class Game {
       this.explosionRenderer.update(nowMs);
       // 爆炸序列帧 billboard 推进（0.5s 寿命；到期 slot visible=false → draw call 回基线）
       this.explosionSprite.update(nowMs);
+      // 烟花粒子池推进（uTime 与出生延迟同源；空闲自动隐藏 mesh）
+      this.fireworkRenderer.update(dt);
       // 枪击方块命中特效推进（碎块抛物线/自旋、白闪的保持与淡出）
       this.blockHitFx.update(nowMs);
       /**
@@ -4393,6 +4431,26 @@ export class Game {
     ];
     this.explosionSprite.spawn(burstPos, now);
     this.explosionRenderer.burst(burstPos, now);
+    // ⑥c 爆炸半径内的烟花方块 → 开启（2026-12-06 用户：「只要被 tnt 炸到就始终开启烟花」）。
+    // ☠️ **不受 `canTntDestroyBlocks` 门控**：那个开关管的是**炸地形**，而这里是**触发状态**。
+    //   默认关着时若被它门控，烟花方块永远不会被 TNT 开启（用户需求直接失效）。
+    // ☠️ **半径用 5×5×5 连锁半径（与 `computeExplosion` 的 chain 同口径）**：
+    //   同一发爆炸能连锁到 2 格外的 TNT，也应当能点亮 2 格外的烟花方块。
+    // ☠️ **即使 `canTntDestroyBlocks` 开着、该格马上会被炸掉也先开启**：
+    //   开启后下一帧方块就没了，系统侧会注销它 —— 顺序无关。
+    if (this.fireworks) {
+      const fwId = this.registry.idOf(FIREWORK_BLOCK_NAME);
+      const [cx, cy, cz] = result.center;
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dz = -2; dz <= 2; dz++) {
+            if (dx === 0 && dy === 0 && dz === 0) continue;
+            if (this.world.getBlockId(cx + dx, cy + dy, cz + dz) !== fwId) continue;
+            this.fireworks.turnOn(cx + dx, cy + dy, cz + dz);
+          }
+        }
+      }
+    }
     this._tntExploded++;
   }
 
@@ -6000,6 +6058,8 @@ export class Game {
     this.fireballRenderer?.dispose();
     this.explosionRenderer?.dispose();
     this.explosionSprite?.dispose();
+    this.fireworkRenderer?.dispose();
+    this.fireworks?.dispose();
     this.blockHitFx?.dispose();
     // v3.30 KV-9：视图模型与五个特效池
     this.carbineView?.dispose();

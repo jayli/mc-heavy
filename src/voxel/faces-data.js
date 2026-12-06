@@ -268,6 +268,11 @@ export const FACES_DATA = {
   //   acacia_fence 采样 acacia_planks（fence_post/fence_side 模型均引 planks）。
   stone_brick_step: 'Stone_Bricks',
   acacia_fence: 'Acacia_Planks',
+  // 烟花方块（2026-12-06 用户）：四周用 16×16 侧面源图，顶/底用从 300×300 等距图
+  // **逆投影**提取的顶面（`tools/bake-firework-textures.mjs`）。
+  // 面序 0:+X 1:-X 2:+Y 3:-Y 4:+Z 5:-Z。
+  firework_block: ['firework_block_side', 'firework_block_side', 'firework_block_top',
+    'firework_block_top', 'firework_block_side', 'firework_block_side'],
 };
 
 /**

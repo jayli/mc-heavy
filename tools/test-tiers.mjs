@@ -224,6 +224,14 @@ export const UNIT_NODE_SAFE = [
   'test-boss-map.js', 'test-budget.js', 'test-burning-arena-gen.js', 'test-bush-grass-gen.js',
   'test-bush-grass.js', 'test-caves.js', 'test-chunk-column.js', 'test-cinder-fall.js', 'test-cinder-render.js', 'test-damage-flash.js', 'test-daynight.js',  'test-dragon-bake.js', 'test-dragon-boss-agent.js', 'test-dragon-facing.js', 'test-dragon-render.js',
   'test-dragon-system.js', 'test-entity-manager.js', 'test-explosion-sprite.js', 'test-explosion.js',
+  // 烟花方块（2026-12-06）：同构纯函数（状态位 / 发射与碰撞判定）⇒ Node 可跑
+  'test-firework-state.js',
+  // 烟花系统（发射节拍 / 火箭升空 / 碰撞即爆）：只碰 world + editor + 回调 ⇒ Node 可跑
+  'test-firework-system.js',
+  // 烟花粒子池（真实池 + three，无 DOM）⇒ Node 可跑
+  'test-firework-fx.js',
+  // 烟花两条接线（矿车→TNT 引爆 / TNT→烟花开启）：Game 原型壳，无 DOM ⇒ Node 可跑
+  'test-firework-wiring.js',
   'test-fireball-render.js', 'test-fireball.js', 'test-fire-ring.js', 'test-flame-sigil.js', 'test-fog-sky-direction.js',
   // 焰魔挥刀轨迹刀光（v3.72）：纯函数 + 真实产物 SkinnedMesh（无 DOM）⇒ Node 可跑
   'test-blade-sweep.js',

@@ -5,6 +5,8 @@ import { scanPlaceCells } from './place-ray.js';
 import { findAttachmentCell } from './attach-ray.js';
 import { findRailCell } from './rail-ray.js';
 import { RAIL_DROP_ITEM } from '../voxel/rail-shape.js';
+// 烟花方块（2026-12-06）：ctrl+左键切换开关态的判据。
+import { isFireworkBlock } from '../voxel/firework-state.js';
 import { PlayerPhysics } from './physics.js';
 import { StepLift } from './step-lift.js';
 import { ViewBob, BOB } from './view-bob.js';
@@ -107,7 +109,7 @@ export class Player {
    * @param {() => boolean} [opts.isModal] 模态谓词（M3.1）：返回 true 时 keydown 全部拦截。
    *        注入而非直接引用 Game，保持 Player 不反向依赖 core/（依赖方向 §3）
    */
-  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null, passives = null, onTouchPassive = null }) {
+  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null, passives = null, onTouchPassive = null, onToggleFirework = null }) {
     this.world = world;
     this.camera = camera;
     this.scheduler = scheduler;
@@ -188,6 +190,11 @@ export class Player {
      * @type {((x:number,y:number,z:number)=>boolean)|null}
      */
     this._onIgniteTnt = onIgniteTnt;
+    /**
+     * 烟花方块开关切换回调（2026-12-06）：Game 注入 `(x,y,z) => this.fireworks.toggle(x,y,z)`。
+     * 与 `onIgniteTnt` 同手法（Player 不反向依赖 core/）。缺省 null → ctrl+左键不切状态。
+     */
+    this._onToggleFirework = onToggleFirework;
     /** 当前选中的受控创造模式物品名（null = 走常规背包槽）。见 CREATIVE_SPECIALS */
     this._selectedPlaceable = null;
     // M4 武器运行时（视图模型/曳光/音频由 Game 注入；controller 随后由 Game 赋值）
@@ -1299,6 +1306,14 @@ export class Player {
     if (!this.target) return;
     const [x, y, z] = this.target.blockPos;
     const id = this.world.getBlockId(x, y, z);
+    // 烟花方块（2026-12-06 用户）：**ctrl+左键切换开关态**，普通左键仍是挖块。
+    // ☠️ **必须 `mods.ctrl` 才切**：不持 ctrl 时点烟花方块要照旧挖掉它（否则玩家无法拆除）。
+    // ☠️ **切换后必须 `return`**：不得接着走下面的挖块逻辑（否则刚切完就被挖掉）。
+    // 位置在矿车分支之后 —— 矿车优先（用户没改这个优先级）。
+    if (mods.ctrl && this._onToggleFirework && isFireworkBlock(id, this.registry)) {
+      this._onToggleFirework(x, y, z);
+      return;
+    }
     // M8：命中 tnt → 引爆而非挖块。⚠️ **这是新增偏离**：mc-lite **没有**「普通左键挖块命中
     // tnt 即引爆」这条入口（它只有 ctrl+左键 `PlayerInteraction.js:172` 与枪击 `:1048`）。
     // 本仓库把徒手挖块也接成引爆，是因为 mc-heavy 的左键挖块是 `digBlock()`（无 ctrl 修饰键

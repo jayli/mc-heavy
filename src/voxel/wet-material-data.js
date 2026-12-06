@@ -295,6 +295,8 @@ export const WET_CLASS_DATA = Object.freeze({
   // 金合欢栅栏 ⇒ WOOD（同 dark_oak_fence）。
   stone_brick_step: WET_CLASS.STONE,
   acacia_fence: WET_CLASS.WOOD,
+  // 烟花方块（2026-12-06）：与 tnt 同类（它是 TNT 的水下变体外观）。
+  firework_block: WET_CLASS.STONE,
 });
 
 /**
