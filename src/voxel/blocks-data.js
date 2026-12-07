@@ -409,4 +409,42 @@ export const BLOCKS = [
   // ☠️ **`orientationModes` 必须 0**：烟花开关态存在 meta 的高位（见 `voxel/firework-state.js`），
   //   开 4 会让放置期往低 2 位写朝向 ⇒ 与状态位两套口径打架（与 acacia_fence 同一条教训）。
   {"name":"firework_block","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  // ---- 石砖角楼（MineColonies cornerguard，2026-12-07）----
+  // 来源：MineColonies (ldtteam/minecolonies, GPL-3.0)；贴图取 PrismarineJS/minecraft-assets 1.20.2。
+  //
+  // ☠️ **全部必须末尾追加**：id = 注册顺序，插中间会让后面所有方块 id 前移
+  //   ⇒ `fingerprintOfPrefix` 判据不成立 ⇒ 旧存档玩家建造被清空（与 firework_block 同一条）。
+  //
+  // ☠️ **非 box 几何必须显式 opaque:false**（否则面剔除/AO/blocklight/炮塔 LOS 四项后果）。
+  // ☠️ **连接掩码族 orientationModes 必须 0**：形态由 meta 的 bit2~5 表达（FENCE_CONN），
+  //   设 4 会让放置期写低 2 位 ⇒ 与掩码两套口径打架（同 acacia_fence）。
+  //
+  // 倒置石砖台阶：cornerguard 的 175 格台阶里 **71 格（41%）是 `half=top`**，
+  // 祭坛/迷宫的台阶实测全 `bottom` 所以从未暴露。几何复用既有 `cobblestone_step_updown`
+  // （「上下颠倒 + 水平镜像」，与 planks_step_updown 刻意不同），贴图复用 `Stone_Bricks`
+  // ⇒ **零新几何、零新贴图**。
+  {"name":"stone_brick_step_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step_updown"},
+  // 石砖墙：30 格，9 种连接变体。几何 `wall`（中柱 8/16 + 臂 6/16 宽 14/16 高，
+  // 照原版 `template_wall_post/_side` 实测）。贴图复用 `Stone_Bricks`（原版墙复用母材质）
+  // ⇒ **零新贴图**。`cullMode:"opaque"` 但 `opaque:false` —— 非 box 几何不得参与面剔除。
+  {"name":"stone_brick_wall","solid":true,"cullMode":"opaque","opaque":false,"orientationModes":0,"geometry":"wall"},
+  // 铁栏杆：58 格，11 种连接变体。几何 `bars`（中柱 2/16 + 竖条 2/16 宽，照原版
+  // `iron_bars_post/_side`），贴图 `iron_bars`（新入库）。
+  {"name":"iron_bars","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"bars"},
+  // 深色橡树叶：20 格。box 几何 + cutout 通道 + opaqueTable=1（叶-叶共享面互剔，
+  // 与既有 14 个树叶族同口径）。贴图 `dark_oak_leaves`（新入库）。
+  {"name":"dark_oak_leaves","solid":true,"cullMode":"cutout","opaque":true,"orientationModes":0,"geometry":"box"},
+  // 海晶灯：4 格（y=1 地基里的隐藏灯）。box + emissive，贴图 `sea_lantern`（新入库）。
+  {"name":"sea_lantern","solid":true,"cullMode":"opaque","emissive":15,"orientationModes":0,"geometry":"box"},
+  // ☠️ **灯笼（lantern）已按用户 2026-12-07 裁定删除**：
+  //   它复用 `hanging_lamp` 几何，而那个模板的 `uvRegion` 是**按 64×64 的
+  //   `procedural/hanging_lamp` 贴图布局算的常量**（绳 x[31,34) y[1,20) / 灯体 x[19,46) y[21,48)），
+  //   套到 16×16 的原版 `lantern.png` 上实测：绳区 **x[8,8) 零宽**（退化成一个纹素）、
+  //   灯体区 **7/42 不透明** ⇒ 渲染出来基本是空的（用户实看：「感觉没有皮肤的样子」）。
+  //   根因 = **复用几何时 UV 分区不会自动跟着新贴图走**（几何与贴图分区是两套耦合常量）。
+  //   源蓝图的 1 格 `minecraft:lantern` 改入烘焙 DROP（见 tools/corner-guard-fingerprint.mjs）。
+  // 深色橡木门：4 格（2 扇 × 上下两半）。几何 `door`（3/16 厚板贴 -X 侧），
+  // 贴图 `dark_oak_door_top/_bottom`（新入库）。
+  // ⚠️ **单方块整门**（不分上下半、无开合）是有意偏离：本仓无方块状态机。
+  {"name":"dark_oak_door","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"door"},
 ];

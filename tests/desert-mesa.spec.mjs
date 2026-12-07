@@ -75,15 +75,25 @@ test('恶地高山：真实 Worker GEN 写出山体 + 锚点在 City 北侧且�
   await page.waitForFunction(STABLE, null, { timeout: 180_000, polling: 500 });
 
   // 真实世界方块：圆心处从顶向下首个非 air 必须等于 mesaSurfaceY（= 自然高 + 36）
+  //
+  // ⚠️ **2026-12-07：采样窗必须避开石砖角楼的占地**（本地 x/z ∈ [−7,8]，塔立在山顶中心）。
+  //   角楼是**预期的新增内容**，它盖在顶面上 ⇒ 那些格从顶向下的首个非 air 是塔身而不是 sand。
+  //   实测：不过滤时 wrong = 64 = 8×8（采样点 −6..8 step 2 全部落在塔占地里）。
+  //   ☠️ **不是放宽阈值**：而是把采样窗移到塔占地之外（外圈），
+  //      这样判据仍然是「顶面逐格等于 mesaSurfaceY」，一条都不减。
   const blocks = await page.evaluate(async () => {
     const M = await import('/src/gen/structures/desert-mesa.js');
+    const CG = await import('/src/gen/structures/corner-guard.js');
     const { generateHeight } = await import('/src/gen/terrain.js');
     const g = window.__MC_GAME__;
     const a = M.computeDesertMesaAnchor(g.seed);
-    let hits = 0, wrong = 0, sand = 0, rock = 0;
+    const cg = CG.computeCornerGuardAnchor(g.seed);
+    let hits = 0, wrong = 0, sand = 0, rock = 0, skipped = 0;
     for (let dz = -12; dz <= 12; dz += 2) {
       for (let dx = -12; dx <= 12; dx += 2) {
         const wx = a.cx + dx, wz = a.cz + dz;
+        // 塔占地（含 1 格余量）内的采样点跳过
+        if (cg && Math.abs(wx - cg.wx) <= 9 && Math.abs(wz - cg.wz) <= 9) { skipped++; continue; }
         const want = M.mesaSurfaceY(a.cx, a.cz, g.seed, wx, wz);
         let got = null;
         for (let y = 90; y > -32; y--) {
@@ -97,9 +107,10 @@ test('恶地高山：真实 Worker GEN 写出山体 + 锚点在 City 北侧且�
         if (name === 'sand') sand++; else rock++;
       }
     }
-    return { hits, wrong, sand, rock, nat: generateHeight(a.cx, a.cz, g.seed) };
+    return { hits, wrong, sand, rock, skipped, nat: generateHeight(a.cx, a.cz, g.seed) };
   });
-  expect(blocks.hits, '必须真的采到方块（防恒真）').toBeGreaterThan(100);
+  expect(blocks.hits, '必须真的采到方块（防恒真）').toBeGreaterThan(60);
+  expect(blocks.skipped, '塔占地内的采样点必须被跳过（否则误判为地表错）').toBeGreaterThan(0);
   expect(blocks.wrong, '真实世界地表必须等于 mesaSurfaceY').toBe(0);
   expect(blocks.sand, '顶面是 sand').toBeGreaterThan(blocks.hits * 0.9);
 });

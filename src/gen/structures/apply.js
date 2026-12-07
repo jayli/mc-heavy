@@ -64,7 +64,19 @@ import {
   HEDGE_MAZE_VEG_BAND, hedgeMazeGeometry,
 } from './hedge-maze-terrain.js';
 import { hedgeMazeBaseY, inHedgeMazeFootprint } from './hedge-maze.js';
-import { fillDesertMesa, inMesaFootprint } from './desert-mesa.js';
+import {
+  CORNER_GUARD_VARIANTS, CORNER_GUARD_HALF_X, CORNER_GUARD_HALF_Z, CORNER_GUARD_FLOOR_ROW,
+  CORNER_GUARD_LOCAL_MIN, CORNER_GUARD_LOCAL_MAX,
+} from './corner-guard-data.js';
+import {
+  noteCornerGuardData, fillCornerGuardPiers,
+  cornerGuardGeometry,
+} from './corner-guard-terrain.js';
+import { cornerGuardBaseY, inCornerGuardFootprint } from './corner-guard.js';
+import {
+  computeMesaTopTrees, MESA_TOP_TREE_LOG, MESA_TOP_TREE_LEAF, MESA_TOP_TREE_TYPE,
+} from './mesa-top-trees.js';
+import { fillDesertMesa, inMesaFootprint, mesaSurfaceY } from './desert-mesa.js';
 import {
   inJungleFortressTerraform, jungleFortressSurfaceYAt, fillJungleFortressPiers,
   fillJungleFortressSkirt, noteJungleFortressData, jungleFortressVegIndex,
@@ -742,6 +754,11 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   if (layouts.some((l) => l.mysticalSite)) {
     for (const base of MYSTICAL_SITE_VARIANTS) needTypes.add(base);
   }
+  // 石砖角楼（2026-12-07）：惰性预载 —— 只有与占地相交的 region 才携带锚点。
+  // 产物仅 19KB（1,691 格），但仍照既有口径惰性拉。
+  if (layouts.some((l) => l.cornerGuard)) {
+    for (const base of CORNER_GUARD_VARIANTS) needTypes.add(base);
+  }
   // 浅水高台：5 个产物。惰性预载 —— 只有整形区相交的 region 才拉。
   // 从 `SHALLOW_TARN_VARIANTS` 派生而不是手写清单（红线 1）。
   if (layouts.some((l) => l.shallowTarn)) {
@@ -846,6 +863,85 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   // **缺半边**，且方块层面看不出是取错了 layout）。
   for (const layout of layouts) {
     if (layout.desertMesa) fillDesertMesa(column, layout.desertMesa, seed, registry);
+  }
+
+  // ---- 阶段 2.31：石砖角楼（MineColonies cornerguard，2026-12-07）----
+  //
+  // 层序理由（**必须紧跟 2.3 山体之后**，与祭坛 2.97 / 迷宫 2.98 刻意不同）：
+  //   · **必须在 2.3 之后** —— 角楼立在山顶平台上，baseY 要读 `mesaSurfaceY`
+  //     （= `nativeHeightOf + mesaLift`），而那个抬升是 2.3 写出来的；
+  //     放前面会把塔埋进还没抬升的地表里。
+  //   · **必须在 2.45 / 2.4 / 2.5 / 2.7 / 3 之前** —— 山的 `inMesaFootprint` 已让
+  //     浅水高台/高台地带/空岛/云/撒布/植被整片让路，角楼在这里写不会与它们冲突；
+  //     反过来放后面会让撒布物/树长进塔基。
+  //
+  // ☠️ **baseY 在这里算**（同妖巢/祭坛/迷宫）：layout 是同步纯函数、跑在 preload 之前，
+  //    拿不到产物几何（colMinNy）。本阶段已 await loadStructure ⇒ 此处才能算对。
+  // ☠️ **墩必须在光栅化之后**：墩逐格守 blocks[idx]===0。
+  // ☠️ **墩材质是 stone_bricks**：与塔身同族（塔身 911 格 stone_bricks + 占位地基层
+  //    256 格烘焙时已替换成 stone_bricks）⇒ 观感是「塔从岩石里长出来」，接缝看不出。
+  //    ⚠️ 不用迷宫的 sand / 祭坛的 dirt：这里是**恶地山顶裸岩**，不是沙丘也不是草地。
+  const cgAnchors = layouts.map((l) => l.cornerGuard).filter(Boolean);
+  const cgData = cgAnchors.length ? await loadStructure('cornerGuard') : null;
+  if (cgData) noteCornerGuardData(cgData);
+  const cgGeo = cgData ? cornerGuardGeometry(cgData) : null;
+  for (const cg of cgAnchors) {
+    // ☠️ **裁剪半宽用 LOCAL_MAX + 1（= 8），不用 HALF + VEG_BAND**：
+    //   本结构**没有植被管理区**（`corner-guard-terrain.js` 文件头实测证明它恒在
+    //   `inMesaFootprint` 内，那一个分支已覆盖全部五个植被下游）。
+    //   沿用祭坛/迷宫的 `HALF + VEG_BAND` 会多扫 8 圈 column（无害但多花 256 格 × 8 层）。
+    const cgBX = CORNER_GUARD_LOCAL_MAX + 1;
+    const cgBZ = CORNER_GUARD_LOCAL_MAX + 1;
+    if (!placementIntersects({ x: cg.wx, z: cg.wz }, cgBX, cgBZ, column.cx, column.cz)) continue;
+    // ☠️ **baseY 的底数是 `mesaSurfaceY`（山顶地表），不是 `nativeHeightOf`**：
+    //   两者差 MESA_HEIGHT = 36 格。`cornerGuardBaseY` 内部已转调前者，这里只传 mesa。
+    const baseY = Number.isFinite(cg.floorY)
+      ? cg.floorY : cornerGuardBaseY(cg.wx, cg.wz, seed, cgGeo, cg.mesa);
+    if (!Number.isFinite(baseY)) continue;
+    const anchor = { wx: cg.wx, wz: cg.wz, floorY: baseY };
+    // ① 光栅化：FLOOR_ROW 层坐在 baseY 上（用 -data.js 冻结常量，不用 floorRowOf）
+    rasterizeStructure('cornerGuard', cg.wx, baseY - (CORNER_GUARD_FLOOR_ROW - 1), cg.wz,
+      setBlock, column, registry, seed, false);
+    // ② 逐列 stone_bricks 石墩托底（**用户 2026-12-07 要求**：露出就在下方补齐）
+    fillCornerGuardPiers(column, anchor, seed, registry, cgData, cg.mesa);
+  }
+
+  // ---- 阶段 2.32：恶地山顶的 3 棵矮桦树（用户 2026-12-07：「山顶空白的地方还是有点多」）----
+  //
+  // 层序理由（**必须紧跟 2.31 角楼之后**）：
+  //   · **必须在 2.3 之后** —— 树要站在 `mesaSurfaceY`（山顶地表）上，那个抬升是 2.3 写出来的；
+  //   · **必须在 2.31 之后** —— 落点判据要读塔位（`computeCornerGuardAnchor`），
+  //     而塔的 baseY / 光栅化在这里才完成（树冠不能贴塔身）。
+  //
+  // ☠️ **为什么不能走阶段 3 植被**：`pointContext` 对整片山占地返回 `kind:'none'`
+  //   （`inMesaFootprint`，实测最小半径 52.77），那一个分支同时压制撒布 / 巨树 / 城市树 /
+  //   普通树 / 单格植物五个下游 ⇒ 阶段 3 在山顶**一格植被都不长**（设计稿 §5.5 的原意：
+  //   「山顶不长植被 —— 裸岩 + 沙的 butte 观感」）。
+  //   本轮是**用户明确要求破例**：只加 3 棵，**不改 `kind:'none'`**
+  //   （改它会让崖壁/缓坡也长满植被，那不是用户要的）。
+  //
+  // ⚠️ **零新几何 / 零新方块 / 零新贴图**：`birch_log` + `giant_birch_leaves` 都是既有方块，
+  //   桦叶复用既有（用户 2026-11-29 裁定，理由是 cutout 余量）。
+  //   实测 3 棵 cutout **1676 顶点** = 容量 2.2M 的 0.076%（0.53 MiB，门余量 6.17 MiB）。
+  //   树型 `default`：实测高 5 格 / 冠 5×5 / 51~56 格（`birchCrown` 是 6~13 格高，会与塔抢视线）。
+  {
+    const mesaForTrees = layouts.map((l) => l.desertMesa).find(Boolean);
+    if (mesaForTrees) {
+      // ☠️ `colMinX`/`colMinZ` 在阶段 3 的植被循环里才定义（那里是 `const minX = column.cx * 16`），
+      //   本阶段在它之前 ⇒ 必须自己取，不能沿用。
+      const tMinX = column.cx * 16, tMinZ = column.cz * 16;
+      const towerForTrees = layouts.map((l) => l.cornerGuard).find(Boolean) || null;
+      for (const t of computeMesaTopTrees(seed, towerForTrees)) {
+        // 只写与本 column 相交的树（冠 5×5 ⇒ ±2，跨 column 边界时相邻 column 各自写自己那部分）
+        if (t.wx + 2 < tMinX || t.wx - 2 > tMinX + 15) continue;
+        if (t.wz + 2 < tMinZ || t.wz - 2 > tMinZ + 15) continue;
+        // ☠️ **y 必须用 `mesaSurfaceY`**（山顶地表权威），不是 `nativeHeightOf`（山脚）：
+        //   两者差 MESA_HEIGHT = 36 格，用错会把树种进山体里。
+        const ty = mesaSurfaceY(mesaForTrees.cx, mesaForTrees.cz, seed, t.wx, t.wz) + 1;
+        generateTree(t.wx, ty, t.wz, setBlock, seed, MESA_TOP_TREE_TYPE,
+          MESA_TOP_TREE_LOG, MESA_TOP_TREE_LEAF, null);
+      }
+    }
   }
 
   // ---- 阶段 2.45：浅水高台（Shallow Water Tarns，2026-11-01）----

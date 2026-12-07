@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "assetsVersion": "1.20.2",
+  "origin": "PrismarineJS/minecraft-assets（MC 本体资产抽取）",
+  "textures": {
+    "iron_bars": {
+      "source": "iron_bars",
+      "frame": 0
+    },
+    "dark_oak_leaves": {
+      "source": "dark_oak_leaves",
+      "frame": 0
+    },
+    "sea_lantern": {
+      "source": "sea_lantern",
+      "frame": 0
+    },
+    "dark_oak_door_top": {
+      "source": "dark_oak_door_top",
+      "frame": 0
+    },
+    "dark_oak_door_bottom": {
+      "source": "dark_oak_door_bottom",
+      "frame": 0
+    }
+  },
+  "fingerprints": {
+    "input": "13bec458a7ca:038fc34aa5c2",
+    "sourceSha256": "13bec458a7ca789b589da6d0f74f69ab270169a7ef064701f3ef6d375927c87d",
+    "paramsSha256": "038fc34aa5c21e805e1ff87ce0b1d660bbab0c0874c0e96f87d865b6fa442a37",
+    "origin": "PrismarineJS/minecraft-assets (Minecraft 本体资产抽取)"
+  }
+}

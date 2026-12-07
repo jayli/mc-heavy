@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "width": 16,
+  "height": 20,
+  "depth": 16,
+  "blocks": 1690,
+  "columns": 256,
+  "floorRow": 1,
+  "airCells": 0,
+  "paletteSize": 19,
+  "targetCounts": {
+    "stone_bricks": 1167,
+    "stone_brick_step_updown": 167,
+    "grass": 83,
+    "iron_bars": 58,
+    "native_torch": 35,
+    "stone_brick_wall": 30,
+    "native_ladder": 27,
+    "chiseled_stone_bricks": 22,
+    "dark_oak_leaves": 20,
+    "dark_oak": 18,
+    "coarse_dirt": 17,
+    "native_gravel": 15,
+    "stone_brick_step": 8,
+    "acacia_fence": 6,
+    "sea_lantern": 4,
+    "dark_oak_door": 4,
+    "glowstone": 3,
+    "native_pumpkin": 3,
+    "cracked_stone_bricks": 3
+  },
+  "barsMaskCounts": {
+    "0": 6,
+    "1": 1,
+    "3": 2,
+    "4": 2,
+    "5": 20,
+    "6": 2,
+    "8": 1,
+    "9": 2,
+    "10": 19,
+    "11": 1,
+    "12": 2
+  },
+  "wallMaskCounts": {
+    "3": 1,
+    "5": 12,
+    "6": 1,
+    "8": 2,
+    "9": 1,
+    "10": 12,
+    "12": 1
+  },
+  "fenceMaskCounts": {
+    "0": 2,
+    "4": 1,
+    "8": 2,
+    "12": 1
+  },
+  "stairOrientCounts": {
+    "0": 1,
+    "1": 1,
+    "2": 3,
+    "3": 3
+  },
+  "stairUpdownOrientCounts": {
+    "0": 42,
+    "1": 42,
+    "2": 40,
+    "3": 43
+  },
+  "ladderMetaCounts": {
+    "0": 3,
+    "1": 10,
+    "2": 10,
+    "3": 4
+  },
+  "wallTorchMetaCounts": {
+    "0": 18,
+    "1": 2,
+    "2": 5,
+    "3": 5,
+    "4": 5
+  },
+  "doorOrientCounts": {
+    "1": 2,
+    "2": 2
+  },
+  "colMinNyHist": {
+    "1": 256
+  },
+  "droppedCells": 48,
+  "substitutedCells": 256,
+  "origin": {
+    "minY": 0,
+    "centerX": 7,
+    "centerZ": 7
+  },
+  "fingerprints": {
+    "input": "de6c7f2be518:e86dd3f8b03b",
+    "sourceSha256": "de6c7f2be518aa052008d440214cec0857f7583d0b60d3e524e8884df57905b2",
+    "paramsSha256": "e86dd3f8b03bea577eedab419686fe87b7a990bf5bec440faef6c1f9d0e05652",
+    "origin": "MineColonies (ldtteam/minecolonies, GPL-3.0)"
+  }
+}

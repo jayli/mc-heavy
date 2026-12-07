@@ -273,6 +273,26 @@ export const FACES_DATA = {
   // 面序 0:+X 1:-X 2:+Y 3:-Y 4:+Z 5:-Z。
   firework_block: ['firework_block_side', 'firework_block_side', 'firework_block_top',
     'firework_block_top', 'firework_block_side', 'firework_block_side'],
+  // ---- 石砖角楼（MineColonies cornerguard，2026-12-07）----
+  // 来源：MineColonies (ldtteam/minecolonies, GPL-3.0)；
+  //       贴图取 PrismarineJS/minecraft-assets 1.20.2（`npm run cornertextures`）。
+  // ☠️ **零新美术的两项**：石砖墙/倒置台阶复用 `Stone_Bricks`
+  //   （原版 `stone_brick_wall_post/_side` 的 `textures.wall = minecraft:block/stone_bricks`），
+  //   且本仓 `stone_brick_step` 已是同一 tile。
+  stone_brick_step_updown: 'Stone_Bricks',
+  stone_brick_wall: 'Stone_Bricks',
+  // 铁栏杆：独立贴图（4 根竖条 + 3 道横档）。
+  iron_bars: 'iron_bars',
+  // 深色橡树叶：走 cutout（与既有 14 个树叶族同口径）。
+  dark_oak_leaves: 'dark_oak_leaves',
+  // 海晶灯：动画条取第 0 帧。
+  sea_lantern: 'sea_lantern',
+  // 深色橡木门：几何 `door` 是 3/16 厚板贴 -X 侧 ⇒ **只有 ±X 两个大面是门面**，
+  // 其余四面（薄边）配母材质 `dark_planks`（看不出门框图案，与深色橡木同色）。
+  // ☠️ 上下两半各一张贴图，但本仓是单方块整门（不分上下半）⇒ 两个大面**都**用 `_bottom`
+  //   （`dark_oak_door_top` 同样入库，烘焙时上下两格分别指派，见 bake-corner-guard.mjs）。
+  dark_oak_door: ['dark_oak_door_bottom', 'dark_oak_door_bottom', 'dark_planks',
+    'dark_planks', 'dark_planks', 'dark_planks'],
 };
 
 /**

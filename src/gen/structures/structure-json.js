@@ -33,6 +33,7 @@ import { WILDEN_DEN_VARIANTS } from './wilden-den-data.js';
 // ⚠️ 同上：**不要 import `tools/mystical-site-fingerprint.mjs`**（依赖 `node:fs`）。
 import { MYSTICAL_SITE_VARIANTS } from './mystical-site-data.js';
 import { HEDGE_MAZE_VARIANTS } from './hedge-maze-data.js';
+import { CORNER_GUARD_VARIANTS } from './corner-guard-data.js';
 
 /** placement 类型 → JSON 文件名（mc-lite structureLoaders 映射） */
 const BASE_STRUCTURE_FILES = {
@@ -115,6 +116,13 @@ for (const base of MYSTICAL_SITE_VARIANTS) {
 // 产物是 MineColonies original/infrastructure/parks/hedgemaze.blueprint 的离线转换
 // （gzip+NBT → stride:5 palette JSON，栅栏逐格带连接位掩码、台阶逐格带 orient）。
 for (const base of HEDGE_MAZE_VARIANTS) {
+  BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
+}
+// 石砖角楼（2026-12-07）：从 `CORNER_GUARD_VARIANTS` 派生（同上理由）。
+// 产物是 MineColonies fortress/decorations/misc/cornerguard.blueprint 的离线转换
+// （gzip+NBT → stride:5 palette JSON；铁栏杆/石砖墙/栅栏逐格带连接位掩码、
+// 台阶按 half 分流正/倒置并带 orient、梯子/贴墙火把/门逐格带 facing→meta）。
+for (const base of CORNER_GUARD_VARIANTS) {
   BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
 }
 

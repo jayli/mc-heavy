@@ -4234,7 +4234,9 @@ function checkLeafCullingContract() {
   const LEAF_FAMILY = BLOCKS.filter((b) => b.name.endsWith('_leaves') || b.name === 'azalea_flowers').map((b) => b.name);
   // 6 普通树叶 + 6 巨树叶 + azalea_flowers + sky_leaves。
   // ⚠️ **2026-11-04：`realistic_oak_leaves` 已按用户裁定删除**（14 → 13）。
-  const EXPECT_LEAF_FAMILY_SIZE = 13;
+  // ⚠️ **2026-12-07：石砖角楼新增 `dark_oak_leaves`**（MineColonies cornerguard）
+  //   ⇒ 13 → 14。它是 cutout + opaque:true ⇒ 自动进 hollowOccluderTable（派生，非名单）。
+  const EXPECT_LEAF_FAMILY_SIZE = 14;
   if (LEAF_FAMILY.length !== EXPECT_LEAF_FAMILY_SIZE) {
     fail(`树叶族方块数 ${LEAF_FAMILY.length} ≠ ${EXPECT_LEAF_FAMILY_SIZE}（新增/删除树叶族时须同步本门禁与 blocks-data 注释）：${LEAF_FAMILY.join(', ')}`);
   }
@@ -5402,11 +5404,219 @@ async function checkHedgeMaze() {
   }
 }
 
+/**
+ * [石砖角楼] 契约（MineColonies cornerguard，2026-12-07）。
+ *
+ * ☠️ **本座是全仓第一座带「倒置台阶」的结构**：175 格台阶里 167 格是 `half=top`，
+ *    而祭坛/迷宫实测全 `bottom` 从未暴露该分支。若 `half=top` 分支没落地，
+ *    格数 / bbox / 指纹**全部不变**而 167 格静默变正置 ⇒ 必须逐方块断言。
+ *
+ * ☠️ **连接掩码族有三样**（铁栏杆 / 石砖墙 / 橡木栅栏），每样都要逐掩码计数 ——
+ *    只数总数是恒真判据（四朝向直杆方案也是 58 / 30 / 6 格）。
+ *    石砖墙的 `Properties` 是 `none`/`low`/`tall` 三档不是布尔 ⇒ 只判 `=== 'true'`
+ *    会让 30 格墙**全变孤柱**（实测掩码全 0，而格数/bbox/指纹不变）。
+ */
+async function checkCornerGuard() {
+  const fp = await import('./corner-guard-fingerprint.mjs');
+  const dataMod = await import('../src/gen/structures/corner-guard-data.js');
+  const sjMod = await import('../src/gen/structures/structure-json.js');
+  const mesherMod = await import('../src/mesh/mesher.js');
+  const before = failures.length;
+  const fail = (m) => failures.push(`[石砖角楼] ${m}`);
+
+  // ① 烘焙输入与产物存在性
+  const src = path.join(fp.CORNER_GUARD_SOURCE_DIR, fp.CORNER_GUARD_SOURCE_FILE);
+  if (!fs.existsSync(src)) {
+    fail(`烘焙输入缺失：${path.relative(ROOT, src)}（.blueprint 入库，缺失 = 仓库损坏）`);
+    return;
+  }
+  if (!fs.existsSync(fp.CORNER_GUARD_JSON) || !fs.existsSync(fp.CORNER_GUARD_META)) {
+    fail('缺 assets/structures/corner_guard.json 或 .meta.json（跑 npm run cornerguard）');
+    return;
+  }
+  let meta, json;
+  try {
+    meta = JSON.parse(fs.readFileSync(fp.CORNER_GUARD_META, 'utf8'));
+    json = JSON.parse(fs.readFileSync(fp.CORNER_GUARD_JSON, 'utf8'));
+  } catch { fail('产物不是合法 JSON（重跑 npm run cornerguard）'); return; }
+
+  // ② 指纹
+  const cur = fp.cornerGuardInputFingerprint();
+  if (meta.fingerprints?.input !== cur.input) {
+    fail(`产物已过期：指纹不匹配（烘焙时 "${meta.fingerprints?.input}" vs 当前 "${cur.input}"）→ 跑 npm run cornerguard`);
+  }
+
+  // ③ 两侧变体名 + STRUCTURE_FILES 注册
+  if ([...fp.CORNER_GUARD_VARIANTS].sort().join(',') !== [...dataMod.CORNER_GUARD_VARIANTS].sort().join(',')) {
+    fail('CORNER_GUARD_VARIANTS 两侧不一致（tools vs src）');
+  }
+  if (sjMod.STRUCTURE_FILES.cornerGuard !== 'corner_guard.json') {
+    fail(`STRUCTURE_FILES.cornerGuard = ${sjMod.STRUCTURE_FILES.cornerGuard} ≠ 'corner_guard.json'`
+      + '（漏注册 → rasterizeStructure 静默 0 格）');
+  }
+
+  const M = fp.CORNER_GUARD_METRICS.cornerGuard;
+  const STRIDE = Number.isInteger(json.stride) ? json.stride : 4;
+  if (STRIDE !== 5) fail(`产物 stride=${STRIDE} ≠ 5 —— 连接掩码/台阶朝向/贴墙 meta 没写进产物`);
+
+  // ④ floorRow 三处一致 + HEIGHT/本地区间与 bbox 同源
+  if (json.floorRow !== fp.CORNER_GUARD_FLOOR_ROW) fail(`产物 floorRow ≠ fingerprint ${fp.CORNER_GUARD_FLOOR_ROW}`);
+  if (dataMod.CORNER_GUARD_FLOOR_ROW !== json.floorRow) {
+    fail(`-data.js FLOOR_ROW=${dataMod.CORNER_GUARD_FLOOR_ROW} ≠ 产物 ${json.floorRow}`);
+  }
+  if (dataMod.CORNER_GUARD_HEIGHT !== M.height) fail(`-data.js HEIGHT ≠ METRICS ${M.height}`);
+  const span = dataMod.CORNER_GUARD_LOCAL_MAX - dataMod.CORNER_GUARD_LOCAL_MIN + 1;
+  if (span !== M.width || span !== M.depth) {
+    fail(`-data.js 本地区间跳度 ${span} ≠ METRICS ${M.width}×${M.depth}`
+      + '（16 偶数 ⇒ 不对称 [−7,8]，用 ±8 会多算一列）');
+  }
+
+  // ⑤ 逐格统计
+  const n = json.blocks.length / STRIDE;
+  const byType = new Map();
+  const maskHist = new Map();     // `${block}:${mask}`
+  const orientHist = new Map();   // `${block}:${meta}`
+  const colMinNy = new Map();
+  let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity, mnz = Infinity, mxz = -Infinity;
+  const CONN_BLOCKS = new Set(Object.values(fp.CORNER_GUARD_CONN_TARGETS));
+  const META_BLOCKS = new Set(['native_ladder', 'native_torch', 'dark_oak_door']);
+  const STAIR_BLOCKS = new Set(Object.values(fp.CORNER_GUARD_STAIR_TARGETS));
+  for (let i = 0; i < json.blocks.length; i += STRIDE) {
+    const x = json.blocks[i], y = json.blocks[i + 1], z = json.blocks[i + 2];
+    const name = json.palette[json.blocks[i + 3]];
+    const dir = json.blocks[i + 4];
+    byType.set(name, (byType.get(name) || 0) + 1);
+    if (CONN_BLOCKS.has(name)) {
+      const m = (dir >> 2) & 0xF;
+      maskHist.set(`${name}:${m}`, (maskHist.get(`${name}:${m}`) || 0) + 1);
+      if ((dir & 3) !== 0) fail(`${name} meta=${dir} 低 2 位非 0 —— 与既有 orient 语义打架`);
+    }
+    if (STAIR_BLOCKS.has(name)) {
+      orientHist.set(`${name}:${dir}`, (orientHist.get(`${name}:${dir}`) || 0) + 1);
+      if (dir < 0 || dir > 3) fail(`${name} orient=${dir} 越界（应在 0..3）`);
+    }
+    if (META_BLOCKS.has(name)) {
+      orientHist.set(`${name}:${dir}`, (orientHist.get(`${name}:${dir}`) || 0) + 1);
+    }
+    const ck = `${x},${z}`;
+    const lo = colMinNy.get(ck);
+    if (lo === undefined || y < lo) colMinNy.set(ck, y);
+    if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+    if (y < mny) mny = y; if (y > mxy) mxy = y;
+    if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+  }
+  if (n !== M.contentCells) fail(`格数 ${n} ≠ 冻结 ${M.contentCells}`);
+  if (colMinNy.size !== M.columns) fail(`列数 ${colMinNy.size} ≠ ${M.columns}`);
+  if (json.palette.length !== M.paletteSize) fail(`palette ${json.palette.length} ≠ ${M.paletteSize}`);
+  const W = mxx - mnx + 1, H = mxy - mny + 1, D = mxz - mnz + 1;
+  if (W !== M.width || H !== M.height || D !== M.depth) fail(`bbox ${W}×${H}×${D} ≠ ${M.width}×${M.height}×${M.depth}`);
+  if (mny !== 1) fail(`归一化最低 y=${mny} ≠ 1`);
+  if (mnx !== dataMod.CORNER_GUARD_LOCAL_MIN || mxx !== dataMod.CORNER_GUARD_LOCAL_MAX ||
+      mnz !== dataMod.CORNER_GUARD_LOCAL_MIN || mxz !== dataMod.CORNER_GUARD_LOCAL_MAX) {
+    fail(`产物本地坐标 x∈[${mnx},${mxx}] z∈[${mnz},${mxz}] ≠ -data.js 区间`
+      + `[${dataMod.CORNER_GUARD_LOCAL_MIN},${dataMod.CORNER_GUARD_LOCAL_MAX}]`);
+  }
+  for (const [k, v] of Object.entries(M.targetCounts)) {
+    const got = byType.get(k) || 0;
+    if (got !== v) fail(`"${k}" 格数 ${got} ≠ 冻结 ${v}`);
+  }
+
+  // ⑥ ☠️ 核心判据 A：三样连接掩码族逐掩码计数
+  for (const [block, key] of [
+    ['iron_bars', 'barsMaskCounts'], ['stone_brick_wall', 'wallMaskCounts'], ['acacia_fence', 'fenceMaskCounts'],
+  ]) {
+    const want = M[key];
+    for (const [m, v] of Object.entries(want)) {
+      const got = maskHist.get(`${block}:${m}`) || 0;
+      if (got !== v) {
+        fail(`${block} 掩码=${m} 格数 ${got} ≠ 冻结 ${v}`
+          + '（连接位没被消费？四朝向直杆方案会在这里红）');
+      }
+    }
+    const kinds = [...maskHist.keys()].filter((k) => k.startsWith(`${block}:`)).length;
+    if (kinds !== Object.keys(want).length) {
+      fail(`${block} 掩码种类 ${kinds} ≠ 冻结 ${Object.keys(want).length}`);
+    }
+  }
+  // ⑥b ☠️ 核心判据 B：正/倒置台阶 + 梯子/火把/门 逐 meta 计数
+  for (const [block, key] of [
+    ['stone_brick_step', 'stairOrientCounts'], ['stone_brick_step_updown', 'stairUpdownOrientCounts'],
+    ['native_ladder', 'ladderMetaCounts'], ['native_torch', 'wallTorchMetaCounts'],
+    ['dark_oak_door', 'doorOrientCounts'],
+  ]) {
+    const want = M[key];
+    for (const [o, v] of Object.entries(want)) {
+      const got = orientHist.get(`${block}:${o}`) || 0;
+      if (got !== v) {
+        fail(`${block} meta=${o} 格数 ${got} ≠ 冻结 ${v}`
+          + '（facing 没被消费？写死 meta=0 会在这里红）');
+      }
+    }
+    const kinds = [...orientHist.keys()].filter((k) => k.startsWith(`${block}:`)).length;
+    if (kinds !== Object.keys(want).length) {
+      fail(`${block} meta 种类 ${kinds} ≠ 冻结 ${Object.keys(want).length}`);
+    }
+  }
+  // ⑥c ☠️ 倒置台阶必须真的进了产物（本座特有）
+  if (!(byType.get('stone_brick_step_updown') > 0)) {
+    fail('产物无 stone_brick_step_updown —— half=top 分支没落地（167 格倒置台阶会静默变正置）');
+  }
+
+  // ⑦ CONN_SHIFT（烘焙侧）与 FENCE_CONN（mesher 侧）逐位一致
+  for (const [dir, shift] of Object.entries(fp.CORNER_GUARD_CONN_SHIFT)) {
+    const want = 1 << shift;
+    const got = mesherMod.FENCE_CONN[dir];
+    if (got !== want) {
+      fail(`FENCE_CONN.${dir}=${got} ≠ 烘焙侧 1<<${shift}=${want}`
+        + '（两处漂移 ⇒ 产物写一个方向、渲染转到另一个）');
+    }
+    if ((want & 3) !== 0) fail(`FENCE_CONN.${dir} 落在低 2 位 —— 那是既有 orient 语义`);
+  }
+  // ⑦ 丢弃项不得出现 + 不写显式 air + 占位层已替换
+  for (const d of fp.CORNER_GUARD_DROP) {
+    const short = d.split(':')[1];
+    if (byType.has(short)) fail(`丢弃项 "${short}" 竞在产物里（装饰 rail / 红石装置 / 占位块）`);
+  }
+  if (byType.has('air')) fail('产物含 air —— ☠️ makeColumnSetter 对 air 写 id=0 会清掉该格既有内容（含山体）');
+  if (meta.airCells !== M.airCells) fail(`meta.airCells=${meta.airCells} ≠ 冻结 ${M.airCells}`);
+  if (meta.substitutedCells !== M.substitutedCells) {
+    fail(`meta.substitutedCells=${meta.substitutedCells} ≠ 冻结 ${M.substitutedCells}`);
+  }
+  // colMinNy 分布（baseY 公式与墩都读它）
+  const hist = {};
+  for (const lo of colMinNy.values()) hist[lo] = (hist[lo] || 0) + 1;
+  for (const [ny, v] of Object.entries(M.colMinNyHist)) {
+    const got = hist[ny] || 0;
+    if (got !== v) fail(`colMinNy=${ny} 列数 ${got} ≠ 冻结 ${v}`);
+  }
+  // ⑨ 新方块必须已注册 + 几何存在
+  const reg = await buildDefaultRegistry();
+  for (const nm of [
+    'stone_brick_step_updown', 'stone_brick_wall', 'iron_bars',
+    'dark_oak_leaves', 'sea_lantern', 'dark_oak_door',
+  ]) {
+    if (!reg.idOf(nm)) fail(`新方块 "${nm}" 未注册`);
+  }
+  for (const g of ['wall', 'bars', 'door', 'cobblestone_step_updown', 'hanging_lamp']) {
+    if (!mesherMod.TEMPLATES[g]) fail(`TEMPLATES.${g} 不存在 ⇒ mesher 兜底成 stone`);
+  }
+
+  if (failures.length === before) {
+    infos.push(`[石砖角楼] ${n} 格 / ${W}×${H}×${D} / ${colMinNy.size} 列`
+      + ` / floorRow ${json.floorRow}（三处一致）/ 本地 x∈[${mnx},${mxx}]（16 偶数不对称）`
+      + ` / 铁栏杆 ${byType.get('iron_bars')} 格分 ${[...maskHist.keys()].filter((k) => k.startsWith('iron_bars:')).length} 种连接形态`
+      + ` / 石砖墙 ${byType.get('stone_brick_wall')} 格分 ${[...maskHist.keys()].filter((k) => k.startsWith('stone_brick_wall:')).length} 种`
+      + ` / 倒置台阶 ${byType.get('stone_brick_step_updown')} 格（half=top 分支已落地）`
+      + ` / 占位替换 ${meta.substitutedCells} 格 / FENCE_CONN 与烘焙侧逐位一致 / 指纹匹配`);
+  }
+}
+
 await checkRuinedCitadel();  // 废弃堡垒：18 片拼合产物/甲板下空气格/floorRow/stride/新方块进背包契约（⚠️ 漏了本行则门禁永不执行）
 await checkJungleFortress(); // 丛林要塞：17 片 jigsaw 定版产物/房间空气格/藤蔓/floorRow 三处一致/台阶朝向（⚠️ 漏了本行则门禁永不执行）
 await checkWildenDen();      // Wilden Den：两片合体产物/格数/层序/floorRow 三处一致/短草撞车（⚠️ 漏了本行则门禁永不执行）
 await checkMysticalSite();   // 神秘祭坛：蓝图转换产物/**栅栏逐掩码计数**/floorRow 三处一致/本地区间不对称（⚠️ 同上）
 await checkHedgeMaze();      // 树篱迷宫：**栅栏逐掩码 + 台阶逐 orient + BFS 可玩性**/本地区间对称（⚠️ 同上）
+await checkCornerGuard();    // 石砖角楼：**铁栏杆/石砖墙/栅栏逐掩码 + 正/倒置台阶逐 orient + 梯子/火把/门逐 meta**（⚠️ 同上）
 await checkShallowTarns();   // 浅水高台：5 产物/palette 白名单/源方块映射/草基准色/尺寸契约
 await checkMedievalShip();   // 中世纪船：4 旋转变体/朝向自洽/新方块声明/朝向表同源（⚠️ 漏了本行则门禁永不执行）
 checkGrassTextures();        // 草贴图：两个 16×16 产物 + 均值偏差 + 源图未改

@@ -45,7 +45,7 @@ test('orientation: nextOrientation 非法输入回落 EAST（mc-lite `(current||
 test('orientation: 门控集合 = mc-heavy 50 项启用 / 141 项不参与旋转', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 192);   // 179 + 3 档云杉变体叶（2026-11-29）+ 3 飞地植被（2026-12-02）+ 3 Wilden Den（2026-12-02）+ 1 神秘祭坛栅栏（2026-12-02）+ 2 树篱迷宫（2026-12-03）+ 1 烟花方块（2026-12-06）
+  assertEqual(all.length, 198);   // 179 + 3 档云杉变体叶（2026-11-29）+ 3 飞地植被（2026-12-02）+ 3 Wilden Den（2026-12-02）+ 1 神秘祭坛栅栏（2026-12-02）+ 2 树篱迷宫（2026-12-03）+ 1 烟花方块（2026-12-06）+ 7 石砖角楼（2026-12-07）− 1 lantern（同日删）
   const enabled = all.filter((b) => reg.orientationModesTable[b.id] > 0);
   const disabled = all.filter((b) => reg.orientationModesTable[b.id] === 0);
   // ⚠️ 2026-11-04：realistic_oak_leaves（orientationModes=4）已删除 → 42 → 41。
@@ -65,7 +65,7 @@ test('orientation: 门控集合 = mc-heavy 50 项启用 / 141 项不参与旋转
   //    形态由 **meta 的 shape 位**表达（rail-shape.js，邻居自动推导），
   //    与栅栏同口径：设 4 会让放置期写低 2 位 ⇒ 与 shape 位打架。
   //    ⇒ 启用 52 → 50，不参与 139 → 141。**这是裁定的预期代价，不是放宽阈值。**
-  assertEqual(enabled.length, 50, '启用朝向的方块数（既有 46 + native_ 5 + 1 石砖台阶 − 2 轨道转 shape 位）');
+  assertEqual(enabled.length, 52, '启用朝向的方块数（既有 46 + native_ 5 + 1 石砖台阶 − 2 轨道转 shape 位 + 2 角楼）');
   // ⚠️ 飞地植被（2026-12-02）：fern/poppy/dandelion 三项都是 orientationModes=0
   //    （照既有 native_sapling_* / native_brown_mushroom 口径：cross 植物不由玩家朝向派生）
   //    ⇒ 启用 51 不变，不参与 131 → 134。
@@ -77,7 +77,12 @@ test('orientation: 门控集合 = mc-heavy 50 项启用 / 141 项不参与旋转
   // ⚠️ 树篱迷宫（2026-12-03）：stone_brick_step **启用** 4 朝向（facing→orient）⇒ 启用 51 → 52；
   //    acacia_fence 形态由 meta bit2~5 掩码表达 ⇒ orientationModes=0 ⇒ 不参与 138 → 139。
   // ⚠️ 轨道贴面化（2026-12-04）：两项轨道改走 meta shape 位 ⇒ 不参与 139 → 141。
-  assertEqual(disabled.length, 142, '恒 EAST 的方块数（既有 113 + native_ 18 + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den + 1 栅栏 + 1 金合欢栅栏 + 2 轨道 shape 位 + 1 烟花方块）');
+  // ⚠️ 石砖角楼（2026-12-07）：7 个新方块里 **2 个启用朝向**
+  //    （stone_brick_step_updown / dark_oak_door 走 facing→orient）⇒ 启用 50 → 52；
+  //    其余 5 个（石砖墙/铁栏杆走 meta bit2~5 掩码；树叶/海晶灯/灯笼是 box 或无朝向）
+  //    orientationModes=0 ⇒ 不参与 142 → 147。
+  //    ⚠️ 同日删掉 lantern（它 orientationModes=0）⇒ 不参与 147 → 146，启用 52 不变。
+  assertEqual(disabled.length, 146, '恒 EAST 的方块数（既有 113 + native_ 18 + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den + 1 栅栏 + 1 金合欢栅栏 + 2 轨道 shape 位 + 1 烟花方块 + 4 角楼）');
   // 抽查：chest 启用、stone 不参与旋转、M2-7 新增的两个 sky 方块不参与旋转
   assertTrue(reg.orientationModesTable[reg.idOf('chest')] > 0, 'chest 启用朝向');
   assertEqual(reg.orientationModesTable[reg.idOf('stone')], 0, 'stone 不参与旋转');

@@ -35,6 +35,8 @@ import { computeMysticalSiteAnchor, mysticalSiteOverlapsRegion } from './mystica
 import { mysticalSiteGeometry } from './mystical-site-terrain.js';
 import { computeHedgeMazeAnchor, hedgeMazeOverlapsRegion } from './hedge-maze.js';
 import { hedgeMazeGeometry } from './hedge-maze-terrain.js';
+import { computeCornerGuardAnchor, cornerGuardOverlapsRegion } from './corner-guard.js';
+import { cornerGuardGeometry } from './corner-guard-terrain.js';
 import { computeDesertMesaAnchor, desertMesaOverlapsRegion, filterSkyIslandsForMesa } from './desert-mesa.js';
 import { peekStructure } from './structure-json.js';
 import { isTarnZone, computeTarnZone, inTarnRadius } from './tarn-zone.js';
@@ -177,6 +179,15 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   const desertMesaAll = computeDesertMesaAnchor(seed);
   const desertMesa = desertMesaOverlapsRegion(desertMesaAll, regionX, regionZ)
     ? desertMesaAll : null;
+
+  // 石砖角楼（2026-12-07）：**恶地高山顶面中心**，全世界唯一一处（山本身唯一）。
+  // ☠️ **同祭坛/迷宫：必须带 geo 算 baseY**（不传 geo 时 floorY 是 null，apply 阶段会跳过
+  //   而不错位置）。16×16 可跨 2×2 region，不能只在锚点所在 region 携带。
+  // ⚠️ **依赖 `desertMesaAll` 而不是 `desertMesa`**：后者是「本 region 是否携带」，
+  //   用它会让邻区算不出锚点（缺半边）。照 `hedgeMazeAll` / `wildenDenAll` 的口径。
+  const cornerGuardAll = computeCornerGuardAnchor(seed, cornerGuardGeoOrNull());
+  const cornerGuard = cornerGuardOverlapsRegion(cornerGuardAll, regionX, regionZ)
+    ? cornerGuardAll : null;
 
   // ⚠️ 三个地基级结构（浅水高台 / 大竞技场 / 废弃堡垒）的压制项**取并集**：它们彼此已在
   // 锚点层互斥（`fixedBlockerAt` 里互相避让），故同一 region 至多被其中一个压，但判据仍要
@@ -335,6 +346,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
     regionX, regionZ, pyramidRaw, pyramid, frozenMountain, snowLand, plainLand,
     island, city, sky, scatter, giantTrees, azaleaTrees, giantPyramid, arena, tarn, shallowTarn, enclave,
     burningArena, ruinedCitadel, jungleFortress, wildenDen, mysticalSite, hedgeMaze, desertMesa,
+    cornerGuard,
   };
 }
 
@@ -359,6 +371,12 @@ function mysticalSiteGeoOrNull() {
 function hedgeMazeGeoOrNull() {
   const data = peekStructure('hedgeMaze');
   return data ? hedgeMazeGeometry(data) : null;
+}
+
+/** 取已预载的石砖角楼产物几何（同上理由）。 */
+function cornerGuardGeoOrNull() {
+  const data = peekStructure('cornerGuard');
+  return data ? cornerGuardGeometry(data) : null;
 }
 
 /**

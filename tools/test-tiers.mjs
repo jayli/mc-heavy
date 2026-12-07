@@ -141,6 +141,7 @@ const STRUCT = [
   'mystical-site',
   'hedge-maze',
   'desert-mesa',        // 2026-12-06 沙漠恶地高山：真实 Worker GEN + 按钮位置 + 瞬移落点 + Tier 4 像素
+  'corner-guard',       // 2026-12-07 石砖角楼：真实 Worker GEN + 按钮位置 + 瞬移落点在山顶 + 石墩无空洞
   'giant-pyramid',
   'giant-trees',
   'azalea-trees',
@@ -290,6 +291,15 @@ export const UNIT_NODE_SAFE = [
   // 沙漠恶地高山（2026-12-06）：几何 / 落点 / 填充 / 压制 / 零回归 / 瞬移 ——
   // 全 three-free 纯函数 + 真实 apply（loadStructure 走 unit-node-shim 的 file:// 垫片）⇒ Node 可跑
   'test-desert-mesa.js',
+  // 石砖角楼（MineColonies cornerguard，2026-12-07）：7 个新方块 + 3 样新几何的声明契约
+  // + 产物契约（逐掩码/逐 orient/逐 meta）+ 落点/平台/石墩 ——
+  // 全 three-free 纯函数 + 真实 mesher 发射（零 DOM）+ loadStructure 走 file:// 垫片 ⇒ Node 可跑
+  'test-corner-guard-blocks.js',
+  'test-corner-guard-contract.js',
+  'test-corner-guard-gen.js',
+  // 恶地山顶 3 棵矮桦树（2026-12-07）：落点判据 + 真实 apply 逐格保真 ——
+  // 全 three-free 纯函数 + 真实 apply（loadStructure 走 unit-node-shim 的 file:// 垫片）⇒ Node 可跑
+  'test-mesa-top-trees.js',
   'test-structure-json.js', 'test-structure-layout.js', 'test-sun-shade.js', 'test-tarn-altar.js',
   'test-tarn-terrain.js', 'test-tarn-zone-gen.js', 'test-tarn-zone.js', 'test-terrain.js',
   'test-tnt-chain.js', 'test-turret-top-bake.js', 'test-vegetation-leaves.js', 'test-vegetation.js',

@@ -609,6 +609,94 @@ const FENCE_QUADS = Array.from({ length: 16 }, (_, m) => fenceQuads(m << 2));
  */
 TEMPLATES.fence = FENCE_QUADS[0];
 
+// ---------------------------------------------------------------------------
+// 连接掩码族（墙 / 铁栏杆）—— 与 fence 同构：形态由 meta 的 bit2~5 表达，不走 orient
+//
+// 来源：MineColonies cornerguard（石砖角楼，2026-12-07）。
+// 尺寸权威：原版 `blocks_models.json` 的 `template_wall_post/_side` 与 `iron_bars_*`
+// （实测取 `elements`，不凭直觉）：
+//   · `template_wall_post`  = [4,0,4]→[12,16,12]   中柱 8/16 见方、全高
+//   · `template_wall_side`  = [5,0,0]→[11,14,8]    臂 6/16 宽、**14/16 高**（比柱矮 2/16）
+//   · `iron_bars_post`      = 4 个零厚度面，x∈[8] / z∈[8]（十字薄片）
+//   · `iron_bars_side`      = [8,0,0]→[8,16,8] 零厚度面 + [7,0,0]→[9,16,7] 端面
+//
+// ⚠️ **原版 wall 臂是 14/16 高（不是 1）**：照 fence 的全高臂会让墙变成一根等高方梁，
+//   垛口的「柱高臂矮」台阶感就没了（camp 分支的 `wall` 几何是 0.3 柱 + 0.5 压顶，
+//   与原版 `template_wall_post` 的 8/16 柱不同 —— 本仓取**原版**尺寸）。
+//
+// ⚠️ **铁栏杆不做原版那套零厚度面**：零厚度 quad 的绕线/UV 角点序极易写反
+//   （`wall_torch` 的手写 quad 下标已经踩过一次），且两面法线相反的零厚度面在
+//   本仓的 AO/光照路径上与实心盒不等价。改用 2/16 厚（0.125）的 `boxQuads` 竖条，
+//   观感与原版一致（铁条本来就是 2px 宽），绕线权威仍只有 `boxQuads` 一份。
+// ---------------------------------------------------------------------------
+
+/** 墙：柱 [4,12]² 全高；臂 6/16 宽（[5,11]）× **14/16 高**。 */
+const WALL_POST_LO = 4 / 16, WALL_POST_HI = 12 / 16;
+const WALL_ARM_LO = 5 / 16, WALL_ARM_HI = 11 / 16;
+const WALL_ARM_TOP = 14 / 16;
+
+/** 铁栏杆：中柱 2/16 见方；竖条 2/16 宽、全高，沿连接方向伸到格边界。 */
+const BARS_POST_LO = 7 / 16, BARS_POST_HI = 9 / 16;
+/** 铁栏杆竖条的间距（格内 0..1）。原版贴图是 4 根竖条（x 2..3 / 6..7 / 10..11 / 14..15）。 */
+const BARS_BARS = [[2 / 16, 4 / 16], [6 / 16, 8 / 16], [10 / 16, 12 / 16], [14 / 16, 16 / 16]];
+
+/**
+ * 按连接掩码造墙 quad。
+ *
+ * ☠️ **臂只向有连接的那一侧伸**（同 fenceQuads 的理由）：单端形态下对侧必须保持中柱边界。
+ * @param {number} mask meta 的 bit2~5
+ */
+function wallQuads(mask) {
+  const quads = [...boxQuads(WALL_POST_LO, 0, WALL_POST_LO, WALL_POST_HI, 1, WALL_POST_HI)];
+  if (mask & FENCE_CONN.north) quads.push(...boxQuads(WALL_ARM_LO, 0, 0, WALL_ARM_HI, WALL_ARM_TOP, WALL_POST_LO));
+  if (mask & FENCE_CONN.south) quads.push(...boxQuads(WALL_ARM_LO, 0, WALL_POST_HI, WALL_ARM_HI, WALL_ARM_TOP, 1));
+  if (mask & FENCE_CONN.west) quads.push(...boxQuads(0, 0, WALL_ARM_LO, WALL_POST_LO, WALL_ARM_TOP, WALL_ARM_HI));
+  if (mask & FENCE_CONN.east) quads.push(...boxQuads(WALL_POST_HI, 0, WALL_ARM_LO, 1, WALL_ARM_TOP, WALL_ARM_HI));
+  return quads;
+}
+
+/**
+ * 按连接掩码造铁栏杆 quad。
+ *
+ * ⚠️ **竖条数量取「该侧真实跨度」**：只向有连接的那一侧铺条 —— 孤柱档只有中柱，
+ *   单端档只在那一侧铺 4 根，与原版 `iron_bars_cap`（单端）语义一致。
+ * @param {number} mask meta 的 bit2~5
+ */
+function barsQuads(mask) {
+  const quads = [...boxQuads(BARS_POST_LO, 0, BARS_POST_LO, BARS_POST_HI, 1, BARS_POST_HI)];
+  for (const [lo, hi] of BARS_BARS) {
+    // 沿 Z 伸（north/south）：条在 x 方向占 [lo,hi]，z 从格边到中柱
+    if (mask & FENCE_CONN.north) quads.push(...boxQuads(lo, 0, 0, hi, 1, BARS_POST_LO));
+    if (mask & FENCE_CONN.south) quads.push(...boxQuads(lo, 0, BARS_POST_HI, hi, 1, 1));
+    // 沿 X 伸（east/west）：条在 z 方向占 [lo,hi]
+    if (mask & FENCE_CONN.west) quads.push(...boxQuads(0, 0, lo, BARS_POST_LO, 1, hi));
+    if (mask & FENCE_CONN.east) quads.push(...boxQuads(BARS_POST_HI, 0, lo, 1, 1, hi));
+  }
+  return quads;
+}
+
+const WALL_QUADS = Array.from({ length: 16 }, (_, m) => wallQuads(m << 2));
+const BARS_QUADS = Array.from({ length: 16 }, (_, m) => barsQuads(m << 2));
+
+/** 连接掩码族几何 → 掩码缓存（buildSectionMesh 消费；模板默认档只是图标/碰撞兑底）。 */
+const CONN_QUADS = Object.freeze({ fence: FENCE_QUADS, wall: WALL_QUADS, bars: BARS_QUADS });
+
+TEMPLATES.wall = WALL_QUADS[0];
+TEMPLATES.bars = BARS_QUADS[0];
+
+/**
+ * 门（3/16 厚板，贴 -X 侧）—— 与活板门/按钮同族，单方块整门。
+ *
+ * 权威：原版 `door_bottom_left` = [0,0,0]→[3,16,16]。
+ * ⚠️ **单方块整门**（不分上下两半、无开合状态）是有意偏离：本仓无方块状态机。
+ *   角楼里的 4 格 `dark_oak_door`（2 扇）烘焙时上下两半各占一格，
+ *   每格渲染一个整门 ⇒ 视觉上 4 格高、2 格宽的“厚门”（见烘焙脚本的 DROP 裁定）。
+ * ⚠️ 贴图：上下两半各一张（`dark_oak_door_top` / `_bottom`），本几何只占一格高，
+ *   故 faces-data 里**只给 -X/+X 两个大面配贴图**，其余四面配母材质 `dark_planks`
+ *   （薄边看不出门框图案）。
+ */
+TEMPLATES.door = boxQuads(0, 0, 0, 0.1875, 1, 1);
+
 /**
  * 附着类几何的 **meta → orient 重映射**（2026-11-29）。
  *
@@ -931,12 +1019,12 @@ export function buildSectionMesh(view, registry, atlasMeta, _cx, _sy, _cz) {
         //   它的 orientationModes 恒 0 ⇒ 生产环境低位本应恒 0，但这里显式钉死，
         //   不依赖「别的模块不会写低位」这个假设。
         const orient = geom === 'fence' ? 0
-          : (ATTACH_ORIENT[geom] ? ATTACH_ORIENT[geom][rawOrient] : rawOrient);
-        // 栅栏：形态由 meta 的 bit2~5 连接掩码表达，**不走 orient**（见 FENCE_CONN）。
-        // ☠️ 只读模板常量会拿到孤柱兑底档 ⇒ 56 格栅栏全变孤柱（方块层面看不出）。
+          : (CONN_QUADS[geom] ? 0 : (ATTACH_ORIENT[geom] ? ATTACH_ORIENT[geom][rawOrient] : rawOrient));
+        // 连接掩码族（fence / wall / bars）：形态由 meta 的 bit2~5 表达，**不走 orient**。
+        // ☠️ 只读模板常量会拿到孤柱兑底档 ⇒ 全部栅栏/墙/铁栏杆变孤柱（方块层面看不出）。
         // 火把：meta=0 立地（中心细柱）/ meta≠0 贴墙（22.5° 斜插档，见 TEMPLATES.wall_torch）。
-        const template = geom === 'fence'
-          ? FENCE_QUADS[(rawMeta >> 2) & 0xF]
+        const template = CONN_QUADS[geom]
+          ? CONN_QUADS[geom][(rawMeta >> 2) & 0xF]
           : (geom === 'torch' && rawMeta !== 0 ? TEMPLATES.wall_torch : TEMPLATES[geom]);
         if (template) {
           const selfLight = light[viewIdx(vx, vy, vz)];

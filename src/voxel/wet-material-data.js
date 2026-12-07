@@ -297,6 +297,17 @@ export const WET_CLASS_DATA = Object.freeze({
   acacia_fence: WET_CLASS.WOOD,
   // 烟花方块（2026-12-06）：与 tnt 同类（它是 TNT 的水下变体外观）。
   firework_block: WET_CLASS.STONE,
+  // 石砖角楼（MineColonies cornerguard，2026-12-07）—— 按**表面物理**分类，不看贴图名：
+  //   倒置台阶/石砖墙是砖石 ⇒ STONE（同 stone_brick_step / stone_bricks）；
+  //   深色橡木门是木材 ⇒ WOOD（同 dark_planks / dark_oak_fence）；
+  //   铁栏杆是金属 ⇒ METAL；深色橡树叶 ⇒ PLANT（同全部 14 个树叶族）；
+  //   海晶灯是自发光体 ⇒ NONE（同 glowstone / hanging_lamp 的既有口径）。
+  stone_brick_step_updown: WET_CLASS.STONE,
+  stone_brick_wall: WET_CLASS.STONE,
+  iron_bars: WET_CLASS.METAL,
+  dark_oak_leaves: WET_CLASS.PLANT,
+  sea_lantern: WET_CLASS.NONE,
+  dark_oak_door: WET_CLASS.WOOD,
 });
 
 /**

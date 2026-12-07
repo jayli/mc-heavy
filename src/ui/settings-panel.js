@@ -263,6 +263,11 @@ export const TELEPORT_HEDGE_MAZE_LABEL = '迷宫';
  *  ☠️ **用户 2026-12-06：「按钮就叫恶地，放在迷宫按钮右侧」** ⇒ 在 `_rowTeleport2` 里紧跟迷宫之后。
  *  文案取 2 字（同第二排既有口径）。 */
 export const TELEPORT_DESERT_MESA_LABEL = '恶地';
+/** 「角楼」= **石砖角楼**（MineColonies cornerguard，**恶地高山的山顶平台中心**，2026-12-07）。
+ *  ☠️ **用户 2026-12-07：方案 A** ⇒ 在 `_rowTeleport2` 里紧跟「恶地」之后。
+ *  文案取 2 字（同第二排既有口径）。
+ *  ⚠️ **落点在山顶平台上**（不是山脚）：`riser=3` > `MAX_STEP=1.0` 爬不上去。 */
+export const TELEPORT_CORNER_GUARD_LABEL = '角楼';
 
 /**
  * v3.30：「雨天光影」行的标题与两个档位文案（用户 2026-11-22 需求）。
@@ -1408,6 +1413,11 @@ export class SettingsPanel {
     mk2(TELEPORT_DESERT_MESA_LABEL, 'btn-teleport-desert-mesa', () => {
       this._teleportThenAutoClose(this.game.teleportToDesertMesa());
     });
+    // 石砖角楼（MineColonies cornerguard，2026-12-07）—— 方案 A：紧跟「恶地」之后。
+    // 落点 = 占地**南缘**外 2 格的**山顶平台**（唯一权威 `cornerGuardTeleportPoint`）。
+    mk2(TELEPORT_CORNER_GUARD_LABEL, 'btn-teleport-corner-guard', () => {
+      this._teleportThenAutoClose(this.game.teleportToCornerGuard());
+    });
     return row;
   }
 
@@ -1469,6 +1479,7 @@ export class SettingsPanel {
         case 'mystical-site': return `已瞬移到祭坛：${r.x}, ${r.y}, ${r.z}`;
         case 'hedge-maze': return `已瞬移到迷宫：${r.x}, ${r.y}, ${r.z}`;
         case 'desert-mesa': return `已瞬移到恶地：${r.x}, ${r.y}, ${r.z}`;
+        case 'corner-guard': return `已瞬移到角楼：${r.x}, ${r.y}, ${r.z}`;
         case 'mountain': return `已瞬移到山地：${r.x}, ${r.y}, ${r.z}`;
         case 'lake': return `已瞬移到浅水高台：${r.x}, ${r.y}, ${r.z}`;
         // 未打 kind 的返回值（将来新增入口忘了打）也不得静默变成空提示
@@ -1486,6 +1497,7 @@ export class SettingsPanel {
       case 'no-mystical-site': return '这个世界里没有生成祭坛';
       case 'no-hedge-maze': return '这个世界里没有生成迷宫';
       case 'no-desert-mesa': return '这个世界里没有生成恶地';
+      case 'no-corner-guard': return '这个世界里没有生成角楼（该世界没有恶地高山）';
       case 'no-mountain': return '这个世界里没有山地';
       case 'no-lake': return '这个世界里没有生成浅水高台';
       default: return '操作失败';
