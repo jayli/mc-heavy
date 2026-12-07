@@ -19,7 +19,7 @@ import { isFireworkOn, FIREWORK, FIREWORK_BLOCK_NAME } from '../voxel/firework-s
 import { planMinecartStep } from '../entities/minecarts/minecart-system.js';
 import { MOVEMENT } from '../entities/minecarts/minecart-config.js';
 import { SOUND_VOLUMES, SOUND_IDS, soundFileName, SOUND_VOICE_LIMITS, DEFAULT_SOUND_VOICES,
-  FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND } from '../render/audio-config.js';
+  FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND, PASSIVE_TOUCH_SOUND } from '../render/audio-config.js';
 
 function makeFixture() {
   const registry = createRegistry();
@@ -189,6 +189,25 @@ test('烟花音效：发射响 firework-fire、燃爆响 firework-boom（各一�
   // 音量走唯一权威表，不是装配层字面量（否则调音量要改两处）
   assertEqual(played[0][1], SOUND_VOLUMES['firework-fire'], '发射音音量必须取 SOUND_VOLUMES');
   assertEqual(played[1][1], SOUND_VOLUMES['firework-boom'], '燃爆音音量必须取 SOUND_VOLUMES');
+});
+
+test('徒手摸小动物音效契约：touch 在预载清单里、文件名 / 音量齐全、单声道', () => {
+  // 用户 2026-12-07：「玩家徒手推动物的时候，增加一个音效：touch.mp3」。
+  // ☠️ 四个失效形态全是**静默**的（页面照常能玩、只有一句 console.warn）：
+  //   ① 漏进 `SOUND_IDS` ⇒ `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出；
+  //   ② 文件名拼错 ⇒ 404 被 catch 吞；
+  //   ③ 漏 `SOUND_VOLUMES` ⇒ 触发点只能写字面量（红线 1）；
+  //   ④ 误配多声道 —— 本音是**单次交互反馈**，不应像士兵连射那样开池。
+  // ⚠️ 本用例必须落在 **Node 可跑**的档位：`check:data` 只遍历 `SOUND_IDS` 里的 id，
+  //   漏进清单它拓不到（烟花那条同类用例的注释已记过这个盲区）。
+  assertEqual(PASSIVE_TOUCH_SOUND, 'touch', '必须是用户指定的 touch.mp3');
+  assertTrue(SOUND_IDS.includes(PASSIVE_TOUCH_SOUND), 'touch 必须在预载清单里（否则静默无声）');
+  assertEqual(soundFileName(PASSIVE_TOUCH_SOUND), 'touch.mp3',
+    '必须是 .mp3（漏扩展名覆盖表 / 拼错 = 404 静默）；且不得进 overrides');
+  assertTrue(SOUND_VOLUMES[PASSIVE_TOUCH_SOUND] > 0,
+    `必须有正音量（实测 ${SOUND_VOLUMES[PASSIVE_TOUCH_SOUND]}）—— 0/缺失 = 听不见`);
+  assertEqual(SOUND_VOICE_LIMITS[PASSIVE_TOUCH_SOUND] ?? DEFAULT_SOUND_VOICES, 1,
+    '必须单声道（单次交互反馈；多声道只属于连射类音效）');
 });
 
 test('TNT 连锁：第二发 TNT 也开启它半径内的烟花方块', () => {

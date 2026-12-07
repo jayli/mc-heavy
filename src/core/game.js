@@ -31,7 +31,7 @@ import { WeatherState, RAIN } from '../render/weather.js';
 import { WeaponModelLoader } from '../render/weapon-model-loader.js';
 import { AudioManager } from '../render/audio-manager.js';
 // v2.64：音量表 / 飞龙吼叫间隔 / 死亡爆散配色的唯一权威在各自 config（红线 1：不在装配层写字面量）。
-import { SOUND_VOLUMES, DRAGON_SHOUT, ignisAttackSound, BOSS_HIT_SOUND, SOLDIER_HIT_SOUND, SOLDIER_FIRE_SOUND, SOLDIER_DEATH_SOUND, PLAYER_GUNSHOT_HURT_SOUND, FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND } from '../render/audio-config.js';
+import { SOUND_VOLUMES, DRAGON_SHOUT, ignisAttackSound, BOSS_HIT_SOUND, SOLDIER_HIT_SOUND, SOLDIER_FIRE_SOUND, SOLDIER_DEATH_SOUND, PLAYER_GUNSHOT_HURT_SOUND, FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND, PASSIVE_TOUCH_SOUND } from '../render/audio-config.js';
 import { ZOMBIE_MODEL_DEFS } from '../render/zombie-model.js';
 import { ViewWeapon } from '../render/view-weapon.js';
 import { ViewArm, loadPlayerSkinTexture } from '../render/view-arm.js';
@@ -4062,17 +4062,32 @@ export class Game {
    * 水平重合（d ≤ 1e-6）⇒ 直接 false，理由同 `knockbackEntity`：yaw→前向的口径按实体类型不同，
    * 在装配层写一张「类型→前向公式」表就是红线 1 的第二份权威。
    *
-   * @param {string} id @returns {boolean} false = 未知 id / 非 passive / 方向退化 / 完全走不动
+   * ## 音效（用户 2026-12-07：「玩家徒手推动物的时候，增加一个音效：touch.mp3」）
+   *
+   * 触发口径 = **摸到就响**（用户在同日 `ask_user_question` 里选的），含「贴墙推不动」那一次：
+   * 那种情形下红闪照样置上，声音是玩家确认「摸到了」的唯一持续反馈（红闪只 200ms）。
+   * ☠️ **留尸期不响**：尸体不是「摸到」—— 那一支在 `_displace` 里 `st=null`（完全不做事，
+   * 连红闪都不置），无反馈时出声就是「点了就响」。这里提前读同一个 `state.dead` 字段，
+   * 不是另立一份判据（service 侧也是读它）。
+   * ☠️ **必须在 `passives.touch()` 之前播**：`touch()` 的返回值是「是否推动了」，
+   * 拿它做门控会把「贴墙推不动」这一支静默成无声，而那正是用户否掉的读法。
+   * ☠️ **不得在 `PassiveService.touch()` 里播**：`entities/` 是同构层（红线 8，不得碰音频/DOM）。
+   *
+   * @param {string} id @returns {boolean} false = 未知 id / 非 passive / 方向退化 / 留尸期 / 完全走不动
    */
   touchPassive(id) {
     const entity = this.entities.get(id);
     if (!entity || entity.type !== PASSIVE_TYPE || !this.passives) return false;
     const p = this.player?.physics?.pos;
     if (!p) return false;
+    // 留尸期不可摸（连红闪都不置）⇒ 不得出声（见上面「留尸期不响」）
+    if (entity.state.dead) return false;
     const [ex, , ez] = entity.state.position;
     const d = Math.hypot(ex - p.x, ez - p.z);
     if (!(d > 1e-6)) return false;
     const k = PASSIVE.touchDistance / d;
+    // 音量走 `SOUND_VOLUMES`（红线 1）：调音量只改那张表
+    this.audioManager?.play(PASSIVE_TOUCH_SOUND, SOUND_VOLUMES[PASSIVE_TOUCH_SOUND]);
     // 时间基准必须 performance.now()（与渲染层红闪判定同源，禁 Date.now()）
     return this.passives.touch(id, (ex - p.x) * k, (ez - p.z) * k, performance.now());
   }
