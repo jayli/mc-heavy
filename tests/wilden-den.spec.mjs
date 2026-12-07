@@ -174,7 +174,9 @@ test('Wilden Den：从真实「妖巢」按钮瞬移，玩家站在地上', asyn
   expect(sameRow.belowFirstRow, '第二排必须在第一排下方').toBe(true);
   expect(sameRow.firstRowCount, '第一排固定 9 个（第 10 个会折行）').toBe(9);
   // ⚠️ 树篱迷宫（2026-12-03）：第二排加「迷宫」⇒ 3 → 4
-  expect(sameRow.secondRowCount, '第二排 4 个：山地 + 妖巢 + 祭坛 + 迷宫').toBe(4);
+  // ⚠️ 沙漠恶地（2026-12-06）：用户要求加「恶地」在迷宫右侧 ⇒ 4 → 5
+  //    （加按钮的直接后果，不是阈值放宽；折行 / 滚动两条断言一字未改）
+  expect(sameRow.secondRowCount, '第二排 5 个：山地 + 妖巢 + 祭坛 + 迷宫 + 恶地').toBe(5);
   expect(sameRow.rects, '文案单行不折行').toBe(1);
   await btn.click();
 
