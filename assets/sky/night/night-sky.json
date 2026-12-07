@@ -8,6 +8,6 @@
   "posz.jpg",
   "negz.jpg"
  ],
- "source": "mc-lite:src/assets/skyBox1 → 方向空间加权重采样",
- "fingerprint": "size:1024;src:skyBox1;pad:0.35;pw:1.6;q:0.92"
+ "source": "fireworks.html PAPER_FRAG（湿画法夜空）→ 方向空间 3D 求值 → 立方图",
+ "fingerprint": "size:1024;src:fireworks-paper-frag;g:0.117687,1.176872,0.2;gsh:5.711;n1:1.716;n2:3.646;n3:9.65;g1:34x3;g2:16.4x4;sd:0.0567;sc:2.6x3;scf:0.3,0.66;so:0.13;si:0.03;sg:0.55;hg:0.16x9;gse:0.62,1;neb:1.5x0.85x0.35;gsf:0.6;sf:0.2,0.6;q:0.92;stops:0.78,0.43,0.4/0.3,0.2,0.42/0.095,0.11,0.32/0.03,0.045,0.15/0.085,0.24,0.39/0.86,0.9,1"
 }
