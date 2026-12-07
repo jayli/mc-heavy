@@ -560,6 +560,45 @@ export function desertMesaOverlapsRegion(anchor, regionX, regionZ) {
   return minX <= rMaxX && maxX >= rMinX && minZ <= rMaxZ && maxZ >= rMinZ;
 }
 
+/**
+ * 从 region 的空岛候选里**逐岛**剔除会与山相撞的那些（空岛压制的唯一权威）。
+ *
+ * ☠️ **必须是逐岛过滤，不是「整个 region 清空」**（本轮自审抓到的真缺陷）：
+ * `structure-layout.js` 既有的 `suppressSkyIslands` 是 region 粒度（`new Int32Array(0)`），
+ * 直接沿用会**把整个 400×400 region 的空岛全删掉**，而山占地只有直径 164 ——
+ * 实测 seed 12345 的 region(-1,-2) 因此从 285 个空岛候选变成 0 个
+ * （`test-tarn-zone.js` 的零回归断言直接红）。
+ *
+ * 判据（两条同时成立才剔）：
+ *   ① 水平相交：`max(|ox − cx|, |oz − cz|) <= radius + MESA_REACH`
+ *   ② 竖直相交：`bottomY <= anchor.topY`（`mesaTopYBound`，顶面上界）
+ *
+ * ⚠️ **为什么必须压制而不是避让**（实测，16 seed × 全部斑块）：把空岛当避让项时
+ * 「City 北方第一块沙漠斑块」只有 **12/16** seed 有解；压制后 **16/16**
+ * （用户 2026-12-06 口径「就生成这一处」）。山在阶段 **2.3** 先写、空岛在 **2.5** 后写
+ * ⇒ 不剔除会打穿崖壁（顶面绝对 y 实测 40~45，空岛底 y ≥ 40）。
+ *
+ * @param {Int32Array} islands stride 5: [originCx, originCz, bottomY, radius, height]
+ * @param {{cx:number, cz:number, topY:number}|null} anchor
+ * @returns {Int32Array} 剔除相撞岛后的新数组（无相撞时返回**原数组**，零分配）
+ */
+export function filterSkyIslandsForMesa(islands, anchor) {
+  if (!anchor || !islands || islands.length === 0) return islands;
+  const keep = [];
+  let removed = 0;
+  for (let i = 0; i < islands.length; i += 5) {
+    const ox = islands[i] * 16 + 8, oz = islands[i + 1] * 16 + 8;
+    const bottomY = islands[i + 2], radius = islands[i + 3];
+    const hit = Math.abs(ox - anchor.cx) <= radius + MESA_REACH
+      && Math.abs(oz - anchor.cz) <= radius + MESA_REACH
+      && bottomY <= anchor.topY;
+    if (hit) { removed++; continue; }
+    for (let k = 0; k < 5; k++) keep.push(islands[i + k]);
+  }
+  if (removed === 0) return islands;
+  return Int32Array.from(keep);
+}
+
 // ════════════════════════════════════════════════════════════════════════
 // Task 3：体素填充
 // ════════════════════════════════════════════════════════════════════════

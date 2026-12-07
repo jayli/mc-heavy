@@ -20,7 +20,7 @@ import {
   MESA_ROCK_BANDS, MESA_SCAN_STEP, MESA_PURITY, MESA_PURITY_DIRS, MESA_PURITY_RINGS,
   MESA_DRY_STEP, MESA_MAZE_GAP, MESA_MIN_PATCH_CELLS, MESA_MAX_GAP, MESA_SEARCH_HALF_X,
   mesaTopRadiusAt, mesaLiftAt, mesaSurfaceY, mesaSurfaceBlock, mesaLevelAt,
-  inMesaFootprint, mesaTopYBound,
+  inMesaFootprint, mesaTopYBound, filterSkyIslandsForMesa,
   computeDesertMesaAnchor, clearDesertMesaCache, desertMesaOverlapsRegion,
   desertMesaTeleportPoint, fillDesertMesa, MESA_TELEPORT_GAP,
   MESA_TELEPORT_PROBE_MAX, MESA_TELEPORT_PROBE_STEP,
@@ -404,6 +404,45 @@ test('desert-mesa 落点: region 裁剪（占地可跨 2×2）+ 搜索参数与�
   assertEqual(MESA_DRY_STEP, 8, '干燥采样步长');
   assertEqual(MESA_MAZE_GAP, 8, '与迷宫的额外净距');
   assertEqual(MESA_TELEPORT_GAP, 6, '瞬移落点离南缘 6 格');
+});
+
+test('desert-mesa 空岛压制: ☠️ 逐岛剔除，不得把同 region 无关的空岛一并删掉', async () => {
+  // 本轮自审抓到的真缺陷：沿用 `suppressSkyIslands` 的 region 粒度（`new Int32Array(0)`）
+  // 会把整个 400×400 region 的空岛全删掉，而山占地只有直径 164。
+  // 实测 seed 12345 的 region(-1,-2) 从 285 个候选变成 0 个（`test-tarn-zone.js` 零回归断言直接红）。
+  const { computeSkyCandidates } = await import('../gen/structures/sky-structures.js');
+  clearDesertMesaCache();
+  const a = computeDesertMesaAnchor(SEED);
+  const rx = Math.floor(a.cx / REGION_SIZE), rz = Math.floor(a.cz / REGION_SIZE);
+  const sky = computeSkyCandidates(rx, rz, SEED).skyIslands;
+  const filtered = filterSkyIslandsForMesa(sky, a);
+
+  // ① 只剔与山真正相撞的（水平 ∧ 竖直）
+  let expectRemoved = 0;
+  for (let i = 0; i < sky.length; i += 5) {
+    const ox = sky[i] * 16 + 8, oz = sky[i + 1] * 16 + 8;
+    const hit = Math.abs(ox - a.cx) <= sky[i + 3] + MESA_REACH
+      && Math.abs(oz - a.cz) <= sky[i + 3] + MESA_REACH
+      && sky[i + 2] <= a.topY;
+    if (hit) expectRemoved++;
+  }
+  assertEqual(sky.length - filtered.length, expectRemoved * 5, '只能剔除真正相撞的岛');
+  // ② ☠️ **不得全删**：region 粒度会得 0 个。
+  assertTrue(filtered.length > 0,
+    `region 粒度会得 0 个（实测 285 → 0）；逐岛过滤后必须留下 ${filtered.length / 5} 个无关岛`);
+  // ③ 保留的岛必须真的不与山相撞
+  for (let i = 0; i < filtered.length; i += 5) {
+    const ox = filtered[i] * 16 + 8, oz = filtered[i + 1] * 16 + 8;
+    const hit = Math.abs(ox - a.cx) <= filtered[i + 3] + MESA_REACH
+      && Math.abs(oz - a.cz) <= filtered[i + 3] + MESA_REACH
+      && filtered[i + 2] <= a.topY;
+    assertFalse(hit, `保留的空岛 (${ox},${oz}) 不得与山相撞`);
+  }
+  // ④ 无相撞时返回原数组（零分配）
+  const far = { cx: a.cx + 100000, cz: a.cz + 100000, topY: a.topY };
+  assertEqual(filterSkyIslandsForMesa(sky, far), sky, '无相撞时必须返回原数组（零分配）');
+  assertEqual(filterSkyIslandsForMesa(sky, null), sky, 'null anchor 安全返回原数组');
+  assertEqual(filterSkyIslandsForMesa(new Int32Array(0), a).length, 0, '空数组安全');
 });
 
 // ════════════════════════════════════════════════════════════════════════

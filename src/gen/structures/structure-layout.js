@@ -35,7 +35,7 @@ import { computeMysticalSiteAnchor, mysticalSiteOverlapsRegion } from './mystica
 import { mysticalSiteGeometry } from './mystical-site-terrain.js';
 import { computeHedgeMazeAnchor, hedgeMazeOverlapsRegion } from './hedge-maze.js';
 import { hedgeMazeGeometry } from './hedge-maze-terrain.js';
-import { computeDesertMesaAnchor, desertMesaOverlapsRegion } from './desert-mesa.js';
+import { computeDesertMesaAnchor, desertMesaOverlapsRegion, filterSkyIslandsForMesa } from './desert-mesa.js';
 import { peekStructure } from './structure-json.js';
 import { isTarnZone, computeTarnZone, inTarnRadius } from './tarn-zone.js';
 import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
@@ -200,7 +200,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // ⇒ `bottomY <= topY` 恒假，**当前从不触发**（spec DR-6：保留判据是为了将来加高塔楼时
   // 不会静默失效）。并集写法使它一旦触发就生效，无需回来改这里。
   const suppressSkyIslands = !!baSuppress?.skyIslands || !!rcSuppress?.skyIslands
-    || !!jfSuppress?.skyIslands || desertMesa !== null;
+    || !!jfSuppress?.skyIslands;
 
   // ⚠️ `suppress.snowLand` 算出来了但**不在本文件用**：雪原的压制粒度是「这座雪原是否压进湖里」，
   // 走 `apply.js` 阶段 1 的跳过门（与 `snowLandSuppressedByTarn` 同手法），
@@ -261,17 +261,22 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // skyIslands」不必付第二遍计算成本。
   const skyFull = computeSkyCandidates(regionX, regionZ, seed);
   // 地带里清空空岛（池面上不能插浮岛），云簇保留。
-  // 大竞技场占地上空同样清空空岛（`suppressSkyIslands`，理由见上方注释）。
-  // 沙漠恶地高山同理：它在 apply 阶段 **2.3** 先写、空岛在阶段 **2.5** 后写 ⇒ 不压制会
-  // 打穿崖壁（顶面绝对 y 实测 40~45，空岛底 y ≥ 40）。实测「全避让」会让严格第一块沙漠斑块
-  // 只有 12/16 seed 有解，压制后 16/16（用户口径要求「就生成这一处」）。
-  // ⚠️ **`cloudClusters` 仍然保留** —— 云簇走 Task 5 的 `skipAt` 门控（山优先、云让路），
-  //    不是整块清空（清掉会让全世界的云都消失）。
+  // 大竞技场 / 废弃堡垒 / 丛林要塞占地上空同样清空空岛（`suppressSkyIslands`，理由见上方注释）。
   // ⚠️ **`cloudClusters` 两种情况都必须保留**：云簇是既有小云，与空岛是两套内容；
   //    一并清掉会让地带/竞技场上空的云消失（地带那条的既有口径就是只清空岛）。
-  const sky = (tarn || enclave || suppressSkyIslands)
+  const skyBase = (tarn || enclave || suppressSkyIslands)
     ? { skyIslands: new Int32Array(0), cloudClusters: skyFull.cloudClusters }
     : skyFull;
+  // 沙漠恶地高山：☠️ **逐岛剔除，不能沿用上面那个 region 粒度** ——
+  // 山在阶段 **2.3** 先写、空岛在 **2.5** 后写 ⇒ 不处理会打穿崖壁（顶面绝对 y 实测 40~45，
+  // 空岛底 y ≥ 40）；但 `suppressSkyIslands` 是 `new Int32Array(0)`（整个 400×400 region 清空），
+  // 而山占地只有直径 164 ⇒ 直接沿用会把同 region 里与山无关的空岛全删掉
+  // （实测 seed 12345 的 region(-1,-2) 从 285 个候选变成 0 个，`test-tarn-zone.js` 零回归断言直接红）。
+  // 判据唯一权威 = `filterSkyIslandsForMesa`（无相撞时返回**原数组**，零分配）。
+  // `cloudClusters` 仍保留 —— 云走 `apply.js` 阶段 2.5 的 `skipAt` 门控（山优先、云让路）。
+  const sky = desertMesa
+    ? { skyIslands: filterSkyIslandsForMesa(skyBase.skyIslands, desertMesa), cloudClusters: skyBase.cloudClusters }
+    : skyBase;
 
   // 撒布候选（M2 欠账补齐）：同为紧凑 Int32Array，GEN 侧按 AABB 裁剪到 column。
   // 城市候选只在持有 city 布局的 region 算（见 computeScatterCandidates 的口径差异①）。
