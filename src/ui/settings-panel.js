@@ -84,10 +84,37 @@ export const TUNING_COPY_OK = '已复制 15 项参数';
 export const TUNING_COPY_FAIL = '复制失败，请手动选取';
 export const TUNING_HINT = '调的是当前环境风格，切风格换一套；自动循环下调整会暂停日夜推进。对比度/饱和度仅「普通」档生效。刷新页面即回默认。';
 /**
- * 「关于游戏」Tab 的正文。**用户原话照抄**（2026-11-20），只做排版规整（去掉多余空格）。
+ * 「关于游戏」Tab 的正文。**用户原话照抄**，只做排版规整（去掉多余空格）。
+ *
+ * 2026-12-07 用户改稿：把原文案后半段（「我可以写提示词加武器……」）整段换成现在这句，
+ * 并把玩法说明拆到下面的 `ABOUT_HOWTO_*`。
  * ⚠️ 这是玩家可见的私人文字，改字、缩写或「润色」都不属技术改动 —— 需要用户本人改。
  */
-export const ABOUT_PARAGRAPH = '我小学三年级，妈妈让我专心学习，不让我玩“我的世界”，但是爸爸给我做了一个让我偷偷玩。我可以写提示词加武器、造坦克、建城堡，我写了好多提示词，我还让我的伙伴来一起玩，爸爸说只要我语文考优，就给我再加好玩的功能。';
+export const ABOUT_PARAGRAPH = '我小学三年级，妈妈让我专心学习，不让我玩“我的世界”，但是爸爸给我做了一个让我偷偷玩。';
+/**
+ * 配图之后的玩法说明（2026-12-07 用户：「然后是配图，后面是玩法：你把玩法总结一下补充进来」）。
+ *
+ * 落位 = **配图之后**（用户指定的顺序：正文 → 配图 → 玩法），故它不是 `ABOUT_PARAGRAPH`
+ * 的一部分，也不与配图同住 `.mc-about-figure`（那里是图片 + 右下角链接组的定位容器）。
+ *
+ * ⚠️ **文案只描述玩家能按到的东西**，每一条都要能在这份代码里找到出处 ——
+ * 键位的事实来源是 `player/player.js` 的输入绑定与 `core/perf-hud.js` 的 `HELP_LINES`：
+ *   WASD 移动 / 鼠标看与挖放 / 空格跳 / R 切武器 / Z 背包 / B 召 Boss / X、C、V 生成丧尸、士兵、苦力怕。
+ * 玩法层的出处：`player/weapons/weapon-catalog.js`（六件武器与 Storm Lance / Cinder Fall）、
+ * `player/inventory.js` 的 `buildItemNames`（炮塔 / 矿车 / 巢穴等特殊物品都在背包里）、
+ * `entities/bosses/boss-registry.js`（高台地带、大竞技场、废弃堡垒、围场四张图有 Boss）、
+ * `player/castle-heal.js`（回城回血）。
+ * ⚠️ **不写进这里的**：存档导入导出在「游戏设置」Tab 的「进度管理」里，调参在「光影微调」里。
+ */
+export const ABOUT_HOWTO_TITLE = '玩法';
+export const ABOUT_HOWTO_LINES = Object.freeze([
+  'WASD：移动 | Space：跳 | F：飞行开关',
+  '左键：挖方块 / 开枪 | 右键：放方块 | 1~9：切手持',
+  'Ctrl+左键：互动（点燃 TNT / 启动矿车，加 Shift 后退 / 开关烟花）',
+  'R：换武器 | 持剑长按 2 秒放闪电、3 秒放燃烧岩石',
+  'B：召 Boss | X / C / V：丧尸 / 士兵 / 苦力怕',
+  'Z：背包（炮塔、矿车、巢穴、创造台）| 回出生城堡：自动回血',
+]);
 /** 「关于游戏」里那张图的替代文案（无障碍：图是手写笔记，读屏用户靠 alt 获得语义）。
  *  ⚠️ 图旁**不加旁白**（用户 2026-11-20 裁定：「三年级小朋友写的一张提示词」这句不需要）。 */
 export const ABOUT_IMAGE_ALT = '三年级小朋友手写的招式设计提示词：双手把大剑举起，用力向下劈向目标，再接第二刀，向前 5 格内放出尖刺……';
@@ -379,6 +406,21 @@ const PANEL_CSS = `
 #settings-modal .mc-about-figure {
   position: relative; flex: 1; min-height: 0;
   display: flex; flex-direction: column; align-items: center;
+}
+/* 玩法说明（2026-12-07）：正文→配图之后的下半区，一行一条。
+   **表述风格照 HUD 的 HELP_LINES**（用户：「参考 HUD 面板里的描述风格」）：
+   一条一个键位、「键：动作 | 键：动作」的紧凑写法，不用陈述句。
+   ⚠️ 不照搬 HUD 的 monospace + 绿字黑底 —— 本页是浅灰底面板，配色跟面板走。
+   ⚠️ **不加 flex:1**：图片已用 flex:1 吃掉剩余高度，这里必须是自然高度，
+   否则图片会被挤成 0 高（用户 2026-11-20 定的「图吃掉正文剩下的全部高度」）。 */
+#settings-modal .mc-about-howto {
+  flex: none; text-align: left; font-size: 12px; line-height: 1.6; color: #333;
+}
+#settings-modal .mc-about-howto-title {
+  font-size: 13px; font-weight: bold; margin-bottom: 2px; color: #222;
+}
+#settings-modal .mc-about-howto-line {
+  margin: 0; text-indent: -1em; padding-left: 1em;   /* 悬挂缩进：长行折行时与行首相齐 */
 }
 #settings-modal .mc-about-links {
   position: absolute; right: 0; bottom: 0;
@@ -742,6 +784,23 @@ export class SettingsPanel {
     links.appendChild(note);
     figure.appendChild(links);
     panel.appendChild(figure);
+
+    // 配图之后再追加玩法说明（用户 2026-12-07：「然后是配图，后面是玩法」）。
+    // 它**不进** `.mc-about-figure`（那里是图片 + 右下角链接组的定位容器）。
+    const howto = document.createElement('div');
+    howto.className = 'mc-about-howto';
+    howto.id = 'about-howto';
+    const howtoTitle = document.createElement('div');
+    howtoTitle.className = 'mc-about-howto-title';
+    howtoTitle.textContent = ABOUT_HOWTO_TITLE;
+    howto.appendChild(howtoTitle);
+    for (const line of ABOUT_HOWTO_LINES) {
+      const li = document.createElement('p');
+      li.className = 'mc-about-howto-line';
+      li.textContent = line;
+      howto.appendChild(li);
+    }
+    panel.appendChild(howto);
 
     return panel;
   }
