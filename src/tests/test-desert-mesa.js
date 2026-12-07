@@ -449,6 +449,32 @@ test('desert-mesa 空岛压制: ☠️ 逐岛剔除，不得把同 region 无关
 // Task 3：体素填充与层序接入
 // ════════════════════════════════════════════════════════════════════════
 
+test('desert-mesa 填充: ☠️ 基准与 fillColumn 同源（nativeHeightOf），不得用 generateHeight', async () => {
+  // 自审抓到的真缺陷：`fillColumn` 的真实地表是 `nativeHeightOf`，而 `generateHeight`
+  // 在 native_ biome 斑块里不同 —— 实测占地内 14 / 337616 格差 1。
+  // 用错会让那几格比真实地表高一格（山顶零星 1 格凹坑，方块层面看不出因果）。
+  const { nativeHeightOf } = await import('../gen/native-biome.js');
+  let total = 0, diff = 0;
+  for (const [seed, cx, cz] of FROZEN_ANCHORS) {
+    for (let dz = -MESA_REACH; dz <= MESA_REACH; dz++) {
+      for (let dx = -MESA_REACH; dx <= MESA_REACH; dx++) {
+        if (dx * dx + dz * dz > MESA_REACH * MESA_REACH) continue;
+        total++;
+        const x = cx + dx, z = cz + dz;
+        if (generateHeight(x, z, seed) === nativeHeightOf(x, z, seed)) continue;
+        diff++;
+        // ☠️ 差 1 的那几格上，mesaSurfaceY 必须跟 nativeHeightOf 走
+        const lift = mesaLiftAt(cx, cz, seed, dx, dz);
+        assertEqual(mesaSurfaceY(cx, cz, seed, x, z), nativeHeightOf(x, z, seed) + Math.round(lift),
+          `seed ${seed} (${x},${z}) 的地表基准必须是 nativeHeightOf`);
+      }
+    }
+  }
+  assertTrue(total > 300000, `占地总格数 ${total} 应 > 300000`);
+  // 差值确实存在（否则本用例恒真）—— 实测 14 格
+  assertTrue(diff > 0, `占地内必须真有 generateHeight ≠ nativeHeightOf 的格（实测 ${diff}），否则恒真`);
+});
+
 test('desert-mesa 填充: 顶面高度 + 配色落地 + 下方补实 + 不越世界顶 + 占地外逐位不变', async () => {
   const { buildDefaultRegistry } = await import('../voxel/block-registry.js');
   const { ChunkColumn } = await import('../voxel/chunk-column.js');
@@ -746,7 +772,8 @@ test('desert-mesa 零回归: ☠️ layout 压制结果与既有建筑占地内�
 // 瞬移落点
 // ════════════════════════════════════════════════════════════════════════
 
-test('desert-mesa 瞬移: 落点在占地南缘外 6 格 + 干燥 + y 用自然地表 + 1', () => {
+test('desert-mesa 瞬移: 落点在占地南缘外 6 格 + 干燥 + y 用自然地表 + 1', async () => {
+  const { nativeHeightOf } = await import('../gen/native-biome.js');
   for (const [seed, cx, cz] of FROZEN_ANCHORS) {
     clearDesertMesaCache();
     const p = desertMesaTeleportPoint(seed);
@@ -758,8 +785,9 @@ test('desert-mesa 瞬移: 落点在占地南缘外 6 格 + 干燥 + y 用自然�
     //    死钉中线会让玩家掉进海里。
     assertEqual(getBiome(p.x, p.z, seed), 'DESERT', `seed ${seed} 落点必须是 DESERT`);
     assertTrue(generateHeight(p.x, p.z, seed) > SEA_Y, `seed ${seed} 落点必须干燥`);
-    // ☠️ y 必须用「自然地表 + 1」，不能用顶面高度或 baseY（否则玩家悬空或埋进山体）
-    assertEqual(p.y, generateHeight(p.x, p.z, seed) + 1, `seed ${seed} 落点 y = 自然地表 + 1`);
+    // ☠️ **y 必须用 `nativeHeightOf`（与 `fillColumn` 同源）**，不能用顶面高度或 baseY
+    //    （否则玩家悬空或埋进山体）；也不能用 `generateHeight`（native 斑块里差 1）。
+    assertEqual(p.y, nativeHeightOf(p.x, p.z, seed) + 1, `seed ${seed} 落点 y = 自然地表 + 1`);
   }
   assertEqual(MESA_TELEPORT_PROBE_MAX, 96, '方位扫描最远距离');
   assertEqual(MESA_TELEPORT_PROBE_STEP, 4, '方位扫描步长');

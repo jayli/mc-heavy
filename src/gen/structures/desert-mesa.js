@@ -33,7 +33,7 @@
 //
 // Worker 同构：本文件不得 import three、不得自建 Worker、**不得 fetch**。
 
-import { getBiome, seededRandom } from '../noise.js';
+import { getBiome } from '../noise.js';
 import { generateHeight } from '../terrain.js';
 import { nativeHeightOf } from '../native-biome.js';
 import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constants.js';
@@ -42,7 +42,6 @@ import { getCityBoundsForSeed } from './city-layout.js';
 import { REGION_SIZE, LANDMARK_OFFSET } from './region-config.js';
 import { computeHedgeMazeAnchor } from './hedge-maze.js';
 import { HEDGE_MAZE_LOCAL_MAX } from './hedge-maze-data.js';
-import { computeSkyCandidates } from './sky-structures.js';
 import { computeGiantPyramidAnchor, PYRAMID_HALF } from './giant-pyramid.js';
 import { computeBurningArenaAnchor, BURNING_ARENA_HALF } from './burning-arena.js';
 import {
@@ -232,16 +231,21 @@ export function mesaLiftAt(cx, cz, seed, lx, lz) {
 /**
  * 最终地表 y（自然高度 + 取整后的抬升）。
  *
- * ⚠️ 底数用 `generateHeight`（**不是** `nativeHeightOf`）：本仓既有地标整形的基准在
- * `apply.js` 阶段 1 之后已与 `nativeHeightOf` 对齐，而落点判据（干燥 / purity）读的是
- * `generateHeight` ⇒ 两者必须同源，否则「判据说干燥、实际是水」。
+ * ☠️ **底数必须用 `nativeHeightOf`（与 `fillColumn` / apply 阶段 1 同源）**：
+ * `fillColumn` 的真实地表是 `nativeHeightOf`，而 `generateHeight` 在 native_ biome 斑块里
+ * 会不同 —— 实测占地内 **14 / 337616 格** 差 1，用错会让那几格比真实地表高一格
+ * （表现为山顶零星 1 格凹坑，方块层面看不出因果）。
+ *
+ * ⚠️ **落点判据（干燥 / purity）读的仍是 `generateHeight`**：实测 RIM 圆盘内
+ * 「`generateHeight > SEA_Y`」与「`nativeHeightOf > SEA_Y`」的翻转采样点数 = **0**
+ * ⇒ 两个口径在落点层等价，而 `generateHeight` 是 40 个消费方的既有权威（不动它）。
  *
  * @param {number} cx @param {number} cz @param {number} seed
  * @param {number} wx @param {number} wz 世界坐标
  * @returns {number} 该列地表的 y（方块所在的那一格）
  */
 export function mesaSurfaceY(cx, cz, seed, wx, wz) {
-  return generateHeight(wx, wz, seed) + Math.round(mesaLiftAt(cx, cz, seed, wx - cx, wz - cz));
+  return nativeHeightOf(wx, wz, seed) + Math.round(mesaLiftAt(cx, cz, seed, wx - cx, wz - cz));
 }
 
 /**
@@ -312,20 +316,27 @@ export function clearDesertMesaCache() {
 }
 
 /**
- * 顶面绝对 y 的**上界** = 顶半径上界圆盘内 `max(generateHeight) + MESA_HEIGHT`。
+ * 顶面绝对 y 的**上界** = 顶半径上界圆盘内 `max(自然高度) + MESA_HEIGHT`。
  *
  * ⚠️ **算法是载荷性的**（spec §5.6）：
  *   · 用「圆心自然高 + H + 8」这种拍出来的上界 ⇒ **过保守**，会白白拒掉合法落点；
  *   · 用圆心单点 ⇒ **漏判空岛**。
  * 用圆盘内最大值 ⇒ 精确且便宜（只扫自然高，不算 `blobNoise`）。
  * 步长 3 扫圆盘（与 `giant-pyramid` 的 `FOOTPRINT_STEP` 同手法）。
+ *
+ * ☠️ **自然高度必须取 `generateHeight` 与 `nativeHeightOf` 的较大者**：
+ * `mesaSurfaceY` 的基准是 `nativeHeightOf`（与 `fillColumn` 同源），而 native_ biome
+ * 斑块里它可能**高于** `generateHeight` ⇒ 只扫 `generateHeight` 会得上界偏小、
+ * **漏判空岛**。实测当前 16 seed 上界失效 **0** 次（两口径在占地区内一致或 native 更高），
+ * 取 max 是把「上界性质」变成构造性的。
  */
 export function mesaTopYBound(cx, cz, seed) {
   let mx = -Infinity;
   for (let dz = -MESA_RTOP_MAX; dz <= MESA_RTOP_MAX; dz += 3) {
     for (let dx = -MESA_RTOP_MAX; dx <= MESA_RTOP_MAX; dx += 3) {
       if (dx * dx + dz * dz > MESA_RTOP_MAX * MESA_RTOP_MAX) continue;
-      const h = generateHeight(cx + dx, cz + dz, seed);
+      const x = cx + dx, z = cz + dz;
+      const h = Math.max(generateHeight(x, z, seed), nativeHeightOf(x, z, seed));
       if (h > mx) mx = h;
     }
   }
@@ -612,6 +623,12 @@ export function filterSkyIslandsForMesa(islands, anchor) {
  *   ② `targetY` 那一格写 `mesaSurfaceBlock(...)`（崖壁三色 / 顶面与缓坡 sand）；
  *   ③ `targetY` 下方到基岩之上补实（防玩家掉进原地下水 / 洞穴腔）。
  *
+ * ☠️ **基准必须是 `nativeHeightOf`（与 `fillColumn` / apply 阶段 1 同源）**：
+ * 实测占地内 **14 / 337616 格** 的 `generateHeight ≠ nativeHeightOf`（差 1）——
+ * 用 `generateHeight` 会让那几格的 `targetY` 比 `fillColumn` 真实地表**高一格**，
+ * 表现是山顶/崖面上零星的 1 格凹坑（方块层面看不出因果）。
+ * `mesaSurfaceY`（纯函数）已改用同一个 `nativeHeightOf`，两条路径不会漂移。
+ *
  * ⚠️ **只扫「本 column 与占地外接方形的交集」** —— 圆外一格都不碰（性能 + 零影响）。
  *
  * @param {import('../../voxel/chunk-column.js').ChunkColumn} column
@@ -651,7 +668,7 @@ export function fillDesertMesa(column, anchor, seed, registry) {
       const lift = mesaLiftAt(cx, cz, seed, dx, dz);
       if (lift <= 0) continue;                        // 缓坡外圈：round(lift)=0 ⇒ 不碰
 
-      const targetY = generateHeight(wx, wz, seed) + Math.round(lift);
+      const targetY = nativeHeightOf(wx, wz, seed) + Math.round(lift);
       // ① 削平：targetY 以上一律清空（含原山体 / 云 / 空岛）
       for (let y = targetY + 1; y < WORLD_MAX_Y; y++) {
         const idx = blockIndex(lx, y, lz);
@@ -714,12 +731,9 @@ export function desertMesaTeleportPoint(seed) {
       if (getBiome(xx, z, seed) === 'DESERT' && generateHeight(xx, z, seed) > SEA_Y) { x = xx; d = Infinity; break; }
     }
   }
-  const y = generateHeight(x, z, seed) + 1;
+  // ☠️ **y 必须用 `nativeHeightOf`（与 `fillColumn` 同源）**，不是 `generateHeight` ——
+  // native_ biome 斑块里两者会差 1，用错会让玩家落点偏一格（悬空或埋进沙里）。
+  const y = nativeHeightOf(x, z, seed) + 1;
   if (![x, y, z].every((v) => Number.isFinite(v))) return null;
   return { x, y, z };
 }
-
-// `seededRandom` / `nativeHeightOf` / `computeSkyCandidates` 当前未在本文件直接消费，
-// 保留 import 是为了让「本模块的依赖集合」显式可见（将来若加空岛避让 / 平坦度筛选直接可用）。
-// ⚠️ 不用 `void` 语句消除 lint —— 那会让 bundler 把它们当死代码。
-export { seededRandom as _seededRandom, nativeHeightOf as _nativeHeightOf, computeSkyCandidates as _computeSkyCandidates };

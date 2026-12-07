@@ -63,6 +63,15 @@ test('恶地高山：真实 Worker GEN 写出山体 + 锚点在 City 北侧且�
   expect(r.a.cz + r.reach, '占地北缘必须在 City 北界之北').toBeLessThanOrEqual(r.cityMinZ);
   expect(r.mazeGap, '与迷宫错开（> REACH + 迷宫半宽）').toBeGreaterThan(r.reach + 26);
 
+  // ☠️ **必须先等 sections 增长过再等稳定**（与像素用例同一条坑）：
+  //   刚瞬移的那一帧 sections 还没开始涨，`STABLE` 可能立即为真
+  //   ⇒ `getBlockId` 全部返回 0（hits=0），本用例读到的不是山。
+  await page.waitForFunction(() => {
+    const g = window.__MC_GAME__;
+    const s = g.renderStats().sections;
+    if (window.__MESA_BASE__ === undefined) { window.__MESA_BASE__ = s; return false; }
+    return s > window.__MESA_BASE__ || (window.__MESA_TRIES__ = (window.__MESA_TRIES__ || 0) + 1) > 40;
+  }, null, { timeout: 120_000, polling: 250 });
   await page.waitForFunction(STABLE, null, { timeout: 180_000, polling: 500 });
 
   // 真实世界方块：圆心处从顶向下首个非 air 必须等于 mesaSurfaceY（= 自然高 + 36）
