@@ -18,6 +18,8 @@ import { WorldData } from '../voxel/world-data.js';
 import { isFireworkOn, FIREWORK, FIREWORK_BLOCK_NAME } from '../voxel/firework-state.js';
 import { planMinecartStep } from '../entities/minecarts/minecart-system.js';
 import { MOVEMENT } from '../entities/minecarts/minecart-config.js';
+import { SOUND_VOLUMES, SOUND_IDS, soundFileName, SOUND_VOICE_LIMITS, DEFAULT_SOUND_VOICES,
+  FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND } from '../render/audio-config.js';
 
 function makeFixture() {
   const registry = createRegistry();
@@ -43,12 +45,18 @@ function makeFixture() {
   game.explosionSprite = { spawn() {} };
   game.explosionRenderer = { burst() {} };
   const bursts = [];
+  const sounds = [];
+  game.fireworkRenderer = { trail() {}, burst() {} };
   game.fireworks = new FireworkSystem({
     world, registry, editor,
-    onLaunch: () => {}, onBurst: (x, y, z, t) => bursts.push([x, y, z, t]),
+    onLaunch: (x, y, z) => game._onFireworkLaunch(x, y, z),
+    onBurst: (x, y, z, t) => {
+      bursts.push([x, y, z, t]);
+      game._onFireworkBurst(x, y, z, t, null);
+    },
     rand: () => 0,
   });
-  return { game, world, registry, editor, column, bursts };
+  return { game, world, registry, editor, column, bursts, sounds };
 }
 
 const key = (c) => `${c[0]},${c[1]},${c[2]}`;
@@ -133,9 +141,58 @@ test('开启后的烟花方块真的会发射（端到端：TNT → 开启 → �
   assertEqual(bursts.length, 1, '必须爆炸');
 });
 
-test('TNT 连锁：第二发 TNT 也开启它半径内的烟花方块', () => {
+test('烟花音效契约：两个 id 在预载清单里、文件名与用户指定的素材一致、各有音量、多声道', () => {
+  // 用户 2026-12-06：「给烟花加上声音特效，发射的时候的声音：firework-fire.mp3，
+  // 爆炸音效：firework-boom.mp3」。
+  // ☠️ 四个失效形态全是**静默**的（页面照常能玩、只有一句 console.warn）：
+  //   ① 漏进 `SOUND_IDS` ⇒ `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出；
+  //   ② 文件名拼错（注意这两个 id 是**连字符**，与全仓下划线命名不同）⇒ 404 被 catch 吞；
+  //   ③ 漏 `SOUND_VOLUMES` ⇒ 触发点只能写字面量（红线 1）；
+  //   ④ 单声道 ⇒ 多朵并发时后一声剪断前一声。
+  // ⚠️ 本用例必须落在 **Node 可跑**的档位：`check:data` 只遍历 `SOUND_IDS` 里的 id，
+  //   漏进清单它拓不到（注入实测：把这两个 id 从清单删掉，音效门从 45 变 43 仍全绿）。
+  assertEqual(FIREWORK_LAUNCH_SOUND, 'firework-fire', '发射音必须是用户指定的文件名');
+  assertEqual(FIREWORK_BURST_SOUND, 'firework-boom', '爆炸音必须是用户指定的文件名');
+  assertTrue(FIREWORK_LAUNCH_SOUND !== FIREWORK_BURST_SOUND, '发射与爆炸必须两个不同的音');
+  for (const id of [FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND]) {
+    assertTrue(SOUND_IDS.includes(id), `${id} 必须在预载清单里（否则静默无声）`);
+    assertEqual(soundFileName(id), `${id}.mp3`, `${id} 必须是 .mp3（漏扩展名覆盖表 / 拼错 = 404 静默）`);
+    assertTrue(SOUND_VOLUMES[id] > 0, `${id} 必须有正音量（0/缺失 = 听不见）`);
+    assertTrue((SOUND_VOICE_LIMITS[id] ?? DEFAULT_SOUND_VOICES) > 1,
+      `${id} 必须多声道（实测 ${SOUND_VOICE_LIMITS[id] ?? DEFAULT_SOUND_VOICES}）—— 多朵并发会互相剪断`);
+  }
+});
+
+test('烟花音效：发射响 firework-fire、燃爆响 firework-boom（各一次）', () => {
+  // 用户 2026-12-06：「给烟花加上声音特效，发射的时候的声音：firework-fire.mp3，
+  // 爆炸音效：firework-boom.mp3」。
+  // ☠️ 失效形态是**静默**的：事件全对、粒子照旧、只有声音没接上（`playRequests`
+  // 里那个 id 恒为 0）。故本用例必须从真实入口（放方块 → 开启 → 逐帧推进）走一遍。
   const { game, world, registry } = makeFixture();
+  const played = [];
+  game.audioManager = {
+    play: (id, volume) => { played.push([id, volume]); return true; },
+  };
   const fw = registry.idOf(FIREWORK_BLOCK_NAME);
+  world.setBlock(6, 5, 5, fw, 0);
+  // ⚠️ 不能直接调 `game.fireworks.update` —— 音效接线在**装配层**（`_updateFireworks`），
+  //   绕过它就会变成「系统能播，但游戏里没人调它」这种假绿。
+  game.fireworks.turnOn(6, 5, 5);
+  game._updateFireworks(0, 0.016);
+  assertEqual(played.length, 1, '发射必须响一声');
+  assertEqual(played[0][0], 'firework-fire', '发射音必须是用户指定的 firework-fire');
+  // 飞到既定高度（rand 恒 0 → 高度下界 18；起飞格 y+1 ⇒ 实际飞 17 格）
+  const needMs = (FIREWORK.burstHeightMin - 1) / FIREWORK.ascentSpeed * 1000;
+  game._updateFireworks(needMs + 1, 0.016);
+  assertEqual(played.length, 2, '燃爆必须再响一声');
+  assertEqual(played[1][0], 'firework-boom', '燃爆音必须是用户指定的 firework-boom');
+  // 音量走唯一权威表，不是装配层字面量（否则调音量要改两处）
+  assertEqual(played[0][1], SOUND_VOLUMES['firework-fire'], '发射音音量必须取 SOUND_VOLUMES');
+  assertEqual(played[1][1], SOUND_VOLUMES['firework-boom'], '燃爆音音量必须取 SOUND_VOLUMES');
+});
+
+test('TNT 连锁：第二发 TNT 也开启它半径内的烟花方块', () => {
+  const { game, world, registry } = makeFixture();  const fw = registry.idOf(FIREWORK_BLOCK_NAME);
   const tnt = registry.idOf('tnt');
   world.setBlock(5, 5, 5, tnt);
   world.setBlock(6, 5, 5, tnt);        // 连锁 TNT

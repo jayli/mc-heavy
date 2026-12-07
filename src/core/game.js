@@ -31,7 +31,7 @@ import { WeatherState, RAIN } from '../render/weather.js';
 import { WeaponModelLoader } from '../render/weapon-model-loader.js';
 import { AudioManager } from '../render/audio-manager.js';
 // v2.64：音量表 / 飞龙吼叫间隔 / 死亡爆散配色的唯一权威在各自 config（红线 1：不在装配层写字面量）。
-import { SOUND_VOLUMES, DRAGON_SHOUT, ignisAttackSound, BOSS_HIT_SOUND, SOLDIER_HIT_SOUND, SOLDIER_FIRE_SOUND, SOLDIER_DEATH_SOUND, PLAYER_GUNSHOT_HURT_SOUND } from '../render/audio-config.js';
+import { SOUND_VOLUMES, DRAGON_SHOUT, ignisAttackSound, BOSS_HIT_SOUND, SOLDIER_HIT_SOUND, SOLDIER_FIRE_SOUND, SOLDIER_DEATH_SOUND, PLAYER_GUNSHOT_HURT_SOUND, FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND } from '../render/audio-config.js';
 import { ZOMBIE_MODEL_DEFS } from '../render/zombie-model.js';
 import { ViewWeapon } from '../render/view-weapon.js';
 import { ViewArm, loadPlayerSkinTexture } from '../render/view-arm.js';
@@ -1231,8 +1231,10 @@ export class Game {
       world: this.world,
       registry: this.registry,
       editor: this.editor,
+      /** 发射瞬间的一发（音效入口，见 `_onFireworkLaunch`）。 */
+      onLaunch: (x, y, z) => this._onFireworkLaunch(x, y, z),
       onTrail: (x, y, z, life) => this.fireworkRenderer.trail(x, y, z, life),
-      onBurst: (x, y, z, type, pair) => this.fireworkRenderer.burst(x, y, z, type, pair),
+      onBurst: (x, y, z, type, pair) => this._onFireworkBurst(x, y, z, type, pair),
     });
     this.fireworks.setPalette(FIREWORK_TYPES, FIREWORK_PAIRS);
 
@@ -1928,9 +1930,9 @@ export class Game {
         this.explodeTnt(tx, ty, tz);
       }
       this.minecarts.pendingTntDetonations.length = 0;
-      // 烟花方块：发射节拍 + 火箭升空 + 碰撞/到高爆炸。
+      // 烟花方块：发射节拍 + 火箭升空 + 碰撞/到高爆炸（含两个音效，见 `_updateFireworks`）。
       // ⚠️ **时间基准必须 performance.now()**（禁 Date.now() —— 相差约 17 亿毫秒）。
-      this.fireworks.update(nowMs, dt);
+      this._updateFireworks(nowMs, dt);
       // 光源跟随（mc-lite Game.js:537 口径）：玩家移动超 5 格（distSq > 25）才重新定位
       // 光源/target —— 阴影相机 ±30 覆盖 60 格直径，5 格滞后内几何仍全覆盖，省掉每帧
       // target.updateMatrixWorld 的开销。重定位后必须 request()：autoUpdate=false 下
@@ -4767,6 +4769,49 @@ export class Game {
    * 每帧调用：`playLoop` 同名已在播时只改音量（不重启），`stopLoop` 幂等 ——
    * 因此常态成本就是两次 Map 查询。
    */
+  /**
+   * 烟花方块：发射节拍 + 火箭升空 + 碰撞/到高爆炸 + **两个音效**。
+   *
+   * 用户 2026-12-06：「给烟花加上声音特效，发射的时候的声音：firework-fire.mp3，
+   * 爆炸音效：firework-boom.mp3」。
+   *
+   * ⚠️ **为什么音效接线留在装配层而不是 `FireworkSystem`**：该类是主线程装配件但也
+   *   拿不到 `AudioManager`（它构造时音频还没建完），而且音效是纯表现层关注点 ——
+   *   与焰魔起手音 / 士兵开火音同一分工（`core/` 层接，子系统只发意图）。
+   * ⚠️ **不得把发射音接在 `onTrail` 上**：尾迹要等火箭飞出 `trailSpacing` 格才第一次
+   *   被调，声音会比本体晚几帧（且延迟随帧率变）。`onLaunch` 就是为这一帧存在的。
+   * @param {number} nowMs `performance.now()` 基准 @param {number} dt 秒
+   */
+  _updateFireworks(nowMs, dt) {
+    this.fireworks?.update(nowMs, dt);
+  }
+
+  /**
+   * 烟花**发射**瞬间的音效（用户 2026-12-06：「发射的时候的声音：firework-fire.mp3」）。
+   *
+   * ⚠️ **不是空间音**：`AudioManager` 没有 `PannerNode`，所有音效都是全向同响。
+   *   烟花在远处炸时声音不会衰减 —— 这是与全仓其它音效一致的口径，不另开一条。
+   * ⚠️ **音量走 `SOUND_VOLUMES`**（红线 1）：调音量只改那张表，不动本文件。
+   * @param {number} x @param {number} y @param {number} z 发射格
+   */
+  _onFireworkLaunch(x, y, z) {
+    void x; void y; void z;   // 非空间音，坐标不入参（留给将来做衰减时接）
+    this.audioManager?.play(FIREWORK_LAUNCH_SOUND, SOUND_VOLUMES[FIREWORK_LAUNCH_SOUND]);
+  }
+
+  /**
+   * 烟花**燃爆**的粒子 + 音效（用户 2026-12-06：「爆炸音效：firework-boom.mp3」）。
+   *
+   * ⚠️ **粒子与音效在这里同一个入口**：拆成两个回调的形态是「将来加一种花型忘了接音」，
+   *   而燃放看起来完全正常。
+   * @param {number} x @param {number} y @param {number} z 爆心
+   * @param {string} type 花型 @param {readonly [number[], number[]]} pair 颜料对
+   */
+  _onFireworkBurst(x, y, z, type, pair) {
+    this.fireworkRenderer?.burst(x, y, z, type, pair);
+    this.audioManager?.play(FIREWORK_BURST_SOUND, SOUND_VOLUMES[FIREWORK_BURST_SOUND]);
+  }
+
   _syncRainSound() {
     const am = this.audioManager;
     if (!am) return;

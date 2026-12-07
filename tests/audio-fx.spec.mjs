@@ -434,6 +434,56 @@ test('雨天湿地：开雨天档后跑动换 running_wet，盖屋顶/关档后�
   expect(r.stillBack, '拆掉屋顶后谓词必须回到 true').toBe(true);
 });
 
+test('烟花：开启后发射响 firework-fire、燃爆响 firework-boom（真实帧循环驱动）', async ({ page }) => {
+  test.setTimeout(180_000);
+  await boot(page, '&weather=clear');
+  // 前置：两个音效都已解码（`preload` 是异步的；没解码时 `play()` 只涨计数不出声，
+  // 而本用例断言的正是「请求发生了」—— 不断言解码就拓不到「文件 404 但请求照涨」的静默失效）。
+  await page.waitForFunction(() => {
+    const am = window.__MC_GAME__.audioManager;
+    return am._buffers.has('firework-fire') && am._buffers.has('firework-boom');
+  }, null, { timeout: 30_000 });
+
+  const placed = await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    const p = g.player.physics.pos;
+    const bx = Math.floor(p.x) + 2, bz = Math.floor(p.z) + 2;
+    let by = 1;
+    for (let y = 94; y > 0; y--) { if (g.world.getBlockId(bx, y, bz) !== 0) { by = y + 1; break; } }
+    // 清上方 3 格：上方有实心方块时系统会「保留登记但不发射」（既有的挡雨口径）
+    for (let dy = 1; dy <= 3; dy++) g.editor.setBlock({ x: bx, y: by + dy, z: bz, id: 0 });
+    g.editor.setBlock({ x: bx, y: by, z: bz, id: g.registry.idOf('firework_block') });
+    const base = g.audioDebugState().playRequests;
+    const on = g.fireworks.toggle(bx, by, bz);
+    return { bx, by, bz, on, fire: base['firework-fire'] ?? 0, boom: base['firework-boom'] ?? 0 };
+  });
+  expect(placed.on, '前置：Ctrl+左键等价切换必须真的开启').toBe(true);
+
+  // ⚠️ **必须等真实帧循环**：直接调 `fireworks.update()` 会绕过装配层接线
+  // （即「系统能播，但游戏里没人调它」的假绿）。
+  // ☠️ **判据必须含 `live > 0`（有声）而不是只看计数**：计数在 buffer 缺失时也照涨
+  //（`play()` 先递增再返回 false）⇒ 只看计数拓不到「文件 404 / 声道上限为 0」的静默失效。
+  // ☠️ **而且必须在声音还在响的时候取样**：发射音只 1.02s，先等燃爆再回头读
+  // `live` 会拿到 0（实测假红）—— 故两路各自等「计数涨 ∧ live>0」。
+  await page.waitForFunction((b) => {
+    const g = window.__MC_GAME__;
+    return (g.audioDebugState().playRequests['firework-fire'] ?? 0) > b
+      && (g.audioManager.debugVoices()['firework-fire']?.live ?? 0) > 0;
+  }, placed.fire, { timeout: 30_000, polling: 100 });
+  // 燃爆要等火箭飞到随机高度（18~32 格 / 9 格每秒 ≈ 1.9~3.4s）
+  await page.waitForFunction((b) => {
+    const g = window.__MC_GAME__;
+    return (g.audioDebugState().playRequests['firework-boom'] ?? 0) > b
+      && (g.audioManager.debugVoices()['firework-boom']?.live ?? 0) > 0;
+  }, placed.boom, { timeout: 60_000, polling: 100 });
+
+  const r = await page.evaluate(() => ({
+    counts: window.__MC_GAME__.audioDebugState().playRequests,
+  }));
+  expect(r.counts['firework-fire'], '发射必须响过').toBeGreaterThan(0);
+  expect(r.counts['firework-boom'], '燃爆必须响过').toBeGreaterThan(0);
+});
+
 test('死亡：丧尸被击杀播 z_die + 绿色碎块爆散，打中但没死时两者都不出', async ({ page }) => {
   test.setTimeout(180_000);
   await boot(page, '&weather=clear');

@@ -20,6 +20,22 @@ import { CARBINE_AUDIO_EXT } from './carbine-audio-ext.js';
 import { FOOTSTEP_WATER_EXT } from './footstep-water-ext.js';
 
 /**
+ * 烟花方块的两个音效 id（用户 2026-12-06）。
+ *
+ * 用户原话：「给烟花加上声音特效，发射的时候的声音：firework-fire.mp3，
+ * 爆炸音效：firework-boom.mp3」。
+ *
+ * ⚠️ **必须定义在 `SOUND_IDS` 之前**：`SOUND_IDS` 展开时就读它们，
+ * 定义在后面会因 TDZ 抛 `ReferenceError`（模块加载即挂，不是“声音不出来”那么轻）。
+ * ⚠️ **两个 id 必须不同**：合成一个音的形态是「发射和爆炸同一个声」，而计数类判据全绿。
+ * ⚠️ **文件名带连字符**（`firework-fire.mp3`）—— 和其他音效的下划线命名不同，
+ * 这是用户提供的文件名，不得为了统一而改名（改了就是 404 被 `preload` 的 catch 吞成静默）。
+ */
+export const FIREWORK_LAUNCH_SOUND = 'firework-fire';
+/** 烟花燃爆音（见 `FIREWORK_LAUNCH_SOUND` 的注释）。 */
+export const FIREWORK_BURST_SOUND = 'firework-boom';
+
+/**
  * 预加载的效果音 id（与 `weapon-catalog` 的 sound 字段一致）。
  * M7 追加 `put` —— 放置成功的音效（mc-lite `src/assets/sound/put.mp3`）。
  * M8 追加 `explosion`（音量 0.4，出处 `PlayerInteraction.js:673`）与
@@ -70,8 +86,7 @@ import { FOOTSTEP_WATER_EXT } from './footstep-water-ext.js';
  * ⚠️ **循环类音效（rain / running_*）也在这份清单里**：`play()` 的语义（事件触发、播完即止）
  * 不变，循环走独立的 `playLoop()` / `stopLoop()`。与 BGM 分成两份清单的理由是**生命周期**，
  * 不是「能否循环」（BGM 是单槽 + 开关意图 + 跨手势对齐，循环效果音是事件驱动的短生命）。
- */
-export const SOUND_IDS = Object.freeze(['gun_load', 'gun_fire', 'mag7_fire', 'minigun_fire',
+ */export const SOUND_IDS = Object.freeze(['gun_load', 'gun_fire', 'mag7_fire', 'minigun_fire',
   'put', 'explosion', 'turret_gun_fire', 'delete', 'rain', 'running_land', 'running_wet',
   'z_die',
   // v2.64：Boss 战与击杀音效（.ogg，见 SOUND_EXT_OVERRIDES）
@@ -120,6 +135,11 @@ export const SOUND_IDS = Object.freeze(['gun_load', 'gun_fire', 'mag7_fire', 'mi
   // v3.36c：**士兵阵亡**听用户指定的 `carbine_kill.mp3`。
   // ⚠️ 该 id 已由下面 `...CARBINE_AUDIO_IDS`（烘焙产物）带进清单 ⇒ **不重复追加**
   //（重复项没有任何断言能抓到）。选文件靠 `SOUND_EXT_OVERRIDES` 末尾把它覆盖成 `'mp3'`。
+  // 烟花方块的两个音效（用户 2026-12-06：「发射的时候的声音：firework-fire.mp3，
+  // 爆炸音效：firework-boom.mp3」）。文件由用户放入 `assets/sounds/`，**零烘焙、零转码**。
+  // ⚠️ 漏这一行 = `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出（静默无声）。
+  // 唯一权威见下面的 `FIREWORK_LAUNCH_SOUND` / `FIREWORK_BURST_SOUND`。
+  FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND,
   // v3.30 KV-9 卡宾枪与雨天音效（烘焙产物，配方来自 bj-shooting-game 的 Web Audio 合成器）。
   // ⚠️ **清单派生自 `CARBINE_AUDIO_IDS`**（红线 1）—— 手写 12 个 id 会在新增配方时漏改。
   ...CARBINE_AUDIO_IDS]);
@@ -252,6 +272,26 @@ export const SOUND_VOLUMES = Object.freeze({
    * ⚠️ 调音量只改这一个数，不动触发点（红线 1）。
    */
   carbine_kill: 0.11,
+  /**
+   * 烟花**发射**音（`firework-fire.mp3`）。
+   *
+   * ⚠️ **取值按实测响度算**（ffmpeg ebur128 / volumedetect）：
+   *   `firework-fire.mp3` **−28.3 LUFS** / 峰值 −5.1 dB / 长 1.02s；
+   *   同类的 `carbine_bullet.mp3` 是 **−28.0 LUFS** 而音量取 0.5
+   *   ⇒ 几乎同响，取 **0.5**。
+   * ☠️ **不能拄 `explosion`（0.4）当基准**：那个素材是 **−13.3 LUFS**，比本素材响 15 LU
+   *   —— 照 0.4 会给成几乎听不见的「嘶一声」。
+   */
+  [FIREWORK_LAUNCH_SOUND]: 0.5,
+  /**
+   * 烟花**燃爆**音（`firework-boom.mp3`）。
+   *
+   * ⚠️ **实测 −32.0 LUFS**（比发射音还轻 3.7 LU，峰值 −0.5 dB / 长 1.37s）
+   * ⇒ 基准取发射音的 0.5 再抬 3.7 LU：`0.5 × 10^(3.7/20) ≈ 0.76`，取 **0.75**。
+   * ☠️ 对两个素材取同一个数会让明显更轻的燃爆音听起来「没爆」——
+   *   而「是两声音」的计数类判据照样全绿。
+   */
+  [FIREWORK_BURST_SOUND]: 0.75,
 });
 
 /**
@@ -365,6 +405,21 @@ export const DEFAULT_SOUND_VOICES = 1;
 export const SOUND_VOICE_LIMITS = Object.freeze({
   // 士兵班组连射：同一素材必须能并发，否则后一发顶掉前一发（听感 = 滞后）
   carbine_bullet: 6,
+  /**
+   * 烟花发射 / 燃爆：**必须多声道**（用户 2026-12-06 加烟花音效时定的）。
+   *
+   * 并发是常态而不是极端情形：玩家能放很多烟花方块，而每朵的升空耗时 1.9~3.4s
+   *（随机高度 18~32）各不同 ⇒ 两朵的发射/燃爆必然有时叠在一起。
+   * 单声道（缺省 1）的语义是 `stop()` + 重播 ⇒ 后一声把前一声**剪断**，
+   * 听感上是「只听到最后一朵」。
+   *
+   * 取 **4** 的依据：`FIREWORK.intervalSec` = 2.5s，而发射音 1.02s / 燃爆音 1.37s
+   * ⇒ 单格自己的占空比只 0.55/1.37 ÷ 2.5 < 0.55；4 声道够盖住「三四朵相邻方块同时响」。
+   * 再大只是堆 source，听感不会更好（且远处的那几朵本就该被其它声盖住）。
+   * ⚠️ 满了的语义是**丢弃**（不排队、不补发、不打断）—— 与士兵开火同一口径。
+   */
+  [FIREWORK_LAUNCH_SOUND]: 4,
+  [FIREWORK_BURST_SOUND]: 4,
 });
 
 /**

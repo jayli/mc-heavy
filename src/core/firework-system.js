@@ -47,14 +47,20 @@ export class FireworkSystem {
    *        `life` = **整条尾迹共用的寿命**（由本类按火箭随机一次，渲染层不得再随机）。
    * @param {(x:number,y:number,z:number,type:string,pair:readonly [number[],number[]])=>void} deps.onBurst
    *        爆炸（渲染器据此生成花型）
+   * @param {(x:number,y:number,z:number)=>void} [deps.onLaunch]
+   *        **发射瞬间**的一发（粒子/音效的入口）。
+   *        ☠️ 为什么需要它：`onTrail` 要等火箭飞出去 `trailSpacing` 格才会第一次被调，
+   *        而发射音必须与「火箭离地」同帧。拿 `onTrail` 代发射事件的形态是
+   *        「声音比本体晚约 11ms 到几帧」，而这个延迟随帧率变化（也就会在卡帧时变成听觉上可辨的偏移）。
    * @param {() => number} [deps.rand] 随机源（测试注入；生产用 Math.random）
    */
-  constructor({ world, registry, editor, onTrail, onBurst, rand = Math.random }) {
+  constructor({ world, registry, editor, onTrail, onBurst, onLaunch, rand = Math.random }) {
     this.world = world;
     this.registry = registry;
     this.editor = editor;
     this.onTrail = onTrail ?? (() => {});
     this.onBurst = onBurst ?? (() => {});
+    this.onLaunch = onLaunch ?? (() => {});
     this._rand = rand;
 
     /**
@@ -202,6 +208,9 @@ export class FireworkSystem {
         trailLife: pickTrailLife(this._rand),
       });
       this._launched++;
+      // 发射瞬间的回调（音效入口）—— 必须在写「升空中」标记之前/之后都可，
+      // 但必须在 `_launched++` 之后，与计数口径一致。
+      this.onLaunch(x, y + 1, z);
       // ☠️ **发射时写 `Infinity`（升空中），不是写发射时刻**：写时刻就等于把间隔
       //   从「火箭离地」起算（用户 2026-12-06 明确推翻了这个口径）；不写又会让
       //   `-Infinity` 的格每帧都满足间隔 ⇒ 每帧发一发。计时起点只由 ② 的燃爆分支写。
