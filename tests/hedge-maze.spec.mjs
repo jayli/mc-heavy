@@ -282,7 +282,10 @@ test('树篱迷宫：「迷宫」按钮在祭坛右侧，瞬移后玩家站在�
   expect(layout.immediatelyAfter, '迷宫必须紧跟祭坛之后（DOM 顺序）').toBe(true);
   expect(layout.belowFirstRow, '第二排必须在第一排下方').toBe(true);
   expect(layout.firstRowCount, '第一排固定 9 个（第 10 个会折行）').toBe(9);
-  expect(layout.secondRowCount, '第二排 4 个：山地 + 妖巢 + 祭坛 + 迷宫').toBe(4);
+  // ⚠️ 2026-12-06 由 4 改为 5：用户要求新增「恶地」按钮放在迷宫右侧。
+  //    这是「加按钮」的直接后果，不是阈值放宽 —— 但**折行/滚动两条断言一字未改**，
+  //    它们才是布局是否被撑破的真判据。
+  expect(layout.secondRowCount, '第二排 5 个：山地 + 妖巢 + 祭坛 + 迷宫 + 恶地').toBe(5);
   expect(layout.rects, '文案单行不折行').toBe(1);
   expect(layout.modalScrollable, '面板不得出现纵向滚动').toBe(false);
 

@@ -187,7 +187,9 @@ test('神秘祭坛：「祭坛」按钮在妖巢右侧，瞬移后玩家站在�
   expect(layout.belowFirstRow, '第二排必须在第一排下方').toBe(true);
   expect(layout.firstRowCount, '第一排固定 9 个（第 10 个会折行）').toBe(9);
   // ⚠️ 树篱迷宫（2026-12-03）：第二排加「迷宫」⇒ 3 → 4（祭坛仍在妖巢右侧，本判据不变）
-  expect(layout.secondRowCount, '第二排 4 个：山地 + 妖巢 + 祭坛 + 迷宫').toBe(4);
+  // ⚠️ 沙漠恶地（2026-12-06）：用户要求加「恶地」在迷宫右侧 ⇒ 4 → 5
+  //    （加按钮的直接后果，不是阈值放宽；折行 / 滚动两条断言一字未改）
+  expect(layout.secondRowCount, '第二排 5 个：山地 + 妖巢 + 祭坛 + 迷宫 + 恶地').toBe(5);
   expect(layout.rects, '文案单行不折行').toBe(1);
   expect(layout.modalScrollable, '面板不得出现纵向滚动').toBe(false);
 

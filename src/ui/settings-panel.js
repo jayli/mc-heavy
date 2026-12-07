@@ -259,6 +259,10 @@ export const TELEPORT_MYSTICAL_LABEL = '祭坛';
  *  ☠️ **用户 2026-12-03：「祭坛右侧」** ⇒ 在 `_rowTeleport2` 里紧跟祭坛之后。
  *  文案取 2 字（同第二排既有口径）。 */
 export const TELEPORT_HEDGE_MAZE_LABEL = '迷宫';
+/** 「恶地」= **沙漠恶地高山**（Badlands Mesas，City 北方第一块沙漠的平顶陡崖台地，2026-12-06）。
+ *  ☠️ **用户 2026-12-06：「按钮就叫恶地，放在迷宫按钮右侧」** ⇒ 在 `_rowTeleport2` 里紧跟迷宫之后。
+ *  文案取 2 字（同第二排既有口径）。 */
+export const TELEPORT_DESERT_MESA_LABEL = '恶地';
 
 /**
  * v3.30：「雨天光影」行的标题与两个档位文案（用户 2026-11-22 需求）。
@@ -1399,6 +1403,11 @@ export class SettingsPanel {
     mk2(TELEPORT_HEDGE_MAZE_LABEL, 'btn-teleport-hedge-maze', () => {
       this._teleportThenAutoClose(this.game.teleportToHedgeMaze());
     });
+    // 沙漠恶地高山（Badlands Mesas，2026-12-06）—— 用户裁定「按钮就叫恶地，放在迷宫按钮右侧」。
+    // 落点 = 占地**南缘**外 6 格、沿南缘扫到第一个干燥点（唯一权威 `desertMesaTeleportPoint`）。
+    mk2(TELEPORT_DESERT_MESA_LABEL, 'btn-teleport-desert-mesa', () => {
+      this._teleportThenAutoClose(this.game.teleportToDesertMesa());
+    });
     return row;
   }
 
@@ -1459,6 +1468,7 @@ export class SettingsPanel {
         case 'wilden-den': return `已瞬移到妖巢：${r.x}, ${r.y}, ${r.z}`;
         case 'mystical-site': return `已瞬移到祭坛：${r.x}, ${r.y}, ${r.z}`;
         case 'hedge-maze': return `已瞬移到迷宫：${r.x}, ${r.y}, ${r.z}`;
+        case 'desert-mesa': return `已瞬移到恶地：${r.x}, ${r.y}, ${r.z}`;
         case 'mountain': return `已瞬移到山地：${r.x}, ${r.y}, ${r.z}`;
         case 'lake': return `已瞬移到浅水高台：${r.x}, ${r.y}, ${r.z}`;
         // 未打 kind 的返回值（将来新增入口忘了打）也不得静默变成空提示
@@ -1475,6 +1485,7 @@ export class SettingsPanel {
       case 'no-jungle-fortress': return '这个世界里没有生成丛林要塞';
       case 'no-mystical-site': return '这个世界里没有生成祭坛';
       case 'no-hedge-maze': return '这个世界里没有生成迷宫';
+      case 'no-desert-mesa': return '这个世界里没有生成恶地';
       case 'no-mountain': return '这个世界里没有山地';
       case 'no-lake': return '这个世界里没有生成浅水高台';
       default: return '操作失败';

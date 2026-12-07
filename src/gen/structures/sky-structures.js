@@ -104,21 +104,32 @@ export function computeSkyCandidates(regionX, regionZ, seed) {
 /**
  * Y=55 噪声单云层（mc-lite TerrainGen.shouldGenerateCloud：noise(x,z,0.03) > 1.2）。
  * 无条件写目标格，岛后写覆盖。
+ *
+ * @param {(wx:number, wz:number)=>boolean} [skipAt] 可选门控：返回 true 的列**不写云**
+ *   （沙漠恶地高山让路 —— 山优先、云让路；用户 2026-12-06 裁定）。
+ *   缺省 `undefined` 时行为逐位不变。
  */
-export function writeSingleCloudLayer(column, seed, registry) {
+export function writeSingleCloudLayer(column, seed, registry, skipAt) {
   const setBlock = makeColumnSetter(column, registry);
   for (let lx = 0; lx < 16; lx++) {
     for (let lz = 0; lz < 16; lz++) {
       const wx = column.cx * 16 + lx, wz = column.cz * 16 + lz;
+      if (skipAt && skipAt(wx, wz)) continue;
       if (noise(wx, wz, seed, 0.03) > 1.2) setBlock(wx, SINGLE_CLOUD_Y, wz, 'cloud');
     }
   }
 }
 
-/** 云层统一入口：Y=55 单云层 + Y=35 连通云簇（均在空岛之前写，岛后写覆盖）。 */
-export function writeClouds(column, skyCandidates, seed, registry) {
-  writeSingleCloudLayer(column, seed, registry);
-  writeCloudClusters(column, skyCandidates, seed, registry);
+/**
+ * 云层统一入口：Y=55 单云层 + Y=35 连通云簇（均在空岛之前写，岛后写覆盖）。
+ *
+ * ⚠️ **`skipAt` 必须一直传到两个写云函数**（`writeSingleCloudLayer` 与 `writeCloudClusters`）：
+ * 本函数是转发层，**只改最外层签名传不下去**（计划 Task 5 已实测确认链路）。
+ * ⚠️ **不改云的生成规则本身**（噪声判据一字不动）。
+ */
+export function writeClouds(column, skyCandidates, seed, registry, skipAt) {
+  writeSingleCloudLayer(column, seed, registry, skipAt);
+  writeCloudClusters(column, skyCandidates, seed, registry, skipAt);
 }
 
 /**
@@ -151,9 +162,11 @@ export function computeClusterCells(startX, startZ, size, seed) {
 /**
  * Y=35 连通云簇（30..50 块）。每列完整重建簇形状，裁剪由 setBlock 承担，
  * 跨 column 逐格一致（无运行期补刷）。
+ *
  * @param {Array<{skyIslands: Int32Array, cloudClusters: Int32Array}>} skyCandidates
+ * @param {(wx:number, wz:number)=>boolean} [skipAt] 可选门控（见 `writeSingleCloudLayer`）
  */
-export function writeCloudClusters(column, skyCandidates, seed, registry) {
+export function writeCloudClusters(column, skyCandidates, seed, registry, skipAt) {
   const setBlock = makeColumnSetter(column, registry);
   const minX = column.cx * 16, maxX = minX + 15;
   const minZ = column.cz * 16, maxZ = minZ + 15;
@@ -164,6 +177,7 @@ export function writeCloudClusters(column, skyCandidates, seed, registry) {
       if (startX + size < minX || startX - size > maxX ||
           startZ + size < minZ || startZ - size > maxZ) continue;
       for (const [x, z] of computeClusterCells(startX, startZ, size, seed)) {
+        if (skipAt && skipAt(x, z)) continue;
         setBlock(x, CLOUD_CLUSTER_Y, z, 'cloud');
       }
     }
@@ -256,9 +270,12 @@ export function writeSkyTrees(column, skyCandidates, seed, registry) {
  * column 空中结构注入（固定层序：云层先、空岛次之、天空树最后）。
  * @param {import('../../voxel/chunk-column.js').ChunkColumn} column
  * @param {Array<{skyIslands: Int32Array, cloudClusters: Int32Array}>} skyCandidates
+ * @param {(wx:number, wz:number)=>boolean} [skipAt] 可选门控：返回 true 的列**不写云**
+ *   （沙漠恶地高山让路）。⚠️ **只作用于云，不作用于空岛/天空树** ——
+ *   空岛已在 layout 层压制（`suppressSkyIslands`），这里不再叠第二份判据。
  */
-export function applySkyStructures(column, skyCandidates, seed, registry) {
-  writeClouds(column, skyCandidates, seed, registry);
+export function applySkyStructures(column, skyCandidates, seed, registry, skipAt) {
+  writeClouds(column, skyCandidates, seed, registry, skipAt);
   writeIslands(column, skyCandidates, registry);
   writeSkyTrees(column, skyCandidates, seed, registry);
 }

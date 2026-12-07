@@ -36,6 +36,24 @@ export const FIREWORK_LAUNCH_SOUND = 'firework-fire';
 export const FIREWORK_BURST_SOUND = 'firework-boom';
 
 /**
+ * 徒手摸小动物的音效 id（用户 2026-12-07）。
+ *
+ * 用户原话：「玩家徒手推动物的时候，增加一个音效：touch.mp3」。
+ * 素材由用户放入 `assets/sounds/touch.mp3`（0.398s / 44.1kHz 立体声），**零烘焙、零转码**。
+ *
+ * ## 触发口径（用户 2026-12-07 在 `ask_user_question` 里选定「摸到就响」）
+ *
+ * 只要射线命中动物就播一声 —— **包括动物贴死墙、被二分回退推到走不动的那次**。
+ * 另一读法「只有真的推动才响」被否掉的理由：动物挤在角落/贴墙时按左键会完全无声，
+ * 而玩家只能靠 200ms 红闪确认「这一下摸到了」（`PASSIVE.flashMs`）。
+ *
+ * ⚠️ **唯一的消费点是 `Game.touchPassive()`**（`src/core/game.js`）。
+ * ⚠️ **必须进 `SOUND_IDS`**：漏了 ⇒ `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出
+ * （静默无声，而页面照常能玩）。
+ */
+export const PASSIVE_TOUCH_SOUND = 'touch';
+
+/**
  * 预加载的效果音 id（与 `weapon-catalog` 的 sound 字段一致）。
  * M7 追加 `put` —— 放置成功的音效（mc-lite `src/assets/sound/put.mp3`）。
  * M8 追加 `explosion`（音量 0.4，出处 `PlayerInteraction.js:673`）与
@@ -140,6 +158,11 @@ export const FIREWORK_BURST_SOUND = 'firework-boom';
   // ⚠️ 漏这一行 = `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出（静默无声）。
   // 唯一权威见下面的 `FIREWORK_LAUNCH_SOUND` / `FIREWORK_BURST_SOUND`。
   FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND,
+  // 徒手摸小动物（用户 2026-12-07：「玩家徒手推动物的时候，增加一个音效：touch.mp3」）。
+  // 文件由用户放入 `assets/sounds/`，**零烘焙、零转码**。
+  // ⚠️ 漏这一行 = `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出（静默无声）。
+  // 唯一权威见上面的 `PASSIVE_TOUCH_SOUND`。
+  PASSIVE_TOUCH_SOUND,
   // v3.30 KV-9 卡宾枪与雨天音效（烘焙产物，配方来自 bj-shooting-game 的 Web Audio 合成器）。
   // ⚠️ **清单派生自 `CARBINE_AUDIO_IDS`**（红线 1）—— 手写 12 个 id 会在新增配方时漏改。
   ...CARBINE_AUDIO_IDS]);
@@ -292,6 +315,18 @@ export const SOUND_VOLUMES = Object.freeze({
    *   而「是两声音」的计数类判据照样全绿。
    */
   [FIREWORK_BURST_SOUND]: 0.75,
+  /**
+   * 徒手摸小动物的音效（`touch.mp3`）。
+   *
+   * ⚠️ **取值按实测响度对齐**（ffmpeg volumedetect / astats）：
+   *   `touch.mp3` 均值 **−21.9 dB** / 峰值 **−4.5 dB** / 长 **0.398s**；
+   *   同为「短交互反馈」的 `put.mp3` 是均值 **−24.5 dB** 而音量取 **0.6**
+   *   ⇒ touch 比 put 响约 2.6 dB，按响度差回收：`0.6 × 10^(−2.6/20) ≈ 0.445`，取 **0.45**。
+   * ☠️ **不能照 `explosion`(0.4) / `delete`(0.6) 直接抄**：`delete` 的素材均值是
+   *   **−33.0 dB**（比 touch 轻 11 dB），抄它的 0.6 会让摸一下变成「拍桌子」。
+   * ⚠️ 调音量只改这一个数，不动触发点（红线 1）。
+   */
+  [PASSIVE_TOUCH_SOUND]: 0.45,
 });
 
 /**

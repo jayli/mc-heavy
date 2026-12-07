@@ -26,6 +26,7 @@ import { EntityManager } from '../entities/entity-manager.js';
 import { PASSIVE } from '../entities/passive/passive-config.js';
 import { passiveDefinition, PassiveService } from '../entities/passive/passive-system.js';
 import { probeDefinition } from '../entities/entity-types.js';
+import { PASSIVE_TOUCH_SOUND, SOUND_VOLUMES } from '../render/audio-config.js';
 
 const EYE_HEIGHT = 1.62;
 
@@ -267,5 +268,113 @@ test('摸小动物: 未注入 passives（fixture）⇒ digBlock 行为与改动�
   player.digBlock({});
   assertEqual(editor.calls.length, calls0 + 1, '照常挖块一次');
   assertEqual(world.getBlockId(cell[0], cell[1], cell[2]), 0, '命中的方块被挖掉');
+  player.dispose();
+});
+
+// ---------------------------------------------------------------- 摸的音效（2026-12-07）
+
+/**
+ * 记录 `play(id, volume)` 调用的 fake AudioManager。
+ * ⚠️ 只实现 `play` —— `touchPassive` 只调它（多写一份会让「漏调的别的方法」静默逃过）。
+ */
+function makeAudioSpy() {
+  const plays = [];
+  return { plays, play: (id, volume) => { plays.push({ id, volume }); return true; } };
+}
+
+test('摸小动物音效: 推开成功 ⇒ 播一声 touch，音量取 SOUND_VOLUMES', () => {
+  // 用户 2026-12-07：「玩家徒手推动物的时候，增加一个音效：touch.mp3」。
+  // ☠️ 失效形态是**静默**的：位移/红闪/玩家体验全对，只是没声音。
+  // 故判据必须落在「播了哪个 id、什么音量」而不是「响了几个音」。
+  const f = makeFixture();
+  const { game, svc, player, floorY } = f;
+  const id = svc.spawn([8.5, floorY, 13.5], { species: 'pig' });
+  assertNotNull(id, '前提：动物须生成成功');
+  const spy = makeAudioSpy();
+  game.audioManager = spy;
+  player.physics.pos.x = 8.5; player.physics.pos.z = 8.5;
+  assertEqual(game.touchPassive(id), true, '开阔地必须推得动');
+  assertEqual(spy.plays.length, 1, '推开成功必须响一声');
+  assertEqual(spy.plays[0].id, PASSIVE_TOUCH_SOUND, '必须是 touch');
+  assertEqual(spy.plays[0].volume, SOUND_VOLUMES[PASSIVE_TOUCH_SOUND],
+    '音量必须取 SOUND_VOLUMES（装配层不得写字面量）');
+  player.dispose();
+});
+
+test('摸小动物音效: 贴墙推不动 ⇒ **仍要响**（用户选定的「摸到就响」口径）', () => {
+  // ☠️☠️ **本用例是触发口径的兵要点**：`passives.touch()` 对「贴死墙推不动」返回 false，
+  // 拿它的返回值做门控会把这一支静默成无声 —— 而那正是用户否掉的那个读法。
+  // 判据里的「推不动」必须由 **service 返回值** 确认，否则「仍要响」在推得动时也恒真。
+  const f = makeFixture();
+  const { game, svc, player, world, reg, floorY } = f;
+  // 四面围住 + 动物已贴死墙（x=8.549：+0.45 恰好抵到 x=9 那面墙）
+  const id = svc.spawn([8.549, floorY, 12.5], { species: 'pig' });
+  assertNotNull(id, '前提：动物须生成成功');
+  for (let y = floorY; y <= floorY + 1; y++) world.setBlock(9, y, 12, reg.idOf('stone'));
+  const spy = makeAudioSpy();
+  game.audioManager = spy;
+  // ☠️ **玩家必须站在动物的 −X 侧**：`touchPassive` 推的方向是「背离玩家」，
+  //    站在 −Z 侧会把方向改成 +Z 而墙在 +X ⇒ 推得动，本用例就拓不到那个分支
+  //    （注：返回 false 又是「推不动」不可达导致的）。
+  player.physics.pos.x = 7.5; player.physics.pos.z = 12.5;
+  const pushed = game.touchPassive(id);
+  assertEqual(pushed, false, '前提：贴死墙时 service 必须回 false（否则本用例拓的不是那个分支）');
+  assertEqual(spy.plays.length, 1, '推不动也必须响（红闪只 200ms，声音是唯一持续反馈）');
+  assertEqual(spy.plays[0].id, PASSIVE_TOUCH_SOUND);
+  player.dispose();
+});
+
+test('摸小动物音效: 未知 id / 非 passive / 方向退化 / 留尸期 ⇒ 不响（不猜）', () => {
+  // 四道早退都必须在**播之前**：先播再判会让「点了就响」而动物毫无反应。
+  // ☠️ 「留尸期」那条最易错：`passives.touch()` 对它是 st=null（连红闪都不置），
+  // 但如果不在这里判死，它仍会先响一声 —— 玩家会以为摸到了尸体。
+  const f = makeFixture();
+  const { game, svc, entities, player, floorY } = f;
+  const spy = makeAudioSpy();
+  game.audioManager = spy;
+  player.physics.pos.x = 8.5; player.physics.pos.z = 8.5;
+  // ① 未知 id
+  assertEqual(game.touchPassive('never'), false);
+  assertEqual(spy.plays.length, 0, '未知 id 不得出声');
+  // ② 非 passive 类型
+  entities.spawn({ id: 'p1', type: 'probe', state: { position: [8.5, floorY, 13.5] } });
+  assertEqual(game.touchPassive('p1'), false);
+  assertEqual(spy.plays.length, 0, '非 passive 类型不得出声');
+  // ③ 水平重合（方向退化）
+  const id = svc.spawn([8.5, floorY, 13.5], { species: 'pig' });
+  assertNotNull(id);
+  player.physics.pos.x = 8.5; player.physics.pos.z = 13.5;
+  assertEqual(game.touchPassive(id), false);
+  assertEqual(spy.plays.length, 0, '方向退化不得出声');
+  // ④ 留尸期：先弄死（为确定性直接改 state，不走伤害路径）
+  player.physics.pos.x = 8.5; player.physics.pos.z = 8.5;
+  const dead = svc.spawn([8.5, floorY, 20.5], { species: 'pig' });
+  assertNotNull(dead);
+  const e = entities.get(dead);
+  e.state = { ...e.state, dead: true, deadT: 0 };
+  assertEqual(game.touchPassive(dead), false, '留尸期不可摸');
+  assertEqual(spy.plays.length, 0, '尸体不得出声（那一支连红闪都不置）');
+  // ☠️ **防恒真**：活着的同一只必须先能响 —— 否则「尸体不响」在整条路径都失效时也绿
+  const alive = svc.spawn([8.5, floorY, 24.5], { species: 'pig' });
+  assertNotNull(alive);
+  assertEqual(game.touchPassive(alive), true, '前提：同样的位置活着的动物能摸到');
+  assertEqual(spy.plays.length, 1, '前提：活着那一次确实响了一声');
+  player.dispose();
+});
+
+test('摸小动物音效: 从 digBlock 主路径摸到也必须响（不是只在 API 里接）', () => {
+  // ⚠️ M7 教训：只测 API 的用例全绿却漏主路径接线。这里走真实入口。
+  const f = makeFixture();
+  const { game, svc, player, floorY } = f;
+  const id = svc.spawn([8.5, floorY, 13.5], { species: 'cow' });
+  assertNotNull(id, '前提：动物须生成成功');
+  const spy = makeAudioSpy();
+  game.audioManager = spy;
+  aimFrom(f, 8.5, 8.5, [0, 0.45 - EYE_HEIGHT, 5]);
+  assertEqual(player._raycastPassive()?.id ?? null, id, '前提：动物必须在视线上');
+  player.digBlock({});
+  assertEqual(spy.plays.length, 1, '主路径摸到必须响一声');
+  assertEqual(spy.plays[0].id, PASSIVE_TOUCH_SOUND);
+  assertTrue(svc.get(id).state.flashedUntil > 0, '前提：确实摸到了（置红闪）');
   player.dispose();
 });
