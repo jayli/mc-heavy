@@ -1,0 +1,687 @@
+// src/gen/structures/desert-mesa.js — 沙漠恶地高山（Badlands Mesas）
+//
+// 权威：docs/superpowers/specs/2026-11-17-desert-badlands-mesa-design.md §5.1 / §5.2 / §5.4 / §5.6 / §5.7
+//       docs/superpowers/plans/2026-11-17-desert-badlands-mesa.md Task 1 ~ Task 5
+// 来源：Tectonic (ModdingLegacy/Tectonic, MIT @ 34241bd) —— **只取语义，不复制代码或数据**。
+//       上游是 MC 1.18+ 的 3D 密度场数据包（`region/club.json` 的 badlands 分支），
+//       本模块取它的「平顶 + 陡崖 + 缓坡」三段观感语义，形状用整数常量重新定义
+//       （上游连续样条的固有斜率 10.5 值/coord 是上一次迁移失败的根因 B，
+//        见 `docs/superpowers/specs/2026-11-16-mesa-block-terrain-postmortem.md`）。
+//
+// ## 落点口径（用户 2026-12-06 裁定，取代 spec §5.2 的 region 级撒布）
+// 用户原话：「原来是随机生成，改为**只生成一处**，生成在 **City 北方第一块沙漠地块**上，
+//            和迷宫的地形错开即可。就生成这一处」
+// ⇒ `computeDesertMesaAnchor(seed)` 是 **seed 级**纯函数，全世界恰好一处（或 null）。
+// ⇒ 搜索窗 / 斑块连通分量 / 排序与 `hedge-maze.js` **完全同口径**（它也是 City 北方第一块沙漠），
+//    只是占地大得多（REACH=82 vs 迷宫半宽 26），且要求与迷宫净距 > REACH + 迷宫半宽 + MESA_MAZE_GAP。
+//
+// ## 为什么空岛是「压制」而其余是「避让」
+// 实测（16 seed × 全部斑块，`/tmp/mesa-probe/options2.mjs`）：
+//   · 全套避让（含空岛）⇒ 严格第一块斑块只有 **12/16** 有解；
+//   · **空岛改压制** ⇒ **16/16** 全部落在第一块斑块（用户口径要求）。
+// 空岛压制有仓库既有先例：`structure-layout.js` 的 `suppressSkyIslands`（大竞技场 / 废弃堡垒 /
+// 丛林要塞同手法，用户 2026-11-09 裁定「空岛给大竞技场让路」）。
+// 山在 apply 阶段 **2.3** 先写、空岛在阶段 **2.5** 后写 ⇒ 不压制会**打穿崖壁**
+// （顶面绝对 y 实测 40~45，空岛底 y ≥ 40）。
+// 其余（巨型金字塔 / 高台地带 / 浅水高台 / 大竞技场 / 废弃堡垒 / 围场 / 丛林要塞 / 妖巢 /
+// 祭坛 / 地标）**仍全部避让** —— 压制它们会让既有地标「召不出来」（spec §2 的反目标）。
+//
+// ## 为什么不动 `generateHeight`
+// 本仓既有的山（冰封山峰 / 巨型金字塔）从来不改高度场 —— 实测 seed 12345 冰封山窗口 121×121 里
+// 14.8% 的格实际地表 ≠ `generateHeight`、最大差 24 格。走同一手法（`apply.js` 体素覆写）
+// ⇒ 不动 `generateHeight` / TSL 水面遮罩 / 40 个高度消费方 / 任何既有冻结断言。
+//
+// Worker 同构：本文件不得 import three、不得自建 Worker、**不得 fetch**。
+
+import { getBiome, seededRandom } from '../noise.js';
+import { generateHeight } from '../terrain.js';
+import { nativeHeightOf } from '../native-biome.js';
+import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constants.js';
+import { blobNoise } from './tarn-terrain.js';
+import { getCityBoundsForSeed } from './city-layout.js';
+import { REGION_SIZE } from './region-config.js';
+import { computeHedgeMazeAnchor } from './hedge-maze.js';
+import { HEDGE_MAZE_LOCAL_MAX } from './hedge-maze-data.js';
+import { computeSkyCandidates } from './sky-structures.js';
+import { computeGiantPyramidAnchor, PYRAMID_HALF } from './giant-pyramid.js';
+import { computeBurningArenaAnchor, BURNING_ARENA_HALF } from './burning-arena.js';
+import {
+  computeRuinedCitadelAnchor, RUINED_CITADEL_HALF_X, RUINED_CITADEL_HALF_Z,
+} from './ruined-citadel.js';
+import { computeArenaAnchor, ARENA_HALF_X, ARENA_HALF_Z } from './arena.js';
+import {
+  computeJungleFortressAnchor, JUNGLE_FORTRESS_HALF_X, JUNGLE_FORTRESS_HALF_Z,
+} from './jungle-fortress.js';
+import { computeWildenDenAnchor, WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z } from './wilden-den.js';
+import { computeMysticalSiteAnchor, MYSTICAL_SITE_LOCAL_MAX } from './mystical-site.js';
+import { computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS } from './shallow-water-tarns.js';
+import { isTarnZone, computeTarnZone, TARN_ZONE_RADIUS } from './tarn-zone.js';
+import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
+import { getRegionSeededCenter } from './region-center.js';
+import { LANDMARK_OFFSET } from './region-config.js';
+import {
+  getSnowLandInfo, getFrozenMountainInfo, getFrozenMountainCenterInRegion,
+  getPlainLandInfo, getPlainLandCenterInRegion, isPlainLandValid,
+  getIslandInfo, getIslandCenterInRegion, isIslandValid,
+} from './landmarks.js';
+
+// ════════════════════════════════════════════════════════════════════════
+// 定稿常量（spec §5.1，全部实测标定）
+// ════════════════════════════════════════════════════════════════════════
+
+/** 顶面基准半径（格）。 */
+export const MESA_RTOP = 26;
+/** 台阶级数（含末级台面）。 */
+export const MESA_LEVELS = 12;
+/**
+ * 每级高（格）。
+ *
+ * ⚠️ **用户 2026-11-17 裁定 `riser = 3` 是真陡崖，明知爬不上去**（`MAX_STEP = 1.0` 可达顶面 0%）。
+ * 这是预期行为，测试里写成**正向断言**，不是当缺陷修。改动需重新裁定。
+ */
+export const MESA_RISER = 3;
+/** 每级踏面宽（格）。 */
+export const MESA_TREAD = 2;
+/** 外围缓坡宽（格）。 */
+export const MESA_SLOPE = 16;
+/** 轮廓抖动幅度（格）。 */
+export const MESA_WOBBLE = 6;
+
+/** 顶面相对自然地表的高度 = `LEVELS × RISER` = 36（派生，不写字面量）。 */
+export const MESA_HEIGHT = MESA_LEVELS * MESA_RISER;
+/**
+ * 降幅次数 = `LEVELS − 1` = 11。
+ *
+ * ☠️ **不是 12**：写成 `LEVELS × TREAD` 会让末级 `lift = H − 12×riser = 0`，
+ * 缓坡权重段恒乘 0 ⇒ **缓坡是死代码**（spec §10 B5 实测：带/不带缓坡 11 seed 逐格 0 差异），
+ * 山脚因此是 3 格直落。
+ */
+export const MESA_STAIR_STEPS = MESA_LEVELS - 1;
+/** 阶梯带总降幅 = `STAIR_STEPS × RISER` = 33（派生）。 */
+export const MESA_STAIR_DROP = MESA_STAIR_STEPS * MESA_RISER;
+/** 末级台面高 = `H − STAIR_DROP` = 3（= riser，与缓坡起点同值 ⇒ 连续）。 */
+export const MESA_TAIL = MESA_HEIGHT - MESA_STAIR_DROP;
+/** 阶梯带宽 = `STAIR_STEPS × TREAD` = 22（派生）。 */
+export const MESA_STAIR_W = MESA_STAIR_STEPS * MESA_TREAD;
+/** 顶半径上界 = `RTOP + WOBBLE × 3` = 44（派生；实测 rt 最大 37.37 < 它）。 */
+export const MESA_RTOP_MAX = MESA_RTOP + MESA_WOBBLE * 3;
+/** 阶梯带外缘上界 = `RTOP_MAX + STAIR_W` = 66（派生）。 */
+export const MESA_RIM = MESA_RTOP_MAX + MESA_STAIR_W;
+/**
+ * 含缓坡的占地半径上界 = `RIM + SLOPE` = 82（派生）。
+ *
+ * ⚠️ **不要为了「贴近真实占地」而调小**：实测逐格外缘 75.29，它同时是落点排除半径，
+ * 调小会把产率拉高（spec §5.1 实测 `REACH` 84→62 时单 seed 座数 34→72）。
+ * 82 > 75.29 且远小于 region 半宽 200 ⇒ 不越界。
+ */
+export const MESA_REACH = MESA_RIM + MESA_SLOPE;
+
+/**
+ * `blobNoise` 的采样尺度。
+ *
+ * ⚠️ **不要再调大**（spec §5.7 实测）：0.13 时对角 `maxΔlift` 从 3 涨到 5.5（轮廓变陡）；
+ * 0.06 时顶面边界直段反而变长。取 0.09 时顶面边界最长轴向直线段实测 21 格（用户已接受）。
+ */
+export const MESA_BLOB_SCALE = 0.09;
+
+/**
+ * 噪声 salt 基址。
+ *
+ * ⚠️ **程序化扫描确认 1048+ 空闲**（本轮重扫：现占用到 1047）。取 1050；`+3` 给轮廓噪声。
+ */
+export const MESA_SALT = 1050;
+
+/** 崖壁三色层理（零新增方块；贴图均值实测 stone 126 / cobblestone 125 / stone_diorite 189）。 */
+export const MESA_ROCK_BANDS = Object.freeze(['stone', 'cobblestone', 'stone_diorite']);
+
+/** 粗筛网格步长（格）—— 与 `hedge-maze.js` 同口径。 */
+export const MESA_SCAN_STEP = 8;
+
+/** 向北搜索的最远距离（格）。超过它就不生成（返回 null，不阻断 GEN）。 */
+export const MESA_MAX_GAP = 2400;
+
+/** 经度搜索半宽（相对 **City 中心 x**，与 `hedge-maze.js` 同口径）。 */
+export const MESA_SEARCH_HALF_X = 900;
+
+/**
+ * 「真实沙漠斑块」的最小粗筛格数。
+ *
+ * ☠️ **必须设阈值**：原始 4-邻连通分量里有大量 1~2 格碎片（8×8~16×16 沙地），
+ * 占地直径 164 的山放不进去。与 `hedge-maze.js` 同值 100。
+ */
+export const MESA_MIN_PATCH_CELLS = 100;
+
+/** `RIM` 圆盘的 DESERT 占比下限（spec §5.2 定稿）。 */
+export const MESA_PURITY = 0.85;
+/** 纯度采样方位数（spec §5.2：12 方位 × 5 环 = 60 采样）。 */
+export const MESA_PURITY_DIRS = 12;
+/** 纯度采样环数。 */
+export const MESA_PURITY_RINGS = 5;
+/** 干燥采样步长（`RIM` 圆盘内，spec §5.2）。 */
+export const MESA_DRY_STEP = 8;
+
+/**
+ * 与树篱迷宫的**额外**净距（格）。
+ *
+ * 净距判据 = 切比雪夫距离 `> MESA_REACH + HEDGE_MAZE_LOCAL_MAX + MESA_MAZE_GAP`。
+ * 取 8：占地外再留一圈余量，避免缓坡与迷宫的 sand 墩接在一起。
+ */
+export const MESA_MAZE_GAP = 8;
+
+/** 瞬移落点与占地**南缘**的水平净距（格）—— 与迷宫 / 妖巢 / 祭坛同口径。 */
+export const MESA_TELEPORT_GAP = 6;
+
+// ════════════════════════════════════════════════════════════════════════
+// Task 1：几何权威与形状纯函数
+// ════════════════════════════════════════════════════════════════════════
+
+/**
+ * 顶面半径 `rt(θ)`。
+ *
+ * ☠️ **采样点只依赖方位角 θ（单位方向 × `RTOP`），绝不依赖 `(lx, lz)`**（spec §5.1 约束 1）。
+ * 原公式写 `blobNoise(lx, lz, …)`，于是同一条射线上 `rt` 也在变
+ * ⇒ `⌊(d−rt)/tread⌋` 会**跳 2 级**。实测原公式：轴向 `maxΔlift = 6`、**39 处违例**；
+ * 改成 θ 采样后：`maxΔlift = 3.000`、**违例 0**（16 seed × 全窗逐格）。
+ *
+ * @param {number} seed @param {number} theta 方位角（`atan2(lz, lx)`）
+ * @returns {number} 该方位的顶面半径（实测全局 14.77 ~ 37.37，理论上界 < `MESA_RTOP_MAX`）
+ */
+export function mesaTopRadiusAt(seed, theta) {
+  const px = Math.cos(theta) * MESA_RTOP;
+  const pz = Math.sin(theta) * MESA_RTOP;
+  return MESA_RTOP
+    + MESA_WOBBLE * blobNoise(px, pz, seed + MESA_SALT + 3, MESA_BLOB_SCALE) * 0.5
+    + Math.sin(3 * theta + seed * 0.01) * MESA_WOBBLE * 0.3;
+}
+
+/**
+ * 相对自然地表的抬升（0..`MESA_HEIGHT`）。
+ *
+ * ```
+ * d ≥ REACH                  → 0            保守常量圆早退（剪枝，不是缓坡终点）
+ * d ≤ rt(θ)                  → H            顶面（平）
+ * rt < d < rt + STAIR_W      → H − (⌊(d−rt)/tread⌋ + 1)·riser   阶梯带
+ * rt + STAIR_W ≤ d < …+SLOPE → TAIL·(1 − (d−outer)/SLOPE)       缓坡
+ * d ≥ rt + STAIR_W + SLOPE   → 0
+ * ```
+ *
+ * ☠️ **缓坡的早退门必须用真实 `outer`（`rt + STAIR_W`），不能用常量 `REACH`**
+ * （spec §5.1 约束 3）：两者混用会算出**负 lift**（实测 `d=96.75` 处 lift = −3.121），
+ * 表现为山外一圈凹坑。函数入口的 `d >= REACH` 只是保守剪枝。
+ *
+ * @param {number} cx @param {number} cz 锚点世界坐标
+ * @param {number} seed
+ * @param {number} lx @param {number} lz 相对锚点的偏移
+ * @returns {number} 抬升量（恒 `>= 0`）
+ */
+export function mesaLiftAt(cx, cz, seed, lx, lz) {
+  const d = Math.hypot(lx, lz);
+  if (d >= MESA_REACH) return 0;
+  const rt = mesaTopRadiusAt(seed, Math.atan2(lz, lx));
+  if (d <= rt) return MESA_HEIGHT;
+  const outer = rt + MESA_STAIR_W;
+  if (d < outer) {
+    const lvl = Math.floor((d - rt) / MESA_TREAD);
+    return MESA_HEIGHT - (lvl + 1) * MESA_RISER;
+  }
+  if (d < outer + MESA_SLOPE) {
+    return MESA_TAIL * (1 - (d - outer) / MESA_SLOPE);
+  }
+  return 0;
+}
+
+/**
+ * 最终地表 y（自然高度 + 取整后的抬升）。
+ *
+ * ⚠️ 底数用 `generateHeight`（**不是** `nativeHeightOf`）：本仓既有地标整形的基准在
+ * `apply.js` 阶段 1 之后已与 `nativeHeightOf` 对齐，而落点判据（干燥 / purity）读的是
+ * `generateHeight` ⇒ 两者必须同源，否则「判据说干燥、实际是水」。
+ *
+ * @param {number} cx @param {number} cz @param {number} seed
+ * @param {number} wx @param {number} wz 世界坐标
+ * @returns {number} 该列地表的 y（方块所在的那一格）
+ */
+export function mesaSurfaceY(cx, cz, seed, wx, wz) {
+  return generateHeight(wx, wz, seed) + Math.round(mesaLiftAt(cx, cz, seed, wx - cx, wz - cz));
+}
+
+/**
+ * 该点落在阶梯带的第几级（`0` = 最高那级崖壁）；不在阶梯带返回 `-1`。
+ *
+ * ☠️ **不得用 `Math.floor((d − RTOP)/TREAD)` 这种常量 `RTOP` 写法**：
+ * `rt` 随方位角变化，用常量会让级序与真实 `lift` 漂移（配色层理与崖壁台阶错位）。
+ */
+export function mesaLevelAt(cx, cz, seed, lx, lz) {
+  const d = Math.hypot(lx, lz);
+  if (d >= MESA_REACH) return -1;
+  const rt = mesaTopRadiusAt(seed, Math.atan2(lz, lx));
+  if (d <= rt) return -1;
+  if (d >= rt + MESA_STAIR_W) return -1;
+  return Math.floor((d - rt) / MESA_TREAD);
+}
+
+/**
+ * 该点的**地表方块名**（配色唯一权威）。
+ *
+ * 分层规则（spec §5.4）：崖壁按级序 `lvl` 取 `MESA_ROCK_BANDS[lvl % 3]`
+ * ⇒ 11 级降幅 = 3 个完整三色循环 + 2 级，从崖底到崖顶呈水平条带
+ * （上游 terracotta 条带的语义等价物，零新增方块）。
+ * 顶面、末级台面与缓坡均为 `sand`。
+ */
+export function mesaSurfaceBlock(cx, cz, seed, lx, lz) {
+  const lvl = mesaLevelAt(cx, cz, seed, lx, lz);
+  if (lvl < 0) return 'sand';
+  return MESA_ROCK_BANDS[lvl % MESA_ROCK_BANDS.length];
+}
+
+/**
+ * 点是否落在任一恶地高山的占地内（**含缓坡**）。
+ *
+ * 唯一权威（红线 1）：`apply.js` 的撒布剔除、`pointContext` 植被让路、云让路都用这一份，
+ * 不得各自重写几何。
+ *
+ * ⚠️ **用真实 `rt + STAIR_W + SLOPE`，不是 `REACH` 常量圆** —— 与 `mesaSurfaceY` 同源。
+ * 写成常量圆会让「缓坡外那几格」被误判为占地内（撒布 / 植被被白白压掉）。
+ *
+ * @param {number} wx @param {number} wz
+ * @param {Array<{cx:number, cz:number}|null>|null} anchors 邻域 layouts 的 `desertMesa`
+ * @returns {boolean}
+ */
+export function inMesaFootprint(wx, wz, anchors) {
+  if (!anchors) return false;
+  for (const a of anchors) {
+    if (!a) continue;
+    const lx = wx - a.cx, lz = wz - a.cz;
+    const d = Math.hypot(lx, lz);
+    if (d >= MESA_REACH) continue;
+    const rt = mesaTopRadiusAt(a.seed ?? 0, Math.atan2(lz, lx));
+    if (d < rt + MESA_STAIR_W + MESA_SLOPE) return true;
+  }
+  return false;
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// Task 2：落点搜索（全局唯一一处）
+// ════════════════════════════════════════════════════════════════════════
+
+const anchorMemo = new Map();
+const ANCHOR_MEMO_MAX = 64;
+
+/** 清空锚点 memo（单测隔离用；生产代码不需要调用）。 */
+export function clearDesertMesaCache() {
+  anchorMemo.clear();
+}
+
+/**
+ * 顶面绝对 y 的**上界** = 顶半径上界圆盘内 `max(generateHeight) + MESA_HEIGHT`。
+ *
+ * ⚠️ **算法是载荷性的**（spec §5.6）：
+ *   · 用「圆心自然高 + H + 8」这种拍出来的上界 ⇒ **过保守**，会白白拒掉合法落点；
+ *   · 用圆心单点 ⇒ **漏判空岛**。
+ * 用圆盘内最大值 ⇒ 精确且便宜（只扫自然高，不算 `blobNoise`）。
+ * 步长 3 扫圆盘（与 `giant-pyramid` 的 `FOOTPRINT_STEP` 同手法）。
+ */
+export function mesaTopYBound(cx, cz, seed) {
+  let mx = -Infinity;
+  for (let dz = -MESA_RTOP_MAX; dz <= MESA_RTOP_MAX; dz += 3) {
+    for (let dx = -MESA_RTOP_MAX; dx <= MESA_RTOP_MAX; dx += 3) {
+      if (dx * dx + dz * dz > MESA_RTOP_MAX * MESA_RTOP_MAX) continue;
+      const h = generateHeight(cx + dx, cz + dz, seed);
+      if (h > mx) mx = h;
+    }
+  }
+  return mx + MESA_HEIGHT;
+}
+
+/** 占地圆是否与 City AABB 相交（spec §5.2：不套迷宫的 32 格过渡带）。 */
+function hitsCity(wx, wz, city) {
+  const dx = Math.max(city.minX - wx, 0, wx - city.maxX);
+  const dz = Math.max(city.minZ - wz, 0, wz - city.maxZ);
+  return Math.hypot(dx, dz) <= MESA_REACH;
+}
+
+/**
+ * 一个候选点被哪些既有内容挡掉（返回**全部**原因，供单测逐类断言）。
+ *
+ * ☠️ **空岛刻意不在这里** —— 它走「压制」（见文件头）：实测全避让时严格第一块斑块只有
+ * 12/16 有解，压制空岛后 16/16。压制由 `structure-layout.js` 的 `suppressSkyIslands` 同手法实现。
+ *
+ * @returns {Set<string>} 原因集合；空集 = 合法
+ */
+function blockersAt(wx, wz, seed, ctx) {
+  const out = new Set();
+  const { city, hm } = ctx;
+  if (hitsCity(wx, wz, city)) out.add('city');
+  // ☠️ **方向是城北**：迷宫在 City 北侧，山也在城北 ⇒ 用切比雪夫距离判「错开」。
+  //   抄成别的方向会让**每个**候选都被拒 ⇒ 所有 seed 返回 null（结构永不生成，且无报错）。
+  if (hm && Math.max(Math.abs(wx - hm.wx), Math.abs(wz - hm.wz))
+      <= MESA_REACH + HEDGE_MAZE_LOCAL_MAX + MESA_MAZE_GAP) out.add('hedgeMaze');
+  const { shallow, arena, burning, citadel, jungle, wd, ms } = ctx;
+  if (shallow && Math.hypot(shallow.wx - wx, shallow.wz - wz)
+      <= SHALLOW_TARN_OUTER_RADIUS + MESA_REACH) out.add('shallowTarn');
+  if (arena && Math.abs(arena.wx - wx) <= ARENA_HALF_X + MESA_REACH
+      && Math.abs(arena.wz - wz) <= ARENA_HALF_Z + MESA_REACH) out.add('arena');
+  if (burning && Math.abs(burning.wx - wx) <= BURNING_ARENA_HALF + MESA_REACH
+      && Math.abs(burning.wz - wz) <= BURNING_ARENA_HALF + MESA_REACH) out.add('burningArena');
+  if (citadel && Math.abs(citadel.wx - wx) <= RUINED_CITADEL_HALF_X + MESA_REACH
+      && Math.abs(citadel.wz - wz) <= RUINED_CITADEL_HALF_Z + MESA_REACH) out.add('ruinedCitadel');
+  if (jungle && Math.abs(jungle.wx - wx) <= JUNGLE_FORTRESS_HALF_X + MESA_REACH
+      && Math.abs(jungle.wz - wz) <= JUNGLE_FORTRESS_HALF_Z + MESA_REACH) out.add('jungleFortress');
+  if (wd && Math.abs(wd.wx - wx) <= WILDEN_DEN_HALF_X + MESA_REACH
+      && Math.abs(wd.wz - wz) <= WILDEN_DEN_HALF_Z + MESA_REACH) out.add('wildenDen');
+  if (ms && Math.abs(ms.wx - wx) <= MYSTICAL_SITE_LOCAL_MAX + MESA_REACH
+      && Math.abs(ms.wz - wz) <= MYSTICAL_SITE_LOCAL_MAX + MESA_REACH) out.add('mysticalSite');
+
+  // region 级内容：扫占地触及的全部 region（最多 2×2）
+  const rx0 = Math.floor((wx - MESA_REACH) / REGION_SIZE), rx1 = Math.floor((wx + MESA_REACH) / REGION_SIZE);
+  const rz0 = Math.floor((wz - MESA_REACH) / REGION_SIZE), rz1 = Math.floor((wz + MESA_REACH) / REGION_SIZE);
+  for (let rx = rx0; rx <= rx1; rx++) {
+    for (let rz = rz0; rz <= rz1; rz++) {
+      const gp = computeGiantPyramidAnchor(rx, rz, seed);
+      if (gp && Math.max(Math.abs(gp.wx - wx), Math.abs(gp.wz - wz)) <= PYRAMID_HALF + MESA_REACH) {
+        out.add('giantPyramid');
+      }
+      if (isTarnZone(rx, rz, seed)) {
+        const t = computeTarnZone(rx, rz, seed);
+        if (t && Math.abs(t.cx - wx) <= TARN_ZONE_RADIUS + MESA_REACH
+            && Math.abs(t.cz - wz) <= TARN_ZONE_RADIUS + MESA_REACH) out.add('tarn');
+      }
+      if (isEnclaveZone(rx, rz, seed)) {
+        const z = computeEnclaveZone(seed);
+        if (z && Math.hypot(z.cx - wx, z.cz - wz) <= z.radius + MESA_REACH) out.add('enclave');
+      }
+      // 阶段 1 地形整形类地标（雪原 / 冰封山 / 平地 / 海岛）——
+      // ☠️ **不能 import `structure-layout.js`**（它 import 本文件 ⇒ 循环依赖）。
+      //    改用与它同源的纯几何重建（`getRegionSeededCenter` + `LANDMARK_OFFSET`），
+      //    再交给 `landmarks.js` 的真实 `get*Info` 判 zone（红线 1：不自写 zone 判据）。
+      //    与 `hedge-maze.js` 的 `terraformBlockerAt` 同一手法。
+      const c = getRegionSeededCenter(rx, rz, seed);
+      const snow = {
+        cx: c.centerX + LANDMARK_OFFSET.SNOW_LAND_X, cz: c.centerZ + LANDMARK_OFFSET.SNOW_LAND_Z,
+      };
+      const fm = getFrozenMountainCenterInRegion(rx, rz, seed);
+      const pl = getPlainLandCenterInRegion(rx, rz, seed);
+      const plainLand = isPlainLandValid(pl.cx, pl.cz, seed) ? pl : null;
+      const ic = getIslandCenterInRegion(rx, rz, seed);
+      const island = isIslandValid(ic.islandCx, ic.islandCz, seed)
+        ? { cx: ic.islandCx, cz: ic.islandCz } : null;
+      for (const [dx, dz] of [[0, 0],
+        [-MESA_REACH, -MESA_REACH], [MESA_REACH, -MESA_REACH],
+        [-MESA_REACH, MESA_REACH], [MESA_REACH, MESA_REACH]]) {
+        const px = wx + dx, pz = wz + dz;
+        if (getSnowLandInfo(px, pz, snow, seed)) out.add('snowLand');
+        if (getFrozenMountainInfo(px, pz, fm, seed)) out.add('frozenMountain');
+        if (plainLand && getPlainLandInfo(px, pz, plainLand)) out.add('plainLand');
+        if (island && getIslandInfo(px, pz, island, seed)) out.add('island');
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * 沙漠纯度 + 干燥判据（spec §5.2 原样）。
+ *
+ * ☠️ **不能用「整个 `REACH` 圆盘逐格全 DESERT」**：实测那会单项挡掉 2668 个候选，
+ * 把严格第一块斑块的有解率打到 5/16。purity 0.85 + `RIM` 圆盘干燥是标定口径。
+ */
+function purityAndDryOk(wx, wz, seed) {
+  let n = 0, ok = 0;
+  for (let ring = 1; ring <= MESA_PURITY_RINGS; ring++) {
+    const r = (MESA_RIM * ring) / MESA_PURITY_RINGS;
+    for (let d = 0; d < MESA_PURITY_DIRS; d++) {
+      const ang = (d / MESA_PURITY_DIRS) * Math.PI * 2;
+      n++;
+      if (getBiome(Math.round(wx + Math.cos(ang) * r), Math.round(wz + Math.sin(ang) * r), seed) === 'DESERT') ok++;
+    }
+  }
+  if (ok / n < MESA_PURITY) return false;
+  for (let dz = -MESA_RIM; dz <= MESA_RIM; dz += MESA_DRY_STEP) {
+    for (let dx = -MESA_RIM; dx <= MESA_RIM; dx += MESA_DRY_STEP) {
+      if (dx * dx + dz * dz > MESA_RIM * MESA_RIM) continue;
+      if (generateHeight(wx + dx, wz + dz, seed) <= SEA_Y) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * 沙漠恶地高山的落点（**每个 seed 恰好一处**，或 null）。
+ *
+ * ## 判据
+ *   ① 搜索窗与 `hedge-maze.js` 完全同口径（City 北界起向北 `MESA_MAX_GAP`，经度 `cityCx ± 900`）；
+ *   ② 粗筛（步长 8）取 DESERT ∧ 干燥格，做 4-邻连通分量，只留 **≥ 100 粗筛格** 的真实斑块；
+ *   ③ 斑块排序：**最南缘降序（最靠城）→ `|x − cityCx|` 升序 → x 升序** ⇒ 「北方第一块沙漠」；
+ *   ④ **只试第一块斑块**（用户 2026-12-06：「就生成这一处」）；
+ *   ⑤ 斑块内候选按「最南优先 → x 升序」，逐个过：全套避让（`blockersAt`）→ purity 0.85 + 干燥；
+ *   ⑥ 命中即停。
+ *
+ * ⚠️ **确定性**：tie 用坐标字典序 ⇒ 跨机 / 跨 Worker 结果恒一致（红线 2）。
+ * ⚠️ **不叠概率抽签**：产率由「全世界唯一一处」达成 —— 常量注释必须写清，
+ *    否则将来有人「补上抽签」会让山几乎消失。
+ *
+ * @param {number} seed
+ * @returns {{cx:number, cz:number, topY:number, seed:number}|null}
+ */
+export function computeDesertMesaAnchor(seed) {
+  if (anchorMemo.has(seed)) return anchorMemo.get(seed);
+  const stash = (v) => {
+    if (anchorMemo.size >= ANCHOR_MEMO_MAX) anchorMemo.delete(anchorMemo.keys().next().value);
+    anchorMemo.set(seed, v);
+    return v;
+  };
+
+  const city = getCityBoundsForSeed(seed);
+  const cityCx = Math.round((city.minX + city.maxX) / 2);
+  const hm = computeHedgeMazeAnchor(seed);
+  const ctx = {
+    city, hm,
+    shallow: computeShallowTarnAnchor(seed), arena: computeArenaAnchor(seed),
+    burning: computeBurningArenaAnchor(seed), citadel: computeRuinedCitadelAnchor(seed),
+    jungle: computeJungleFortressAnchor(seed), wd: computeWildenDenAnchor(seed),
+    ms: computeMysticalSiteAnchor(seed),
+  };
+
+  // 搜索窗：z 上界 = 城北界 − 迷宫南伸 − 净空 − 1（与 hedge-maze 同口径）。
+  // ☠️ **−1 是载荷性的**：既有净距判据是严格不等式（`>=` 即拒），含等号会放进边界点。
+  const zHi = city.minZ - HEDGE_MAZE_LOCAL_MAX - 32 - 1;
+  const zLo = zHi - MESA_MAX_GAP;
+  const xLo = cityCx - MESA_SEARCH_HALF_X;
+  const xHi = cityCx + MESA_SEARCH_HALF_X;
+  const nx = Math.ceil((xHi - xLo) / MESA_SCAN_STEP) + 1;
+  const nz = Math.ceil((zHi - zLo) / MESA_SCAN_STEP) + 1;
+  const grid = new Uint8Array(nx * nz);
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < nz; j++) {
+      const wx = xLo + i * MESA_SCAN_STEP, wz = zLo + j * MESA_SCAN_STEP;
+      grid[i + j * nx] =
+        (getBiome(wx, wz, seed) === 'DESERT' && generateHeight(wx, wz, seed) > SEA_Y) ? 1 : 0;
+    }
+  }
+
+  // 4-邻连通分量：只保留 ≥ MESA_MIN_PATCH_CELLS 的「真实斑块」
+  const label = new Int32Array(nx * nz).fill(-1);
+  const patches = [];
+  for (let s = 0; s < nx * nz; s++) {
+    if (!grid[s] || label[s] >= 0) continue;
+    const id = patches.length;
+    const stack = [s];
+    label[s] = id;
+    let n = 0, sumX = 0, south = -Infinity;
+    const cells = [];
+    while (stack.length) {
+      const k = stack.pop();
+      const i = k % nx, j = (k - i) / nx;
+      const wx = xLo + i * MESA_SCAN_STEP, wz = zLo + j * MESA_SCAN_STEP;
+      n++; sumX += wx; cells.push([wx, wz]);
+      if (wz > south) south = wz;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ii = i + di, jj = j + dj;
+        if (ii < 0 || ii >= nx || jj < 0 || jj >= nz) continue;
+        const kk = ii + jj * nx;
+        if (grid[kk] && label[kk] < 0) { label[kk] = id; stack.push(kk); }
+      }
+    }
+    if (n >= MESA_MIN_PATCH_CELLS) patches.push({ cells, cx: Math.round(sumX / n), south });
+  }
+  if (patches.length === 0) return stash(null);
+
+  // 「北方第一块」：最南缘降序（最靠城）→ |x − cityCx| 升序 → x 升序
+  patches.sort((a, b) =>
+    (b.south - a.south) ||
+    (Math.abs(a.cx - cityCx) - Math.abs(b.cx - cityCx)) ||
+    (a.cx - b.cx));
+
+  // ☠️ **只试第一块斑块**（用户裁定「就生成这一处」）。实测这一块在 16/16 seed 里都有解
+  // （空岛改压制后）；若将来改回「试前 N 块」，落点可能漂到第二/三块沙漠，违反用户口径。
+  const p = patches[0];
+  const cands = p.cells.slice().sort((a, b) => (b[1] - a[1]) || (a[0] - b[0]));
+  for (const [wx, wz] of cands) {
+    if (blockersAt(wx, wz, seed, ctx).size > 0) continue;
+    if (!purityAndDryOk(wx, wz, seed)) continue;
+    return stash(Object.freeze({
+      cx: wx, cz: wz, seed, topY: mesaTopYBound(wx, wz, seed),
+    }));
+  }
+  return stash(null);
+}
+
+/**
+ * 占地 AABB 是否与本 region 相交（layout 层裁剪用）。
+ *
+ * ⚠️ **不能写成「只在锚点所在 region 携带」**：占地直径 164 可跨 2×2 个 region，
+ * 只让一个 region 携带会让邻区负责的那部分**缺半边**。
+ */
+export function desertMesaOverlapsRegion(anchor, regionX, regionZ) {
+  if (!anchor) return false;
+  const minX = anchor.cx - MESA_REACH, maxX = anchor.cx + MESA_REACH;
+  const minZ = anchor.cz - MESA_REACH, maxZ = anchor.cz + MESA_REACH;
+  const rMinX = regionX * REGION_SIZE, rMaxX = rMinX + REGION_SIZE - 1;
+  const rMinZ = regionZ * REGION_SIZE, rMaxZ = rMinZ + REGION_SIZE - 1;
+  return minX <= rMaxX && maxX >= rMinX && minZ <= rMaxZ && maxZ >= rMinZ;
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// Task 3：体素填充
+// ════════════════════════════════════════════════════════════════════════
+
+/**
+ * 把一个 column 的恶地高山写到方块上（生成路径：不记 edits、不 bump version，
+ * 与 `fillTarnPlateau` / `generateFrozenMountain` 同口径）。
+ *
+ * 逐列三步（照 `generateFrozenMountain` 的写法）：
+ *   ① `targetY = mesaSurfaceY(...)`；`targetY` 以上一律清空（含原山体 / 云 / 空岛）；
+ *   ② `targetY` 那一格写 `mesaSurfaceBlock(...)`（崖壁三色 / 顶面与缓坡 sand）；
+ *   ③ `targetY` 下方到基岩之上补实（防玩家掉进原地下水 / 洞穴腔）。
+ *
+ * ⚠️ **只扫「本 column 与占地外接方形的交集」** —— 圆外一格都不碰（性能 + 零影响）。
+ *
+ * @param {import('../../voxel/chunk-column.js').ChunkColumn} column
+ * @param {{cx:number, cz:number}} anchor
+ * @param {number} seed
+ * @param {import('../../voxel/block-registry.js').BlockRegistry} registry
+ */
+export function fillDesertMesa(column, anchor, seed, registry) {
+  if (!anchor) return;
+  const { cx, cz } = anchor;
+  const colMinX = column.cx * 16, colMinZ = column.cz * 16;
+  const x0 = Math.max(colMinX, Math.ceil(cx - MESA_REACH));
+  const x1 = Math.min(colMinX + 15, Math.floor(cx + MESA_REACH));
+  const z0 = Math.max(colMinZ, Math.ceil(cz - MESA_REACH));
+  const z1 = Math.min(colMinZ + 15, Math.floor(cz + MESA_REACH));
+  if (x0 > x1 || z0 > z1) return;
+
+  const stoneId = registry.idOf('stone');
+  const waterId = registry.idOf('water');
+  const swampWaterId = registry.idOf('swamp_water');
+  const idCache = new Map();
+  const idOfName = (name) => {
+    if (idCache.has(name)) return idCache.get(name);
+    const id = registry.idOf(name);
+    idCache.set(name, id);
+    return id;
+  };
+
+  const reach2 = MESA_REACH * MESA_REACH;
+  for (let wx = x0; wx <= x1; wx++) {
+    const lx = wx - colMinX;
+    const dx = wx - cx;
+    for (let wz = z0; wz <= z1; wz++) {
+      const lz = wz - colMinZ;
+      const dz = wz - cz;
+      if (dx * dx + dz * dz >= reach2) continue;      // 圆外：不动
+      const lift = mesaLiftAt(cx, cz, seed, dx, dz);
+      if (lift <= 0) continue;                        // 缓坡外圈：round(lift)=0 ⇒ 不碰
+
+      const targetY = generateHeight(wx, wz, seed) + Math.round(lift);
+      // ① 削平：targetY 以上一律清空（含原山体 / 云 / 空岛）
+      for (let y = targetY + 1; y < WORLD_MAX_Y; y++) {
+        const idx = blockIndex(lx, y, lz);
+        if (column.blocks[idx] !== 0) column.blocks[idx] = 0;
+      }
+      // ② 地表：配色层理
+      column.blocks[blockIndex(lx, targetY, lz)] = idOfName(mesaSurfaceBlock(cx, cz, seed, dx, dz));
+      // ③ 向下填实（地下水一并换成石头，与 `fillTarnPlateau` 同口径）
+      for (let y = WORLD_MIN_Y + 1; y < targetY; y++) {
+        const idx = blockIndex(lx, y, lz);
+        const cur = column.blocks[idx];
+        if (cur === 0 || cur === waterId || cur === swampWaterId) column.blocks[idx] = stoneId;
+      }
+    }
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// 瞬移落点
+// ════════════════════════════════════════════════════════════════════════
+
+/**
+ * 瞬移落点方位扫描的尝试距离（格）。
+ *
+ * ☠️ **不是死钉「正南」**：实测 16 seed 里 **9 个**的正南缘外 6 格是水（`generateHeight <= SEA_Y`）
+ * 或非 DESERT（seed 1 / 13344380 是 SWAMP）—— 直接落下去玩家会掉进海里。
+ * 故沿南缘从锚点中线向东西两侧对称扫，取**第一个干燥且 DESERT** 的点
+ * （与浅水高台 `SHALLOW_TARN_SHORE_PROBES` 的方位扫描同一手法）。
+ */
+export const MESA_TELEPORT_PROBE_MAX = 96;
+
+/** 瞬移方位扫描的步长（格）。 */
+export const MESA_TELEPORT_PROBE_STEP = 4;
+
+/**
+ * 瞬移到恶地高山的落点（设置面板「恶地」按钮，用户 2026-12-06：「放在迷宫按钮右侧」）。
+ *
+ * 落点 = 占地**南缘**再向南 `MESA_TELEPORT_GAP` 格；x 从锚点中线向东西两侧对称扫描，
+ * 取第一个「DESERT ∧ `generateHeight > SEA_Y`」的点。全部方位都湿时回落中线
+ * —— 按钮永远有反应，不因观感判据失效。
+ *
+ * 结构在 City 北侧 ⇒ 落点在其**南**缘（靠城那一侧），玩家面朝北就能看到整座山。
+ *
+ * ⚠️ **y 必须用「自然地表 + 1」，不能用顶面高度或 baseY**：
+ * 落点在山脚之外（缓坡外），那里的地表就是自然沙漠高度。
+ *
+ * ⚠️ **唯一权威**：`Game.teleportToDesertMesa` 与 E2E 都消费本函数，不得各自复算。
+ *
+ * @param {number} seed
+ * @returns {{x:number, y:number, z:number}|null} 该 seed 没有山时返回 null
+ */
+export function desertMesaTeleportPoint(seed) {
+  const a = computeDesertMesaAnchor(seed);
+  if (!a) return null;
+  const z = a.cz + MESA_REACH + MESA_TELEPORT_GAP;
+  let x = a.cx;
+  for (let d = 0; d <= MESA_TELEPORT_PROBE_MAX; d += MESA_TELEPORT_PROBE_STEP) {
+    for (const s of [0, 1, -1]) {
+      const xx = a.cx + s * d;
+      if (getBiome(xx, z, seed) === 'DESERT' && generateHeight(xx, z, seed) > SEA_Y) { x = xx; d = Infinity; break; }
+    }
+  }
+  const y = generateHeight(x, z, seed) + 1;
+  if (![x, y, z].every((v) => Number.isFinite(v))) return null;
+  return { x, y, z };
+}
+
+// `seededRandom` / `nativeHeightOf` / `computeSkyCandidates` 当前未在本文件直接消费，
+// 保留 import 是为了让「本模块的依赖集合」显式可见（将来若加空岛避让 / 平坦度筛选直接可用）。
+// ⚠️ 不用 `void` 语句消除 lint —— 那会让 bundler 把它们当死代码。
+export { seededRandom as _seededRandom, nativeHeightOf as _nativeHeightOf, computeSkyCandidates as _computeSkyCandidates };

@@ -286,6 +286,9 @@ export const UNIT_NODE_SAFE = [
   'test-hedge-maze-gen.js',
   'test-hedge-maze-piers.js',
   'test-hedge-maze-teleport.js',
+  // 沙漠恶地高山（2026-12-06）：几何 / 落点 / 填充 / 压制 / 零回归 / 瞬移 ——
+  // 全 three-free 纯函数 + 真实 apply（loadStructure 走 unit-node-shim 的 file:// 垫片）⇒ Node 可跑
+  'test-desert-mesa.js',
   'test-structure-json.js', 'test-structure-layout.js', 'test-sun-shade.js', 'test-tarn-altar.js',
   'test-tarn-terrain.js', 'test-tarn-zone-gen.js', 'test-tarn-zone.js', 'test-terrain.js',
   'test-tnt-chain.js', 'test-turret-top-bake.js', 'test-vegetation-leaves.js', 'test-vegetation.js',

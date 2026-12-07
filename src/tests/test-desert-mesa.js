@@ -1,0 +1,629 @@
+// src/tests/test-desert-mesa.js — 沙漠恶地高山（Badlands Mesas）
+//
+// 权威：docs/superpowers/specs/2026-11-17-desert-badlands-mesa-design.md §5.1 / §5.2 / §5.7
+//       docs/superpowers/plans/2026-11-17-desert-badlands-mesa.md Task 1 ~ Task 6
+//       用户 2026-12-06 裁定（落点改为全局唯一一处 + City 北方第一块沙漠 + 空岛压制）
+//
+// ☠️ **本文件钉的是三类静默失效**（数值判据全绿而形状是错的）：
+//   ① 几何公式退化：`rt` 改回依赖 `(lx,lz)`、阶梯带写 `LEVELS*TREAD`、缓坡早退用常量
+//      `REACH` —— 三者任一都让「轴向陡度 ≤ riser」或「无负 lift」静默失效。
+//   ② 落点偏离用户口径：必须在 **City 北方第一块沙漠斑块**，且与树篱迷宫错开。
+//   ③ 压制漏一处：撒布 / 植被 / 云 / 空岛任一漏掉都会穿模（方块层面看不出因果）。
+//
+// ⚠️ 16 个 seed 是实测冻结集：落点 / 几何 / 产率断言全部按它标定（`/tmp/mesa-probe/`）。
+import { test } from './runner.js';
+import { assertEqual, assertTrue, assertFalse, assertNotNull, assertDeepEqual } from './assert.js';
+import {
+  MESA_RTOP, MESA_LEVELS, MESA_RISER, MESA_TREAD, MESA_SLOPE, MESA_WOBBLE,
+  MESA_HEIGHT, MESA_STAIR_STEPS, MESA_STAIR_DROP, MESA_TAIL, MESA_STAIR_W,
+  MESA_RTOP_MAX, MESA_RIM, MESA_REACH, MESA_BLOB_SCALE, MESA_SALT,
+  MESA_ROCK_BANDS, MESA_SCAN_STEP, MESA_PURITY, MESA_PURITY_DIRS, MESA_PURITY_RINGS,
+  MESA_DRY_STEP, MESA_MAZE_GAP, MESA_MIN_PATCH_CELLS, MESA_MAX_GAP, MESA_SEARCH_HALF_X,
+  mesaTopRadiusAt, mesaLiftAt, mesaSurfaceY, mesaSurfaceBlock, mesaLevelAt,
+  inMesaFootprint, mesaTopYBound,
+  computeDesertMesaAnchor, clearDesertMesaCache, desertMesaOverlapsRegion,
+  desertMesaTeleportPoint, fillDesertMesa, MESA_TELEPORT_GAP,
+  MESA_TELEPORT_PROBE_MAX, MESA_TELEPORT_PROBE_STEP,
+} from '../gen/structures/desert-mesa.js';
+import { getBiome } from '../gen/noise.js';
+import { generateHeight } from '../gen/terrain.js';
+import { SEA_Y, WORLD_MIN_Y, blockIndex } from '../voxel/constants.js';
+import { getCityBoundsForSeed } from '../gen/structures/city-layout.js';
+import { REGION_SIZE } from '../gen/structures/region-config.js';
+import { computeHedgeMazeAnchor, HEDGE_MAZE_LOCAL_MAX } from '../gen/structures/hedge-maze.js';
+import { computeGiantPyramidAnchor, PYRAMID_HALF } from '../gen/structures/giant-pyramid.js';
+import { computeBurningArenaAnchor, BURNING_ARENA_HALF } from '../gen/structures/burning-arena.js';
+import {
+  computeRuinedCitadelAnchor, RUINED_CITADEL_HALF_X, RUINED_CITADEL_HALF_Z,
+} from '../gen/structures/ruined-citadel.js';
+import { computeArenaAnchor, ARENA_HALF_X, ARENA_HALF_Z } from '../gen/structures/arena.js';
+import {
+  computeJungleFortressAnchor, JUNGLE_FORTRESS_HALF_X, JUNGLE_FORTRESS_HALF_Z,
+} from '../gen/structures/jungle-fortress.js';
+import { computeWildenDenAnchor, WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z } from '../gen/structures/wilden-den.js';
+import { computeMysticalSiteAnchor, MYSTICAL_SITE_LOCAL_MAX } from '../gen/structures/mystical-site.js';
+import {
+  computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS,
+} from '../gen/structures/shallow-water-tarns.js';
+import { isTarnZone, computeTarnZone, TARN_ZONE_RADIUS } from '../gen/structures/tarn-zone.js';
+
+/** `assert.js` 无容差比较 —— 文件内自定义局部函数（计划 Global Constraints 明确要求）。 */
+const assertClose = (a, b, eps, msg) =>
+  assertTrue(Math.abs(a - b) <= eps, `${msg}（实际 ${a}，期望 ${b}±${eps}）`);
+
+/**
+ * 16 个 seed 的实测冻结落点（`/tmp/mesa-probe/options2.mjs` 方案 B 口径）。
+ *
+ * ☠️ **这张表是「落点口径」的唯一回归护栏**：把 `MESA_SCAN_STEP` / `MESA_MAZE_GAP` /
+ * 斑块排序 / purity 判据任一处改坏，都可能让落点漂到别的沙漠斑块或直接无解。
+ */
+const FROZEN_ANCHORS = [
+  [12345, 63, -681], [31337, 439, -267], [777, 329, -459], [2026, 439, -428],
+  [99999, 281, -468], [424242, -265, -411], [1, 399, -243], [88888, 82, -553],
+  [4242, 7, -173], [987654, -83, -258], [2096, 279, -498], [2644, 367, -422],
+  [3740, 511, -283], [4151, 88, -664], [4973, 527, -226], [13344380, 253, -386],
+];
+const SEEDS = FROZEN_ANCHORS.map((f) => f[0]);
+const SEED = 12345;
+const [CX0, CZ0] = [63, -681];
+
+/** 逐格扫一个方阵，返回 `mesaLiftAt` 的二维数组（行 = dz，列 = dx）。 */
+function liftGrid(cx, cz, seed, R) {
+  const n = 2 * R + 1;
+  const g = new Float64Array(n * n);
+  for (let dz = -R; dz <= R; dz++) {
+    for (let dx = -R; dx <= R; dx++) {
+      g[(dx + R) + (dz + R) * n] = mesaLiftAt(cx, cz, seed, dx, dz);
+    }
+  }
+  return { g, n, R };
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// Task 1：几何权威与形状纯函数
+// ════════════════════════════════════════════════════════════════════════
+
+test('desert-mesa 常量: 派生关系（STAIR_W 必须是 (LEVELS-1)*TREAD）', () => {
+  assertEqual(MESA_HEIGHT, MESA_LEVELS * MESA_RISER, 'H = levels × riser');
+  // ☠️ **STAIR_STEPS = LEVELS − 1**：写成 LEVELS 会让末级 lift = 0，
+  //    缓坡权重段恒乘 0 ⇒ **缓坡是死代码**（spec B5 实测：带/不带缓坡 11 seed 逐格 0 差异）。
+  assertEqual(MESA_STAIR_STEPS, MESA_LEVELS - 1, '降幅次数 = levels − 1');
+  assertEqual(MESA_STAIR_DROP, MESA_STAIR_STEPS * MESA_RISER, '阶梯总降幅');
+  assertEqual(MESA_TAIL, MESA_HEIGHT - MESA_STAIR_DROP, '末级台面高 = H − STAIR_DROP');
+  assertEqual(MESA_STAIR_W, MESA_STAIR_STEPS * MESA_TREAD, '阶梯带宽 = (levels−1) × tread');
+  assertEqual(MESA_RTOP_MAX, MESA_RTOP + MESA_WOBBLE * 3, '顶半径上界');
+  assertEqual(MESA_RIM, MESA_RTOP_MAX + MESA_STAIR_W, '阶梯带外缘上界');
+  assertEqual(MESA_REACH, MESA_RIM + MESA_SLOPE, '含缓坡的占地半径上界');
+  // 用户 2026-11-17 裁定：riser = 3 是真陡崖（明知爬不上去）。改动需重新裁定。
+  assertEqual(MESA_RISER, 3, 'riser = 3（用户裁定）');
+  assertEqual(MESA_HEIGHT, 36, '顶面高出沙漠 36 格');
+  assertEqual(MESA_TAIL, 3, '末级台面 = riser（与缓坡起点同值 ⇒ 连续）');
+  assertEqual(MESA_BLOB_SCALE, 0.09, 'blobNoise 尺度（spec §5.7 定稿）');
+  assertDeepEqual(MESA_ROCK_BANDS, ['stone', 'cobblestone', 'stone_diorite'], '崖壁三色层理');
+});
+
+test('desert-mesa 形状: +x 射线三段语义 + 逐格阶梯层序 + 末级接缝无逆跳', () => {
+  // 沿 +x 射线 θ ≡ 0 ⇒ rt 恒定，公式才逐格成立。
+  // ⚠️ **不得在非轴向射线上钉「每 tread 格降 riser」**：斜射线 θ 逐格微变，rt 跟着变。
+  const rt = mesaTopRadiusAt(SEED, 0);
+  for (let d = 0; d <= MESA_REACH + 4; d++) {
+    const lift = mesaLiftAt(CX0, CZ0, SEED, d, 0);
+    if (d <= rt) {
+      assertEqual(lift, MESA_HEIGHT, `d=${d} 在顶面内 ⇒ 恒 H`);
+    } else if (d < rt + MESA_STAIR_W) {
+      const lvl = Math.floor((d - rt) / MESA_TREAD);
+      assertEqual(lift, MESA_HEIGHT - (lvl + 1) * MESA_RISER, `d=${d} 阶梯第 ${lvl} 级`);
+    } else if (d < rt + MESA_STAIR_W + MESA_SLOPE) {
+      assertTrue(lift > 0 && lift <= MESA_TAIL, `d=${d} 缓坡段 0 < lift <= TAIL`);
+    } else {
+      assertEqual(lift, 0, `d=${d} 缓坡外 ⇒ 0`);
+    }
+    if (d > 0) {
+      const prev = mesaLiftAt(CX0, CZ0, SEED, d - 1, 0);
+      assertTrue(lift <= prev, `d=${d} 单调不增（实测 prev=${prev} lift=${lift}）`);
+    }
+  }
+  // 末级接缝：刚过 rt+STAIR_W 时 lift 从 TAIL 连续下降，不得出现 0→TAIL 的逆跳。
+  const outer = rt + MESA_STAIR_W;
+  const atOuter = mesaLiftAt(CX0, CZ0, SEED, Math.ceil(outer), 0);
+  assertTrue(atOuter <= MESA_TAIL && atOuter > 0,
+    `末级接缝 lift=${atOuter} 应 ∈ (0, TAIL]（写成 LEVELS*TREAD 会得 0 再逆跳）`);
+});
+
+test('desert-mesa 形状: ☠️ 轴向陡度上界 = riser（只钉 4 邻域，16 seed 全扫）', () => {
+  // 前提是 `rt` 只依赖 θ。若改回依赖 (lx,lz)，实测最大跳到 6、39 处违例 ⇒ 本条立刻红。
+  // ⚠️ **只能钉 4 邻域轴向，不得钉对角**：实测对角最大 6（两轴各跳一级）。
+  let maxDelta = 0, viol = 0;
+  for (const [seed, cx, cz] of FROZEN_ANCHORS) {
+    const R = MESA_REACH + 4;
+    const { g, n } = liftGrid(cx, cz, seed, R);
+    for (let dz = -R; dz <= R; dz++) {
+      for (let dx = -R; dx <= R; dx++) {
+        const i = (dx + R) + (dz + R) * n;
+        const l = g[i];
+        if (dx < R) { const d = Math.abs(l - g[i + 1]); if (d > maxDelta) maxDelta = d; if (d > MESA_RISER) viol++; }
+        if (dz < R) { const d = Math.abs(l - g[i + n]); if (d > maxDelta) maxDelta = d; if (d > MESA_RISER) viol++; }
+      }
+    }
+  }
+  assertEqual(viol, 0, `轴向陡度违例必须 0（实测 0）`);
+  assertTrue(maxDelta <= MESA_RISER + 1e-9, `maxΔlift=${maxDelta} 必须 <= riser=${MESA_RISER}`);
+});
+
+test('desert-mesa 形状: ☠️ 无负 lift（缓坡早退必须用真实 outer，不是常量 REACH）', () => {
+  // 若缓坡早退用常量 REACH 而 outer 用真实 rt，实测算出 lift = −3.121 ⇒ 山外一圈凹坑。
+  let neg = 0, minLift = Infinity;
+  for (const [seed, cx, cz] of FROZEN_ANCHORS) {
+    const R = MESA_REACH + 4;
+    for (let dz = -R; dz <= R; dz++) {
+      for (let dx = -R; dx <= R; dx++) {
+        const l = mesaLiftAt(cx, cz, seed, dx, dz);
+        if (l < minLift) minLift = l;
+        if (l < 0) neg++;
+      }
+    }
+  }
+  assertEqual(neg, 0, `负 lift 格数必须 0（实测 0）`);
+  assertTrue(minLift >= 0, `min lift=${minLift} 必须 >= 0`);
+});
+
+test('desert-mesa 形状: REACH 覆盖真实占地（逐格 lift>0 的最大 hypot）', () => {
+  // ⚠️ **不要用「128 方位取 rt+STAIR_W+SLOPE」代替**：那是公式保守值（实测 77.8~78.1），
+  //    与真实逐格外缘（实测 75.29）不是同一个量。
+  let maxOuter = 0;
+  for (const [seed, cx, cz] of FROZEN_ANCHORS) {
+    const R = MESA_REACH + 4;
+    for (let dz = -R; dz <= R; dz++) {
+      for (let dx = -R; dx <= R; dx++) {
+        if (mesaLiftAt(cx, cz, seed, dx, dz) <= 0) continue;
+        const d = Math.hypot(dx, dz);
+        if (d > maxOuter) maxOuter = d;
+      }
+    }
+  }
+  assertTrue(maxOuter < MESA_REACH, `真实外缘 ${maxOuter.toFixed(2)} 必须 < REACH ${MESA_REACH}`);
+  assertTrue(maxOuter < 200, `真实外缘 ${maxOuter.toFixed(2)} 必须 < region 半宽 200（不越界）`);
+  // 冻结值：实测 75.29
+  assertClose(maxOuter, 75.29, 0.5, '真实最大外缘冻结值');
+});
+
+test('desert-mesa 轮廓: 非圆（256 方位极差 > 5）且顶面边界最长轴向直线段 <= 24', () => {
+  for (const [seed] of FROZEN_ANCHORS) {
+    let mn = Infinity, mx = -Infinity;
+    for (let a = 0; a < 256; a++) {
+      const rt = mesaTopRadiusAt(seed, (a / 256) * Math.PI * 2);
+      if (rt < mn) mn = rt;
+      if (rt > mx) mx = rt;
+    }
+    assertTrue(mx - mn > 5, `seed ${seed} 顶半径极差 ${(mx - mn).toFixed(2)} 必须 > 5（防退化成理想圆）`);
+    assertTrue(mx < MESA_RTOP_MAX, `seed ${seed} rt 最大 ${mx.toFixed(2)} 必须 < RTOP_MAX ${MESA_RTOP_MAX}`);
+  }
+  // 顶面边界格定义：lift === H 且 4 邻域里有 lift < H；沿 x / z 数最长连续 run。
+  // ⚠️ **不得钉「沿轴最长等半径直段」**：rt 只依赖 θ ⇒ 沿一条射线 rt 恒定 ⇒ 该量恒等于窗宽。
+  const [, cx, cz] = FROZEN_ANCHORS[0];
+  const R = MESA_RIM + 2;
+  const n = 2 * R + 1;
+  const isTop = (dx, dz) => mesaLiftAt(cx, cz, SEED, dx, dz) === MESA_HEIGHT;
+  const isEdge = (dx, dz) => isTop(dx, dz) &&
+    (!isTop(dx + 1, dz) || !isTop(dx - 1, dz) || !isTop(dx, dz + 1) || !isTop(dx, dz - 1));
+  let longest = 0;
+  for (let dz = -R; dz <= R; dz++) {
+    let run = 0;
+    for (let dx = -R; dx <= R; dx++) { if (isEdge(dx, dz)) { run++; if (run > longest) longest = run; } else run = 0; }
+  }
+  for (let dx = -R; dx <= R; dx++) {
+    let run = 0;
+    for (let dz = -R; dz <= R; dz++) { if (isEdge(dx, dz)) { run++; if (run > longest) longest = run; } else run = 0; }
+  }
+  assertTrue(longest <= 24, `顶面边界最长轴向直线段 ${longest} 必须 <= 24（实测 21，用户已接受）`);
+  void n;
+});
+
+test('desert-mesa 配色: 顶面/缓坡 sand，阶梯带按级序三色交替（逐级断言 11 级）', () => {
+  const rt = mesaTopRadiusAt(SEED, 0);
+  assertEqual(mesaSurfaceBlock(CX0, CZ0, SEED, 0, 0), 'sand', '顶面 = sand');
+  assertEqual(mesaLevelAt(CX0, CZ0, SEED, 0, 0), -1, '顶面 level = -1（非阶梯带）');
+  let checked = 0;
+  for (let lvl = 0; lvl < MESA_STAIR_STEPS; lvl++) {
+    const d = Math.ceil(rt + lvl * MESA_TREAD + 0.5);
+    assertEqual(mesaLevelAt(CX0, CZ0, SEED, d, 0), lvl, `d=${d} 应落在第 ${lvl} 级`);
+    assertEqual(mesaSurfaceBlock(CX0, CZ0, SEED, d, 0), MESA_ROCK_BANDS[lvl % 3],
+      `第 ${lvl} 级取 ${MESA_ROCK_BANDS[lvl % 3]}`);
+    checked++;
+  }
+  assertEqual(checked, 11, '必须逐级断言 11 级（降幅只有 11 次，不是 12）');
+  // 末级台面与缓坡都是 sand（末级 lift = TAIL 已在缓坡区间）
+  const outer = rt + MESA_STAIR_W;
+  assertEqual(mesaSurfaceBlock(CX0, CZ0, SEED, Math.ceil(outer) + 2, 0), 'sand', '缓坡带 = sand');
+});
+
+test('desert-mesa 占地判据: inMesaFootprint 边界 + 空安全 + 单向一致性', () => {
+  assertFalse(inMesaFootprint(0, 0, null), 'null 安全返回 false');
+  assertFalse(inMesaFootprint(0, 0, []), '空数组安全返回 false');
+  const anchors = [{ cx: CX0, cz: CZ0, seed: SEED }];
+  assertTrue(inMesaFootprint(CX0, CZ0, anchors), '圆心在占地内');
+  // ☠️ **边界断言不能用「REACH − 1 在占地内」**：占地判据是**真实** `rt + STAIR_W + SLOPE`，
+  //    而 rt 随方位角变化（实测 14.77~37.37）⇒ 正东方向的外缘在 53~75 之间，不等于 REACH。
+  //    判据应取「沿 +x 射线真实外缘内侧一格」。
+  const rt = mesaTopRadiusAt(SEED, 0);
+  const realOuter = rt + MESA_STAIR_W + MESA_SLOPE;
+  assertTrue(inMesaFootprint(CX0 + Math.floor(realOuter) - 1, CZ0, anchors),
+    `真实外缘内侧一格（${Math.floor(realOuter) - 1}）必须在占地内`);
+  assertFalse(inMesaFootprint(CX0 + MESA_REACH + 5, CZ0, anchors), 'REACH+5 必在占地外');
+  assertFalse(inMesaFootprint(CX0 + Math.ceil(realOuter) + 1, CZ0, anchors),
+    `真实外缘外侧一格（${Math.ceil(realOuter) + 1}）必须在占地外`);
+  // ☠️ **一致性只能单向断言**：surfaceY 变了 ⇒ 必须在占地内。
+  //    反向不成立 —— 占地含外围缓坡，那里 round(lift) = 0 ⇒ surfaceY === 自然高。
+  //    实测（33 座 × ±88 窗）反向差 35094 格 ⇒ 写双向必 FAIL。
+  const R = MESA_REACH + 4;
+  let mismatch = 0, changed = 0;
+  for (let dz = -R; dz <= R; dz += 2) {
+    for (let dx = -R; dx <= R; dx += 2) {
+      const wx = CX0 + dx, wz = CZ0 + dz;
+      if (mesaSurfaceY(CX0, CZ0, SEED, wx, wz) === generateHeight(wx, wz, SEED)) continue;
+      changed++;
+      if (!inMesaFootprint(wx, wz, anchors)) mismatch++;
+    }
+  }
+  assertTrue(changed > 1000, `高度被改的格数 ${changed} 应 > 1000（防恒真）`);
+  assertEqual(mismatch, 0, 'surfaceY 被改 ⇒ 必须在 inMesaFootprint 内');
+});
+
+// ════════════════════════════════════════════════════════════════════════
+// Task 2：落点搜索（全局唯一一处，City 北方第一块沙漠斑块）
+// ════════════════════════════════════════════════════════════════════════
+
+test('desert-mesa 落点: 16 seed 锚点逐值命中冻结表（严格第一块沙漠斑块）', () => {
+  for (const [seed, wx, wz] of FROZEN_ANCHORS) {
+    clearDesertMesaCache();
+    const a = computeDesertMesaAnchor(seed);
+    assertNotNull(a, `seed ${seed} 必须有解（用户口径：只生成一处，必须存在）`);
+    assertEqual(a.cx, wx, `seed ${seed} 落点 x`);
+    assertEqual(a.cz, wz, `seed ${seed} 落点 z`);
+  }
+});
+
+test('desert-mesa 落点: ☠️ 全部落在 City 北侧且与树篱迷宫错开', () => {
+  for (const [seed] of FROZEN_ANCHORS) {
+    clearDesertMesaCache();
+    const a = computeDesertMesaAnchor(seed);
+    const city = getCityBoundsForSeed(seed);
+    const hm = computeHedgeMazeAnchor(seed);
+    assertTrue(a.cz + MESA_REACH <= city.minZ,
+      `seed ${seed} 占地北缘 ${a.cz + MESA_REACH} 必须在 City 北界 ${city.minZ} 之北（不压城）`);
+    // 圆 ↔ 方形最近距（切比雪夫近似：两轴都超才算净距）
+    assertTrue(Math.max(Math.abs(a.cx - hm.wx), Math.abs(a.cz - hm.wz)) > MESA_REACH + HEDGE_MAZE_LOCAL_MAX,
+      `seed ${seed} 与迷宫净距必须 > REACH + 迷宫半宽（实测 120~224）`);
+  }
+});
+
+test('desert-mesa 落点: purity >= 0.85 + RIM 圆盘全干燥（16 seed）', () => {
+  for (const [seed, cx, cz] of FROZEN_ANCHORS) {
+    let n = 0, ok = 0;
+    for (let ring = 1; ring <= MESA_PURITY_RINGS; ring++) {
+      const r = (MESA_RIM * ring) / MESA_PURITY_RINGS;
+      for (let d = 0; d < MESA_PURITY_DIRS; d++) {
+        const ang = (d / MESA_PURITY_DIRS) * Math.PI * 2;
+        n++;
+        if (getBiome(Math.round(cx + Math.cos(ang) * r), Math.round(cz + Math.sin(ang) * r), seed) === 'DESERT') ok++;
+      }
+    }
+    assertEqual(n, MESA_PURITY_DIRS * MESA_PURITY_RINGS, '采样数 = 12 × 5 = 60');
+    assertTrue(ok / n >= MESA_PURITY, `seed ${seed} purity=${(ok / n).toFixed(3)} 必须 >= ${MESA_PURITY}`);
+    for (let dz = -MESA_RIM; dz <= MESA_RIM; dz += MESA_DRY_STEP) {
+      for (let dx = -MESA_RIM; dx <= MESA_RIM; dx += MESA_DRY_STEP) {
+        if (dx * dx + dz * dz > MESA_RIM * MESA_RIM) continue;
+        const h = generateHeight(cx + dx, cz + dz, seed);
+        assertTrue(h > SEA_Y, `seed ${seed} (${cx + dx},${cz + dz}) 必须干燥，h=${h} <= SEA_Y=${SEA_Y}`);
+      }
+    }
+  }
+});
+
+test('desert-mesa 落点: ☠️ 不撞六类地基级结构（逐类分开断言）', () => {
+  // ☠️ **不得写成一条合并断言**：合并后只能看到「有相交」，定位不到漏了哪类。
+  for (const [seed, cx, cz] of FROZEN_ANCHORS) {
+    clearDesertMesaCache();
+    const a = computeDesertMesaAnchor(seed);
+    const rect = (o, hx, hz) => !!(o && Math.abs(o.wx - a.cx) <= hx + MESA_REACH && Math.abs(o.wz - a.cz) <= hz + MESA_REACH);
+    assertFalse(rect(computeShallowTarnAnchor(seed), SHALLOW_TARN_OUTER_RADIUS, SHALLOW_TARN_OUTER_RADIUS),
+      `seed ${seed} 撞浅水高台`);
+    assertFalse(rect(computeArenaAnchor(seed), ARENA_HALF_X, ARENA_HALF_Z), `seed ${seed} 撞围场`);
+    assertFalse(rect(computeBurningArenaAnchor(seed), BURNING_ARENA_HALF, BURNING_ARENA_HALF),
+      `seed ${seed} 撞大竞技场`);
+    assertFalse(rect(computeRuinedCitadelAnchor(seed), RUINED_CITADEL_HALF_X, RUINED_CITADEL_HALF_Z),
+      `seed ${seed} 撞废弃堡垒`);
+    assertFalse(rect(computeJungleFortressAnchor(seed), JUNGLE_FORTRESS_HALF_X, JUNGLE_FORTRESS_HALF_Z),
+      `seed ${seed} 撞丛林要塞`);
+    assertFalse(rect(computeWildenDenAnchor(seed), WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z),
+      `seed ${seed} 撞妖巢`);
+    assertFalse(rect(computeMysticalSiteAnchor(seed), MYSTICAL_SITE_LOCAL_MAX, MYSTICAL_SITE_LOCAL_MAX),
+      `seed ${seed} 撞祭坛`);
+    // 巨型金字塔 + 高台地带（region 级，扫占地触及的 region）
+    const rx0 = Math.floor((a.cx - MESA_REACH) / REGION_SIZE), rx1 = Math.floor((a.cx + MESA_REACH) / REGION_SIZE);
+    const rz0 = Math.floor((a.cz - MESA_REACH) / REGION_SIZE), rz1 = Math.floor((a.cz + MESA_REACH) / REGION_SIZE);
+    for (let rx = rx0; rx <= rx1; rx++) {
+      for (let rz = rz0; rz <= rz1; rz++) {
+        const gp = computeGiantPyramidAnchor(rx, rz, seed);
+        // ☠️ **`assertFalse` 要求严格 `false`**（`assert.js:62` 是 `value !== false` 即抛），
+        //    而 `gp && …` 会返回 `null`（无金字塔时）⇒ 必须显式 `!!`。
+        assertFalse(!!(gp && Math.max(Math.abs(gp.wx - a.cx), Math.abs(gp.wz - a.cz)) <= PYRAMID_HALF + MESA_REACH),
+          `seed ${seed} 撞巨型金字塔 region(${rx},${rz})`);
+        if (!isTarnZone(rx, rz, seed)) continue;
+        const t = computeTarnZone(rx, rz, seed);
+        assertFalse(!!(t && Math.abs(t.cx - a.cx) <= TARN_ZONE_RADIUS + MESA_REACH &&
+          Math.abs(t.cz - a.cz) <= TARN_ZONE_RADIUS + MESA_REACH), `seed ${seed} 撞高台地带 region(${rx},${rz})`);
+      }
+    }
+  }
+});
+
+test('desert-mesa 落点: 确定性 + 结果缓存 + topY 上界两侧夹逼', () => {
+  clearDesertMesaCache();
+  const a1 = computeDesertMesaAnchor(SEED);
+  const a2 = computeDesertMesaAnchor(SEED);
+  assertEqual(a1.cx, a2.cx, '同 seed 两次调用 cx 恒等');
+  assertEqual(a1.cz, a2.cz, '同 seed 两次调用 cz 恒等');
+  assertEqual(a1.topY, a2.topY, '同 seed 两次调用 topY 恒等');
+  clearDesertMesaCache();
+  const a3 = computeDesertMesaAnchor(SEED);
+  assertEqual(a3.cx, a1.cx, '清缓存后重算 cx 恒等（纯函数）');
+  assertEqual(a3.cz, a1.cz, '清缓存后重算 cz 恒等（纯函数）');
+  // topY 上界：>= 真实最高 surfaceY（不失效），且 gap <= 8（不过度保守）。
+  // ☠️ 用「圆心自然高 + H + 8」这种拍出来的上界 ⇒ 过保守；用圆心单点 ⇒ 漏判空岛。
+  for (const [seed, cx, cz] of FROZEN_ANCHORS) {
+    const bound = mesaTopYBound(cx, cz, seed);
+    let realMax = -Infinity;
+    for (let dz = -MESA_RTOP_MAX; dz <= MESA_RTOP_MAX; dz++) {
+      for (let dx = -MESA_RTOP_MAX; dx <= MESA_RTOP_MAX; dx++) {
+        if (dx * dx + dz * dz > MESA_RTOP_MAX * MESA_RTOP_MAX) continue;
+        const y = mesaSurfaceY(cx, cz, seed, cx + dx, cz + dz);
+        if (y > realMax) realMax = y;
+      }
+    }
+    assertTrue(bound >= realMax, `seed ${seed} topY 上界 ${bound} 必须 >= 真实最高 ${realMax}`);
+    assertTrue(bound - realMax <= 8, `seed ${seed} topY gap=${bound - realMax} 必须 <= 8（不过度保守）`);
+  }
+});
+
+test('desert-mesa 落点: region 裁剪（占地可跨 2×2）+ 搜索参数与设计一致', () => {
+  clearDesertMesaCache();
+  const a = computeDesertMesaAnchor(SEED);
+  const rx = Math.floor(a.cx / REGION_SIZE), rz = Math.floor(a.cz / REGION_SIZE);
+  assertTrue(desertMesaOverlapsRegion(a, rx, rz), '锚点所在 region 必须携带');
+  assertFalse(desertMesaOverlapsRegion(a, rx + 3, rz + 3), '远处 region 不得携带');
+  assertFalse(desertMesaOverlapsRegion(null, 0, 0), 'null anchor 安全返回 false');
+  // 搜索参数（照 hedge-maze 同口径：粗筛步长 / 斑块阈值 / 搜索窗）
+  assertEqual(MESA_SCAN_STEP, 8, '粗筛步长 = 8（与 hedge-maze 同口径）');
+  assertEqual(MESA_MIN_PATCH_CELLS, 100, '斑块最小粗筛格数 = 100');
+  assertEqual(MESA_MAX_GAP, 2400, '向北搜索最远距离');
+  assertEqual(MESA_SEARCH_HALF_X, 900, '经度搜索半宽');
+  assertEqual(MESA_PURITY, 0.85, 'purity 下限');
+  assertEqual(MESA_PURITY_DIRS, 12, '纯度采样方位数');
+  assertEqual(MESA_PURITY_RINGS, 5, '纯度采样环数');
+  assertEqual(MESA_DRY_STEP, 8, '干燥采样步长');
+  assertEqual(MESA_MAZE_GAP, 8, '与迷宫的额外净距');
+  assertEqual(MESA_TELEPORT_GAP, 6, '瞬移落点离南缘 6 格');
+});
+
+// ════════════════════════════════════════════════════════════════════════
+// Task 3：体素填充与层序接入
+// ════════════════════════════════════════════════════════════════════════
+
+test('desert-mesa 填充: 顶面高度 + 配色落地 + 下方补实 + 不越世界顶 + 占地外逐位不变', async () => {
+  const { buildDefaultRegistry } = await import('../voxel/block-registry.js');
+  const { ChunkColumn } = await import('../voxel/chunk-column.js');
+  const { fillColumn } = await import('../gen/terrain.js');
+  const { carveCaves } = await import('../gen/caves.js');
+  // ☠️ **必须 await**：`buildDefaultRegistry()` 是 async（hedge-maze 测试同口径），
+  //    不 await 会拿到 Promise ⇒ `registry.idOf is not a function`。
+  const registry = await buildDefaultRegistry();
+  const anchor = { cx: CX0, cz: CZ0, seed: SEED };
+
+  // 取覆盖圆心的 column（16 格一格）
+  const colCx = Math.floor(CX0 / 16), colCz = Math.floor(CZ0 / 16);
+  const col = new ChunkColumn(colCx, colCz);
+  fillColumn(col, SEED, registry);
+  carveCaves(col, SEED, registry);
+  const before = Uint8Array.from(col.blocks);
+  fillDesertMesa(col, anchor, SEED, registry);
+
+  let topChecked = 0, outsideChanged = 0, maxY = -Infinity, minTopY = Infinity;
+  for (let lx = 0; lx < 16; lx++) {
+    for (let lz = 0; lz < 16; lz++) {
+      const wx = colCx * 16 + lx, wz = colCz * 16 + lz;
+      const d = Math.hypot(wx - CX0, wz - CZ0);
+      if (d > MESA_REACH + 8) {
+        for (let y = WORLD_MIN_Y; y < 96; y++) {
+          if (col.blocks[blockIndex(lx, y, lz)] !== before[blockIndex(lx, y, lz)]) outsideChanged++;
+        }
+        continue;
+      }
+      if (!inMesaFootprint(wx, wz, [{ cx: CX0, cz: CZ0, seed: SEED }])) continue;
+      const wantY = mesaSurfaceY(CX0, CZ0, SEED, wx, wz);
+      // 从顶向下首个非 air
+      let gotY = -1;
+      for (let y = 95; y > WORLD_MIN_Y; y--) {
+        if (col.blocks[blockIndex(lx, y, lz)] !== 0) { gotY = y; break; }
+      }
+      assertEqual(gotY, wantY, `(${wx},${wz}) 地表 y 应 = mesaSurfaceY`);
+      const wantName = mesaSurfaceBlock(CX0, CZ0, SEED, wx - CX0, wz - CZ0);
+      assertEqual(registry.nameOf(col.blocks[blockIndex(lx, gotY, lz)]), wantName,
+        `(${wx},${wz}) 地表方块应 = ${wantName}`);
+      // 下方补实到基岩之上（防悬空）
+      for (let y = gotY - 1; y > WORLD_MIN_Y; y--) {
+        assertTrue(col.blocks[blockIndex(lx, y, lz)] !== 0, `(${wx},${y},${wz}) 不得悬空`);
+      }
+      assertEqual(col.blocks[blockIndex(lx, WORLD_MIN_Y, lz)], registry.idOf('bedrock'),
+        `(${wx},${wz}) 基岩层必须保留`);
+      if (gotY > maxY) maxY = gotY;
+      if (gotY < minTopY) minTopY = gotY;
+      topChecked++;
+    }
+  }
+  assertTrue(topChecked > 200, `本 column 占地内格数 ${topChecked} 应 > 200`);
+  assertEqual(outsideChanged, 0, `占地外（REACH+8 之外）方块必须逐位不变，实测改了 ${outsideChanged} 格`);
+  // 顶面绝对 y：实测 40~45；WORLD_MAX_Y=96 余量 >= 46。
+  // ⚠️ **同时钉下界** —— 只钉上界抓不到「山没生成」。
+  assertTrue(maxY >= 36, `占地内最高 y=${maxY} 必须 >= 36（防「山没生成」）`);
+  assertTrue(maxY <= 50, `占地内最高 y=${maxY} 必须 <= 50`);
+});
+
+// ════════════════════════════════════════════════════════════════════════
+// Task 4：撒布与植被压制
+// ════════════════════════════════════════════════════════════════════════
+
+test('desert-mesa 压制: 占地内撒布/植被/巨树/杜鹃/云/空岛方块全 0（真实 apply）', async () => {
+  const { buildDefaultRegistry } = await import('../voxel/block-registry.js');
+  const { ChunkColumn } = await import('../voxel/chunk-column.js');
+  const { fillColumn } = await import('../gen/terrain.js');
+  const { carveCaves } = await import('../gen/caves.js');
+  const { computeRegionLayout, neighborRegionKeys } =
+    await import('../gen/structures/structure-layout.js');
+  const { applyStructuresToColumn } = await import('../gen/structures/apply.js');
+  const registry = await buildDefaultRegistry();
+
+  clearDesertMesaCache();
+  const colCx = Math.floor(CX0 / 16), colCz = Math.floor(CZ0 / 16);
+  const col = new ChunkColumn(colCx, colCz);
+  fillColumn(col, SEED, registry);
+  carveCaves(col, SEED, registry);
+
+  const layouts = [];
+  for (const key of neighborRegionKeys(colCx, colCz)) {
+    const [rx, rz] = key.split(',').map(Number);
+    layouts.push(computeRegionLayout(rx, rz, SEED));
+  }
+  assertTrue(layouts.some((l) => l.desertMesa),
+    '查询域里必须有 region 携带 desertMesa（否则本用例恒真）');
+
+  await applyStructuresToColumn(col, layouts, SEED, registry);
+
+  // 占地内：不得出现撒布 / 植被 / 云 / 空岛方块
+  const FORBIDDEN = new Set([
+    'cloud', 'sky_stone', 'sky_grass',
+    'short_grass', 'cactus', 'dead_bush', 'bush_grass', 'azure_bluet',
+    'leaves', 'wood', 'oak_leaves', 'oak_wood', 'birch_leaves', 'birch_wood',
+    'giant_oak_leaves', 'giant_oak_wood',
+  ]);
+  const found = new Map();
+  let inFp = 0;
+  for (let lx = 0; lx < 16; lx++) {
+    for (let lz = 0; lz < 16; lz++) {
+      const wx = colCx * 16 + lx, wz = colCz * 16 + lz;
+      if (!inMesaFootprint(wx, wz, [{ cx: CX0, cz: CZ0, seed: SEED }])) continue;
+      inFp++;
+      for (let y = WORLD_MIN_Y; y < 96; y++) {
+        const id = col.blocks[blockIndex(lx, y, lz)];
+        if (id === 0) continue;
+        const name = registry.nameOf(id);
+        if (FORBIDDEN.has(name)) found.set(name, (found.get(name) || 0) + 1);
+      }
+    }
+  }
+  assertTrue(inFp > 200, `本 column 占地内格数 ${inFp} 应 > 200`);
+  assertEqual(found.size, 0, `占地内出现禁止方块：${JSON.stringify([...found])}`);
+});
+
+// ════════════════════════════════════════════════════════════════════════
+// Task 6：既有内容零回归
+// ════════════════════════════════════════════════════════════════════════
+
+test('desert-mesa 零回归: 既有结构非 null + 锚点仍合法（回归底线）', () => {
+  for (const seed of SEEDS) {
+    assertNotNull(computeBurningArenaAnchor(seed), `seed ${seed} 大竞技场必须仍存在`);
+    assertNotNull(computeRuinedCitadelAnchor(seed), `seed ${seed} 废弃堡垒必须仍存在`);
+    assertNotNull(computeArenaAnchor(seed), `seed ${seed} 围场必须仍存在`);
+    assertNotNull(computeShallowTarnAnchor(seed), `seed ${seed} 浅水高台必须仍存在`);
+    assertNotNull(computeJungleFortressAnchor(seed), `seed ${seed} 丛林要塞必须仍存在`);
+    assertNotNull(computeHedgeMazeAnchor(seed), `seed ${seed} 树篱迷宫必须仍存在`);
+  }
+});
+
+test('desert-mesa 零回归: ☠️ layout 压制结果与既有建筑占地内方块逐位不变（有判别力）', async () => {
+  // ☠️ anchor / 地标中心都是纯函数，山不改它们的输入 ⇒ 只钉那些等于恒绿、零判别力。
+  //    真正会变的是 **layout 压制结果** 与 **apply 后的方块**。
+  const { buildDefaultRegistry } = await import('../voxel/block-registry.js');
+  const { ChunkColumn } = await import('../voxel/chunk-column.js');
+  const { fillColumn } = await import('../gen/terrain.js');
+  const { carveCaves } = await import('../gen/caves.js');
+  const { computeRegionLayout, neighborRegionKeys } = await import('../gen/structures/structure-layout.js');
+  const { applyStructuresToColumn } = await import('../gen/structures/apply.js');
+  const registry = await buildDefaultRegistry();
+
+  // 有山 / 无山两侧：layout 字段必须逐字段相同（山不得反过来压掉既有内容）
+  const COMPARE = ['giantPyramid', 'snowLand', 'pyramid', 'frozenMountain', 'plainLand', 'island'];
+  for (const seed of SEEDS) {
+    clearDesertMesaCache();
+    const a = computeDesertMesaAnchor(seed);
+    const rx = Math.floor(a.cx / REGION_SIZE), rz = Math.floor(a.cz / REGION_SIZE);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const withMesa = computeRegionLayout(rx + dx, rz + dz, seed);
+        // 无山侧：临时把 desertMesa 置 null 模拟「山不存在」（不改生产代码）
+        const without = { ...withMesa, desertMesa: null };
+        for (const k of COMPARE) {
+          const lv = withMesa[k], rv = without[k];
+          assertEqual(JSON.stringify(lv), JSON.stringify(rv),
+            `seed ${seed} region(${rx + dx},${rz + dz}) 的 ${k} 字段不得因山而变`);
+        }
+        assertTrue(withMesa.desertMesa !== undefined, 'layout 必须带 desertMesa 字段');
+      }
+    }
+  }
+
+  // apply 后：既有建筑占地内方块逐字节相同（取巨型金字塔所在 column）
+  const { computeGiantPyramidAnchor: gpa } = await import('../gen/structures/giant-pyramid.js');
+  clearDesertMesaCache();
+  const a = computeDesertMesaAnchor(SEED);
+  let checked = 0;
+  for (let rx = Math.floor((a.cx - 200) / REGION_SIZE); rx <= Math.floor((a.cx + 200) / REGION_SIZE); rx++) {
+    for (let rz = Math.floor((a.cz - 200) / REGION_SIZE); rz <= Math.floor((a.cz + 200) / REGION_SIZE); rz++) {
+      const gp = gpa(rx, rz, SEED);
+      if (!gp) continue;
+      const colCx = Math.floor(gp.wx / 16), colCz = Math.floor(gp.wz / 16);
+      const run = async (withMesa) => {
+        const col = new ChunkColumn(colCx, colCz);
+        fillColumn(col, SEED, registry);
+        carveCaves(col, SEED, registry);
+        const layouts = [];
+        for (const key of neighborRegionKeys(colCx, colCz)) {
+          const [x, z] = key.split(',').map(Number);
+          const l = computeRegionLayout(x, z, SEED);
+          layouts.push(withMesa ? l : { ...l, desertMesa: null });
+        }
+        await applyStructuresToColumn(col, layouts, SEED, registry);
+        return col.blocks;
+      };
+      const A = await run(true), B = await run(false);
+      let diff = 0;
+      for (let i = 0; i < A.length; i++) if (A[i] !== B[i]) diff++;
+      assertEqual(diff, 0, `巨型金字塔 column(${colCx},${colCz}) 有山/无山两侧方块必须逐字节相同（实测差 ${diff}）`);
+      checked++;
+    }
+  }
+  assertTrue(checked > 0, '必须真的检查到至少一座巨型金字塔（防恒真）');
+});
+
+// ════════════════════════════════════════════════════════════════════════
+// 瞬移落点
+// ════════════════════════════════════════════════════════════════════════
+
+test('desert-mesa 瞬移: 落点在占地南缘外 6 格 + 干燥 + y 用自然地表 + 1', () => {
+  for (const [seed, cx, cz] of FROZEN_ANCHORS) {
+    clearDesertMesaCache();
+    const p = desertMesaTeleportPoint(seed);
+    assertNotNull(p, `seed ${seed} 必须有瞬移落点`);
+    assertEqual(p.z, cz + MESA_REACH + MESA_TELEPORT_GAP, `seed ${seed} 落点 z = 南缘外 ${MESA_TELEPORT_GAP} 格`);
+    assertTrue(Math.abs(p.x - cx) <= MESA_TELEPORT_PROBE_MAX,
+      `seed ${seed} 落点 x 偏移 ${p.x - cx} 必须在扫描范围内`);
+    // ☠️ **必须干燥且 DESERT**：实测 16 seed 里 9 个的正南缘外是水/SWAMP，
+    //    死钉中线会让玩家掉进海里。
+    assertEqual(getBiome(p.x, p.z, seed), 'DESERT', `seed ${seed} 落点必须是 DESERT`);
+    assertTrue(generateHeight(p.x, p.z, seed) > SEA_Y, `seed ${seed} 落点必须干燥`);
+    // ☠️ y 必须用「自然地表 + 1」，不能用顶面高度或 baseY（否则玩家悬空或埋进山体）
+    assertEqual(p.y, generateHeight(p.x, p.z, seed) + 1, `seed ${seed} 落点 y = 自然地表 + 1`);
+  }
+  assertEqual(MESA_TELEPORT_PROBE_MAX, 96, '方位扫描最远距离');
+  assertEqual(MESA_TELEPORT_PROBE_STEP, 4, '方位扫描步长');
+});
