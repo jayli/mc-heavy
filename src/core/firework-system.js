@@ -7,9 +7,10 @@
 //   · 状态位 / 判据 / 高度区间 → `voxel/firework-state.js`（同构纯函数，已单测）
 //   · 「哪些格是开启的烟花方块」→ **世界的 typed array**（`world.getBlockId` + `getBlockMeta`）
 //     本类**不持有第二份方块集合** —— 每次 tick 现扫已加载 column。
-//   · 每格的「上次发射时刻」→ 本类的瞬态 Map（**不是**方块状态，丢了只是相位重置）。
-//     ☠️ **为什么不能存进 blockEntity**：那会让每次发射都写 edits + 触发落盘，
-//     而发射时刻是纯运行时相位，重启后重新随机更自然。
+//   · 每格的「上一发的燃爆时刻」→ 本类的瞬态 Map（**不是**方块状态，丢了只是相位重置）。
+//     ☠️ **为什么不能存进 blockEntity**：那会让每发燃爆都写 edits + 触发落盘，
+//     而计时起点是纯运行时相位，重启后重新随机更自然。
+//     ☠️ **计时起点是燃爆时刻，不是发射时刻**（用户 2026-12-06 裁定）—— 见 `update` ①。
 //
 // ## 为什么「现扫 column」而不是维护索引
 //
@@ -32,7 +33,7 @@ import { WORLD_MAX_Y, decodeBlockIndex } from '../voxel/constants.js';
 /**
  * 火箭（升空中的一发）。
  * @typedef {{x:number, y:number, z:number, fromY:number, targetY:number,
- *            bornMs:number, type:string, pair:readonly [number[], number[]]}} Rocket
+ *            cell:string, bornMs:number, type:string, pair:readonly [number[], number[]]}} Rocket
  */
 
 export class FireworkSystem {
@@ -56,7 +57,14 @@ export class FireworkSystem {
     this.onBurst = onBurst ?? (() => {});
     this._rand = rand;
 
-    /** 登记过的格：`"x,y,z"` → 上次发射时刻（ms，performance.now 基准）。 */
+    /**
+     * 登记过的格：`"x,y,z"` → **上一发的燃爆时刻**（ms，performance.now 基准）。
+     * ☠️ **存的是燃爆时刻不是发射时刻**：间隔从上一发「炸开」的那一瞬起算
+     * （用户 2026-12-06 裁定），升空耗时不计入间隔。三个量度的含义：
+     *   · `-Infinity` = 从未燃爆过（刚开启）⇒ 下一帧立即发射；
+     *   · `Infinity` = **一发正在升空中** ⇒ 燃爆前不得再发（否则每帧发一发）；
+     *   · 有限值 = 上一发的燃爆时刻 ⇒ 满 `intervalSec` 才发。
+     */
     this._cells = new Map();
     /** 升空中的火箭。 */
     this._rockets = [];
@@ -91,12 +99,14 @@ export class FireworkSystem {
 
   /**
    * 登记一格（切换 / TNT 命中 / column ready 三处调用）。
-   * **幂等**：已登记不覆盖上次发射时刻（否则刚被切换的方块会立刻补发一发）。
+   * **幂等**：已登记不覆盖计时起点（否则 TNT 再次命中已开启的格会重置它的节拍）。
    * @param {number} x @param {number} y @param {number} z
    */
   register(x, y, z) {
     const key = `${x},${y},${z}`;
-    if (!this._cells.has(key)) this._cells.set(key, -Infinity);
+    if (this._cells.has(key)) return;
+    // `-Infinity` = 从未燃爆过 ⇒ `nowMs - (-Infinity) = Infinity` ⇒ 下一帧立即发射
+    this._cells.set(key, -Infinity);
   }
 
   /** 注销一格（方块被消除时）。 */
@@ -157,20 +167,28 @@ export class FireworkSystem {
    * @param {number} dt 秒
    */
   update(nowMs, dt) {
-    // ① 发射节拍
-    for (const [key, lastMs] of this._cells) {
-      if (nowMs - lastMs < FIREWORK.intervalSec * 1000) continue;
+    // ① 发射节拍 —— 起点是上一发的**燃爆时刻**（用户 2026-12-06 裁定）。
+    // ☠️ 发射时**不得**写计时起点：那样间隔会从「火箭离地」开始算，
+    //   而升空耗时 1.9~3.4s（17~31 格 ÷ 9 格每秒）本身就不短 ⇒ 周期会变成「升空 + 2.5s」。
+    //   写起点只发生在 ② 的燃爆分支。
+    for (const [key, lastBurstMs] of this._cells) {
+      // 已在飞（`Infinity`）时也要往下做有效性检查 —— 否则方块中途被挖掉时它
+      // 永远不会被注销（`nowMs - Infinity` 恒为负 ⇒ 旧写法会 continue 掉）。
+      if (lastBurstMs !== Infinity && nowMs - lastBurstMs < FIREWORK.intervalSec * 1000) continue;
       const [x, y, z] = key.split(',').map(Number);
       const id = this.world.getBlockId(x, y, z);
       // 方块被消除 / 被换成别的 / 列卸载（读成 air）→ 注销，停止发射
       if (!isFireworkBlock(id, this.registry)) { this._cells.delete(key); continue; }
       if (!isFireworkOn(this.world.getBlockMeta(x, y, z))) { this._cells.delete(key); continue; }
+      // 上一发还在飞 ⇒ 不得重复发射（它的计时起点要等燃爆才写）
+      if (lastBurstMs === Infinity) continue;
       // 上方有实心方块 → 这一次不发射，但**保留登记**（玩家挖掉上方方块后自动恢复发射）
       if (isBlockedAbove(this.world, this.registry, x, y, z)) continue;
-      this._cells.set(key, nowMs);
       const targetY = y + pickBurstHeight(this._rand);
       this._rockets.push({
         x, y: y + 1, z, fromY: y + 1,
+        /** 发射它的那一格（燃爆时用它回写计时起点；方块中途被挖掉则该格已注销，不复活）。 */
+        cell: key,
         // 目标高度钳在世界顶之下：越界会被 `getBlockId` 读成 air（火箭穿过世界顶）
         targetY: Math.min(targetY, WORLD_MAX_Y - 1),
         bornMs: nowMs, type: this._pickType(), pair: this._pickPair(),
@@ -184,6 +202,10 @@ export class FireworkSystem {
         trailLife: pickTrailLife(this._rand),
       });
       this._launched++;
+      // ☠️ **发射时写 `Infinity`（升空中），不是写发射时刻**：写时刻就等于把间隔
+      //   从「火箭离地」起算（用户 2026-12-06 明确推翻了这个口径）；不写又会让
+      //   `-Infinity` 的格每帧都满足间隔 ⇒ 每帧发一发。计时起点只由 ② 的燃爆分支写。
+      this._cells.set(key, Infinity);
     }
 
     // ② 火箭升空 + 碰撞/到高
@@ -207,6 +229,11 @@ export class FireworkSystem {
       else { r.y = curY; continue; }                    // 继续飞
       this._rockets.splice(i, 1);
       this.onBurst(r.x + 0.5, burstY, r.z + 0.5, r.type, r.pair);
+      // ☠️ **计时起点在这里写**（燃爆时刻），且必须确认这一格**还没被重新开始**：
+      //   方块中途被挖掉 ⇒ ① 的有效性检查已注销该格 ⇒ 不复活；
+      //   被挖掉又重新开启 ⇒ 该格已是 `-Infinity`（等首发）⇒ 不得被旧火箭改成「等 2.5s」。
+      //   故判据是「值仍是 `Infinity`（这次发射留的在飞标记）」。
+      if (this._cells.get(r.cell) === Infinity) this._cells.set(r.cell, nowMs);
     }
   }
 

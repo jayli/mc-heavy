@@ -94,19 +94,90 @@ test('turnOn：非烟花方块不写世界', () => {
   assertEqual(f.system.registeredCount, 0);
 });
 
-test('发射节拍：到期发射，2.5s 内不重复', () => {
+/**
+ * 从起飞格到既定爆炸格的升空耗时（ms，rand=()=>0 ⇒ 高度 = burstHeightMin）。
+ * ☠️ **距离是 `burstHeightMin - 1` 而不是 `burstHeightMin`**：火箭从「方块 y+1」起飞，
+ *   而爆炸格是「方块 y + burstHeightMin」⇒ 实际飞 17 格（实测在 t≈1889ms 时燃爆，
+ *   而 18/9×1000 = 2000ms 是错的）。差这 111ms 足以让「燃爆前一帧」的断言假红。
+ */
+const ascentMs = Math.ceil((FIREWORK.burstHeightMin - 1) / FIREWORK.ascentSpeed * 1000);
+
+/**
+ * 逐毫秒推进到「这一发燃爆」，返回**实测到的燃爆时刻**（ms）。
+ * ☠️ 不得用常量推燃爆时刻：燃爆发生在哪一帧取决于 update 的采样点，
+ *   推出来的是错的时间轴（这正是本文件第一版把「旧口径到期点」算错的原因）。
+ */
+function burstAndReadMs(f) {
+  for (let t = 0; t <= 8000; t += 1) {
+    f.system.update(t, 0.016);
+    if (f.bursts.length > 0) return t;
+  }
+  throw new Error('夹具错：这一发没有燃爆');
+}
+
+test('发射节拍：到期发射，燃爆后 2.5s 内不重复', () => {
   const f = makeFixture({ rand: () => 0 });   // 高度恒取下界，可预测
   place(f, 5, 4, 5);
   f.system.toggle(5, 4, 5);
   f.system.update(1000, 0.016);
-  assertEqual(f.system.launchCount, 1, '首次 update 即发射（上次发射时刻是 -Infinity）');
-  const firstAt = 1000;
-  // 2.5s 之内：不得再发
-  f.system.update(firstAt + 2400, 0.016);
-  assertEqual(f.system.launchCount, 1, '2.5s 内不得重复发射');
-  // 满 2.5s：必须发
-  f.system.update(firstAt + FIREWORK.intervalSec * 1000, 0.016);
-  assertEqual(f.system.launchCount, 2, '满间隔必须再发射');
+  assertEqual(f.system.launchCount, 1, '首次 update 即发射（刚开启 ⇒ 下一帧立即首发）');
+  // 发射瞬间不得重发（上一发还在飞 ⇒ 没有计时起点）
+  f.system.update(1016, 0.016);
+  assertEqual(f.system.launchCount, 1, '上一发还在升空时不得重复发射');
+  // 间隔的起点是**燃爆时刻**（用户 2026-12-06 裁定）⇒ 先把这一发飞完拿到实测燃爆时刻
+  const burstMs = burstAndReadMs(f);
+  assertEqual(f.bursts.length, 1, '这一发必须真的燃爆');
+  f.system.update(burstMs + FIREWORK.intervalSec * 1000 - 1, 0.016);
+  assertEqual(f.system.launchCount, 1, '燃爆后差 1ms 满间隔 ⇒ 不得发射');
+  f.system.update(burstMs + FIREWORK.intervalSec * 1000, 0.016);
+  assertEqual(f.system.launchCount, 2, '燃爆后满间隔必须再发射');
+});
+
+test('发射间隔的起点是上一发的燃爆时刻（不是发射时刻）', () => {
+  // 用户 2026-12-06：「这个时间间隔是从上次发射烟花的时间开始算的，我想这个时间间隔的
+  // 起点改成烟花发射出去后燃爆的时间点开始计算」。
+  // ☠️ 只钉「间隔 ≥ 2.5s」没有判别力：从发射时刻算起也满足（燃爆总是晚于发射）。
+  //    判据必须钉住**下一发恰好在「燃爆时刻 + 2.5s」**，而不是「发射时刻 + 2.5s」。
+  //    ⇒ 夹具要拿**最高的**烟花（burstHeightMax）：升空 3.6s > 间隔 2.5s，
+  //      两种口径的到期点才真的分开（取下界时升空 2.0s < 2.5s，旧口径到期反而更晚）。
+  const f = makeFixture({ rand: () => 0.999 });   // 高度 → burstHeightMax
+  place(f, 5, 4, 5);
+  f.system.toggle(5, 4, 5);
+  f.system.update(0, 0.016);
+  assertEqual(f.system.launchCount, 1, '首次 update 即发射');
+  const launchMs = 0;
+  const burstMs = burstAndReadMs(f);
+  assertEqual(f.bursts.length, 1, '这一发必须真的燃爆（否则测的是「没爆」）');
+  const oldDueMs = launchMs + FIREWORK.intervalSec * 1000;
+  assertTrue(burstMs > oldDueMs,
+    `夹具失效：燃爆 ${burstMs} 必须晚于旧口径的到期点 ${oldDueMs}（否则两种口径无法区分）`);
+  // 旧口径（发射时刻 + 间隔）早已到期的那一刻 —— 必须**还没有**发射
+  f.system.update(oldDueMs, 0.016);
+  assertEqual(f.system.launchCount, 1,
+    '从发射时刻算的 2.5s 已过，但距燃爆还不到 2.5s ⇒ 不得发射');
+  // 燃爆时刻 + 间隔：必须发
+  f.system.update(burstMs + FIREWORK.intervalSec * 1000, 0.016);
+  assertEqual(f.system.launchCount, 2, '燃爆时刻满 2.5s 必须再发射');
+});
+
+test('火箭燃爆后计时器才起算（升空耗时不计入间隔）', () => {
+  // 升空耗时 ≈1.9~3.4s（从起飞格到爆炸格 17~31 格 / 9 格每秒）
+  // ⇒ 从燃爆起算会让每格的发射周期变成「升空 + 2.5s」，与旧口径的差别是肉眼可辨的。
+  const f = makeFixture({ rand: () => 0 });
+  place(f, 5, 4, 5);
+  f.system.toggle(5, 4, 5);
+  f.system.update(0, 0.016);
+  assertEqual(f.system.rocketCount, 1, '一发已起飞');
+  // 燃爆前一帧：还没有燃爆 ⇒ 计时器尚未起算 ⇒ 即使已过旧口径的 2.5s 也不得再发
+  f.system.update(ascentMs - 5, 0.016);
+  assertEqual(f.bursts.length, 0, '燃爆前不得爆炸');
+  assertEqual(f.system.launchCount, 1, '燃爆前不得再发射');
+  const burstMs = burstAndReadMs(f);
+  assertEqual(f.bursts.length, 1, '必须燃爆');
+  f.system.update(burstMs + FIREWORK.intervalSec * 1000 - 1, 0.016);
+  assertEqual(f.system.launchCount, 1, '燃爆后差 1ms 满间隔 ⇒ 不得发射');
+  f.system.update(burstMs + FIREWORK.intervalSec * 1000, 0.016);
+  assertEqual(f.system.launchCount, 2, '燃爆后满间隔必须发射');
 });
 
 test('火箭升空到既定高度 → 爆炸（高度落在区间内）', () => {

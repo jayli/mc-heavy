@@ -62,7 +62,12 @@ export function isFireworkBlock(id, registry) {
  *   火箭会**穿过世界顶**再回来 —— 那不是「在既定高度爆炸」。
  */
 export const FIREWORK = Object.freeze({
-  /** 发射间隔（秒）—— 用户裁定 2.5 秒固定。 */
+  /**
+   * 发射间隔（秒）—— 用户裁定 2.5 秒固定。
+   * ☠️ **起点是上一发的「燃爆时刻」，不是发射时刻**（用户 2026-12-06 改口径）：
+   *   升空耗时 1.9~3.4s（17~31 格 ÷ 9 格每秒）本身就不短，若从发射时刻起算，
+   *   实际周期会变成「升空 + 2.5s」。计时起点写在 `core/firework-system.js` 的燃爆分支。
+   */
   intervalSec: 2.5,
   /** 爆炸高度下界（相对方块 y，格）。 */
   burstHeightMin: 18,
