@@ -140,6 +140,7 @@ const STRUCT = [
   'wilden-den',
   'mystical-site',
   'hedge-maze',
+  'desert-mesa',        // 2026-12-06 沙漠恶地高山：真实 Worker GEN + 按钮位置 + 瞬移落点 + Tier 4 像素
   'giant-pyramid',
   'giant-trees',
   'azalea-trees',

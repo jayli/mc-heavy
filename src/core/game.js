@@ -183,6 +183,7 @@ import { jungleFortressTeleportPoint } from '../gen/structures/jungle-fortress.j
 import { wildenDenTeleportPoint } from '../gen/structures/wilden-den.js';
 import { mysticalSiteTeleportPoint } from '../gen/structures/mystical-site.js';
 import { hedgeMazeTeleportPoint } from '../gen/structures/hedge-maze.js';
+import { desertMesaTeleportPoint } from '../gen/structures/desert-mesa.js';
 import {
   computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS,
   BEACH_WIDTH, SLOPE_WIDTH, shallowTarnShapePhase, shallowTarnLakeRadiusAt,
@@ -3209,6 +3210,21 @@ export class Game {
     if (!p) return { ok: false, reason: 'no-hedge-maze' };
     this._teleportTo(p.x, p.y, p.z);
     return { ok: true, kind: 'hedge-maze', ...p };
+  }
+
+  /**
+   * 瞬移到沙漠恶地高山（设置面板「恶地」按钮，用户 2026-12-06：「放在迷宫按钮右侧」）。
+   *
+   * 落点唯一权威 = `desertMesaTeleportPoint(seed)`（占地**南缘**外 6 格，
+   * 沿南缘向东西对称扫到第一个 DESERT ∧ 干燥点，y = 自然地表 + 1）—— 不得在此复算。
+   * ☠️ 死钉「锚点中线」会让玩家掉海：实测 16 seed 里 9 个的正南缘外是水 / SWAMP。
+   */
+  teleportToDesertMesa() {
+    if (!this.player?.physics?.pos) return { ok: false, reason: 'no-player' };
+    const p = desertMesaTeleportPoint(this.seed);
+    if (!p) return { ok: false, reason: 'no-desert-mesa' };
+    this._teleportTo(p.x, p.y, p.z);
+    return { ok: true, kind: 'desert-mesa', ...p };
   }
 
   /**

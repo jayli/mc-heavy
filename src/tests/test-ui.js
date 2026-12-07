@@ -22,6 +22,7 @@ import { loadIconManifest, iconCss } from '../ui/icons.js';
 import {
   PLAYGROUND_ROW_TITLE, PROGRESS_ROW_TITLE, PROGRESS_ERRORS, PLAYGROUND_ERRORS,
   TELEPORT_ROW_TITLE, TELEPORT_AUTO_CLOSE_MS, TELEPORT_MOUNTAIN_LABEL,
+  TELEPORT_DESERT_MESA_LABEL,
   RESOLUTION_ROW_TITLE, RESOLUTION_LABELS,
   TAB_SETTINGS_LABEL, TAB_ABOUT_LABEL, TAB_TUNING_LABEL, ABOUT_IMAGE_PATH,
 } from '../ui/settings-panel.js';
@@ -423,6 +424,9 @@ test('瞬移：跳转成功后自动关面板的延迟是导出的单一常量�
   assertEqual(TELEPORT_AUTO_CLOSE_MS, 100);
   // 山地飞地（2026-12-01）：瞬移第二行的按钮文案，用户指定「山地」
   assertEqual(TELEPORT_MOUNTAIN_LABEL, '山地');
+  // 沙漠恶地高山（2026-12-06）：用户点名「按钮就叫恶地，放在迷宫按钮右侧」
+  assertEqual(TELEPORT_DESERT_MESA_LABEL, '恶地');
+  assertEqual(TELEPORT_DESERT_MESA_LABEL.length, 2, '第二排按钮文案统一 2 字（3 字会折行）');
   // 必须真的延迟（不能是 0/负数）——setTimeout 传 0 会退化成「下一轮宏任务」窗口，
   // 而 100ms 是给鼠标抬起与 toast 首帧留出的确定余量。
   assertTrue(TELEPORT_AUTO_CLOSE_MS > 0, '延迟必须为正 —— 0 会让面板与点击收尾挤在同一帧');
