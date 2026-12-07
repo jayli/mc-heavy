@@ -33,8 +33,8 @@ import {
 } from './desert-mesa.js';
 import { CORNER_GUARD_LOCAL_MIN, CORNER_GUARD_LOCAL_MAX } from './corner-guard-data.js';
 
-/** 树的数量（用户 2026-12-07：「两三颗」⇒ 取 3）。 */
-export const MESA_TOP_TREE_COUNT = 3;
+/** 树的数量（用户 2026-12-07 两轮：先「两三颗」⇒ 3，同日追加「渲染处四棵树吧，相互之间错开就可以」⇒ **4**）。 */
+export const MESA_TOP_TREE_COUNT = 4;
 
 /**
  * 噪声 salt 基址（**本模块不掷签** —— 选点全靠几何判据 + 字典序 tie，
@@ -172,38 +172,43 @@ export function computeMesaTopTrees(seed, tower = null) {
   const tz = tower ? tower.wz - mesa.cz : 0;
   const needClear = MESA_TOP_TREE_CROWN_R + MESA_TOP_TREE_TOWER_CLEAR;
 
-  const sector = (Math.PI * 2) / MESA_TOP_TREE_COUNT;
-  /** 每个扇区的候选（按「离山心最远」降序，tie 用字典序）—— 间距剔除后要顺延取下一个 */
-  const perSector = Array.from({ length: MESA_TOP_TREE_COUNT }, () => []);
+  // ☠️ **贪心最大化分散度**（不是「分 N 扇区取最远点」）：
+  //   实测 4 棵时分扇区算法在 seed 99 / 777 / 123 上**只出 3 棵** ——
+  //   扇区宽 90° 而最小方位差要 60°，扇区内顺延的候选常被相邻扇区的树卡住。
+  //   贪心每次取「与已选集合的最小方位差最大」者，天然把树推向最空的方位。
+  //   实测 16 seed 全部 4 棵、最小方位差 **90°**（3 棵时是 61°）。
+  //
+  // **确定性**（红线 2）：起点按「离山心最远 → 字典序」取（观感靠崖沿那圈）；
+  // 后续每步的候选按同样 tie 序遍历，`<` 严格比较 ⇒ 跨机 / 跨 Worker 结果恒一致。
+  const cands = [];
   for (let lx = -SEARCH_R; lx <= SEARCH_R; lx++) {
     for (let lz = -SEARCH_R; lz <= SEARCH_R; lz++) {
       if (!crownFitsOnTop(seed, lx, lz)) continue;
       if (towerClearance(lx - tx, lz - tz) < needClear) continue;
-      const d = Math.hypot(lx, lz);
-      const ang = Math.atan2(lz, lx);
-      // 扇区下标（把 −π..π 映射到 0..2π）
-      const si = Math.min(MESA_TOP_TREE_COUNT - 1,
-        Math.floor((ang < 0 ? ang + Math.PI * 2 : ang) / sector));
-      perSector[si].push({ lx, lz, d });
+      cands.push({ lx, lz, d: Math.hypot(lx, lz) });
     }
   }
-  // 扇区内排序：「离山心最远」→ tie 用字典序（确定性，红线 2）
-  for (const list of perSector) {
-    list.sort((a, b) => (b.d - a.d) || (a.lx - b.lx) || (a.lz - b.lz));
-  }
+  // 候选排序：离山心最远优先 → lx 升序 → lz 升序（确定性 tie）
+  cands.sort((a, b) => (b.d - a.d) || (a.lx - b.lx) || (a.lz - b.lz));
+  if (cands.length === 0) { memo.set(key, Object.freeze([])); return memo.get(key); }
 
-  // ☠️ **间距与方位差都是硬判据，剔除后必须顺延取下一个候选**，不能直接丢整个扇区：
-  //   实测 seed 777 / 123 的扇区「最远点」被另一扇区的树挤掉（< 10 格），
-  //   首版直接丢扇区 ⇒ 只剩 2 棵。顺延后仍满足「每扇区 1 棵」。
-  //   方位差同理：首版没查方位，seed 123 实测两棵只差 20°（挤在一侧）。
-  const picked = [];
-  for (const list of perSector) {
-    for (const c of list) {
+  const picked = [cands[0]];
+  while (picked.length < MESA_TOP_TREE_COUNT) {
+    let best = null, bestGap = -1;
+    for (const c of cands) {
       if (picked.some((o) => Math.hypot(c.lx - o.lx, c.lz - o.lz) < MESA_TOP_TREE_SPACING)) continue;
-      if (picked.some((o) => bearingGap(c, o) < MESA_TOP_TREE_MIN_BEARING)) continue;
-      picked.push(c);
-      break;
+      let minGap = Infinity;
+      for (const o of picked) {
+        const g = bearingGap(c, o);
+        if (g < minGap) minGap = g;
+      }
+      // 严格 `<` ⇒ 首个达到最大值的候选胜出（候选已按确定性序排好）
+      if (minGap > bestGap) { bestGap = minGap; best = c; }
     }
+    // 没有任何候选能满足间距/方位差硬约束 ⇒ 提前收手（不足 4 棵也宁可少种，
+    // 不种出挤在一起或贴塔的树 —— 那是用户明确要避免的）
+    if (!best || bestGap < MESA_TOP_TREE_MIN_BEARING) break;
+    picked.push(best);
   }
 
   const result = Object.freeze(picked.map((c) => Object.freeze({ wx: mesa.cx + c.lx, wz: mesa.cz + c.lz })));

@@ -171,7 +171,7 @@ test('石砖角楼：按钮位置 + 瞬移落点在山顶 + 塔与石墩真的�
   expect(tower.names.sea_lantern, '海晶灯').toBe(4);
   // ☠️ lantern 已按用户 2026-12-07 裁定删除（复用 hanging_lamp 几何时 UV 分区不跟新贴图走）
 
-  // ---- ④ 恶地山顶的 3 棵矮桦树（用户 2026-12-07 追加）----
+  // ---- ④ 恶地山顶的 4 棵矮桦树（用户 2026-12-07 追加）----
   const trees = await page.evaluate(async () => {
     const M = await import('/src/gen/structures/desert-mesa.js');
     const T = await import('/src/gen/structures/mesa-top-trees.js');
@@ -204,7 +204,7 @@ test('石砖角楼：按钮位置 + 瞬移落点在山顶 + 塔与石墩真的�
     }
     return out;
   });
-  expect(trees.length, '☠️ 必须恰好 3 棵（用户：「两三颗」⇒ 取 3）').toBe(3);
+  expect(trees.length, '☠️ 必须恰好 4 棵（用户 2026-12-07 追加：「渲染处四棵树吧，相互之间错开就可以」）').toBe(4);
   for (const t of trees) {
     // ☠️ 树干必须 4 格（`default` 型 `for (let i = 0; i < 4; i++)`）
     expect(t.log, `树 (${t.wx},${t.wz}) 树干必须 4 格`).toBe(4);

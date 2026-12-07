@@ -1,8 +1,8 @@
-// src/tests/test-mesa-top-trees.js — 恶地山顶 3 棵矮桦树：落点判据 + 真实 apply 接线
+// src/tests/test-mesa-top-trees.js — 恶地山顶 4 棵矮桦树：落点判据 + 真实 apply 接线
 //
 // 权威：docs/superpowers/specs/2026-12-07-corner-guard-port-design.md §9
-// 用户 2026-12-07：「恶地山顶空白的地方还是有点多，山顶空白的地方种上两三颗矮桦树吧」
-//   + 裁定：① 矮桦树 **5 格高**（复用 `default` 型 + 桦木方块）② **固定 3 棵 + 错开**
+// 用户 2026-12-07 两轮：先「两三颗」⇒ 3 棵，同日追加「渲染处四棵树吧，相互之间错开就可以」⇒ **4 棵**
+//   + 裁定：① 矮桦树 **5 格高**（复用 `default` 型 + 桦木方块）② **固定棵数 + 错开**
 //
 // 钉的是这几类静默缺陷：
 //   · 树冠探出崖沿 ⇒ 悬在崖外（玩家从山下看是「树长在崖外」）
@@ -10,7 +10,7 @@
 //   · 三棵挤在同一扇区 ⇒ 观感「一排」而不是「点缀」
 //   · 落点用 `nativeHeightOf`（山脚）⇒ 树种进山体里 36 格（方块层面看不出因果）
 //   · 树冠跨 column 边界漏写 ⇒ 树缺一块（apply 是逐 column 调的，跨边界要各写各的）
-//   · 数量不定（间距剔除后丢整个扇区）⇒ 实测 seed 777/123 首版只出 2 棵
+//   · 数量不定（3 棵时分扇区丢扇区 ⇒ 777/123 只出 2 棵；4 棵时分扇区 ⇒ 99/777/123 只出 3 棵）
 import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import {
@@ -60,12 +60,13 @@ function towerClearance(tower, wx, wz) {
   return Math.max(dx, dz);
 }
 
-test('山顶树: ☠️ 16 seed 全部恰好 3 棵（间距剔除后必须顺延取替补）', () => {
+test('山顶树: ☠️ 16 seed 全部恰好 4 棵（贪心分散，间距/方位差硬约束）', () => {
   for (const seed of SEEDS) {
     clearMesaTopTreesCache();
     const t = computeMesaTopTrees(seed, computeCornerGuardAnchor(seed));
     assertEqual(t.length, MESA_TOP_TREE_COUNT,
-      `seed ${seed} 必须恰好 3 棵（首版间距剔除后丢整个扇区 ⇒ 777/123 只出 2 棵）`);
+      `seed ${seed} 必须恰好 4 棵`
+      + '（首版「分扇区取最远点」在 4 棵时 seed 99/777/123 只出 3 棵 ⇒ 改贪心最大化分散度）');
   }
 });
 
@@ -94,7 +95,7 @@ test('山顶树: ☠️ 树冠不贴塔身（净距 ≥ 冠半径 + 余量）', 
   }
 });
 
-test('山顶树: ☠️ 三棵彼此错开（≥ SPACING）且方位分散（不同扇区）', () => {
+test('山顶树: ☠️ 四棵彼此错开（≥ SPACING）且方位分散（≥ 60°）', () => {
   for (const seed of SEEDS) {
     clearMesaTopTreesCache();
     const mesa = computeDesertMesaAnchor(seed);
@@ -117,6 +118,33 @@ test('山顶树: ☠️ 三棵彼此错开（≥ SPACING）且方位分散（不
           `seed ${seed} 树 ${i}/${j} 方位差 ${(d * 180 / Math.PI).toFixed(0)}° 必须 ≥ 60°（不挤成一排）`);
       }
     }
+  }
+});
+
+test('山顶树: ☠️ 选点必须真的最大化分散度（贪心，不是「随便找 4 个合法点」）', () => {
+  // ☠️ **这条钉的是「算法退化」而非「约束缺失」**：
+  //   负向验证实测 —— 单独去掉 `MESA_TOP_TREE_MIN_BEARING` 硬约束时断言**不红**，
+  //   因为贪心每步就在取「与已选集合的最小方位差最大」者，约束是它的自然结果。
+  //   若把算法换成「取离山心最远的 4 个」或「按扇区取」，方位差会掉到 20°~42°
+  //   （3 棵时的实测教训），而棵数/间距/崖沿/塔净距四条断言**全部仍绿**。
+  //   ⇒ 必须有一条独立判据钉住「分散度」这个**质量**指标，而不只是「不违约束」。
+  for (const seed of SEEDS) {
+    clearMesaTopTreesCache();
+    const mesa = computeDesertMesaAnchor(seed);
+    const t = computeMesaTopTrees(seed, computeCornerGuardAnchor(seed));
+    const angs = t.map((p) => Math.atan2(p.wz - mesa.cz, p.wx - mesa.cx));
+    let minGap = Infinity;
+    for (let i = 0; i < angs.length; i++) {
+      for (let j = i + 1; j < angs.length; j++) {
+        let d = Math.abs(angs[i] - angs[j]);
+        if (d > Math.PI) d = Math.PI * 2 - d;
+        if (d < minGap) minGap = d;
+      }
+    }
+    // 贪心实测 16 seed 全部 ≥ 88°（下限 80° 留余量；退化算法实测只有 20°~61°）
+    assertTrue(minGap >= (80 * Math.PI) / 180,
+      `seed ${seed} 最小方位差 ${(minGap * 180 / Math.PI).toFixed(0)}° 必须 ≥ 80°`
+      + '（贪心最大化分散度；退化算法实测只有 20°~61°）');
   }
 });
 
@@ -207,5 +235,5 @@ test('山顶树: ☠️ 真实 apply 后逐格保真（跨 column 边界的树�
     + '（跨 column 边界的树冠漏写）');
   assertEqual(extra.length, 0,
     `☠️ 多余 ${extra.length} 格：${extra.slice(0, 5).map(([k, v]) => `${k}=${v}`).join(' ')}`);
-  assertEqual(want.size, 172, 'seed 12345 实测 3 棵合计 172 格');
+  assertEqual(want.size, 216, 'seed 12345 实测 4 棵合计 216 格（4+48 / 4+52 / 4+47 / 4+53）');
 });
