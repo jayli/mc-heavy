@@ -39,7 +39,7 @@ import { nativeHeightOf } from '../native-biome.js';
 import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constants.js';
 import { blobNoise } from './tarn-terrain.js';
 import { getCityBoundsForSeed } from './city-layout.js';
-import { REGION_SIZE } from './region-config.js';
+import { REGION_SIZE, LANDMARK_OFFSET } from './region-config.js';
 import { computeHedgeMazeAnchor } from './hedge-maze.js';
 import { HEDGE_MAZE_LOCAL_MAX } from './hedge-maze-data.js';
 import { computeSkyCandidates } from './sky-structures.js';
@@ -58,7 +58,6 @@ import { computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS } from './shallow-w
 import { isTarnZone, computeTarnZone, TARN_ZONE_RADIUS } from './tarn-zone.js';
 import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
 import { getRegionSeededCenter } from './region-center.js';
-import { LANDMARK_OFFSET } from './region-config.js';
 import {
   getSnowLandInfo, getFrozenMountainInfo, getFrozenMountainCenterInRegion,
   getPlainLandInfo, getPlainLandCenterInRegion, isPlainLandValid,

@@ -64,6 +64,7 @@ import {
   HEDGE_MAZE_VEG_BAND, hedgeMazeGeometry,
 } from './hedge-maze-terrain.js';
 import { hedgeMazeBaseY, inHedgeMazeFootprint } from './hedge-maze.js';
+import { fillDesertMesa, inMesaFootprint } from './desert-mesa.js';
 import {
   inJungleFortressTerraform, jungleFortressSurfaceYAt, fillJungleFortressPiers,
   fillJungleFortressSkirt, noteJungleFortressData, jungleFortressVegIndex,
@@ -466,6 +467,18 @@ function pointContext(wx, wz, layouts, cityLayout, seed) {
       return { kind: 'enclave', enclave: layout.enclave };
     }
   }
+  // 沙漠恶地高山占地（含缓坡）：整片让路（`kind:'none'`，与巨型金字塔 / 大竞技场 / 废弃堡垒
+  // 同手法 —— **一个分支同时覆盖五个下游消费者**：阶段 2.75 高台让路 / 阶段 2.8 巨树 allowedAt /
+  // 阶段 3 的城市树·普通树·单格植物）。
+  //
+  // ⚠️ **判据转调 `inMesaFootprint`**（唯一权威，与阶段 2.7 的撒布剔除共用同一份），
+  //    不在此重写几何（红线 1）。
+  // ⚠️ **压制粒度是「含缓坡的整个占地」**：缓坡的地表也被改写过，树/结构长在上面会穿模
+  //    （同 `inShallowTarnFootprint` 的理由）。
+  // ⚠️ 放在 city 之后：城市优先级最高；占地在城北（锚点层已保证），两者互斥。
+  if (inMesaFootprint(wx, wz, layouts.map((l) => l.desertMesa))) {
+    return { kind: 'none' };
+  }
   // 巨型金字塔占地：让路给塔。
   //
   // `kind: 'none'` 一个分支就同时覆盖五个下游消费者（**不要为每一处各写一份判据**）：
@@ -818,6 +831,23 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     }
   }
 
+  // ---- 阶段 2.3：沙漠恶地高山（Badlands Mesas，2026-12-06）----
+  //
+  // 层序理由（三条都是载荷性的，spec §4.1）：
+  //   · **必须在阶段 1 之后** —— 山要覆盖 `fillColumn` + `carveCaves` + 地标整形的结果，
+  //     放前面会被盖回（阶段 1 是原始地层）。
+  //   · **必须在阶段 2.45 / 2.4 之前** —— 浅水高台与高台地带都是「地基级」内容且锚点层已保证
+  //     互不重叠；放前面保证 `fillTarnPlateau` / `fillShallowTarnBasin` 不会与山抢同一片地。
+  //   · **必须在阶段 2.5 之前** —— 空岛 / 云在 2.5 写；山先写则后写胜（空岛已在 layout 层
+  //     压制；云走 `skipAt` 门控，见阶段 2.5）。
+  //
+  // ⚠️ **必须遍历全部 layout**：占地直径 164 跨 2×2 region，3×3 邻域里可能有多个 region 携带它
+  // （同 `tarnLayouts` / `hmAnchors` 的实测教训 —— 写成 `.find(Boolean)` 会让邻区负责的那部分
+  // **缺半边**，且方块层面看不出是取错了 layout）。
+  for (const layout of layouts) {
+    if (layout.desertMesa) fillDesertMesa(column, layout.desertMesa, seed, registry);
+  }
+
   // ---- 阶段 2.45：浅水高台（Shallow Water Tarns，2026-11-01）----
   //
   // 层序理由：
@@ -1089,7 +1119,11 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       if (inMysticalSiteFootprint(x, z, mysticalSiteAnchors)) continue;
       // 树篱迷宫占地内的撒布候选一律不落地（同上手法，阶段 2.98）。
       if (inHedgeMazeFootprint(x, z, hedgeMazeAnchors)) continue;
-      const fp = SCATTER_FOOTPRINT[type];
+      // 沙漠恶地高山占地内的撒布候选一律不落地（同上手法）。
+  // ☠️ 山在阶段 **2.3** 先写、撒布在 2.7 **后写胜** ⇒ 不剔除的话沙漠神殿/村落会直接长在崖壁上。
+  const desertMesaAnchors = layouts.map((l) => l.desertMesa);
+  if (inMesaFootprint(x, z, desertMesaAnchors)) continue;
+  const fp = SCATTER_FOOTPRINT[type];
       if (!fp) continue;
       // ☠️ **中心在占地外但足迹探进来也要剔**（本轮自审实测）：
       //   seed 88888 的 uglyHouse 中心在本地 (23,−34)（占地外）但 z 半宽 10
@@ -1472,9 +1506,20 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   }
 
   // ---- 阶段 2.5：空中结构（M2-7：Y=55 单云 + 空岛，层序先云后岛；mc-lite 空中内容后写）----
+  //
+  // ☠️ **云让路（沙漠恶地高山，用户 2026-12-06 裁定「山优先、云让路」）**：
+  // 山在阶段 2.3 已写完，顶面绝对 y 实测 40~45 —— 与云簇层（35）/ 单云层（55）共处同一 y 段，
+  // 而 `cloud` 是 `solid:true` ⇒ 不让路就会**穿进崖壁**。
+  // 判据转调 `inMesaFootprint`（唯一权威，与 `pointContext` / 阶段 2.7 撒布剔除共用同一份）。
+  // ⚠️ **只门控云**：空岛已在 `structure-layout.js` 的 `suppressSkyIslands` 里整块压制，
+  //    这里不叠第二份判据（红线 1）。
   const skyCandidates = layouts.map((l) => l.sky).filter(Boolean);
   if (skyCandidates.length > 0) {
-    applySkyStructures(column, skyCandidates, seed, registry);
+    const mesaAnchors = layouts.map((l) => l.desertMesa);
+    const skipAt = mesaAnchors.some(Boolean)
+      ? (wx, wz) => inMesaFootprint(wx, wz, mesaAnchors)
+      : undefined;
+    applySkyStructures(column, skyCandidates, seed, registry, skipAt);
   }
 
   // ---- 阶段 3：植被（M2-3，mc-lite 各分支植被规则）----

@@ -35,6 +35,7 @@ import { computeMysticalSiteAnchor, mysticalSiteOverlapsRegion } from './mystica
 import { mysticalSiteGeometry } from './mystical-site-terrain.js';
 import { computeHedgeMazeAnchor, hedgeMazeOverlapsRegion } from './hedge-maze.js';
 import { hedgeMazeGeometry } from './hedge-maze-terrain.js';
+import { computeDesertMesaAnchor, desertMesaOverlapsRegion } from './desert-mesa.js';
 import { peekStructure } from './structure-json.js';
 import { isTarnZone, computeTarnZone, inTarnRadius } from './tarn-zone.js';
 import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
@@ -168,6 +169,15 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   const hedgeMaze = hedgeMazeOverlapsRegion(hedgeMazeAll, regionX, regionZ)
     ? hedgeMazeAll : null;
 
+  // 沙漠恶地高山（2026-12-06）：City 北方第一块沙漠斑块，全世界唯一一处。
+  // ☠️ **与迷宫同口径：必须扫占地触及的全部 region 携带**（占地直径 164 跨 2×2 region，
+  //    只让锚点所在 region 携带会缺半边）。
+  // ⚠️ **无条件调用**（照 skyFull 的理由）：不要写成 `hedgeMaze ? … : null`，
+  //    那会让缓存与压制判据漂移。
+  const desertMesaAll = computeDesertMesaAnchor(seed);
+  const desertMesa = desertMesaOverlapsRegion(desertMesaAll, regionX, regionZ)
+    ? desertMesaAll : null;
+
   // ⚠️ 三个地基级结构（浅水高台 / 大竞技场 / 废弃堡垒）的压制项**取并集**：它们彼此已在
   // 锚点层互斥（`fixedBlockerAt` 里互相避让），故同一 region 至多被其中一个压，但判据仍要
   // 写成并集 —— 否则将来放宽互斥时会静默漏压。
@@ -190,7 +200,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // ⇒ `bottomY <= topY` 恒假，**当前从不触发**（spec DR-6：保留判据是为了将来加高塔楼时
   // 不会静默失效）。并集写法使它一旦触发就生效，无需回来改这里。
   const suppressSkyIslands = !!baSuppress?.skyIslands || !!rcSuppress?.skyIslands
-    || !!jfSuppress?.skyIslands;
+    || !!jfSuppress?.skyIslands || desertMesa !== null;
 
   // ⚠️ `suppress.snowLand` 算出来了但**不在本文件用**：雪原的压制粒度是「这座雪原是否压进湖里」，
   // 走 `apply.js` 阶段 1 的跳过门（与 `snowLandSuppressedByTarn` 同手法），
@@ -252,6 +262,11 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   const skyFull = computeSkyCandidates(regionX, regionZ, seed);
   // 地带里清空空岛（池面上不能插浮岛），云簇保留。
   // 大竞技场占地上空同样清空空岛（`suppressSkyIslands`，理由见上方注释）。
+  // 沙漠恶地高山同理：它在 apply 阶段 **2.3** 先写、空岛在阶段 **2.5** 后写 ⇒ 不压制会
+  // 打穿崖壁（顶面绝对 y 实测 40~45，空岛底 y ≥ 40）。实测「全避让」会让严格第一块沙漠斑块
+  // 只有 12/16 seed 有解，压制后 16/16（用户口径要求「就生成这一处」）。
+  // ⚠️ **`cloudClusters` 仍然保留** —— 云簇走 Task 5 的 `skipAt` 门控（山优先、云让路），
+  //    不是整块清空（清掉会让全世界的云都消失）。
   // ⚠️ **`cloudClusters` 两种情况都必须保留**：云簇是既有小云，与空岛是两套内容；
   //    一并清掉会让地带/竞技场上空的云消失（地带那条的既有口径就是只清空岛）。
   const sky = (tarn || enclave || suppressSkyIslands)
@@ -314,7 +329,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   return {
     regionX, regionZ, pyramidRaw, pyramid, frozenMountain, snowLand, plainLand,
     island, city, sky, scatter, giantTrees, azaleaTrees, giantPyramid, arena, tarn, shallowTarn, enclave,
-    burningArena, ruinedCitadel, jungleFortress, wildenDen, mysticalSite, hedgeMaze,
+    burningArena, ruinedCitadel, jungleFortress, wildenDen, mysticalSite, hedgeMaze, desertMesa,
   };
 }
 

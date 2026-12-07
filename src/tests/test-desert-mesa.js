@@ -473,7 +473,98 @@ test('desert-mesa 填充: 顶面高度 + 配色落地 + 下方补实 + 不越世
 // Task 4：撒布与植被压制
 // ════════════════════════════════════════════════════════════════════════
 
-test('desert-mesa 压制: 占地内撒布/植被/巨树/杜鹃/云/空岛方块全 0（真实 apply）', async () => {
+test('desert-mesa 压制: ☠️ 占地内方块必须与「只有山」逐位相同（撒布/植被/云/空岛都没写进去）', async () => {
+  // ☠️ **不能用「禁止方块名单」判**（实测踩到）：名单只列了植被/云/空岛，
+  //    删掉阶段 2.7 的撒布剔除后，落在占地里的 `desertPyramid` 写出的是砂岩系方块
+  //    —— 不在名单里 ⇒ 用例恒绿。
+  // 正确判据 = **与「纯山」逐位对照**：占地内只允许 `fillDesertMesa` 自己写的方块，
+  // 任何后写阶段（撒布 2.7 / 巨树 2.8 / 杜鹃 2.85 / 云与空岛 2.5 / 植被 3）写进去都算穿模。
+  const { buildDefaultRegistry } = await import('../voxel/block-registry.js');
+  const { ChunkColumn } = await import('../voxel/chunk-column.js');
+  const { fillColumn } = await import('../gen/terrain.js');
+  const { carveCaves } = await import('../gen/caves.js');
+  const { computeRegionLayout, neighborRegionKeys } =
+    await import('../gen/structures/structure-layout.js');
+  const { applyStructuresToColumn } = await import('../gen/structures/apply.js');
+  const { SCATTER_TYPES, SCATTER_STRIDE } = await import('../gen/structures/scatter.js');
+  const registry = await buildDefaultRegistry();
+
+  // 找第一个「占地内有撒布候选」的 (seed, column) —— 16 seed 里只有 0~3 个，
+  // seed 12345 恰好是 0（实测），拿它当夹具会对撒布剔除零判别力。
+  const layoutsCache = new Map();
+  const layoutOf = (rx, rz, seed) => {
+    const k = `${seed}:${rx},${rz}`;
+    if (!layoutsCache.has(k)) layoutsCache.set(k, computeRegionLayout(rx, rz, seed));
+    return layoutsCache.get(k);
+  };
+  let fixture = null;
+  for (const [seed, cx, cz] of FROZEN_ANCHORS) {
+    const anchors = [{ cx, cz, seed }];
+    const keys = new Set();
+    for (let dx = -MESA_REACH; dx <= MESA_REACH; dx += 16) {
+      for (let dz = -MESA_REACH; dz <= MESA_REACH; dz += 16) {
+        for (const k of neighborRegionKeys(Math.floor((cx + dx) / 16), Math.floor((cz + dz) / 16))) keys.add(k);
+      }
+    }
+    for (const key of keys) {
+      const [rx, rz] = key.split(',').map(Number);
+      const l = layoutOf(rx, rz, seed);
+      for (const arr of [l.scatter.cityScatter, l.scatter.outsideScatter]) {
+        if (!arr) continue;
+        for (let i = 0; i < arr.length; i += SCATTER_STRIDE) {
+          if (!inMesaFootprint(arr[i], arr[i + 2], anchors)) continue;
+          if (!fixture) fixture = { seed, cx, cz, x: arr[i], z: arr[i + 2], type: SCATTER_TYPES[arr[i + 3]] };
+        }
+      }
+    }
+    if (fixture) break;
+  }
+  assertNotNull(fixture, '16 seed 里必须找到「占地内有撒布候选」的夹具');
+
+  clearDesertMesaCache();
+  const colCx = Math.floor(fixture.x / 16), colCz = Math.floor(fixture.z / 16);
+  const ANCHORS = [{ cx: fixture.cx, cz: fixture.cz, seed: fixture.seed }];
+
+  // A：纯山（只有 fillColumn + carveCaves + fillDesertMesa）
+  const pure = new ChunkColumn(colCx, colCz);
+  fillColumn(pure, fixture.seed, registry);
+  carveCaves(pure, fixture.seed, registry);
+  fillDesertMesa(pure, { cx: fixture.cx, cz: fixture.cz, seed: fixture.seed }, fixture.seed, registry);
+
+  // B：真实 apply（含全部后写阶段）
+  const full = new ChunkColumn(colCx, colCz);
+  fillColumn(full, fixture.seed, registry);
+  carveCaves(full, fixture.seed, registry);
+  const layouts = [];
+  for (const key of neighborRegionKeys(colCx, colCz)) {
+    const [rx, rz] = key.split(',').map(Number);
+    layouts.push(computeRegionLayout(rx, rz, fixture.seed));
+  }
+  assertTrue(layouts.some((l) => l.desertMesa), '查询域里必须有 region 携带 desertMesa');
+  await applyStructuresToColumn(full, fixture.seed, registry, layouts);
+
+  let inFp = 0, diff = 0;
+  const diffNames = new Map();
+  for (let lx = 0; lx < 16; lx++) {
+    for (let lz = 0; lz < 16; lz++) {
+      const wx = colCx * 16 + lx, wz = colCz * 16 + lz;
+      if (!inMesaFootprint(wx, wz, ANCHORS)) continue;
+      inFp++;
+      for (let y = WORLD_MIN_Y; y < 96; y++) {
+        const i = blockIndex(lx, y, lz);
+        if (pure.blocks[i] === full.blocks[i]) continue;
+        diff++;
+        const n = registry.nameOf(full.blocks[i]);
+        diffNames.set(n, (diffNames.get(n) || 0) + 1);
+      }
+    }
+  }
+  assertTrue(inFp > 50, `本 column 占地内格数 ${inFp} 应 > 50`);
+  assertEqual(diff, 0,
+    `占地内方块必须与「纯山」逐位相同，实测差 ${diff} 格：${JSON.stringify([...diffNames])}`);
+});
+
+test('desert-mesa 压制: 占地内植被/云/空岛方块全 0（真实 apply）', async () => {
   const { buildDefaultRegistry } = await import('../voxel/block-registry.js');
   const { ChunkColumn } = await import('../voxel/chunk-column.js');
   const { fillColumn } = await import('../gen/terrain.js');
@@ -485,6 +576,7 @@ test('desert-mesa 压制: 占地内撒布/植被/巨树/杜鹃/云/空岛方块�
 
   clearDesertMesaCache();
   const colCx = Math.floor(CX0 / 16), colCz = Math.floor(CZ0 / 16);
+  const ANCHORS = [{ cx: CX0, cz: CZ0, seed: SEED }];
   const col = new ChunkColumn(colCx, colCz);
   fillColumn(col, SEED, registry);
   carveCaves(col, SEED, registry);
@@ -497,7 +589,9 @@ test('desert-mesa 压制: 占地内撒布/植被/巨树/杜鹃/云/空岛方块�
   assertTrue(layouts.some((l) => l.desertMesa),
     '查询域里必须有 region 携带 desertMesa（否则本用例恒真）');
 
-  await applyStructuresToColumn(col, layouts, SEED, registry);
+  // ☠️ 签名是 `(column, seed, registry, layouts)`（**不是** `(column, layouts, seed, registry)`）
+  //    —— 写反会得 `layouts.map is not a function`。
+  await applyStructuresToColumn(col, SEED, registry, layouts);
 
   // 占地内：不得出现撒布 / 植被 / 云 / 空岛方块
   const FORBIDDEN = new Set([
@@ -511,7 +605,7 @@ test('desert-mesa 压制: 占地内撒布/植被/巨树/杜鹃/云/空岛方块�
   for (let lx = 0; lx < 16; lx++) {
     for (let lz = 0; lz < 16; lz++) {
       const wx = colCx * 16 + lx, wz = colCz * 16 + lz;
-      if (!inMesaFootprint(wx, wz, [{ cx: CX0, cz: CZ0, seed: SEED }])) continue;
+      if (!inMesaFootprint(wx, wz, ANCHORS)) continue;
       inFp++;
       for (let y = WORLD_MIN_Y; y < 96; y++) {
         const id = col.blocks[blockIndex(lx, y, lz)];
@@ -573,12 +667,16 @@ test('desert-mesa 零回归: ☠️ layout 压制结果与既有建筑占地内�
   }
 
   // apply 后：既有建筑占地内方块逐字节相同（取巨型金字塔所在 column）
+  //
+  // ⚠️ **窗口必须是「山所在 region 的 ±2 邻域」**，不是「山周围 200 格」：
+  //    巨型金字塔是 region 级锚点（内缩 25），山周围 200 格内不一定有塔 ——
+  //    实测那样一个都扫不到，用例恒真。
   const { computeGiantPyramidAnchor: gpa } = await import('../gen/structures/giant-pyramid.js');
   clearDesertMesaCache();
   const a = computeDesertMesaAnchor(SEED);
   let checked = 0;
-  for (let rx = Math.floor((a.cx - 200) / REGION_SIZE); rx <= Math.floor((a.cx + 200) / REGION_SIZE); rx++) {
-    for (let rz = Math.floor((a.cz - 200) / REGION_SIZE); rz <= Math.floor((a.cz + 200) / REGION_SIZE); rz++) {
+  for (let rx = Math.floor(a.cx / REGION_SIZE) - 2; rx <= Math.floor(a.cx / REGION_SIZE) + 2; rx++) {
+    for (let rz = Math.floor(a.cz / REGION_SIZE) - 2; rz <= Math.floor(a.cz / REGION_SIZE) + 2; rz++) {
       const gp = gpa(rx, rz, SEED);
       if (!gp) continue;
       const colCx = Math.floor(gp.wx / 16), colCz = Math.floor(gp.wz / 16);
@@ -592,7 +690,7 @@ test('desert-mesa 零回归: ☠️ layout 压制结果与既有建筑占地内�
           const l = computeRegionLayout(x, z, SEED);
           layouts.push(withMesa ? l : { ...l, desertMesa: null });
         }
-        await applyStructuresToColumn(col, layouts, SEED, registry);
+        await applyStructuresToColumn(col, SEED, registry, layouts);
         return col.blocks;
       };
       const A = await run(true), B = await run(false);
