@@ -98,8 +98,9 @@ export const ABOUT_PARAGRAPH = '我小学三年级，妈妈让我专心学习，
  * 的一部分，也不与配图同住 `.mc-about-figure`（那里是图片 + 右下角链接组的定位容器）。
  *
  * ⚠️ **文案只描述玩家能按到的东西**，每一条都要能在这份代码里找到出处 ——
- * 键位的事实来源是 `player/player.js` 的输入绑定与 `core/perf-hud.js` 的 `HELP_LINES`：
+ * 键位的事实来源是 `player/player.js` 的输入绑定：
  *   WASD 移动 / 鼠标看与挖放 / 空格跳 / R 切武器 / Z 背包 / B 召 Boss / X、C、V 生成丧尸、士兵、苦力怕。
+ * （2026-12-07 用户裁定：HUD 看板里的玩法文案已整块删除，本页是玩法说明的**唯一落位**。）
  * 玩法层的出处：`player/weapons/weapon-catalog.js`（六件武器与 Storm Lance / Cinder Fall）、
  * `player/inventory.js` 的 `buildItemNames`（炮塔 / 矿车 / 巢穴等特殊物品都在背包里）、
  * `entities/bosses/boss-registry.js`（高台地带、大竞技场、废弃堡垒、围场四张图有 Boss）、
@@ -108,12 +109,13 @@ export const ABOUT_PARAGRAPH = '我小学三年级，妈妈让我专心学习，
  */
 export const ABOUT_HOWTO_TITLE = '玩法';
 export const ABOUT_HOWTO_LINES = Object.freeze([
-  'WASD：移动 | Space：跳 | F：飞行开关',
-  '左键：挖方块 / 开枪 | 右键：放方块 | 1~9：切手持',
+  'WASD：移动 | Space：跳 | F：飞行开关(Space升高,Shift降低)',
+  '左键：挖方块 / 开枪 | 右键：放方块',
   'Ctrl+左键：互动（点燃 TNT / 启动矿车，加 Shift 后退 / 开关烟花）',
+  '矿车撞TNT引发爆炸，TNT爆炸点燃烟花',
   'R：换武器 | 持剑长按 2 秒放闪电、3 秒放燃烧岩石',
-  'B：召 Boss | X / C / V：丧尸 / 士兵 / 苦力怕',
-  'Z：背包（炮塔、矿车、巢穴、创造台）| 回出生城堡：自动回血',
+  'B：召唤 Boss | X/C/V：召唤丧尸/士兵/苦力怕',
+  'Z：背包 | 回出生城堡：自动回血',
 ]);
 /** 「关于游戏」里那张图的替代文案（无障碍：图是手写笔记，读屏用户靠 alt 获得语义）。
  *  ⚠️ 图旁**不加旁白**（用户 2026-11-20 裁定：「三年级小朋友写的一张提示词」这句不需要）。 */
@@ -417,7 +419,7 @@ const PANEL_CSS = `
   display: flex; flex-direction: column; align-items: center;
 }
 /* 玩法说明（2026-12-07）：正文→配图之后的下半区，一行一条。
-   **表述风格照 HUD 的 HELP_LINES**（用户：「参考 HUD 面板里的描述风格」）：
+   **表述风格照原 HUD 面板的操作说明**（用户：「参考 HUD 面板里的描述风格」）：
    一条一个键位、「键：动作 | 键：动作」的紧凑写法，不用陈述句。
    ⚠️ 不照搬 HUD 的 monospace + 绿字黑底 —— 本页是浅灰底面板，配色跟面板走。
    ⚠️ **不加 flex:1**：图片已用 flex:1 吃掉剩余高度，这里必须是自然高度，

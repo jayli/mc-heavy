@@ -19,37 +19,11 @@ const FOLD_MS = 180;
 const PANEL_WIDTH_PX = 330;
 
 /**
- * 分隔线（统计区与操作说明区上方各一条，长度必须一致）。
- * 用户 v1.80：「上面也增加一条横线，长度等于方块面文字上面的那条横线」——
- * 故两处**共用这一个常量**，不得各写一份字面量（两处会漂移出长短不一）。
+ * 分隔线（世界数据看板上方那一条）。
+ * 用户 v1.80：「上面也增加一条横线，长度等于方块面文字上面的那条横线」。
+ * 2026-12-07 用户删掉面板里的玩法文案（操作说明区）后，只剩统计区这一处用 SEP。
  */
 const SEP = '──────────';
-
-/**
- * 操作说明（用户 v1.80 给定文案，v1.81 补飞行键位、v2.43 补召唤 Boss 键，
- * 2026-11-07 召唤键从 C 改为 B）。
- * 常量**只存面板里的静态文字**，不参与任何玩法判定 —— 键位的事实来源始终是
- * `player/player.js` 的输入绑定；这里若与那里不一致，是文案滞后，不是逻辑分叉。
- *
- * ⚠️ **往任何一行里加字必须实测行宽**（AGENTS.md「性能面板宽度固定 330px」条）：
- * 面板是 `white-space:pre` 不换行 + 固定 `PANEL_WIDTH_PX`，超宽就直接溢出面板底色。
- * v2.43 实测：第一行 194.42 → **288.03**（+20 padding = 308 < 330），最宽行仍是第二行
- * 273.63，故**不需要改 `PANEL_WIDTH_PX`**。
- */
-const HELP_LINES = [
-  '操作：a←s↓d→w↑ | Space：跳 | B：召唤Boss',
-  'F：飞行开关 | 飞行中 Space：升 / Shift：降',
-  'Z：背包 | X：丧尸 | C：士兵 | R：换枪',
-  'Ctrl+鼠标左键：点燃TNT，矿车启动',
-  // v3.71：用手摸小动物（2026-12-03）。**实测行宽 156.00px**（真实页面 Range 量，13 字全中文），
-  // 远小于内容区可用 310px（330 − 20 padding）；最宽行仍是第一行 288.03px ⇒ **不需改 PANEL_WIDTH_PX**。
-  '徒手左键对准猪牛羊：摸一下',
-  // v3.20：持剑蓄力大招。行宽必须 < 内容区可用 310px（330 − 20 padding），
-  // 否则撑宽面板 ⇒ tests/player-flight.spec.mjs 的「面板宽 330 + 无横向溢出」会红。
-  // v3.21：补第三秒大招（行宽已实测，见 player-flight.spec）。
-  '剑长戉2秒：Storm Lance',
-  '剑长戉3秒：Cinder Fall',
-];
 
 export class PerfHUD {
   /**
@@ -98,23 +72,7 @@ export class PerfHUD {
       if (e.target !== this.bodyEl || e.propertyName !== 'max-height') return;
       if (!this._collapsed) this.bodyEl.style.maxHeight = 'none';
     });
-    /**
-     * 操作说明区（用户 v1.80：面板下方增加键位提示，高度扩展、宽度不变）。
-     * 与 bodyEl 同级且同在 el 内 → 继承固定宽度；静态文本只在构造时写一次
-     * （不得搭进 `update()` 的 250ms 重写路径 —— 那是每帧节流后的热路径）。
-     * 它**随面板一起折叠**（用户裁定）：收起后只剩 fps 行，视野最大化。
-     */
-    this.helpEl = document.createElement('div');
-    this.helpEl.style.cssText =
-      'overflow:hidden;white-space:pre;' +
-      `transition:max-height ${FOLD_MS}ms ease,opacity ${FOLD_MS}ms ease;`;
-    this.helpEl.textContent = [SEP, ...HELP_LINES].join('\n');
-    // 展开收尾同样把 max-height 置回 `none`（与 bodyEl 同一原因：固定 px 会裁掉将来变长的文案）。
-    this.helpEl.addEventListener('transitionend', (e) => {
-      if (e.target !== this.helpEl || e.propertyName !== 'max-height') return;
-      if (!this._collapsed) this.helpEl.style.maxHeight = 'none';
-    });
-    this.el.append(this.headEl, this.bodyEl, this.helpEl);
+    this.el.append(this.headEl, this.bodyEl);
     containerEl.appendChild(this.el);
     this._lastUpdate = 0;
     this._lastWorldUpdate = -2000; // 首帧即刷一次
@@ -150,9 +108,8 @@ export class PerfHUD {
     this.btn.setAttribute('aria-expanded', String(!c));
     this.btn.title = c ? '展开性能面板' : '收起性能面板';
     this.btn.style.opacity = '.75';
-    // 折叠区 = bodyEl（统计）+ helpEl（操作说明）两个兄弟节点。两者要**同步过渡**：
-    // 只折 bodyEl 会让操作说明在收起态仍占着一大块高度（用户要求收起后只留 fps 行）。
-    const parts = [this.bodyEl, this.helpEl];
+    // 折叠区 = bodyEl（统计）。2026-12-07 用户删掉面板里的玩法文案后只剩这一个节点。
+    const parts = [this.bodyEl];
     if (!animate) {
       for (const p of parts) {
         p.style.maxHeight = c ? '0px' : 'none';

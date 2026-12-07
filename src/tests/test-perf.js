@@ -88,7 +88,6 @@ test('PerfHUD: 折叠只留首行、展开恢复全部行，启动态恒收起',
   assertTrue(hud.bodyEl.textContent.includes('frame p50'), '帧时分位行仍要在折叠区内（只是被收起来）');
   // 启动态必须**真的**让出高度：构造期不播动画（animate=false）⇒ 直接落 0px
   assertEqual(hud.bodyEl.style.maxHeight, '0px', '启动收起时折叠区必须真正让出高度（不是仅透明）');
-  assertEqual(hud.helpEl.style.maxHeight, '0px', '启动收起时操作说明同步折叠');
   assertTrue(hud.fpsEl.textContent.startsWith('fps '), `启动态首行就显示 fps=${hud.fpsEl.textContent}`);
 
   // 展开 → 全部行回来
@@ -96,58 +95,45 @@ test('PerfHUD: 折叠只留首行、展开恢复全部行，启动态恒收起',
   assertEqual(hud.btn.textContent, '[-]', '展开态按钮显示 [-]');
   assertEqual(hud.btn.getAttribute('aria-expanded'), 'true');
   assertTrue(hud.bodyEl.style.maxHeight.endsWith('px'), '展开从实测像素起步（不能从 none 起过渡）');
-  assertTrue(hud.helpEl.style.maxHeight.endsWith('px'), '操作说明展开同样从实测像素起步');
 
   hud.setCollapsed(true);
   assertEqual(hud._collapsed, true);
   assertEqual(hud.btn.textContent, '[+]', '收起态按钮显示 [+]');
   assertEqual(hud.btn.getAttribute('aria-expanded'), 'false');
   assertEqual(hud.bodyEl.style.maxHeight, '0px', '折叠区必须真正让出高度（不是仅透明）');
-  // 操作说明也是折叠区的一部分（用户裁定「随面板一起折叠」）——
-  // 只折 bodyEl 会让它收起后仍占一大块高度，与「只留 fps 行」的需求相反。
-  assertEqual(hud.helpEl.style.maxHeight, '0px', '操作说明同步折叠');
   // 首行内容与折叠区分属两个节点 —— 收起后 fps 仍在
   assertTrue(hud.fpsEl.textContent.startsWith('fps '), `收起后首行仍显示 fps=${hud.fpsEl.textContent}`);
   assertTrue(!hud.headEl.textContent.includes('frame p50'), '首行不得混入折叠区内容');
-  assertTrue(!hud.headEl.textContent.includes('操作：'), '首行不得混入操作说明');
 
   hud.setCollapsed(false);
   assertEqual(hud.btn.textContent, '[-]', '再次展开按钮回到 [-]');
   assertTrue(hud.bodyEl.style.maxHeight.endsWith('px'), '展开从实测像素起步（不能从 none 起过渡）');
-  assertTrue(hud.helpEl.style.maxHeight.endsWith('px'), '操作说明展开同样从实测像素起步');
-  // ⚠️ 两个节点都必须有 `transitionend` 收尾（实测漏过 helpEl 一次）：
-  // 只给 bodyEl 写收尾时 helpEl 会永久停在像素值 → 将来文案变长就被裁掉，
-  // 而且那个缺陷**在 jsdom 式单测里看不见**（没有真实过渡事件），只能靠真实浏览器。
-  // 这里直接派发 transitionend 事件，把「两个节点都挂了收尾」变成一条可断言的契约。
-  for (const el of [hud.bodyEl, hud.helpEl]) {
-    el.dispatchEvent(new Event('transitionend', { bubbles: false }));
-    void el; // propertyName 不是 max-height → 不该被误触发
-  }
+  // ⚠️ 折叠区必须挂 `transitionend` 收尾（实测漏过）：只写像素不收尾时它会永久停在像素值
+  // → 将来行数变多就被裁掉，而且那个缺陷**在 jsdom 式单测里看不见**（没有真实过渡事件），
+  // 只能靠真实浏览器。这里直接派发 transitionend 事件，把「挂了收尾」变成一条可断言的契约。
+  hud.bodyEl.dispatchEvent(new Event('transitionend', { bubbles: false })); // propertyName 不是 max-height → 不该被误触发
   assertTrue(hud.bodyEl.style.maxHeight.endsWith('px'), '非 max-height 的 transitionend 不得改状态');
   // 真实过渡结束时 DOM 事件带 propertyName；这里模拟一次
-  for (const el of [hud.bodyEl, hud.helpEl]) {
-    const ev = new Event('transitionend', { bubbles: false });
-    ev.propertyName = 'max-height';
-    el.dispatchEvent(ev);
-  }
-  assertEqual(hud.bodyEl.style.maxHeight, 'none', '展开收尾：bodyEl 置回 none');
-  assertEqual(hud.helpEl.style.maxHeight, 'none', '展开收尾：helpEl 也必须置回 none（漏过就是缺陷）');
+  const ev = new Event('transitionend', { bubbles: false });
+  ev.propertyName = 'max-height';
+  hud.bodyEl.dispatchEvent(ev);
+  assertEqual(hud.bodyEl.style.maxHeight, 'none', '展开收尾：bodyEl 置回 none（漏过就是缺陷）');
 
   setDebugFlags({ statsLog: true }); // 还原默认（开发调试期全开）
 });
 
 /**
- * 固定宽度 + 操作说明（用户 v1.80 两项要求；v1.81 新增飞行键位行）。
+ * 面板固定宽度 + 定宽右对齐（用户 v1.80 的「宽度固定」要求）。
  *
- * 钉四件事：① 面板宽度是显式固定值（不靠内容自然宽度）—— 用户报告「宽度随内容长短一直变」；
- * ② `n=` 字段右对齐到 3 位 —— 这是行宽**结构上**不再随计数位数跳变的前提（否则
- * 计数从 9 涨到 10 就换一档）；③ 操作说明四行原文在面板内且不在 body 的 250ms 重写路径里
- * （静态文案不该被每帧重写）；④ 飞行键位存在。
- * 不在这里断言具体像素宽 —— 那是观感值，定宽常量的注释里有实测依据；真页面的溢出判定
- * 在 `tests/player-flight.spec.mjs` 的 E5（
- * `scrollWidth ≤ clientWidth`）。
+ * 钉三件事：① 面板宽度是显式固定值（不靠内容自然宽度）—— 用户报告「宽度随内容长短一直变」；
+ * ② 统计区上方那条分隔线存在且与模块里的 `SEP` 口径一致；
+ * ③ `n=` 字段右对齐到 3 位 —— 这是行宽**结构上**不再随计数位数跳变的前提（否则
+ * 计数从 9 涨到 10 就换一档）。
+ * 不在这里断言具体像素宽 —— 那是观感值，定宽常量的注释里有实测依据。
+ *
+ * 2026-12-07 用户裁定删除面板里的玩法文案（原操作说明区），故本用例不再钉任何文案。
  */
-test('PerfHUD: 面板宽度固定 + 操作说明四行入面板', () => {
+test('PerfHUD: 面板宽度固定 + 分隔线 + n= 定宽右对齐', () => {
   setDebugFlags({ worldStats: true, statsLog: false });
   const container = document.createElement('div');
   const hud = new PerfHUD(new PerfMonitor(), container, () => makeFakeStats());
@@ -156,48 +142,9 @@ test('PerfHUD: 面板宽度固定 + 操作说明四行入面板', () => {
   assertTrue(hud.el.style.width.endsWith('px'), `面板宽度必须显式固定，实际=${hud.el.style.width}`);
   assertEqual(hud.el.style.boxSizing, 'border-box', 'border-box：宽度含 padding，否则内容区被 padding 挤窄');
 
-  // 操作说明：三行原文、在 el 内、不在 bodyEl 内
-  assertTrue(hud.helpEl.textContent.includes('操作：a←s↓d→w↑ | Space：跳'));
-  assertTrue(hud.helpEl.textContent.includes('Z：背包 | X：丧尸 | C：士兵 | R：换枪'));
-  assertTrue(hud.helpEl.textContent.includes('Ctrl+鼠标左键：点燃TNT，矿车启动'));
-  assertTrue(hud.helpEl.textContent.includes('F：飞行开关'), '飞行开关的键位须出现在操作说明里');
-  assertTrue(hud.helpEl.textContent.includes('Space：升') && hud.helpEl.textContent.includes('Shift：降'),
-    '飞行中的升降键位须出现在操作说明里');
-  // v2.43：召唤 Boss 键（2026-11-07 用户裁定从 C 改为 B）。⚠️ **必须钉「在 Space：跳 之后」**（用户明确要求的位置），
-  // 只钉 includes 拓不到「放错行/放错位置」。
-  assertTrue(hud.helpEl.textContent.includes('B：召唤Boss'), 'B 键召唤 Boss 须出现在操作说明里');
-  const helpText = hud.helpEl.textContent;
-  assertTrue(helpText.indexOf('Space：跳') < helpText.indexOf('B：召唤Boss'),
-    'B：召唤Boss 必须排在 Space：跳 之后（用户指定的位置）');
-  assertTrue(helpText.indexOf('B：召唤Boss') < helpText.indexOf('\nF：飞行开关'),
-    'B：召唤Boss 必须与 Space：跳 同一行（不得另起一行）');
-  assertEqual(hud.helpEl.parentElement, hud.el, '操作说明在面板内');
-  assertTrue(!hud.bodyEl.textContent.includes('操作：'), '操作说明不得搭进 250ms 重写的 bodyEl');
-
-  // 摸小动物的操作说明（2026-12-03）—— 新玩家否则无从得知徒手左键能摸动物。
-  assertTrue(hud.helpEl.textContent.includes('摸'), '摸小动物的操作说明须在面板里');
-  // ☠️ **行宽守卫不能用字符数**（本轮实测否定）：中英混排宽度不一 —— 既有第一行
-  //    32 字符 = 288.03px（合法），而 13 个全中文 = 156px。字符数阀值会把既有行误判成缺陷。
-  //    改用**实像素宽**：把每行放进一个同字体的离屏 span 量它（面板是
-  //    `white-space:pre` 不换行 + 固定 330px，内容区 310px，超宽直接溢出底色）。
-  const probe = document.createElement('span');
-  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:12px/1.6 monospace;';
-  document.body.appendChild(probe);
-  for (const line of hud.helpEl.textContent.split('\n')) {
-    probe.textContent = line;
-    const w = probe.getBoundingClientRect().width;
-    assertTrue(w < 310, `操作说明行宽 ${w.toFixed(2)}px 必须 <310px：${line}`);
-  }
-  probe.remove();
-
-  // 操作说明上方的横线：长度必须与统计区上方那条**逐字相同**（用户 v1.80 明确要求）。
-  // 两处各写一份字面量会漂移出长短不一 —— 故两处共用同一个 SEP 常量，这条断言钉住它。
-  const helpLines = hud.helpEl.textContent.split('\n');
-  const statLines = hud.bodyEl.textContent.split('\n');
-  const helpSep = helpLines[0];
-  const statSep = statLines.find((l) => l.startsWith('─'));
-  assertTrue(/^─+$/.test(helpSep), `操作说明首行必须是横线，实际=${JSON.stringify(helpSep)}`);
-  assertEqual(helpSep, statSep, '两条横线必须等长（逐字相同）');
+  // 统计区上方那条分隔线：必须存在且是一整行横线。
+  const statSep = hud.bodyEl.textContent.split('\n').find((l) => l.startsWith('─'));
+  assertTrue(/^─+$/.test(statSep ?? ''), `统计区上方必须是横线，实际=${JSON.stringify(statSep)}`);
 
   // n= 右对齐：1 位数与 3 位数的**行宽必须相同**（只差前导空格）——
   // 不右对齐时计数从 9 涨到 10 整行宽就跳一档，那是「宽度一直变」的直接来源之一。
