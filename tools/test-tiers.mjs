@@ -226,6 +226,10 @@ export const UNIT_NODE_SAFE = [
   'test-boss-map.js', 'test-budget.js', 'test-burning-arena-gen.js', 'test-bush-grass-gen.js',
   'test-bush-grass.js', 'test-caves.js', 'test-chunk-column.js', 'test-cinder-fall.js', 'test-cinder-render.js', 'test-damage-flash.js', 'test-daynight.js',  'test-dragon-bake.js', 'test-dragon-boss-agent.js', 'test-dragon-facing.js', 'test-dragon-render.js',
   'test-dragon-system.js', 'test-entity-manager.js', 'test-explosion-sprite.js', 'test-explosion.js',
+  // 非空 section 位图 + 扫描函数（issue #5 修正版）：纯函数 + ChunkColumn/WorldData 写入口 ⇒ Node 可跑
+  'test-nonempty-sections.js',
+  // mesh 派发双闸门 + 空 section 剪枝（issue #5 修正版）：Scheduler + 假池，无 DOM ⇒ Node 可跑
+  'test-scheduler-dispatch.js',
   // 烟花方块（2026-12-06）：同构纯函数（状态位 / 发射与碰撞判定）⇒ Node 可跑
   'test-firework-state.js',
   // 烟花系统（发射节拍 / 火箭升空 / 碰撞即爆）：只碰 world + editor + 回调 ⇒ Node 可跑

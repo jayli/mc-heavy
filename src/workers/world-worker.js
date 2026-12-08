@@ -4,7 +4,7 @@
 import { installRpcHandler } from '../core/worker-pool.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
-import { ChunkColumn } from '../voxel/chunk-column.js';
+import { ChunkColumn, scanNonEmptySections } from '../voxel/chunk-column.js';
 import { WorldData } from '../voxel/world-data.js';
 import { fillColumn } from '../gen/terrain.js';
 import { carveCaves } from '../gen/caves.js';
@@ -110,6 +110,9 @@ installRpcHandler({
       blocks: column.blocks.buffer,
       meta: column.meta.buffer,
       light: column.light.buffer,
+      // 非空 section 位图（issue #5 修正版）：8 字节，走结构化克隆（回包无 transfer 参数）。
+      // 主线程 `Scheduler._onGenResult` 消费它跳过零几何 section 的 mesh 派发。
+      nonEmpty: scanNonEmptySections(column.blocks).buffer,
     };
   },
 

@@ -63,3 +63,24 @@ test('M3-2：?budget=low 显式 60Hz 档生效 + fps ≥55', async ({ page }) =>
   expect(perf.fps).toBeGreaterThan(process.env.CI ? 20 : 55);
   expect(perf.frameMs.p95).toBeLessThan(process.env.CI ? 50 : 16.7);
 });
+
+test('M3-2 追补：dispatch-ms p95 ≤ meshDispatchBudgetMs × 1.5（issue #5）', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto('/?vd=8&budget=low&seed=12345');
+  await page.waitForFunction(() => window.__MC_GAME__?.worldReady === true, null, { timeout: 90_000 });
+  await page.waitForFunction(() => window.__MC_GAME__.world.columns.size >= 289, null, { timeout: 90_000 });
+  await page.evaluate(() => { window.__MC_GAME__.player.keys.add('KeyW'); });
+  await new Promise((r) => setTimeout(r, 8_000));
+  await page.evaluate(() => { window.__MC_GAME__.player.keys.delete('KeyW'); });
+
+  const snap = await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    return { budget: g.budget.snapshot(), perf: g.perfSnapshot() };
+  });
+  const mark = snap.perf.marks['dispatch-ms'];
+  console.log('DISPATCH:', JSON.stringify({ budget: snap.budget, mark }));
+  // ⚠️ 判据依赖「只在 dispatched > 0 的帧打点」—— 无条件 push 会让 p95 被 68% 的零样本压成恒真
+  expect(mark, 'dispatch-ms 必须存在（跑动 8s 内必然有派发）').toBeTruthy();
+  expect(mark.count).toBeGreaterThan(0);
+  expect(mark.p95Ms).toBeLessThanOrEqual(snap.budget.meshDispatchBudgetMs * 1.5);
+});

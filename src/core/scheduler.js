@@ -187,15 +187,28 @@ export class Scheduler {
         const [cx, sy, cz] = skey.split(',').map(Number);
         this._enqueueMesh(cx, sy, cz);
       }
-      // 3c. 下发 mesh 任务（每帧上限，按刷新率档位标定）
+      // 3c. 下发 mesh 任务：时间预算优先（照 _processUploadQueue 同口径），个数上限兜底
+      // ⚠️ **外层必须先判队列非空**：`do/while` 无条件执行首次循环体，队列空时
+      //    `shift()` 返 undefined ⇒ 解构抛 TypeError（实测抓到的真缺陷）。
+      // ⚠️ 至少派发 1 个：队列非空时预算已耗尽也要发一个，否则极慢机器上队列永不收敛
+      //    （与 _processUploadQueue 的「无效项退还配额」是同一类防御）。
+      const tDisp = performance.now();
       let dispatched = 0;
-      while (this._meshQueue.length && dispatched < this.budget.meshDispatchPerFrame) {
-        const { cx, sy, cz } = this._meshQueue.shift();
-        const skey = sectionKey(cx, sy, cz);
-        this._meshQueuedSet.delete(skey);
-        this._sendMeshTask(cx, sy, cz);
-        dispatched++;
+      if (this._meshQueue.length) {
+        do {
+          const { cx, sy, cz } = this._meshQueue.shift();
+          const skey = sectionKey(cx, sy, cz);
+          this._meshQueuedSet.delete(skey);
+          this._sendMeshTask(cx, sy, cz);
+          dispatched++;
+        } while (
+          this._meshQueue.length
+          && dispatched < this.budget.meshDispatchPerFrame
+          && performance.now() - tDisp < this.budget.meshDispatchBudgetMs
+        );
       }
+      // ⚠️ 只在有派发的帧打点：68% 的帧派发数为 0，无条件 push 会让 p95 被零样本压到恒满足
+      if (this.perf && dispatched > 0) this.perf.mark('dispatch-ms', performance.now() - tDisp);
       // 3d. 上传预算（≤3ms/帧）
       this._processUploadQueue();
     }
@@ -223,6 +236,9 @@ export class Scheduler {
     column.blocks = new Uint16Array(r.blocks);
     column.meta = new Uint8Array(r.meta);
     column.light = new Uint8Array(r.light);
+    // 非空 section 位图（issue #5 修正版）：worker 侧在 `applyEdits` 之后扫描 ⇒ 已含 edits。
+    // ⚠️ 必须在 `restoreEdits` **之前** —— 主线程那份再 OR 一遍是防御性冗余（同源、单调「误报非空」）。
+    if (r.nonEmpty) column.nonEmptySections.set(new Uint8Array(r.nonEmpty));
     // M7：接管时重建 edits Map 与 blockEntities（不只是 typed 数组）。
     // Worker 内 `applyEdits` 已把 edits 叠进 blocks/meta（world-worker.js:76），故方块值正确；
     // 但 column.edits / blockEntities 仍是空的 —— 若留空，玩家在此 column 新放一块后
@@ -543,7 +559,13 @@ export class Scheduler {
   /** column 就绪：8 section 入 MESH 队列 + 触发相邻已 mesh column 边界重 mesh（§4.3 第 3 条） */
   _handleColumnReady(column) {
     const { cx, cz } = column;
-    for (let sy = 0; sy < SECTIONS_PER_COLUMN; sy++) this._enqueueMesh(cx, sy, cz);
+    // ⚠️ 本列只入位图非空的 section（issue #5 修正版）：位图为 0 的 section 产 0 顶点，
+    //    入队也只会白跑一次 `getSectionView` + IPC。
+    //    位图不降级（变空后仍为 1）⇒ 只会「误报非空」多派发一次，永不「误报空」漏画。
+    const mask = column.nonEmptySections;
+    for (let sy = 0; sy < SECTIONS_PER_COLUMN; sy++) {
+      if (mask[sy]) this._enqueueMesh(cx, sy, cz);
+    }
     // 邻居到达：把相邻已 mesh column 的 section 重入队（玩家移动时，先前保守出块的边界面需精修）
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const ncol = this.world.getColumn(cx + dx, cz + dz);
@@ -588,6 +610,12 @@ export class Scheduler {
     const skey = sectionKey(cx, sy, cz);
     const col = this.world.getColumn(cx, cz);
     if (!col || col.state !== 'ready') return;
+    // 空 section 零几何：省掉 `getSectionView`（18³ halo 拼装）+ IPC（issue #5 修正版）。
+    // ⚠️ **不加 `_meshedSections`**：该集合语义是「至少上传过一次」，唯一消费方是
+    //    `_handleColumnReady` 的邻列重入队 —— 加了只会多走一次本早退，收益为零。
+    // ⚠️ 覆盖绕过 `_handleColumnReady` 的三条路径：`_markDirtyByMask`（light 写回）、
+    //    `_pendingMesh` 重查、`remeshSections({fastPath:false})`。
+    if (!col.nonEmptySections[sy]) return;
     const version = col.version;
     const view = this.world.getSectionView(cx, sy, cz);
     const { id: callId, promise } = this.pool.call('mesh', {

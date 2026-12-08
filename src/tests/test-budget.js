@@ -83,3 +83,19 @@ test('budget: 模糊区（零星快帧 <5%）保持未定档且窗口有界', ()
   assertEqual(b.meshUploadBudgetMs, 3); // 未定档维持 high 默认
   assertTrue(b._samples && b._samples.n <= 120, '样本窗口有界');
 });
+
+test('budget: meshDispatchBudgetMs 双档（issue #5 修正版；3/6 = 与上传预算同值）', () => {
+  assertEqual(BUDGET_PROFILES.high.meshDispatchBudgetMs, 3);
+  assertEqual(BUDGET_PROFILES.low.meshDispatchBudgetMs, 6);
+});
+
+test('budget: meshDispatchBudgetMs 随 profile 生效，snapshot 含该字段', () => {
+  const low = new BudgetConfig({ profile: 'low' });
+  assertEqual(low.meshDispatchBudgetMs, 6);
+  assertEqual(low.snapshot().meshDispatchBudgetMs, 6);
+  low.setProfile('high');
+  assertEqual(low.meshDispatchBudgetMs, 3);
+  assertEqual(low.snapshot().meshDispatchBudgetMs, 3);
+  const pending = new BudgetConfig({ profile: 'auto', hint: null });
+  assertEqual(pending.meshDispatchBudgetMs, 3, '未定档按 high 口径');
+});

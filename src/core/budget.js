@@ -2,12 +2,16 @@
 // 120Hz（8.3ms 帧间隔）：上传预算 3ms、每帧 mesh 下发 64；
 // 60Hz（16.7ms 帧间隔）：上传预算 6ms、每帧 mesh 下发 128（帧间隔翻倍，预算等比放宽，
 // 让 60Hz 设备的世界填充速度与 120Hz 一致）。
+// 派发时间预算（issue #5 修正版）：120Hz = 3ms、60Hz = 6ms —— 与上传预算同值。
+// ⚠️ 标定依据（本机 M5 Pro 真实实施后实测，3 轮交替对照）：填充墙钟 −12~15%（不变慢）、
+//    单帧派发峰值 64 → 58、派发总数 1207 → 1073（空 section 剪枝）⇒ **不需上调**。
+//    x86 侧未验证 —— 若真机复测 `uploadQueue` 收敛时间增长 >20% 才上调。
 // 本文件无 DOM/three 强依赖（window 经参数注入），浏览器内单测可直接构造。
 
 /** 双档冻结数值（roadmap Task M3-2；勿擅改，实测不符先停下报告） */
 export const BUDGET_PROFILES = {
-  high: { meshUploadBudgetMs: 3, meshDispatchPerFrame: 64 },
-  low: { meshUploadBudgetMs: 6, meshDispatchPerFrame: 128 },
+  high: { meshUploadBudgetMs: 3, meshDispatchPerFrame: 64, meshDispatchBudgetMs: 3 },
+  low: { meshUploadBudgetMs: 6, meshDispatchPerFrame: 128, meshDispatchBudgetMs: 6 },
 };
 
 /** 判档帧数窗口（vsync 量化下 120 帧足够；快帧比例判据不受负载 burst 影响） */
@@ -67,6 +71,7 @@ export class BudgetConfig {
     const p = BUDGET_PROFILES[this.resolved === 'pending' ? 'high' : this.resolved];
     this.meshUploadBudgetMs = p.meshUploadBudgetMs;
     this.meshDispatchPerFrame = p.meshDispatchPerFrame;
+    this.meshDispatchBudgetMs = p.meshDispatchBudgetMs;
     // ⚠️ `meshUploadPerFrameLimit` **刻意不在这里赋值** —— 它不是刷新率档位标定值，
     // 而是玩家可调的观感旋钮（`settings.chunkPace` → Game 构造时写入）。写成 profile
     // 字段会被 `_apply()` 在首次判档时覆写回默认值（实测：?chunkpace=4 完全不生效）。
@@ -112,6 +117,7 @@ export class BudgetConfig {
       resolved: this.resolved,
       meshUploadBudgetMs: this.meshUploadBudgetMs,
       meshDispatchPerFrame: this.meshDispatchPerFrame,
+      meshDispatchBudgetMs: this.meshDispatchBudgetMs,
     };
   }
 }

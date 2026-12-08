@@ -209,6 +209,10 @@ export class WorldData {
         }
         column.edits.set(entry.index, editEntry);
         column.markDirty(entry.sy);
+        // ⚠️ 非空位图必须在这里维护（issue #5 漏掉的写入口）：本路径直接写
+        // `column.blocks[]`、**不经 `ChunkColumn.set()`**。漏了则位图仍为 0 的 section
+        // 会被 `Scheduler._sendMeshTask` 早退 ⇒ 刚放下的方块永远画不出来。
+        column.nonEmptySections[entry.sy] = 1;
       }
       column.version++; // 每个受影响 column 只递增一次
     }
