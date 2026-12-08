@@ -61,7 +61,8 @@
     "wilden": "node tools/bake-wilden-den.mjs",
     "mysticalsite": "node tools/bake-mystical-site.mjs",
     "cornerguard": "node tools/bake-corner-guard.mjs",
-    "cornertextures": "node tools/corner-guard-textures.mjs"
+    "cornertextures": "node tools/corner-guard-textures.mjs",
+    "badlandsterracotta": "node tools/badlands-textures.mjs"
   },
   "author": "jayli",
   "repository": "git@github.com:jayli/mc-heavy.git",

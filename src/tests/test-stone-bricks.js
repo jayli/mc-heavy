@@ -240,6 +240,7 @@ test('stone-bricks: 新方块追加在 BLOCKS 末尾，既有 155 个 id 逐位�
   // 树篱迷宫（2026-12-03）：stone_brick_step + acacia_fence ⇒ 189 → 191。
   // 烟花方块（2026-12-06）：firework_block ⇒ 191 → 192。
   // **末尾追加，既有 id 逐位不变**（上面的 FROZEN_IDS 与下面的 slice 断言仍钉住）。
-  assertEqual(BLOCKS.length, 198, '155 既有 + 4 石砖 + 20 native_ + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den + 1 栅栏 + 2 树篱迷宫（台阶/金合欢栅栏）+ 1 烟花方块 + 7 石砖角楼 − 1 lantern（2026-12-07）');
+  // 恶地陶土 7 色（2026-12-08）：terracotta 族 ⇒ 198 → 205（同样末尾追加）。
+  assertEqual(BLOCKS.length, 205, '155 既有 + 4 石砖 + 20 native_ + 3 云杉变体叶 + 3 飞地植被 + 3 Wilden Den + 1 栅栏 + 2 树篱迷宫（台阶/金合欢栅栏）+ 1 烟花方块 + 7 石砖角楼 − 1 lantern + 7 恶地陶土（2026-12-08）');
   assertDeepEqual(BLOCKS.slice(155, 159).map((b) => b.name), NEW_BLOCKS, '石砖 4 项按序在 155..158');
 });

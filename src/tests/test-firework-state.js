@@ -73,15 +73,17 @@ test('firework_block 声明：orientationModes 必须 0（否则放置期写低�
   assertEqual(def.solid, true);
 });
 
-test('firework_block 必须仍在末尾 7 项之内（末尾追加而非插入，保护旧存档 id）', () => {
-  // ☠️ 2026-12-07 起末尾多了石砖角楼的 7 个方块（同样末尾追加），故判据从「最后一项」
-  //    放宽为「在末尾 7 项内且下标 ≥ 191」—— **只放宽断言的位置，不放宽「追加而非插入」**：
-  //    插入中间仍会让后续 id 前移、旧存档前缀指纹失效（那是 `fingerprintOfPrefix` 的职责）。
+test('firework_block 的 id 不得位移（末尾追加而非插入，保护旧存档）', () => {
+  // ☠️ 2026-12-07 起末尾多了石砖角楼的方块，2026-12-08 又多了恶地陶土 7 项。
+  //    ⇒ **不得用「末尾 N 项内」当判据**：每加一批方块就要改一次计数，
+  //    而它真正要钉的不变式（firework_block 的 id 不位移）根本没变。
+  //    真正的不变式由 `test-block-registry` 的 `fingerprintOfPrefix` 钉住；
+  //    这里钉一个更粗但稳定的锚：下标 ≥ 191（= 追加前末尾）且名字能找到。
+  //    **任何插在它之前的方块都会让 idx 变小 ⇒ 这里真红**。
   const idx = BLOCKS.findIndex((b) => b.name === FIREWORK_BLOCK_NAME);
   assertTrue(idx >= 191, `firework_block 下标 ${idx} 必须 ≥ 191（191 = 追加前的末尾）`);
-  assertTrue(BLOCKS.length - idx <= 8, `firework_block 之后只允许末尾追加（实得 ${BLOCKS.length - idx - 1} 项）`);
-  // ⚠️ 2026-12-07：角楼 7 个方块里 1 个（lantern）被用户裁定删除 ⇒ 末尾实得 6 项。
-  //   **删除的是末尾块**，不破坏前缀指纹（旧存档 id 逐位不变）。
+  // ⚠️ 2026-12-07：角楼 7 个方块里 1 个（lantern）被用户裁定删除；
+  //   2026-12-08：恶地陶土 7 项追加在末尾。两者都是末尾追加/删除 ⇒ 前缀指纹不受影响。
 });
 
 test('爆炸高度：落在 [burstHeightMin, burstHeightMax] 且两端都够得到', () => {

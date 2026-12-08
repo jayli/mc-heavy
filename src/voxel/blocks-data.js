@@ -447,4 +447,21 @@ export const BLOCKS = [
   // 贴图 `dark_oak_door_top/_bottom`（新入库）。
   // ⚠️ **单方块整门**（不分上下半、无开合）是有意偏离：本仓无方块状态机。
   {"name":"dark_oak_door","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"door"},
+  // ---- 恶地陶土 7 色（Badlands clay bands，2026-12-08）----
+  // 来源：原版恶地崖壁是**陶土条带**（`SurfaceBuilder` 的 192 项 `clay_bands` 色表），
+  //       本仓此前零个陶土方块 ⇒ 恶地高台只能拿 stone/cobblestone/stone_diorite 顶替，
+  //       贴图均值实测 126/125/189 **全中性灰**（用户 2026-12-08：「大部分都是灰色的岩石方块」）。
+  //       贴图取 PrismarineJS/minecraft-assets 1.20.2（`npm run badlandsterracotta`）。
+  //
+  // ☠️ **全部必须末尾追加**：id = 注册顺序，插中间会让后面所有方块 id 前移
+  //   ⇒ `fingerprintOfPrefix` 判据不成立 ⇒ 旧存档玩家建造被清空（与 firework_block 同一条）。
+  // ☠️ **全部 box + `cullMode:'opaque'`**：原版陶土是实心满块 ⇒ 必须参与面剔除 / AO / blocklight，
+  //   而且**不吃紧张的 cutout 顶点预算**（恶地崖壁暴露面多，spec §5.4 明确要求全 opaque）。
+  {"name":"terracotta","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"orange_terracotta","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"yellow_terracotta","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"brown_terracotta","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"red_terracotta","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"white_terracotta","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"light_gray_terracotta","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
 ];

@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "assetsVersion": "1.20.2",
+  "origin": "PrismarineJS/minecraft-assets (Minecraft 本体资产抽取)",
+  "textures": {
+    "terracotta": {
+      "source": "terracotta",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        152.1328,
+        94.0156,
+        67.7188
+      ],
+      "sourceSha256": "0070431576a05bab0e0383afafdc4d2c6f46e04dac2c54a90afecc97f759b4fb",
+      "bytes": 188
+    },
+    "orange_terracotta": {
+      "source": "orange_terracotta",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        161.5977,
+        83.8711,
+        37.6719
+      ],
+      "sourceSha256": "7bae57ffb39843cbe778cb35696ee43d1060c050940209ce5d188e56aab77522",
+      "bytes": 463
+    },
+    "yellow_terracotta": {
+      "source": "yellow_terracotta",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        186.2695,
+        133.1406,
+        35.3633
+      ],
+      "sourceSha256": "9a58331a3f4f0cc1f0d886510a11c62649b4ac20019e45a23b5ebf443c09e316",
+      "bytes": 469
+    },
+    "brown_terracotta": {
+      "source": "brown_terracotta",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        77.2344,
+        51.1797,
+        35.7031
+      ],
+      "sourceSha256": "88f43c0d3544385de2d0ea4b45654394ea37c592d83d04943d47ab18dc1b58b5",
+      "bytes": 385
+    },
+    "red_terracotta": {
+      "source": "red_terracotta",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        143.1094,
+        61.0195,
+        46.9063
+      ],
+      "sourceSha256": "e531a94e310f4f6b1ec9d07ed990f628b724a2f7f5040935162c9ca30c38fa93",
+      "bytes": 464
+    },
+    "white_terracotta": {
+      "source": "white_terracotta",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        209.6367,
+        178.0352,
+        161.3477
+      ],
+      "sourceSha256": "1d226054984bbbafb9ab517747c5903f557e546e7aaa2e6c4e725e8ff3ffa4b3",
+      "bytes": 431
+    },
+    "light_gray_terracotta": {
+      "source": "light_gray_terracotta",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        135.2539,
+        106.8828,
+        97.5
+      ],
+      "sourceSha256": "fd6a1459926dd8eb3fa8dccdb5ac784564e295036fc47dd5ec11136fb1a30d1a",
+      "bytes": 421
+    }
+  },
+  "fingerprints": {
+    "input": "b9f84ef2e62c:d98383a203d7",
+    "sourceSha256": "b9f84ef2e62c8af493527b2d0a41ec23d59516557e40bbef8afbfa6801be4f69",
+    "paramsSha256": "d98383a203d7119864f3a9ab7e10fc8f5eec56179f6036b936987944d73b8a60"
+  }
+}

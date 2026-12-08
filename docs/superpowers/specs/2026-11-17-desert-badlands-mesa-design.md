@@ -339,30 +339,68 @@ city-layout, sky-structures, tarn-terrain}，**31 个模块 DFS 无环**（`/tmp
    `MAX_STEP=3` 洪泛可达 **100%**（11/11）⇒ 阶梯本身连续，没有断路。
    ⚠️ 这条要写成**正向断言**（「riser=3 时爬不上去」是预期行为），而不是当缺陷去修。
 
-### 5.4 配色：沙 + 岩石三色层理（零新增资源）
+### 5.4 配色：沙顶 + 陶土条带（2026-12-08 重定稿）
 
-复用现有方块（贴图均值实测自 `assets/atlas.png`）：
+> ⚠️ **本节已破旧立新，2026-12-08 按用户实玩反馈重写。**
+> 原文写的是「复用 `stone / cobblestone / stone_diorite` 三色层理，零新增资源」，
+> 但用户看到实际画面后报：「恶地的高台生成的本体的方块大部分都是灰色的岩石方块，
+> 我记得恶地的方块大部分都是褐色、黄色、等等这些风化的偏红褐色的方块」。
+> 根因已核实：那三张贴图均值实测 **126/125/189，全中性灰**，而且「按级序取三色」
+> 让同一圈崖壁全身同色 ⇒ 观感是「三色同心环」而不是条带。
 
-| 用途 | 方块 | rgb 均值 | 理由 |
+#### 原版权威（已查源码，不是凭印象）
+
+`SurfaceBuilder` 构造时预生成一条 **192 项** 的 `terracottaBands` 数组：
+
+1. 全表初始化为 `terracotta`，每 `nextInt(5)+1` 格插一格 `orange_terracotta`；
+2. `addTerracottaBand` 叠加：`yellow`×1 / `brown`×2 / `red`×1（每次 6~15 条，每条宽 minSize+0..2）；
+3. 9~15 条 `white_terracotta`，相邻格按 50% 概率变 `light_gray_terracotta`。
+
+取色：`terracottaBands[((y + round(clay_bands_offset*4)) % 192 + 192) % 192]`
+—— **表按 y 索引、每列带 ±4 的纵向偏移**（偏移是 2D 噪声，同列恒定）。
+
+**顶面**原版是 `red_sand`；本仓按**用户 2026-12-08 裁定保留 `sand`**（与周围沙漠无缝）。
+
+#### 本仓落地
+
+| 用途 | 方块 | 贴图均值实测 | 理由 |
 |---|---|---|---|
-| 顶面 | `sand` | 219,207,163 | 用户要求「以沙块为主」；与周围沙漠同色，顶面不突兀 |
-| 缓坡带 | `sand` | 同上 | 接自然沙漠，无缝 |
-| 崖壁层理 A | `stone` | 126,126,126 | 中性灰岩 |
-| 崖壁层理 B | `cobblestone` | 125,125,125 | 粗糙质感（与 A 同亮度但纹理不同） |
-| 崖壁层理 C | `stone_diorite` | 189,188,189 | **浅亮带** ⇒ 三色交替才有「层」的观感 |
+| 顶面 / 缓坡 / 末级台面 | `sand` | 219,207,163 | 用户裁定保留黄沙，接自然沙漠无缝 |
+| 崖壁条带 | `MESA_CLAY_PALETTE` 7 色 | 见下表 | 原版 `clay_bands` 的取值范围 |
 
-**分层规则**：崖壁按**级序** `lvl = ⌊(d−rt)/tread⌋` 取 `[stone, cobblestone, stone_diorite][lvl % 3]`。
-⇒ 11 级降幅 = 3 个完整三色循环 + 2 级，从崖底到崖顶呈水平条带（上游 terracotta 条带的语义等价物）。
-⚠️ 顶面与缓坡均为 `sand`；末级台面（`lift = TAIL = 3`）已在缓坡区间 ⇒ 也是 `sand`。
+| tile | mean r/g/b | 原版角色 |
+|---|---|---|
+| `terracotta` | 152.1 / 94.0 / 67.7 | 素色底色（占比最大） |
+| `orange_terracotta` | 161.6 / 83.9 / 37.7 | 橙色底色（第二） |
+| `yellow_terracotta` | 186.3 / 133.1 / 35.4 | 黄带 |
+| `brown_terracotta` | 77.2 / 51.2 / 35.7 | 棕带（最暗） |
+| `red_terracotta` | 143.1 / 61.0 / 46.9 | 红带 |
+| `white_terracotta` | 209.6 / 178.0 / 161.3 | 白带（最亮） |
+| `light_gray_terracotta` | 135.3 / 106.9 / 97.5 | 白带邻格 |
 
-**单座方块计数（实测 seed 12345 首座 (−3118,−694)，±88 窗 = 177×177）**：
-`inMesaFootprint` **12382** 格，高度被改 **11350** 格（差 **1032** 格是缓坡外圈 `round(lift)=0`）；
-地表层 `sand_slope 5481 / sand_top 1984 / cobblestone 1831 / stone 1765 / stone_diorite 1321`；
-竖直填充总量 **159399 格 ≈ 0.159M**。
+**唯一配色的权威**是 `desert-mesa.js` 的 `mesaBandBlockAt(seed, wx, wz, y)`：
+色表 `mesaClayBands(seed)`（192 项，按 seed 确定性生成，`seededRandom` 派生流）
++ 逐列偏移 `mesaBandOffset(seed, wx, wz)`（`blobNoise` × 4 取整，∈ [−4, 4]）。
 
-⚠️ **通道预算**：全部是 `opaque` 通道方块（实测 `opaqueTable[id] === 1`，`cullTable === 0`）
+**崖壁体层也写条带**：`fillDesertMesa` 在地表以下 `MESA_BAND_DEPTH = 4` 格内
+也写 `mesaBandBlockAt`（原版整片崖壁都是 terracotta，不是贴皮）——侧面剖开 / 玩家挖进去都还是条带。
+顶面与缓坡下方仍填 `stone`（它们本来就不是崖壁）。
+
+**单座方块计数（实测 seed 12345，锚点 (63,−681)，占地内被改写 12382 格）**：
+崖壁阶梯带 **4917** / 顶面 **1984** / 缓坡 **5481**；
+地表层 `sand 7465 / 陶土 4917`（陶土内部按 7 色分布，素色与橙两档占大头）。
+
+⚠️ **通道预算**：7 种陶土全部 `box` + `cullMode:'opaque'`（`opaqueTable=1`、`cullTable=0`）
 ⇒ 不吃紧张的 cutout 容量（550×3200×1.25 = 2.2M 顶点）。opaque 初始 4.275M 顶点。
 **但必须 Tier 4 实测**：崖壁暴露面比平地多，`npm run bench -- --check` + `giant-tree-budget.spec.mjs` 都要跑。
+
+#### 素材入库
+
+`npm run badlandsterracotta`：从 `~/jaylli/mc/minecraft-assets-1/data/1.20.2/blocks/`
+**逐字节复制** 7 张 16×16 原版贴图（烘焙 = 格式转换，不产生新美术）→ `assets/textures/`，
+写 `badlands_textures.meta.json`（指纹 + 冻结均值）。之后必需 `npm run atlas` + `npm run icons`。
+
+> 1.20.2 与 1.21.4 的这 7 张源图 **sha256 逐位相同**（已核）；1.20.2 与角楼贴图同一版本口径。
 
 ### 5.5 压制：撒布 / 植被 / 巨树 / 杜鹃
 

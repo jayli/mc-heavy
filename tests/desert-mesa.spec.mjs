@@ -13,7 +13,7 @@ import { PNG } from 'pngjs';
 //   ③ 从**真实按钮**进入（M7 教训：只测 Game API 会漏掉「面板根本没接线」）；
 //   ④ 按钮在**迷宫右侧**（用户 2026-12-06 明确要求）；
 //   ⑤ 瞬移后玩家**站在地上**（不悬空、不埋土）；
-//   ⑥ Tier 4：崖壁三色层理在真实 GPU 像素上成立（带**无山沙漠对照组**校准，上下界都钉）。
+//   ⑥ Tier 4：崖壁**陶土条带**在真实 GPU 像素上成立（带**无山沙漠对照组**校准，上下界都钉）。
 
 const READY = () => window.__MC_GAME__?.worldReady === true;
 
@@ -196,7 +196,7 @@ test('恶地：「恶地」按钮在迷宫右侧，瞬移后玩家站在地上',
   expect(r.at.z, '落点 z = 南缘外 6 格').toBe(r.pt.z);
 });
 
-test('恶地：Tier 4 崖壁三色层理像素实测（带无山沙漠对照组，上下界都钉）', async ({ page }) => {
+test('恶地：Tier 4 崖壁陶土条带像素实测（带无山沙漠对照组，上下界都钉）', async ({ page }) => {
   test.setTimeout(600_000);
   await page.setViewportSize({ width: 800, height: 600 });
   await page.goto(`/?vd=6&seed=${SEED}&skybox=0&ambient=0&shadows=0`);
@@ -244,9 +244,18 @@ test('恶地：Tier 4 崖壁三色层理像素实测（带无山沙漠对照组�
     return PNG.sync.read(await page.screenshot());
   };
 
-  // 统计：中性灰岩（r≈g≈b 且偏暗）vs 沙色（r>g>b）
+  // ☠️ **2026-12-08：判据从「中性灰岩」改为「陶土暖色」**。
+  //
+  // 旧实现把 `spread <= 16 && 55 <= r <= 205`（中性灰）数成 `rock` —— 因为崖壁当时是
+  // `stone / cobblestone / stone_diorite`（贴图均值 126/125/189 全中性灰）。
+  // 2026-12-08 改成原版陶土条带后，**中性灰像素会归零** ⇒ 旧判据变零判别力（永红或放宽后永绿）。
+  //
+  // 新判据直接量**陶土身份**：暖且偏红/黄（`r-b >= 25 && r-g >= 15`）。
+  // 实测陶土 7 色 r-b：素色 84 / 橙 124 / 黄 151 / 棕 41 / 红 96 / 白 48 / 浅灰 38
+  // ⇒ 全部 >= 38，阈值 25 有 1.5× 余量；灰岩三色 r-b = 0 / -0.1 / 0.3 ⇒ 零命中。
+  // 对照组（纯沙漠黄沙 `219/207/163`）r-b = 56 但 **r-g = 12 < 15** ⇒ 靠 r-g 分开。
   const stat = (png) => {
-    let rock = 0, sand = 0, n = 0;
+    let terracotta = 0, sand = 0, n = 0;
     // 只看画面中段（避开顶部 HUD / 底部快捷栏 / 左下小地图）
     for (let y = 120; y < 440; y++) {
       for (let x = 60; x < 640; x++) {
@@ -254,12 +263,11 @@ test('恶地：Tier 4 崖壁三色层理像素实测（带无山沙漠对照组�
         const r = png.data[o], g = png.data[o + 1], b = png.data[o + 2];
         if (r + g + b < 30) continue;
         n++;
-        const spread = Math.max(r, g, b) - Math.min(r, g, b);
-        if (spread <= 16 && r >= 55 && r <= 205) rock++;
-        else if (r > g && g > b && r - b >= 25) sand++;
+        if (r - b >= 25 && r - g >= 15) terracotta++;
+        else if (r > g && g > b && r - b >= 25 && r - g < 15) sand++;
       }
     }
-    return { rock: rock / n, sand: sand / n, n };
+    return { terracotta: terracotta / n, sand: sand / n, n };
   };
 
   // ① 山体机位：南缘外 14 格、抬高 10 格、微仰视 —— 崖壁三色条带与顶面沙色同时入画
@@ -268,12 +276,17 @@ test('恶地：Tier 4 崖壁三色层理像素实测（带无山沙漠对照组�
   const ctrl = stat(await place({ dx: 0, dz: 96 + MESA_REACH + 60, dy: 10, yaw: 0, pitch: 0.12 }));
 
   console.log('MESA PIXEL', JSON.stringify({ mesa, ctrl }));
-  // ☠️ **上下界都钉**：只钉「有岩石」抓不到「满屏岩石」；只钉上界抓不到「山没渲染」。
+  // ☠️ **上下界都钉**：只钉「有陶土」抓不到「满屏陶土」；只钉上界抓不到「山没渲染」。
   expect(mesa.n, '必须真的采到像素（防恒真）').toBeGreaterThan(100_000);
-  expect(mesa.rock, `崖壁岩石像素占比 ${(mesa.rock * 100).toFixed(1)}% 必须 >= 15%`).toBeGreaterThan(0.15);
-  expect(mesa.rock, `崖壁岩石像素占比 ${(mesa.rock * 100).toFixed(1)}% 必须 <= 75%`).toBeLessThan(0.75);
-  expect(mesa.sand, `沙色像素占比 ${(mesa.sand * 100).toFixed(1)}% 必须 >= 5%（顶面 + 缓坡）`).toBeGreaterThan(0.05);
+  // 崖壁陶土：主测色占比。山在画面里左中右都占，实测（见下方日志）远高于下界。
+  expect(mesa.terracotta, `崖壁陶土像素占比 ${(mesa.terracotta * 100).toFixed(1)}% 必须 >= 15%`)
+    .toBeGreaterThan(0.15);
+  expect(mesa.terracotta, `崖壁陶土像素占比 ${(mesa.terracotta * 100).toFixed(1)}% 必须 <= 75%`)
+    .toBeLessThan(0.75);
+  expect(mesa.sand, `沙色像素占比 ${(mesa.sand * 100).toFixed(1)}% 必须 >= 5%（顶面 + 缓坡）`)
+    .toBeGreaterThan(0.05);
   // ☠️ **对照组必须不命中**：否则「只是沙漠」也能过。
-  expect(ctrl.rock, `无山对照组岩石占比 ${(ctrl.rock * 100).toFixed(1)}% 必须 < 3%`).toBeLessThan(0.03);
-  expect(mesa.rock - ctrl.rock, '山与对照组的岩石占比差必须显著').toBeGreaterThan(0.12);
+  expect(ctrl.terracotta, `无山对照组陶土占比 ${(ctrl.terracotta * 100).toFixed(1)}% 必须 < 5%`)
+    .toBeLessThan(0.05);
+  expect(mesa.terracotta - ctrl.terracotta, '山与对照组的陶土占比差必须显著').toBeGreaterThan(0.12);
 });

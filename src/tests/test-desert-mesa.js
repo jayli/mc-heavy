@@ -19,6 +19,8 @@ import {
   MESA_RTOP_MAX, MESA_RIM, MESA_REACH, MESA_BLOB_SCALE, MESA_SALT,
   MESA_ROCK_BANDS, MESA_SCAN_STEP, MESA_PURITY, MESA_PURITY_DIRS, MESA_PURITY_RINGS,
   MESA_DRY_STEP, MESA_MAZE_GAP, MESA_MIN_PATCH_CELLS, MESA_MAX_GAP, MESA_SEARCH_HALF_X,
+  MESA_CLAY_PALETTE, MESA_BAND_TABLE_LEN, MESA_BAND_DEPTH,
+  mesaClayBands, mesaBandOffset, mesaBandBlockAt,
   mesaTopRadiusAt, mesaLiftAt, mesaSurfaceY, mesaSurfaceBlock, mesaLevelAt,
   inMesaFootprint, mesaTopYBound, filterSkyIslandsForMesa,
   computeDesertMesaAnchor, clearDesertMesaCache, desertMesaOverlapsRegion,
@@ -99,7 +101,122 @@ test('desert-mesa 常量: 派生关系（STAIR_W 必须是 (LEVELS-1)*TREAD）',
   assertEqual(MESA_HEIGHT, 36, '顶面高出沙漠 36 格');
   assertEqual(MESA_TAIL, 3, '末级台面 = riser（与缓坡起点同值 ⇒ 连续）');
   assertEqual(MESA_BLOB_SCALE, 0.09, 'blobNoise 尺度（spec §5.7 定稿）');
-  assertDeepEqual(MESA_ROCK_BANDS, ['stone', 'cobblestone', 'stone_diorite'], '崖壁三色层理');
+  // ⚠️ 2026-12-08：`MESA_ROCK_BANDS` **已不是崖壁配色**（用户报「大部分是灰色岩石」）。
+  //    本行只钉它作为历史导出的值不变（仍有文档/旧测引用）；配色权威是下面的陶土条带。
+  assertDeepEqual(MESA_ROCK_BANDS, ['stone', 'cobblestone', 'stone_diorite'], '旧三色导出值不变（但不再是配色权威）');
+  assertEqual(MESA_BAND_DEPTH, 4, '崖壁体层厚度 = riser + 1（保证靠近崖面的可见体层恒为陶土）');
+});
+
+// ════════════════════════════════════════════════════════════════════
+// Task 1b：崖壁陶土条带（原版 `clay_bands` 的语义等价物，2026-12-08）
+// ════════════════════════════════════════════════════════════════════
+//
+// 权威：`coreSwap` 对 1.20.1 `SurfaceBuilder` 的逐行复刻（`surface.h` 的 `clay_bands` 预生成）
+//       + Minecraft Wiki `Badlands` / `Terrain features`。
+//
+// ☠️ **本组锁的是「配色身份」**：用户 2026-12-08 报「恶地高台本体大部分是灰色的岩石方块」
+//    —— 旧的 `[stone, cobblestone, stone_diorite]` 贴图均值实测 **126/125/189 全中性灰**。
+//    原版崖壁是**陶土条带**：192 项 y 索引色表 + 每列 ±4 的纵向偏移。
+//    判据必须钉「**暖色**（r−b 大）而不是灰」+ 「**多色分层**而不是单色」，
+//    只钉「色表不是空的」或「不等于旧三色」都是零判别力。
+
+test('desert-mesa 陶土条带: 调色板恰为原版 7 色，且全部已声明为方块', async () => {
+  // 原版 `clay_bands` 用到的**全部**色（`addTerracottaBand` 的 5 个入参 + 底色 + 浅灰邻格）
+  assertDeepEqual([...MESA_CLAY_PALETTE].sort(), [
+    'brown_terracotta', 'light_gray_terracotta', 'orange_terracotta',
+    'red_terracotta', 'terracotta', 'white_terracotta', 'yellow_terracotta',
+  ], '调色板 = 原版 7 色（多一个少一个都会让观感与原版偏）');
+  // ☠️ 方块必须真的注册过：色表里出现未声明的名字 ⇒ `registry.idOf()` 返回 undefined
+  //    ⇒ `column.blocks[idx] = undefined` 静默写 0（山壁变成空气洞），而纯函数层全绿。
+  const { BLOCKS } = await import('../voxel/blocks-data.js');
+  const declared = new Set(BLOCKS.map((b) => b.name));
+  const missing = MESA_CLAY_PALETTE.filter((n) => !declared.has(n));
+  assertEqual(missing.join(','), '', '调色板里的方块必须都已声明');
+});
+
+test('desert-mesa 陶土条带: 192 项色表含 7 色全谱、橙占比最高、无相邻同色', () => {
+  const table = mesaClayBands(SEED);
+  assertEqual(table.length, MESA_BAND_TABLE_LEN, '色表长度 = 原版 clay_bands 的 192');
+  const count = new Map();
+  for (const n of table) count.set(n, (count.get(n) ?? 0) + 1);
+  // ① 7 色**全部出现** —— 只出现两三色就是「条带退化成单色」
+  for (const n of MESA_CLAY_PALETTE) {
+    assertTrue((count.get(n) ?? 0) > 0, `色表必须包含 ${n}（当前缺）`);
+  }
+  // ② 橙是**最高频**（原版 `clay_bands` ④：全表先填素色 `terracotta`，后叠橙 + 4 条带 + 白带，
+  //    所以橙与素色是两档大底色 —— 要钉的是「两种底色都占大头」，不是「橙压倒素色」。
+  //    ☠️ 初版写「橙必须严格多于其余每一色」实测 **红**：素色 52 > 橙 29。
+  //    读源码发现原版底色是**素色**（`fill(terracotta)` 后在 ``nextInt(5)+1`` 处插橙）——
+  //    同是底色，两者同量级才对；单色压倒才是「退化成一种色」。
+  const sorted = [...count.entries()].sort((a, b) => b[1] - a[1]);
+  assertTrue(sorted[0][1] > MESA_BAND_TABLE_LEN * 0.15,
+    `最高频色 ${sorted[0][0]} ${sorted[0][1]}/${MESA_BAND_TABLE_LEN} 应 > 15%（底色档）`);
+  for (const base of ['terracotta', 'orange_terracotta']) {
+    assertTrue((count.get(base) ?? 0) > MESA_BAND_TABLE_LEN * 0.12,
+      `底色 ${base} ${count.get(base) ?? 0} 应 > 12%（原版两档底色同量级）`);
+  }
+  // ③ 下半边的 5 色（黄/棕/红/白/浅灰）每色必须 ≥ 3 —— 原版各有 6~15 条带，
+  //    少到 1~2 格就是「带没叠加成功」（而那 5 色的存在判据仍绿）。
+  for (const n of ['yellow_terracotta', 'brown_terracotta', 'red_terracotta',
+    'white_terracotta', 'light_gray_terracotta']) {
+    assertTrue((count.get(n) ?? 0) >= 3, `${n} 出现 ${count.get(n) ?? 0} 次应 >= 3（原版 6~15 条带）`);
+  }
+  // ④ 条带必须**真的分层**：192 项里换色次数 ≥ 30（约每 6 格一换）。
+  //    ☠️ 这是「条带退化」的真正判据 —— 单色表 / 只有 2~3 色 都会在这里死。
+  let switches = 0;
+  for (let i = 1; i < table.length; i++) if (table[i] !== table[i - 1]) switches++;
+  assertTrue(switches >= 30, `换色次数 ${switches} 应 >= 30（条带退化会跌到 <10）`);
+  // ⑤ **确定性**：同 seed 两次必须逐位相同（Worker 与主线程同构，红线 2）
+  assertDeepEqual(mesaClayBands(SEED), table, '同 seed 必须确定性可复现');
+  // ⑥ **不同 seed 的表必须不同** —— 否则「按 seed 生成」是死的
+  let diff = 0;
+  const other = mesaClayBands(SEED + 1);
+  for (let i = 0; i < table.length; i++) if (table[i] !== other[i]) diff++;
+  assertTrue(diff > table.length * 0.5, `不同 seed 的表差异 ${diff}/${table.length} 应 > 一半`);
+});
+
+test('desert-mesa 陶土条带: 逐列纵向偏移 ∈ [−4,4] 且相邻列不同（条带必须横向错开）', () => {
+  // 原版 `clay_bands_offset` 是 2D 噪声 ×4 取整（`surface.h` 的 getTerracottaBlock）。
+  // ☠️ **偏移必须是逐列独立的**：写死常量会让整圈崖壁的条带**水平贯穿**（一眼假），
+  //    而「色表非空 / 含 7 色」这些判据全绿。
+  const seen = new Set();
+  let diffAdj = 0, total = 0;
+  for (let x = 0; x < 24; x++) {
+    const off = mesaBandOffset(SEED, CX0 + x * 3, CZ0);
+    assertTrue(Number.isInteger(off), `偏移必须是整数（y 索引要取整），实得 ${off}`);
+    assertTrue(off >= -4 && off <= 4, `偏移 ${off} 必须 ∈ [−4, 4]（原版 ×4 取整的上界）`);
+    seen.add(off);
+    if (x > 0 && off !== mesaBandOffset(SEED, CX0 + (x - 1) * 3, CZ0)) diffAdj++;
+    total++;
+  }
+  assertTrue(seen.size >= 3, `偏移至少取 3 个不同值（实得 ${seen.size}）—— 单值等于没有偏移`);
+  assertTrue(diffAdj > total * 0.3, `相邻列偏移不同 ${diffAdj}/${total} 应 > 30%`);
+  // 同一列内偏移恒定（`(y + offset) % 192` 的语义前提）
+  assertEqual(mesaBandOffset(SEED, CX0 + 7, CZ0 + 11), mesaBandOffset(SEED, CX0 + 7, CZ0 + 11),
+    '同一列偏移恒定（纯函数）');
+});
+
+test('desert-mesa 陶土条带: mesaBandBlockAt 按 y 取表、周期 192、逐列错开', () => {
+  const wx = CX0, wz = CZ0;
+  const off = mesaBandOffset(SEED, wx, wz);
+  const table = mesaClayBands(SEED);
+  const norm = (y) => ((y + off) % MESA_BAND_TABLE_LEN + MESA_BAND_TABLE_LEN) % MESA_BAND_TABLE_LEN;
+  for (const y of [0, 1, 17, -5, 40, 63, 95]) {
+    assertEqual(mesaBandBlockAt(SEED, wx, wz, y), table[norm(y)], `y=${y} 必须取表项 ${norm(y)}`);
+    // 周期语义：y 与 y+192 同色（这是「表按 y 索引」的定义）
+    assertEqual(mesaBandBlockAt(SEED, wx, wz, y + MESA_BAND_TABLE_LEN),
+      mesaBandBlockAt(SEED, wx, wz, y), `y 与 y+${MESA_BAND_TABLE_LEN} 必须同色`);
+  }
+  // 负 y 必须与正 y 走同一张表（JS 的 % 对负数返回负值 —— 漏做回绕会得 undefined）。
+  // ☠️ 这是本仓最常踩的静默失效：`table[-3]` = undefined ⇒ `idOf(undefined)` ⇒ 写 0（空气洞）。
+  for (let y = -MESA_BAND_TABLE_LEN; y < 0; y++) {
+    assertTrue(typeof mesaBandBlockAt(SEED, wx, wz, y) === 'string',
+      `y=${y} 必须返回色表里的方块名（负下标未回绕）`);
+  }
+  // 逐列错开：取同一 y，横扫 40 格，颜色必须出现过切换
+  const set = new Set();
+  for (let x = 0; x < 40; x++) set.add(mesaBandBlockAt(SEED, CX0 + x, CZ0, 40));
+  assertTrue(set.size >= 2, `同一 y 横扫 40 格至少 2 种色（实得 ${set.size}）—— 逐列偏移失效`);
 });
 
 test('desert-mesa 形状: +x 射线三段语义 + 逐格阶梯层序 + 末级接缝无逆跳', () => {
@@ -219,19 +336,35 @@ test('desert-mesa 轮廓: 非圆（256 方位极差 > 5）且顶面边界最长�
   void n;
 });
 
-test('desert-mesa 配色: 顶面/缓坡 sand，阶梯带按级序三色交替（逐级断言 11 级）', () => {
+test('desert-mesa 配色: 顶面/缓坡/末级台面 sand，崖壁阶梯带取陶土条带（逐级断言 11 级）', () => {
   const rt = mesaTopRadiusAt(SEED, 0);
-  assertEqual(mesaSurfaceBlock(CX0, CZ0, SEED, 0, 0), 'sand', '顶面 = sand');
+  assertEqual(mesaSurfaceBlock(CX0, CZ0, SEED, 0, 0), 'sand', '顶面 = sand（用户裁定保留黄沙）');
   assertEqual(mesaLevelAt(CX0, CZ0, SEED, 0, 0), -1, '顶面 level = -1（非阶梯带）');
   let checked = 0;
   for (let lvl = 0; lvl < MESA_STAIR_STEPS; lvl++) {
     const d = Math.ceil(rt + lvl * MESA_TREAD + 0.5);
     assertEqual(mesaLevelAt(CX0, CZ0, SEED, d, 0), lvl, `d=${d} 应落在第 ${lvl} 级`);
-    assertEqual(mesaSurfaceBlock(CX0, CZ0, SEED, d, 0), MESA_ROCK_BANDS[lvl % 3],
-      `第 ${lvl} 级取 ${MESA_ROCK_BANDS[lvl % 3]}`);
+    const got = mesaSurfaceBlock(CX0, CZ0, SEED, d, 0);
+    // ☠️ 崖壁必须是**陶土族**（不能是 stone / cobblestone / stone_diorite ——
+    //    那三个的贴图均值是 126/125/189 的中性灰，正是用户报的那个缺陷）。
+    assertTrue(MESA_CLAY_PALETTE.includes(got),
+      `第 ${lvl} 级应取陶土（实得 ${got}）—— 不确实是灰色岩石`);
+    // 与绝对 y 条带权威逐位一致（防「只有地表走得通、条带另算」）
+    const wx = CX0 + d, wy = mesaSurfaceY(CX0, CZ0, SEED, wx, CZ0);
+    assertEqual(got, mesaBandBlockAt(SEED, wx, CZ0, wy), `第 ${lvl} 级应等于 y 索引条带`);
     checked++;
   }
   assertEqual(checked, 11, '必须逐级断言 11 级（降幅只有 11 次，不是 12）');
+  // **整圈崖壁必须多色** —— 只钉「逐级是陶土族」抓不到「一圈同色」（旧实现的三色同心环）
+  const ring = new Set();
+  for (let deg = 0; deg < 360; deg += 5) {
+    const th = (deg * Math.PI) / 180;
+    const d = rt + MESA_TREAD;   // 第 0 级中部（不依赖 θ 的精确外缘，只要落在阶梯带）
+    const lx = Math.cos(th) * d, lz = Math.sin(th) * d;
+    if (mesaLevelAt(CX0, CZ0, SEED, lx, lz) < 0) continue;
+    ring.add(mesaSurfaceBlock(CX0, CZ0, SEED, lx, lz));
+  }
+  assertTrue(ring.size >= 3, `同一圈崖壁至少 3 色（实得 ${ring.size}）—— 单色/双色就是同心环重现`);
   // 末级台面与缓坡都是 sand（末级 lift = TAIL 已在缓坡区间）
   const outer = rt + MESA_STAIR_W;
   assertEqual(mesaSurfaceBlock(CX0, CZ0, SEED, Math.ceil(outer) + 2, 0), 'sand', '缓坡带 = sand');
@@ -532,6 +665,44 @@ test('desert-mesa 填充: 顶面高度 + 配色落地 + 下方补实 + 不越世
   // ⚠️ **同时钉下界** —— 只钉上界抓不到「山没生成」。
   assertTrue(maxY >= 36, `占地内最高 y=${maxY} 必须 >= 36（防「山没生成」）`);
   assertTrue(maxY <= 50, `占地内最高 y=${maxY} 必须 <= 50`);
+
+  // ②b 崖壁**体层**必须是陶土条带（不是只贴一层皮）—— 2026-12-08
+  //
+  // ☠️ **必须另取一个跨阶梯带的 column**：圆心的那个（`CX0/CZ0`）整格都在顶面内
+  //   （顶半径实测 14.77~37.37，而 column 最远格只到 ~11）⇒ 阶梯带列数恒 0，
+  //   体层判据会变成「零断言」（初版就这是样：`bandChecked === 0`）。
+  //   这里沿 +x 取第 6 级阶梯带的那一格所在 column，与上面那个用例的取样相互独立。
+  const rt0 = mesaTopRadiusAt(SEED, 0);
+  const stairX = CX0 + Math.ceil(rt0 + 6 * MESA_TREAD + 0.5);
+  const stairZ = CZ0;
+  const sCx = Math.floor(stairX / 16), sCz = Math.floor(stairZ / 16);
+  const sCol = new ChunkColumn(sCx, sCz);
+  fillColumn(sCol, SEED, registry);
+  carveCaves(sCol, SEED, registry);
+  fillDesertMesa(sCol, anchor, SEED, registry);
+  let bandChecked = 0, bandMismatch = 0, nonTerraBelow = 0;
+  for (let lx = 0; lx < 16; lx++) {
+    for (let lz = 0; lz < 16; lz++) {
+      const wx = sCx * 16 + lx, wz = sCz * 16 + lz;
+      if (mesaLevelAt(CX0, CZ0, SEED, wx - CX0, wz - CZ0) < 0) continue;
+      const topY = mesaSurfaceY(CX0, CZ0, SEED, wx, wz);
+      if (topY >= 95 || topY <= WORLD_MIN_Y + MESA_BAND_DEPTH) continue;
+      // 地表那一格也必须是条带（不是只写体层）
+      if (registry.nameOf(sCol.blocks[blockIndex(lx, topY, lz)]) !== mesaBandBlockAt(SEED, wx, wz, topY)) {
+        bandMismatch++;
+      }
+      for (let k = 1; k <= MESA_BAND_DEPTH; k++) {
+        const y = topY - k;
+        const got = registry.nameOf(sCol.blocks[blockIndex(lx, y, lz)]);
+        if (got !== mesaBandBlockAt(SEED, wx, wz, y)) bandMismatch++;
+        if (!MESA_CLAY_PALETTE.includes(got)) nonTerraBelow++;
+      }
+      bandChecked++;
+    }
+  }
+  assertTrue(bandChecked >= 20, `阶梯带列数 ${bandChecked} 应 >= 20（防「体层判据零断言」）`);
+  assertEqual(bandMismatch, 0, `崖壁地表+体层共 ${bandMismatch} 格与 y 索引条带不符`);
+  assertEqual(nonTerraBelow, 0, `崖壁体层有 ${nonTerraBelow} 格不是陶土族（被 stone 盖回了？）`);
 });
 
 // ════════════════════════════════════════════════════════════════════════

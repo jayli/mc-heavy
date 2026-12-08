@@ -33,7 +33,7 @@
 //
 // Worker 同构：本文件不得 import three、不得自建 Worker、**不得 fetch**。
 
-import { getBiome } from '../noise.js';
+import { getBiome, seededRandom } from '../noise.js';
 import { generateHeight } from '../terrain.js';
 import { nativeHeightOf } from '../native-biome.js';
 import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constants.js';
@@ -129,8 +129,184 @@ export const MESA_BLOB_SCALE = 0.09;
  */
 export const MESA_SALT = 1050;
 
-/** 崖壁三色层理（零新增方块；贴图均值实测 stone 126 / cobblestone 125 / stone_diorite 189）。 */
+/** 崖壁**旧**三色层理（岩石族，贴图均值实测 stone 126 / cobblestone 125 / stone_diorite 189）。
+ *
+ * ⚠️ **自 2026-12-08 起不再是崖壁配色**（用户：「恶地高台本体大部分都是灰色的岩石方块」）
+ * —— 改由下面的陶土条带（`MESA_CLAY_PALETTE` / `mesaBandBlockAt`）接管。
+ * 保留导出是因为既有落点 / 形状单测与设计稿引用它；**不要再拿它当配色权威**。
+ */
 export const MESA_ROCK_BANDS = Object.freeze(['stone', 'cobblestone', 'stone_diorite']);
+
+// ════════════════════════════════════════════════════════════════════
+// 崖壁陶土条带（原版 `clay_bands` 的语义等价物，2026-12-08）
+// ════════════════════════════════════════════════════════════════════
+//
+// 原版权威：`SurfaceBuilder` 构造时预生成一条 **192 项** 的 `terracottaBands` 数组：
+//   ① 全表初始化为 `terracotta`，然后每 `nextInt(5)+1` 格插一格 `orange_terracotta`（橙底色最多）；
+//   ② `addTerracottaBand` 叠加四条带：`yellow`×1 / `brown`×2 / `red`×1（每次 6~15 条，每条宽 minSize+0..2）；
+//   ③ 9~15 条 `white_terracotta`，相邻格按 50% 概率变 `light_gray_terracotta`。
+//   取色：`terracottaBands[((y + round(clay_bands_offset*4)) % 192 + 192) % 192]`
+//   —— **表按 y 索引、每列带 ±4 的纵向偏移**（偏移是 2D 噪声，同列恒定）。
+//
+// ☠️ **本仓旧实现是「按半径环取三色」，那是错的手法**：它让每一级崖壁在**同一圈**上
+//   全身同一个颜色，既不是 y 索引也不是逐列错开，所以观感永远是「三色同心环」而不是条带。
+// ☠️ **不得用 `Math.random()`**：色表必须由 seed 确定性生成（Worker/主线程同构，红线 2/8）。
+
+/** 条带色表长度（原版 `clay_bands` 表长）。 */
+export const MESA_BAND_TABLE_LEN = 192;
+
+/**
+ * 条带调色板 = 原版 `clay_bands` 用到的**全部 7 色**。
+ *
+ * ⚠️ **这 7 项即原版色表的取值范围**（5 个 `addTerracottaBand` 入参 + 底色 + 浅灰邻格）：
+ *    少一项就是「条带缺一档色」，多一项则是原版恶地不会出现的颜色。
+ *    对应方块由 `npm run badlandsterracotta` 入库（全部 box + `cullMode:'opaque'`）。
+ */
+export const MESA_CLAY_PALETTE = Object.freeze([
+  'terracotta',
+  'orange_terracotta',
+  'yellow_terracotta',
+  'brown_terracotta',
+  'red_terracotta',
+  'white_terracotta',
+  'light_gray_terracotta',
+]);
+
+/**
+ * 每列纵向偏移的**幅度上限**（格）—— 原版 `clay_bands_offset * 4.0` 取整后的值域 `[−4, 4]`。
+ *
+ * ⚠️ **不要调大**：偏移超过条带宽（1~3 格）的两倍会让相邻列的条带完全对不上，
+ * 观感从「风化层理」退化成「噪点」。
+ */
+export const MESA_BAND_OFFSET = 4;
+
+/** 偏移噪声的采样尺度（与 `MESA_BLOB_SCALE` 同量级 ⇒ 相邻列几乎同档 ⇒ 条带连续）。 */
+export const MESA_BAND_OFFSET_SCALE = 0.09;
+
+/** 偏移噪声的 salt（1056；1051~1054 实测空闲，取远离 `MESA_SALT` 的一档）。 */
+export const MESA_BAND_SALT = 1056;
+
+/**
+ * 色表随机流的 salt（`seededRandom(x, z, seed)` 的第三个参）。
+ *
+ * ⚠️ 与 `MESA_BAND_SALT` 分开：色表是 **seed 级**（全图共用 192 项），
+ *    偏移是 **逐列**；两者若同盐会让色表项与偏移相关，出现可见的斜纹。
+ */
+const MESA_BAND_STREAM_SALT = 424242;
+
+/**
+ * 崖壁**体层**厚度：地表以下多少格仍写条带（再往下是 `stone`）。
+ *
+ * 原版整片崖壁都是 terracotta（不是贴皮）⇒ 侧面剖开 / 玩家挖进去都应该是条带。
+ * 取 4：高于 `riser=3`（一级崖壁的垂直跳跃）+ 1，保证靠近崖面的可见体层恒为陶土。
+ */
+export const MESA_BAND_DEPTH = 4;
+
+/**
+ * 条带色表缓存（按 seed；色表 192 项，热路径每格都要查）。
+ * @type {Map<number, readonly string[]>}
+ */
+const bandTableMemo = new Map();
+const BAND_TABLE_MEMO_MAX = 64;
+
+/** 清空条带色表缓存（单测隔离用；生产代码不需要调用）。 */
+export function clearMesaBandCache() {
+  bandTableMemo.clear();
+}
+
+/**
+ * 按 seed 确定性生成 192 项陶土色表（原版 `SurfaceBuilder` 构造函数的语义复刻）。
+ *
+ * 三步与原版逐条对应：
+ *   ① 全表 `terracotta`，每 `1+nextInt(5)` 格插 `orange_terracotta`；
+ *   ② `addBand` 三次：`yellow`×1 / `brown`×2 / `red`×1；
+ *   ③ 9~15 条白带，相邻格按 50% 变 `light_gray_terracotta`。
+ *
+ * ⚠️ 用 `seededRandom(序号, seed, 盐)` 派生流而不是 `Math.random()`：
+ *    Worker 与主线程必须拿到**同一张表**（红线 2），且同 seed 跨机可复现。
+ *
+ * @param {number} seed
+ * @returns {readonly string[]} 长度恒 `MESA_BAND_TABLE_LEN`
+ */
+export function mesaClayBands(seed) {
+  const hit = bandTableMemo.get(seed);
+  if (hit) return hit;
+
+  const bands = new Array(MESA_BAND_TABLE_LEN).fill('terracotta');
+  let n = 0;
+  const rand = () => seededRandom(n++, seed, MESA_BAND_STREAM_SALT);
+  const nextInt = (bound) => Math.min(bound - 1, Math.floor(rand() * bound));
+
+  // ① 橙底色：每 1~5 格插一格
+  for (let i = 0; i < MESA_BAND_TABLE_LEN; i += nextInt(5) + 1) {
+    bands[i] = 'orange_terracotta';
+  }
+  // ② 叠加带（原版 `addTerracottaBand`：6~15 条，每条宽 minSize + 0..2，起点随机）
+  const addBand = (count, minSize, block) => {
+    for (let k = 0; k < count; k++) {
+      const width = minSize + nextInt(3);
+      const start = nextInt(MESA_BAND_TABLE_LEN);
+      for (let m = 0; m < width && start + m < MESA_BAND_TABLE_LEN; m++) {
+        bands[start + m] = block;
+      }
+    }
+  };
+  addBand(6 + nextInt(10), 1, 'yellow_terracotta');
+  addBand(6 + nextInt(10), 2, 'brown_terracotta');
+  addBand(6 + nextInt(10), 1, 'red_terracotta');
+  // ③ 白带 + 浅灰邻格（原版：起点步长 4~19，两侧各 50% 概率变浅灰）
+  const whiteCount = 9 + nextInt(7);
+  for (let k = 0, j = 0; j < whiteCount && k < MESA_BAND_TABLE_LEN; k += nextInt(16) + 4) {
+    bands[k] = 'white_terracotta';
+    if (k - 1 > 0 && rand() < 0.5) bands[k - 1] = 'light_gray_terracotta';
+    if (k + 1 < MESA_BAND_TABLE_LEN && rand() < 0.5) bands[k + 1] = 'light_gray_terracotta';
+    j++;
+  }
+
+  // ☠️ **不要「抹掉相邻同色」**：原版叠加是后写胜，相邻同色（尤其素色 `terracotta` 的长段）
+  //    正是恶地的观感特征。加去重后处理会把底色段切成红/棕交替的斑马纹 —— 那不是原版。
+  //    防「条带退化」靠的是「色表必须出现 ≥N 次切换」这条判据（见 test-desert-mesa.js）。
+
+  Object.freeze(bands);
+  if (bandTableMemo.size >= BAND_TABLE_MEMO_MAX) {
+    bandTableMemo.delete(bandTableMemo.keys().next().value);
+  }
+  bandTableMemo.set(seed, bands);
+  return bands;
+}
+
+/**
+ * 该列的纵向条带偏移（`∈ [−MESA_BAND_OFFSET, MESA_BAND_OFFSET]`，整数）。
+ *
+ * 原版取 `round(clay_bands_offset(x,z) * 4)`：2D 噪声、**同列恒定**（所有 y 共享）。
+ * 这里复用 `blobNoise`（不可分离 ⇒ 等值线不是十字，与 `mesaTopRadiusAt` 同一理由）。
+ *
+ * @param {number} seed @param {number} wx @param {number} wz
+ * @returns {number} 正整数 / 负整数
+ */
+export function mesaBandOffset(seed, wx, wz) {
+  const v = blobNoise(wx, wz, seed + MESA_BAND_SALT, MESA_BAND_OFFSET_SCALE);
+  // blobNoise 值域 [-4, 4]，映射到 [-MESA_BAND_OFFSET, +MESA_BAND_OFFSET]
+  return Math.round((v / 4) * MESA_BAND_OFFSET);
+}
+
+/**
+ * 某格崖壁的**条带方块名**（配色唯一权威，2026-12-08）。
+ *
+ * ☠️ **负 y 必须回绕**：JS 的 `%` 对负数返回负值 ⇒ `bands[-3]` 是 `undefined`
+ * ⇒ `registry.idOf(undefined)` 返回 `undefined` ⇒ 写进 `Uint8Array` 变 **0（空气）**
+ * ⇒ 崖壁底部出现空气洞，而纯函数层「色表非空 / 含 7 色」全绿。
+ *
+ * @param {number} seed @param {number} wx @param {number} wz @param {number} y
+ * @returns {string} `MESA_CLAY_PALETTE` 里的一项
+ */
+export function mesaBandBlockAt(seed, wx, wz, y) {
+  const bands = mesaClayBands(seed);
+  const off = mesaBandOffset(seed, wx, wz);
+  const len = MESA_BAND_TABLE_LEN;
+  const idx = ((y + off) % len + len) % len;
+  return bands[idx];
+}
 
 /** 粗筛网格步长（格）—— 与 `hedge-maze.js` 同口径。 */
 export const MESA_SCAN_STEP = 8;
@@ -266,15 +442,29 @@ export function mesaLevelAt(cx, cz, seed, lx, lz) {
 /**
  * 该点的**地表方块名**（配色唯一权威）。
  *
- * 分层规则（spec §5.4）：崖壁按级序 `lvl` 取 `MESA_ROCK_BANDS[lvl % 3]`
- * ⇒ 11 级降幅 = 3 个完整三色循环 + 2 级，从崖底到崖顶呈水平条带
- * （上游 terracotta 条带的语义等价物，零新增方块）。
- * 顶面、末级台面与缓坡均为 `sand`。
+ * 分层规则（2026-12-08 重写）：
+ *   · 顶面 / 末级台面 / 缓坡 ⇒ `sand`（用户 2026-12-08 裁定「顶面保留黄沙」）；
+ *   · 崖壁阶梯带 ⇒ 转调 `mesaBandBlockAt`（原版 `clay_bands` 的 **y 索引 + 逐列偏移** 条带）。
+ *
+ * ⚠️ **不得再用「按级序取三色」**（旧实现 `MESA_ROCK_BANDS[lvl % 3]`）：
+ *    它让同一圈崖壁全身同色，观感是「三色同心环」而不是条带，且贴图全中性灰
+ *    （用户 2026-12-08 报的就是这个： 「大部分都是灰色的岩石方块」）。
+ *
+ * ☠️ **崖壁的 y 必须用真实世界 y**（`mesaSurfaceY`），不能用 `lift`：
+ *    条带是**绝对高度**索引的，用相对 lift 会让整座山的条带随山脚高低漂移。
+ *
+ * @param {number} cx @param {number} cz 锚点世界坐标
+ * @param {number} seed
+ * @param {number} lx @param {number} lz 相对锚点的偏移
+ * @returns {string} 方块名
  */
 export function mesaSurfaceBlock(cx, cz, seed, lx, lz) {
   const lvl = mesaLevelAt(cx, cz, seed, lx, lz);
   if (lvl < 0) return 'sand';
-  return MESA_ROCK_BANDS[lvl % MESA_ROCK_BANDS.length];
+  // 地表那一格的**绝对 y**：`mesaSurfaceY` 与 `fillDesertMesa` 的 `targetY` 同一口径
+  // （nativeHeightOf 为底 + 取整后的 lift）→ 条带位置与填充路径逐格一致。
+  const y = mesaSurfaceY(cx, cz, seed, cx + lx, cz + lz);
+  return mesaBandBlockAt(seed, cx + lx, cz + lz, y);
 }
 
 /**
@@ -674,8 +864,29 @@ export function fillDesertMesa(column, anchor, seed, registry) {
         const idx = blockIndex(lx, y, lz);
         if (column.blocks[idx] !== 0) column.blocks[idx] = 0;
       }
-      // ② 地表：配色层理
+      // ② 地表：配色（崖壁 = 陶土条带；顶面 / 缓坡 = sand）
       column.blocks[blockIndex(lx, targetY, lz)] = idOfName(mesaSurfaceBlock(cx, cz, seed, dx, dz));
+      // ②b 崖壁**体层**也是条带（原版整片崖壁都是 terracotta，不是贴皮）
+      //
+      // ☠️ **只对阶梯带（`mesaLevelAt >= 0`）写**：顶面 / 缓坡下方仍是 `stone`
+      //   —— 用户 2026-12-08 裁定「顶面保留黄沙」，默认那里向下就是沙子/土/石的自然堆叠。
+      // ☠️ **用绝对 y 取条带**（同 `mesaSurfaceBlock`），不得用相对 lift：
+      //   相对口径会让条带随山脚高低漂移，不同山脚的同一高度带不同色。
+      const lvl = mesaLevelAt(cx, cz, seed, dx, dz);
+      if (lvl >= 0) {
+        for (let k = 1; k <= MESA_BAND_DEPTH; k++) {
+          const y = targetY - k;
+          if (y <= WORLD_MIN_Y) break;
+          const idx = blockIndex(lx, y, lz);
+          const cur = column.blocks[idx];
+          // 只填「空 / 水」（同 ③ 的口径）；已有实心方块（洞穴壁 / 原山体）不动。
+          // ⚠️ 这里的顺序载荷性：先写体层再写 ③，且 ③ 只在 cur 为空/水时才写 stone
+          //   —— 倒过来会把体层陶土整层盖成 stone（而地表那一格仍是陶土，判据看不出）。
+          if (cur === 0 || cur === waterId || cur === swampWaterId) {
+            column.blocks[idx] = idOfName(mesaBandBlockAt(seed, wx, wz, y));
+          }
+        }
+      }
       // ③ 向下填实（地下水一并换成石头，与 `fillTarnPlateau` 同口径）
       for (let y = WORLD_MIN_Y + 1; y < targetY; y++) {
         const idx = blockIndex(lx, y, lz);

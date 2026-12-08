@@ -308,6 +308,16 @@ export const WET_CLASS_DATA = Object.freeze({
   dark_oak_leaves: WET_CLASS.PLANT,
   sea_lantern: WET_CLASS.NONE,
   dark_oak_door: WET_CLASS.WOOD,
+  // 恶地陶土 7 色（2026-12-08）—— 按**表面物理**分类，不看贴图名：
+  // 陶土是缎面的砖石族（原版 `terracotta` 属「陶制品」，硬度/反光度同石）⇒ STONE。
+  // ☠️ **不得留默认 NONE**：那样雨天整座崖壁是干的，而数值判据（湿分类覆盖）全绿。
+  terracotta: WET_CLASS.STONE,
+  orange_terracotta: WET_CLASS.STONE,
+  yellow_terracotta: WET_CLASS.STONE,
+  brown_terracotta: WET_CLASS.STONE,
+  red_terracotta: WET_CLASS.STONE,
+  white_terracotta: WET_CLASS.STONE,
+  light_gray_terracotta: WET_CLASS.STONE,
 });
 
 /**

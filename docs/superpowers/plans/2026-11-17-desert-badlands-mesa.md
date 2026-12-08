@@ -23,7 +23,7 @@
 - **`generateHeight` / `TERRAIN_HEIGHT_PARAMS` / `BIOME_PARAMS` / `render/ocean*.js` / `fillColumn` 水体分支一行不改**。这是本 Epic 的核心不变式（spec §1 的关键发现：既有山从来不改高度场）。
 - **水面逻辑一律沿用现状**（用户 2026-11-16 裁定）。落点门控要求占地全干燥 ⇒ 山里不会有水。
 - **`riser = 3` ⇒ 山顶爬不上去是预期行为**（用户 2026-11-17 裁定）。`MAX_STEP` 不改，`physics.js` 不碰。测试要把它写成**正向断言**，不是当缺陷修。
-- **零新增方块、零烘焙**：只用 `sand` / `stone` / `cobblestone` / `stone_diorite`（已核实四者均 `opaqueTable=1`、`cullTable=0`）。不跑任何 `npm run <bake>`。
+- **零新增方块、零烘焙**（**2026-12-08 已推翻**，见文末附记）：原定只用 `sand` / `stone` / `cobblestone` / `stone_diorite`（四者均 `opaqueTable=1`、`cullTable=0`）。
 - **撒布用「压制」不用「避让」**（spec §5.2）。与 `burning-arena.js` / `ruined-citadel.js` 同一裁定。
 - **地标 / 城市 / 空岛 / 六类地基级结构用「避让」**（不削既有内容）。⚠️ **避让必须单向**：`desert-mesa` import 它们，**不得反向**（会成真环，已程序化验证 31 模块 DFS）。
 - **不叠概率抽签**：产率由门控自然稀疏度达成（定稿 per 中位 1.91）。⚠️ 常量注释必须写清，否则将来有人「补上抽签」会让山几乎消失。
@@ -153,8 +153,8 @@ MESA_SALT        = 1050    基址（+1 乱序、+3 轮廓噪声）
   - `mesaLiftAt(cx, cz, seed, lx, lz) -> number`（相对自然地表的抬升，0..H）
   - `mesaSurfaceY(cx, cz, seed, wx, wz) -> number`（最终地表 y）
   - `inMesaFootprint(wx, wz, mesas) -> boolean`（**唯一占地判据**，含缓坡；`mesas` 是 layout 里的数组，null/空数组安全）
-  - `MESA_ROCK_BANDS: readonly ['stone','cobblestone','stone_diorite']`
-  - `mesaSurfaceBlock(cx, cz, seed, lx, lz) -> 'sand'|'stone'|'cobblestone'|'stone_diorite'`
+  - `MESA_ROCK_BANDS: readonly ['stone','cobblestone','stone_diorite']`（**2026-12-08 起不再是配色权威**）
+  - `mesaSurfaceBlock(cx, cz, seed, lx, lz) -> 'sand' | 陶土 7 色之一`（顶面/缓坡 `sand`，崖壁 `mesaBandBlockAt`）
 
 - [ ] **Step 1: 写失败测试**
 
@@ -176,7 +176,7 @@ MESA_SALT        = 1050    基址（+1 乱序、+3 轮廓噪声）
 5. **轮廓非圆 + 边界不直**：同一座山 256 方位的顶半径极差 `> 5`（实测 **10.94~20.97**）；且**顶面边界最长轴向直线段** `<= 24`（实测 **21**）。
    边界格定义：`lift === H` 且 4 邻域里有 `lift < H`；沿 x / z 数最长连续 run。
    ⚠️ **不得钉「沿轴最长等半径直段」**（原计划的写法）：`rt` 现在只依赖 θ，沿一条射线 θ 恒定 ⇒ `rt` 恒定 ⇒ 该量恒等于窗宽（实测 100），**零判别力**。
-6. **配色分层**：`mesaSurfaceBlock` 在顶面返回 `'sand'`；缓坡带（含末级台面）返回 `'sand'`；阶梯带第 `lvl` 级返回 `MESA_ROCK_BANDS[lvl % 3]`（逐级断言 **11** 级）。`MESA_ROCK_BANDS` 深等于 `['stone','cobblestone','stone_diorite']`。
+6. **配色分层**（**2026-12-08 重写**）：`mesaSurfaceBlock` 在顶面返回 `'sand'`；缓坡带（含末级台面）返回 `'sand'`；阶梯带返回 `mesaBandBlockAt(seed, wx, wz, 绝对 y)` —— 即 `MESA_CLAY_PALETTE` 里的一个陶土色（逐级断言 **11** 级）+ 同圈至少 3 色。旧口径（`MESA_ROCK_BANDS[lvl % 3]`）已作废，见设计稿 §5.4。
 7. **`inMesaFootprint` 边界与空安全**：`null` / `[]` 返回 false；圆心 true；`d = REACH + 5` false。
    **与 `mesaSurfaceY` 的一致性只能单向断言**：`mesaSurfaceY(x,z) !== generateHeight(x,z)` ⇒ `inMesaFootprint(x,z) === true`。
    ⚠️ **反向不成立，不得写成双向相等**：占地含外围缓坡，那里 `round(lift) = 0` ⇒ `surfaceY === 自然高`。

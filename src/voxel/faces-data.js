@@ -293,6 +293,16 @@ export const FACES_DATA = {
   //   （`dark_oak_door_top` 同样入库，烘焙时上下两格分别指派，见 bake-corner-guard.mjs）。
   dark_oak_door: ['dark_oak_door_bottom', 'dark_oak_door_bottom', 'dark_planks',
     'dark_planks', 'dark_planks', 'dark_planks'],
+  // ---- 恶地陶土 7 色（Badlands clay bands，2026-12-08）----
+  // 原版 7 张陶土都是**六面同一张**满块贴图（无顶/侧差异）⇒ 单字符串形式。
+  // 贴图由 `npm run badlandsterracotta` 逐字节复制原版 16×16 源图入库。
+  terracotta: 'terracotta',
+  orange_terracotta: 'orange_terracotta',
+  yellow_terracotta: 'yellow_terracotta',
+  brown_terracotta: 'brown_terracotta',
+  red_terracotta: 'red_terracotta',
+  white_terracotta: 'white_terracotta',
+  light_gray_terracotta: 'light_gray_terracotta',
 };
 
 /**

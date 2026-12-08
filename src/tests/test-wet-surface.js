@@ -49,7 +49,8 @@ test('wet class: 全部 opaque/cutout 方块都已显式分类（189 项）', ()
   //   ⇒ 183 → 189
   // ☠️ 原为 +7：lantern 被用户同日裁定删除（复用 hanging_lamp 几何时 UV 分区不跟新贴图走
   //   ⇒ 渲染是空的），它是 cutout ⇒ 190 → 189
-  assertEqual(target.length, 189, 'opaque 122 + cutout 67');
+  // 恶地陶土 7 色（2026-12-08）：全 opaque（box + cullMode:'opaque'）⇒ 189 → 196
+  assertEqual(target.length, 196, 'opaque 129 + cutout 67');
   const missing = target.filter((b) => WET_CLASS_DATA[b.name] === undefined).map((b) => b.name);
   assertEqual(missing.join(','), '', '未分类方块');
   const names = new Set(target.map((b) => b.name));
