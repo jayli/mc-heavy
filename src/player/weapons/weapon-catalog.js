@@ -13,8 +13,12 @@ import { EXPLOSION_DAMAGE, EXPLOSION_DAMAGE_RADIUS } from '../../voxel/explosion
 // v3.30 KV-9 卡宾枪：弹匣/射速/换弹/曳光参数的唯一权威（three-free，上游 weapon.js 移植）
 import { CARBINE, CARBINE_COOLDOWN } from './carbine.js';
 
+// 镐子（2026-12-09）：伤害/射程**派生**自手臂口径（红线 1）—— 用户裁定数值继承手臂。
+// `entity-types.js` 是 three-free 纯常量（player.js 已在 import），依赖方向合法。
+import { ARM_PUNCH } from '../../entities/entity-types.js';
+
 export const WEAPON_IDS = Object.freeze({
-  ARM: 'arm', PISTOL: 'pistol', MAG7: 'mag7', MINIGUN: 'minigun', SWORD: 'sword',
+  ARM: 'arm', PICKAXE: 'pickaxe', PISTOL: 'pistol', MAG7: 'mag7', MINIGUN: 'minigun', SWORD: 'sword',
   CARBINE: 'carbine',
 });
 
@@ -185,6 +189,37 @@ function freeze(value) {
 }
 
 export const WEAPONS = freeze({
+  /**
+   * 镐子（2026-12-09 用户）—— 手持工具，R 键循环里排在**手臂之后、枪之前**。
+   *
+   * ## `tool: true` 是唯一的分流判据
+   * `Player.primaryDown()` 据它走**手臂同一条** `digBlock(mods)` 链路（矿车 / 摸动物 / 打实体 /
+   * 引爆 TNT / 切烟花 / 碎片 / 音效全部自动继承），而不是 `weaponController.pointerDown()`。
+   *
+   * ## 为什么必须进 catalog
+   * `WeaponController.select()` 的合法性判据是「`id === 'arm'` 或 `WEAPONS[id]` 存在」
+   * ⇒ 只加 `CYCLE_ORDER` 不进 catalog 会让 `select()` 返回 false、切不进去、
+   * 且 `viewArm.setWeapon()` 永不调用（静默失效）。
+   *
+   * ☠️ **不得加 `melee`**（`view-weapon.js` 会去 `modelLoader.load('pickaxe')` 而抛 `no url`）、
+   * ☠️ **不得加 `carbine`**（走弹匣门）、☠️ **不得加 `automatic`**（镐子根本不进 pointerDown）。
+   * ☠️ **无 `transform`**：姿态由 `pickaxe-view.js` 复用 `armPoseMatrix()` 链，不由 catalog 给。
+   *
+   * ## 三处刻意不继承（2026-12-09 用户第二轮裁定）
+   * ① **ctrl+左键的全部动作**（激活矿车 / 后退 / 开关烟花）—— 用户：「ctrl+左键的动作不做迁移，
+   *    只保留在手臂上」⇒ `Player.primaryDown()` 在镐子档遇 `mods.ctrl` **直接 return**。
+   * ② **三连挥** —— 镐子是「点一下删一下」。
+   * ③ **手臂的 touch 清单** —— 镐子能 touch 三个 Boss，清单是 `PICKAXE_HITTABLE_TYPES`。
+   *
+   * ⚠️ **TNT 引爆不是 ctrl 动作**（普通左键命中即引爆）⇒ 镐子照常继承。
+   * ⚠️ **拾矿车也不是 ctrl 动作**（普通左键拾取；ctrl+左键才是激活）⇒ 镐子继承拾取。
+   */
+  [WEAPON_IDS.PICKAXE]: {
+    id: 'pickaxe', model: 'pickaxe', tool: true,
+    // 派生自手臂口径（红线 1）：用户裁定「顺便能砍实体，数值继承手臂」
+    entityDamage: ARM_PUNCH.damage,
+    entityRange: ARM_PUNCH.range,
+  },
   [WEAPON_IDS.PISTOL]: {
     id: 'pistol', model: 'pistol', cooldown: 0.09, recoil: 0.05, sound: 'gun_fire', volume: 0.09,
     transform: { scale: [0.09, 0.09, 0.09], position: [0.3, -0.85, -0.4], rotation: [0, 0, 0] },

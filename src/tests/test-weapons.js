@@ -3,7 +3,7 @@
 // MAG7「先过滤再计 40」扫描语义、单发/连射状态机、开关豁免。
 import { test } from './runner.js';
 import { assertEqual, assertFalse, assertTrue, assertDeepEqual } from './assert.js';
-import { WEAPON_HITTABLE_TYPES } from '../entities/entity-types.js';
+import { WEAPON_HITTABLE_TYPES, ARM_PUNCH } from '../entities/entity-types.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import {
   WEAPON_IDS, WEAPONS, MAX_ACTIVE_TRACERS,
@@ -273,15 +273,27 @@ test('WeaponController: MAG7 单发且无视开关，手枪按住依冷却重复
   assertEqual(editor.singleCalls, 2);
 });
 
-test('WeaponController: R 键循环六次回到徒手（v3.30 追加 KV-9 卡宾枪）', () => {
+test('WeaponController: R 键循环七次回到徒手（2026-12-09 追加镐子）', () => {
   const { controller } = makeControllerFixture();
   assertEqual(controller.debugState().selectedId, 'arm');
+  controller.cycle(); assertEqual(controller.debugState().selectedId, 'pickaxe');
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'pistol');
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'mag7');
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'minigun');
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'sword');
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'carbine');
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'arm');
+});
+
+test('pickaxe: 进 catalog —— tool 标记、无 melee/carbine/automatic、伤害派生自 ARM_PUNCH', () => {
+  const p = WEAPONS[WEAPON_IDS.PICKAXE];
+  assertTrue(!!p, 'WEAPONS 须有 pickaxe 条目（否则 select() 判据拒绝它）');
+  assertTrue(p.tool === true, 'tool 标记是分流判据');
+  assertFalse(!!p.melee, '不得加 melee（view-weapon 会去 load 不存在的 GLB）');
+  assertFalse(!!p.carbine, '不得加 carbine（会走弹匣门）');
+  assertFalse(!!p.automatic, '不得加 automatic（镐子不进 pointerDown）');
+  assertEqual(p.entityDamage, ARM_PUNCH.damage, '伤害派生自手臂口径，不写第二份 1');
+  assertEqual(p.entityRange, ARM_PUNCH.range, '射程派生自手臂口径');
 });
 
 test('WeaponController: 开关关闭时手枪只阻挡不写世界，冷却期内不重复', () => {

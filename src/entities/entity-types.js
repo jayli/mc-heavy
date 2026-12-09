@@ -61,6 +61,26 @@ export const WEAPON_HITTABLE_TYPES = Object.freeze(['zombie', 'dragon', 'ignis',
 export const ARM_HITTABLE_TYPES = Object.freeze(['zombie', 'creeper', 'soldier']);
 
 /**
+ * 「镐子能 touch 到哪些实体类型」的**唯一权威**（2026-12-09 用户第二轮裁定）。
+ *
+ * ## 与 `ARM_HITTABLE_TYPES` / `WEAPON_HITTABLE_TYPES` 的关系
+ * 三张表答三个不同的问题：
+ *   · `WEAPON_HITTABLE_TYPES` —— 哪些类型**可以被武器/炮塔/TNT 击中**；
+ *   · `ARM_HITTABLE_TYPES` —— **徒手左键**打得到谁（丧尸/苦力怕/士兵，刻意不含 Boss）；
+ *   · 本表 —— **镐子左键** touch 得到谁（手臂那三类 + 飞龙/焰魔/末影守卫）。
+ *
+ * ☠️ **不得写成 `[...ARM_HITTABLE_TYPES, 'dragon', 'ignis', 'guardian']`**：
+ * 那样会把「手臂能打谁」与「镐子能打谁」绑成一份，改一处两处都变
+ * —— 而用户对两者的裁定是分开的（手臂不打 Boss、镐子打）。
+ *
+ * ☠️ **`passive` 刻意不在本表**（同 `ARM_HITTABLE_TYPES` 的理由）：命中它是**摸**
+ * （推 1 格、不扣血、不逃跑），不是打；混进同一张表必然要写「如果是 passive 就跳过伤害」。
+ */
+export const PICKAXE_HITTABLE_TYPES = Object.freeze([
+  'zombie', 'creeper', 'soldier', 'dragon', 'ignis', 'guardian',
+]);
+
+/**
  * 徒手击打（手臂）的玩法常量（唯一权威）。
  *
  * 用户 2026-12-09 的三条裁定：
