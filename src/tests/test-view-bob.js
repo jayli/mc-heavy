@@ -21,6 +21,7 @@ import {
   VIEW_ARM, ViewArm, ARM_POSE, PLAYER_SKIN_UV, armPoseMatrix,
 } from '../render/view-arm.js';
 import { VIEW_BOB } from '../render/view-bob-config.js';
+import { PickaxeView } from '../render/pickaxe-view.js';
 
 /**
  * 视图缩放（v3.60）—— **字面量写死，不从 `VIEW_ARM.viewScale` 派生**
@@ -454,6 +455,62 @@ test('view-arm: 徒手可见；持枪时隐藏；dispose 无残留', () => {
   assertFalse(arm.mesh.visible, '拿镐子须隐藏手臂（用户裁定只显镐子）');
   arm.dispose();
   assertEqual(camera.children.length, 0, 'dispose 后相机不得残留节点');
+});
+
+// ---------------------------------------------------------------- 镐子视图模型（2026-12-09）
+
+function makePickaxe(pixels) {
+  const camera = new THREE.PerspectiveCamera(73, 1280 / 720, 0.1, 1000);
+  const view = new PickaxeView({ camera, pixels });
+  return { camera, view };
+}
+
+test('pickaxe-view: 互斥 —— pickaxe 显示、其余隐藏；dispose 无残留', () => {
+  const { camera, view } = makePickaxe(null);
+  view.setWeapon('pickaxe');
+  assertTrue(view.mesh.visible, '镐子档须显示');
+  view.setWeapon('pistol');
+  assertFalse(view.mesh.visible, '切枪须隐藏镐子');
+  view.setWeapon('arm');
+  assertFalse(view.mesh.visible, '手臂档须隐藏镐子');
+  const before = camera.children.length;
+  view.dispose();
+  assertEqual(camera.children.length, before - 1, 'dispose 须摘除节点');
+});
+
+test('pickaxe-view: 单个 Mesh（只增 1 个 draw call）', () => {
+  const { view } = makePickaxe(null);
+  let meshes = 0;
+  view.mesh.traverse((n) => { if (n.isMesh) meshes++; });
+  assertEqual(meshes, 1, '必须是 1 个 Mesh');
+});
+
+test('pickaxe-view: 挥动 —— swing() 从 0 起，update 推进后严格回位', () => {
+  const { view } = makePickaxe(null);
+  view.setWeapon('pickaxe');
+  view.swing();
+  assertEqual(view.state.swingProgress, 0, '挥动从 0 起');
+  view.update(1 / 60, {});
+  assertTrue(view.state.swingProgress > 0, '推进后进度增长');
+  for (let i = 0; i < 30; i++) view.update(1 / 60, {});
+  assertEqual(view.state.swingProgress, 1, '挥完严格回位');
+});
+
+test('pickaxe-view: 视图缩放与手臂同源（VIEW_SCALE = 0.35），且几何不被缩放', () => {
+  const { view } = makePickaxe(null);
+  view.setWeapon('pickaxe');
+  view.update(1, {});
+  assertEqual(view.mesh.scale.x, VIEW_SCALE * view.baseScale,
+    'scale 必须是 baseScale × 0.35（缩放只在姿态层，与手臂同源）');
+});
+
+test('pickaxe-view: 帧率无关 —— 粗步长与细步长落到同一姿态', () => {
+  const a = makePickaxe(null); a.view.setWeapon('pickaxe'); a.view.swing();
+  const b = makePickaxe(null); b.view.setWeapon('pickaxe'); b.view.swing();
+  for (let i = 0; i < 6; i++) a.view.update(1 / 60, {});
+  b.view.update(6 / 60, {});
+  assertTrue(Math.abs(a.view.mesh.position.x - b.view.mesh.position.x) < 1e-9, 'x 一致');
+  assertTrue(Math.abs(a.view.mesh.position.y - b.view.mesh.position.y) < 1e-9, 'y 一致');
 });
 
 test('view-arm: 几何是 vanilla 4×12×4 像素盒 + 袖子（合并成一个 Mesh）', () => {

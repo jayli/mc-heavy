@@ -35,6 +35,7 @@ import { SOUND_VOLUMES, DRAGON_SHOUT, ignisAttackSound, BOSS_HIT_SOUND, SOLDIER_
 import { ZOMBIE_MODEL_DEFS } from '../render/zombie-model.js';
 import { ViewWeapon } from '../render/view-weapon.js';
 import { ViewArm, loadPlayerSkinTexture } from '../render/view-arm.js';
+import { PickaxeView } from '../render/pickaxe-view.js';
 import { BOB } from '../player/view-bob.js';
 import { WEAPON_IDS, WEAPONS } from '../player/weapons/weapon-catalog.js';
 import { TracerRenderer } from '../render/tracer-renderer.js';
@@ -1401,6 +1402,14 @@ export class Game {
     // 故这里就置为可见（对齐 mc-lite：进入游戏即能看到手臂）。
     this.viewArm = new ViewArm({ camera: this.camera });
     this.viewArm.setWeapon(WEAPON_IDS.ARM);
+    // 镐子视图模型（2026-12-09）：与 viewArm / viewWeapon / carbineView 四者互斥。
+    // 挂 camera 下 = 只增 1 个 draw call（一个 Mesh）。
+    this.pickaxeView = new PickaxeView({ camera: this.camera });
+    this.pickaxeView.setWeapon(WEAPON_IDS.ARM);
+    // ⚠️ **异步加载不阻断启动**（与手臂皮肤同口径）—— 但 `load()` 之前 `pickaxeView.mesh`
+    // 已建（空几何）⇒ 切到镐子档能看到一个不可见的空网格而不是报错。
+    this.pickaxeView.load()
+      .catch((err) => console.warn('[game] 镐子贴图加载失败，镐子档无视图模型：', err));
     /**
      * v3.46：手臂皮肤（离线烘焙产物，照 OpusCraft `steveSkin()` 的配色与分段）。
      * ⚠️ **异步加载不阻断启动**：失败时手臂退回中性肤色（构造器里的兜底），
@@ -1450,6 +1459,7 @@ export class Game {
       weaponRuntime: {
         viewWeapon: this.viewWeapon,
         viewArm: this.viewArm,
+        pickaxeView: this.pickaxeView,
         tracerRenderer: this.tracerRenderer,
         audioManager: this.audioManager,
         blockHitFx: this.blockHitFx,
@@ -2573,6 +2583,8 @@ export class Game {
     const hidden = this._reflectHidden || (this._reflectHidden = []);
     hidden.length = 0;
     if (this.viewArm?.mesh) hidden.push(this.viewArm.mesh);
+    // 镐子同理 —— 不隐的话水里会出现一把巨大的镐子。
+    if (this.pickaxeView?.mesh) hidden.push(this.pickaxeView.mesh);
     if (this.viewWeapon?.node) hidden.push(this.viewWeapon.node);
     // v3.20：闪电的七个 mesh 也隐掉 —— 反射 pass 的成本主杠杆是 draw call 数（v3.17 实测），
     // 多 7 个是白付；且 additive 特效在镜像相机下的观感未标定。与第一人称物件同手法。
