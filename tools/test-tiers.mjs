@@ -128,6 +128,7 @@ const ENTITY = [
   'carbine',            // v3.30 KV-9：视图模型/换弹/五池/掉血口径/hitstop（含 Tier 4 枪体像素）
   'gun-muzzle-fx',      // v3.74 手枪/加特林枪口火光+火星（接线 + 切枪清池 + Tier 4 像素）
   'gun-foliage-passthrough',  // 2026-11-25 三枪射穿装饰性非实心方块（开关关穿过 / 开关开消除 / MAG7 不变）
+  'pickaxe',            // 2026-12-09 镐子（循环落位 / 单击删 / 继承手臂各能力 / 手臂三连挥 / 视图互斥）
   'tracer-water-occlusion',
 ];
 
@@ -266,6 +267,8 @@ export const UNIT_NODE_SAFE = [
   'test-ocean-mask.js',
   // Pad 触屏操控层（2026-12-04）：几何/键表/视角纯函数 + 设置项 —— three-free 无 DOM，Node 可跑
   'test-pad-controls-config.js',
+  // 镐子与手臂三连挥（2026-12-09）：三连挥状态机 —— 纯函数零 IO，Node 可跑
+  'test-arm-dig.js',
   'test-orientation.js', 'test-physics.js', 'test-pixel-ratio.js', 'test-place-ray.js',
   'test-playground.js', 'test-progress.js', 'test-projectiles.js', 'test-rain.js', 'test-raycast.js',
   'test-ruined-citadel-gen.js', 'test-runner-tiers.js', 'test-scatter.js', 'test-shadow-manager.js',
