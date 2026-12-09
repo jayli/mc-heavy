@@ -19,7 +19,7 @@ import { isFireworkOn, FIREWORK, FIREWORK_BLOCK_NAME } from '../voxel/firework-s
 import { planMinecartStep } from '../entities/minecarts/minecart-system.js';
 import { MOVEMENT } from '../entities/minecarts/minecart-config.js';
 import { SOUND_VOLUMES, SOUND_IDS, soundFileName, SOUND_VOICE_LIMITS, DEFAULT_SOUND_VOICES,
-  FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND, PASSIVE_TOUCH_SOUND } from '../render/audio-config.js';
+  FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND, ARM_HIT_SOUND } from '../render/audio-config.js';
 
 function makeFixture() {
   const registry = createRegistry();
@@ -200,13 +200,13 @@ test('徒手摸小动物音效契约：touch 在预载清单里、文件名 / �
   //   ④ 误配多声道 —— 本音是**单次交互反馈**，不应像士兵连射那样开池。
   // ⚠️ 本用例必须落在 **Node 可跑**的档位：`check:data` 只遍历 `SOUND_IDS` 里的 id，
   //   漏进清单它拓不到（烟花那条同类用例的注释已记过这个盲区）。
-  assertEqual(PASSIVE_TOUCH_SOUND, 'touch', '必须是用户指定的 touch.mp3');
-  assertTrue(SOUND_IDS.includes(PASSIVE_TOUCH_SOUND), 'touch 必须在预载清单里（否则静默无声）');
-  assertEqual(soundFileName(PASSIVE_TOUCH_SOUND), 'touch.mp3',
+  assertEqual(ARM_HIT_SOUND, 'touch', '必须是用户指定的 touch.mp3');
+  assertTrue(SOUND_IDS.includes(ARM_HIT_SOUND), 'touch 必须在预载清单里（否则静默无声）');
+  assertEqual(soundFileName(ARM_HIT_SOUND), 'touch.mp3',
     '必须是 .mp3（漏扩展名覆盖表 / 拼错 = 404 静默）；且不得进 overrides');
-  assertTrue(SOUND_VOLUMES[PASSIVE_TOUCH_SOUND] > 0,
-    `必须有正音量（实测 ${SOUND_VOLUMES[PASSIVE_TOUCH_SOUND]}）—— 0/缺失 = 听不见`);
-  assertEqual(SOUND_VOICE_LIMITS[PASSIVE_TOUCH_SOUND] ?? DEFAULT_SOUND_VOICES, 1,
+  assertTrue(SOUND_VOLUMES[ARM_HIT_SOUND] > 0,
+    `必须有正音量（实测 ${SOUND_VOLUMES[ARM_HIT_SOUND]}）—— 0/缺失 = 听不见`);
+  assertEqual(SOUND_VOICE_LIMITS[ARM_HIT_SOUND] ?? DEFAULT_SOUND_VOICES, 1,
     '必须单声道（单次交互反馈；多声道只属于连射类音效）');
 });
 

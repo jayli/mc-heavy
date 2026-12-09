@@ -21,6 +21,8 @@ import { NEST_ALIAS_BLOCK } from '../entities/zombie-nests/nest-config.js';
 import { TURRET_ALIAS_BLOCK, defaultTurretRotation } from '../entities/turrets/turret-config.js';
 import { MINECART_ITEM, MINECART_TYPE, MINECART, isTrackBlock } from '../entities/minecarts/minecart-config.js';
 import { PASSIVE_TYPE, PASSIVE } from '../entities/passive/passive-config.js';
+// 徒手击打（2026-12-09 用户：手臂打丧尸/苦力怕/soldier）。纯常量模块，不是 service。
+import { ARM_HITTABLE_TYPES, ARM_PUNCH } from '../entities/entity-types.js';
 import { footstepSurfaceOf, FOOTSTEP_LOOPS, otherFootstepId } from './footstep-surface.js';
 // Pad 触屏操控层（2026-12-04）：视角增量与鼠标同源灵敏度。
 // 它是 three-free / DOM-free 的纯数据模块，不会把 UI 依赖传染进 player。
@@ -109,7 +111,7 @@ export class Player {
    * @param {() => boolean} [opts.isModal] 模态谓词（M3.1）：返回 true 时 keydown 全部拦截。
    *        注入而非直接引用 Game，保持 Player 不反向依赖 core/（依赖方向 §3）
    */
-  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null, passives = null, onTouchPassive = null, onToggleFirework = null }) {
+  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null, passives = null, onTouchPassive = null, onToggleFirework = null, entities = null, onPunchEntity = null }) {
     this.world = world;
     this.camera = camera;
     this.scheduler = scheduler;
@@ -177,6 +179,23 @@ export class Player {
      * @type {((id:string)=>boolean)|null}
      */
     this._onTouchPassive = onTouchPassive;
+    /**
+     * 实体管理器（Game 注入，2026-12-09「手臂击打丧尸/苦力怕/soldier」）。
+     *
+     * **只用于发实体射线**（`EntityManager.raycast` 是实体命中的唯一入口，红线 6），
+     * 不持有任何实体集合的第二份副本。缺省 null → 徒手击打不生效
+     * （fixture 单独构造时安全，挖块/摸动物行为逐位不变）。
+     * @type {import('../entities/entity-manager.js').EntityManager|null}
+     */
+    this.entities = entities;
+    /**
+     * 徒手击打的执行回调（Game 注入 `(id) => this.punchEntity(id)`）。
+     * 与 `onTouchPassive` / `onIgniteTnt` 同手法：伤害与击退方向的权威在装配层
+     * （它持有玩家位置、各 service 与 `ARM_PUNCH` 常量），Player 只负责「命中了谁」。
+     * 缺省 null ⇒ `punchEntity()` 返回 false。
+     * @type {((id:string)=>boolean)|null}
+     */
+    this._onPunchEntity = onPunchEntity;
     /** 乘坐状态（mc-lite Player.js 同字段语义） */
     this.ridingMinecartId = null;
     this._lastRidePos = null;          // 上帧车位（跟随增量基准）
@@ -1258,6 +1277,38 @@ export class Player {
   }
 
   /**
+   * 徒手击打的交互射线（2026-12-09 用户：「手臂击打丧尸 / 苦力怕 / soldier」）。
+   *
+   * 与 `_raycastPassive()` **逐字同口径**（实体命中唯一入口 = `EntityManager.raycast`，
+   * 红线 6；DDA 方块遮挡比较相等距离按方块优先），只有 predicate 与射程常量不同：
+   *   · predicate 读 `ARM_HITTABLE_TYPES`（丧尸/苦力怕/士兵，**不含** Boss 与小动物）；
+   *   · 射程 = `ARM_PUNCH.range`（10 格，用户 2026-12-09 选「与小动物一致」）。
+   *
+   * ⚠️ **留尸/已自爆的实体打不到**：各 definition 的 `raycastAabb` 对 `dead`/`exploded`
+   * 返回 null（丧尸死后立即 despawn；士兵留尸 1.2s；苦力怕自爆后不命中）。
+   * @returns {{id: string, dist: number}|null}
+   */
+  _raycastArmPunch() {
+    if (!this.entities) return null;
+    const pos = this.camera.position;
+    const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation);
+    const hit = this.entities.raycast([pos.x, pos.y, pos.z], [dir.x, dir.y, dir.z],
+      ARM_PUNCH.range, (entity) => ARM_HITTABLE_TYPES.includes(entity.type));
+    if (!hit) return null;
+    // 与矿车/小动物同一根因：沿途轨道薄片会把它判成「被挡住」。
+    if (!(hit.dist < this._entityOcclusionDist([pos.x, pos.y, pos.z], [dir.x, dir.y, dir.z]))) return null;
+    return hit;
+  }
+
+  /**
+   * 打一下（透传装配层）。Player 不持有伤害/击退的权威 —— 与 `touchPassive` 同手法。
+   * @param {string} id @returns {boolean} false = 未注入回调 / 装配层拒收
+   */
+  punchEntity(id) {
+    return this._onPunchEntity ? this._onPunchEntity(id) : false;
+  }
+
+  /**
    * 挖块（徒手左键）。`mods` 由 `onMouseDown` 传入修饰键快照 —— 矿车交互分流需要
    * ctrl（激活）/ shift（后退）。缺省 `{}` → 不触发任何矿车分支（fixture / 测试 API 直接调）。
    * @param {{ctrl?: boolean, shift?: boolean}} [mods]
@@ -1292,16 +1343,29 @@ export class Player {
       // 本仓库把 TNT 交给既有 digBlock 逻辑即可（不在此重写 TNT 分支）。
     }
     /**
-     * 摸小动物（2026-12-03 用户裁定）：徒手左键优先判动物，命中就摸、**不挖它身后的方块**。
-     * 位置在矿车分支之后（矿车优先级不变）、挖块之前。
+     * 徒手左键的**实体交互分流**（2026-12-03 摸小动物 / 2026-12-09 徒手击打）：
+     *   · 命中 `PASSIVE_TYPE` ⇒ **摸**（推 1 格、不扣血、不逃跑）；
+     *   · 命中 `ARM_HITTABLE_TYPES`（丧尸/苦力怕/士兵）⇒ **打**（扣 1 血 + 退避一格）。
+     * 两者都**不挖它身后的方块**；未命中则继续走下面的 TNT 引爆 / 挖块逻辑。
+     *
+     * ☠️ **两条射线必须取最近者，不能写成「先摸后打」**：`EntityManager.raycast` 每次只返回
+     *    满足 predicate 的最近一个实体，而两个 predicate 的类型集合**互斥** ——
+     *    丧尸站在小动物前面时，只发动物射线会「只看到后面的动物」⇒ 玩家明明对着丧尸
+     *    却摸到了动物（丧尸永远打不到）。故各发一条、再按 `dist` 择优。
+     * ☠️ **相等距离时按摸优先**（与「相等距离按方块优先」同一保守取向：不动既有行为）。
      * ☠️ **ctrl+左键不参与**：ctrl 是明确的「引爆 TNT / 激活矿车」修饰意图，
-     *    被摸吞掉就是功能回退（同上面矿车分支那条「ctrl 未命中不得 return」的理由）。
-     * ☠️ **未命中时不得 `return`** —— 要继续走下面的 TNT 引爆 / 挖块逻辑。
-     * 手臂挥动已在函数最前 ⇒ 摸的时候照样挥手，不另调一次。
+     *    被实体交互吞掉就是功能回退（同上面矿车分支那条「ctrl 未命中不得 return」的理由）。
+     * 手臂挥动已在函数最前 ⇒ 摸/打时照样挥手，不另调一次。
      */
-    if (this.passives && !mods.ctrl) {
-      const pet = this._raycastPassive();
-      if (pet) { this.touchPassive(pet.id); return; }
+    if (!mods.ctrl) {
+      const pet = this.passives ? this._raycastPassive() : null;
+      const punch = this.entities ? this._raycastArmPunch() : null;
+      const nearest = pet && punch ? (pet.dist <= punch.dist ? pet : punch) : (pet ?? punch);
+      if (nearest) {
+        if (nearest === pet) this.touchPassive(pet.id);
+        else this.punchEntity(punch.id);
+        return;
+      }
     }
     if (!this.target) return;
     const [x, y, z] = this.target.blockPos;

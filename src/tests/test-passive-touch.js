@@ -26,7 +26,7 @@ import { EntityManager } from '../entities/entity-manager.js';
 import { PASSIVE } from '../entities/passive/passive-config.js';
 import { passiveDefinition, PassiveService } from '../entities/passive/passive-system.js';
 import { probeDefinition } from '../entities/entity-types.js';
-import { PASSIVE_TOUCH_SOUND, SOUND_VOLUMES } from '../render/audio-config.js';
+import { ARM_HIT_SOUND, SOUND_VOLUMES } from '../render/audio-config.js';
 
 const EYE_HEIGHT = 1.62;
 
@@ -295,8 +295,8 @@ test('摸小动物音效: 推开成功 ⇒ 播一声 touch，音量取 SOUND_VOL
   player.physics.pos.x = 8.5; player.physics.pos.z = 8.5;
   assertEqual(game.touchPassive(id), true, '开阔地必须推得动');
   assertEqual(spy.plays.length, 1, '推开成功必须响一声');
-  assertEqual(spy.plays[0].id, PASSIVE_TOUCH_SOUND, '必须是 touch');
-  assertEqual(spy.plays[0].volume, SOUND_VOLUMES[PASSIVE_TOUCH_SOUND],
+  assertEqual(spy.plays[0].id, ARM_HIT_SOUND, '必须是 touch');
+  assertEqual(spy.plays[0].volume, SOUND_VOLUMES[ARM_HIT_SOUND],
     '音量必须取 SOUND_VOLUMES（装配层不得写字面量）');
   player.dispose();
 });
@@ -320,7 +320,7 @@ test('摸小动物音效: 贴墙推不动 ⇒ **仍要响**（用户选定的「
   const pushed = game.touchPassive(id);
   assertEqual(pushed, false, '前提：贴死墙时 service 必须回 false（否则本用例拓的不是那个分支）');
   assertEqual(spy.plays.length, 1, '推不动也必须响（红闪只 200ms，声音是唯一持续反馈）');
-  assertEqual(spy.plays[0].id, PASSIVE_TOUCH_SOUND);
+  assertEqual(spy.plays[0].id, ARM_HIT_SOUND);
   player.dispose();
 });
 
@@ -374,7 +374,7 @@ test('摸小动物音效: 从 digBlock 主路径摸到也必须响（不是只�
   assertEqual(player._raycastPassive()?.id ?? null, id, '前提：动物必须在视线上');
   player.digBlock({});
   assertEqual(spy.plays.length, 1, '主路径摸到必须响一声');
-  assertEqual(spy.plays[0].id, PASSIVE_TOUCH_SOUND);
+  assertEqual(spy.plays[0].id, ARM_HIT_SOUND);
   assertTrue(svc.get(id).state.flashedUntil > 0, '前提：确实摸到了（置红闪）');
   player.dispose();
 });

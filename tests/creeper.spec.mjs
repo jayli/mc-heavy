@@ -245,6 +245,91 @@ test('苦力怕: 剑砍未死 ⇒ 红闪 + 后退 0.9 格；枪击未死 ⇒ 只
   expect(r.moved, '剑砍必须后退 0.9 格').toBeCloseTo(0.9, 6);
   expect(r.away, '位移方向必须背离玩家').toBeGreaterThan(0);
 });
+
+test('苦力怕: 徒手锤一下 ⇒ 击退是**缓动**（渲染位置滞后于物理位置），不是瞬移', async ({ page }) => {
+  // 用户 2026-12-09：「苦力怕被手臂锤一下后有一个后退的动作，现在苦力怕的后退动作是闪移，
+  // 要像 soldier 一样和小动物一样，要有一个缓动的动画，移动过去一格，而不是瞬移」。
+  //
+  // ☠️ **本用例守的是 `game.js` 那一行装配**（`onKnockback` 钩子）：Node 单测夹具自己接钩子，
+  //    接线断掉时它们**不会红**（M7 教训：只测 API 的用例全绿却漏主路径）。
+  //    判据落在**真实实例矩阵**（`getMatrixAt` 的平移分量）—— 只断言内部 offset
+  //    会漏掉「算对了但没写进矩阵」，而那正是「闪移」的形态。
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    const g = window.__MC_GAME__;
+    const THREE = await import('three');     // ⚠️ 必须在击打之前 import 完
+    const { CREEPER } = await import('/src/entities/creeper/creeper-config.js');
+    const { ARM_PUNCH } = await import('/src/entities/entity-types.js');
+    const pp = g.player.physics.pos;
+    // 找一个退避通道全空的落点（击退走 displaceGroundEntity，撞墙只退一部分 = 既有语义）
+    const air2 = (x, y, z) => g.world.getBlockId(x, y, z) === 0 && g.world.getBlockId(x, y + 1, z) === 0;
+    let spot = null;
+    for (let rr = 0; rr < 40 && !spot; rr++) {
+      for (let dx = -rr; dx <= rr && !spot; dx++) {
+        for (let dz = -rr; dz <= rr && !spot; dz++) {
+          const bx = Math.floor(pp.x) + dx, by = Math.floor(pp.y), bz = Math.floor(pp.z) + dz;
+          if (!g.world.isSolid(bx, by - 1, bz)) continue;
+          let ok = true;
+          for (let k = -5; k <= 3 && ok; k++) ok = air2(bx, by, bz + k);
+          if (ok && g.world.hasColumn(Math.floor(bx / 16), Math.floor(bz / 16))) spot = [bx, by, bz];
+        }
+      }
+    }
+    if (!spot) return { skip: true };
+    const [bx, by, bz] = spot;
+    const id = g.creepers.spawn([bx + 0.5, by, bz + 0.5]);
+    if (!id) return { skip: true };
+    // 冻住 AI/物理推进：实体自己会走，取样必须同步且位置稳定
+    const origUpdate = g.entities.update.bind(g.entities);
+    g.entities.update = () => {};
+    // ☠️ **必须先 sync 一帧让渲染器分配 slot**：`noteKnockback` 对未渲染的 id 返回 false
+    // （真实游戏里玩家只能锤一只**已经在画面上**的苦力怕，生成与击打不同帧）。
+    // 同一 tick 里生成后立刻锤 ⇒ offset 恒 0，本用例会因夹具错而假红。
+    g.creeperRenderer.sync(g.creepers.activeEntities(), performance.now(), 1 / 60);
+    const slotBefore = g.creeperRenderer.slotOf(id);
+    g.player.physics.pos.x = bx + 0.5;
+    g.player.physics.pos.y = by;
+    g.player.physics.pos.z = bz + 0.5 - 4;
+    g.player.physics.vel.x = g.player.physics.vel.y = g.player.physics.vel.z = 0;
+    g.player.setTestAim([0, CREEPER.height / 2 - 1.62, 4]);
+    const rayHit = g.player._raycastArmPunch()?.id ?? null;
+    const now = performance.now();
+    g.player.digBlock({});                       // 徒手锤一下
+    const st = g.creepers.get(id).state;
+    const physZ = st.position[2];
+    const hpDrop = CREEPER.health - st.health;
+    // 同步立刻 sync + 读矩阵（补间首帧；任何 await 都会让后续帧追平）
+    g.creeperRenderer.sync(g.creepers.activeEntities(), now, 1 / 60);
+    const m = new THREE.Matrix4();
+    g.creeperRenderer.meshes.body.getMatrixAt(g.creeperRenderer.slotOf(id), m);
+    const renderZAt0 = m.elements[14];
+    const offsetAt0 = g.creeperRenderer.knockOffsetZOf(id);
+    // 再推进 0.5s（真实时间；帧循环每帧都在 sync）
+    await new Promise((res) => setTimeout(res, 500));
+    const st2 = g.creepers.get(id).state;
+    g.creeperRenderer.sync(g.creepers.activeEntities(), performance.now(), 1 / 60);
+    g.creeperRenderer.meshes.body.getMatrixAt(g.creeperRenderer.slotOf(id), m);
+    const renderZLater = m.elements[14];
+    const offsetLater = g.creeperRenderer.knockOffsetZOf(id);
+    g.entities.update = origUpdate;
+    return {
+      skip: false, rayHitOk: rayHit === id, hpDrop,
+      slotBefore,
+      physZ, renderZAt0, offsetAt0, renderZLater, physZLater: st2.position[2], offsetLater,
+      knockbackDistance: ARM_PUNCH.knockbackDistance,
+    };
+  });
+  if (r.skip) test.skip(true, '找不到退避通道全空的落点');
+  expect(r.rayHitOk, '前提：击打射线必须命中它').toBe(true);
+  expect(r.slotBefore, '前提：击打前渲染器须已分配 slot（否则 noteKnockback 拒收）').toBeGreaterThanOrEqual(0);
+  expect(r.hpDrop, '扣 1 血（既有行为不变）').toBe(1);
+  // ☠️ 瞬移的形态是首帧渲染位置就等于物理位置 —— 这条拆的就是它
+  expect(r.offsetAt0, '触发当帧须欠下补间（否则是瞬移）').toBeGreaterThan(0.5);
+  expect(r.renderZAt0, `触发帧渲染 z 须滞后于物理（渲染 ${r.renderZAt0} / 物理 ${r.physZ}）`)
+    .toBeLessThan(r.physZ - 0.5);
+  expect(Math.abs(r.offsetLater), '0.5s 后 offset 须归零').toBeLessThan(0.01);
+  expect(Math.abs(r.renderZLater - r.physZLater), '0.5s 后渲染位置须追平物理位置').toBeLessThan(0.05);
+});
 // ============ 方向判断复用丧尸 Epic（v3.61，2026-11-30）============
 //
 // 分工：纯函数与接线在 `src/tests/test-creeper.js`（探针同方向 / needsPath / navDir 消费 /

@@ -39,6 +39,59 @@ export const PROBE_AABB = Object.freeze({
 export const WEAPON_HITTABLE_TYPES = Object.freeze(['zombie', 'dragon', 'ignis', 'guardian', 'soldier', 'passive', 'creeper']);
 
 /**
+ * 「徒手能打得到哪些实体类型」的**唯一权威**（2026-12-09 用户：「手臂击打丧尸 / 苦力怕 /
+ * soldier」）。
+ *
+ * ## 与 `WEAPON_HITTABLE_TYPES` 的关系
+ *
+ * **不是它的子集，而是一份独立清单** —— 两个语义不同：
+ *   · `WEAPON_HITTABLE_TYPES` 答「哪些类型**可以被武器/炮塔/TNT 击中**」；
+ *   · 本表答「**徒手左键**打得到谁」。
+ *
+ * ☠️ **不得改成从 `WEAPON_HITTABLE_TYPES` 过滤**（那会把飞龙/焰魔/守卫/小动物一起放进来）：
+ *   · 被动生物（`passive`）**刻意不在本表** —— 徒手左键命中它是**摸**（推 1 格、不扣血、
+ *     不逃跑，见 `Game.touchPassive`），不是打；两者语义不同，混在一张表里必然要写
+ *     「如果是 passive 就跳过伤害」的条件分支；
+ *   · 三个 Boss（`dragon` / `ignis` / `guardian`）用户本轮**没有要求**，徒手打 Boss
+ *     每次只扣 1 血本身也没有意义（焰魔 3500 血）。
+ *
+ * ⚠️ **与摸动物共用同一条射线**：`Player._raycastArmPunch()` 与 `_raycastPassive()`
+ * 都调 `EntityManager.raycast`，本表只作 predicate —— 实体命中的唯一入口仍是它（红线 6）。
+ */
+export const ARM_HITTABLE_TYPES = Object.freeze(['zombie', 'creeper', 'soldier']);
+
+/**
+ * 徒手击打（手臂）的玩法常量（唯一权威）。
+ *
+ * 用户 2026-12-09 的三条裁定：
+ *   ① **每击打一次扣 1 血**（`damage: 1`）；
+ *   ② **退避一格**（`knockbackDistance: 1.0`）—— 用户原话「跟用剑砍他们的退避效果一样，
+ *      只是移植到手臂上来」；
+ *   ③ 射程取 **10 格**（2026-12-09 `ask_user_question` 用户选「与小动物一致」）。
+ *
+ * ## 为何与剑的 `knockbackDistance`（0.9）刻意不同
+ *
+ * 用户口径是「退避**一格**」，与摸小动物的 `PASSIVE.touchDistance`（1.0）同值，
+ * 而**不是**剑 catalog 的 0.9。两个语义各自持有常量，不互相 import（红线 1 的精神：
+ * 摸/打/砍是三件事，不是同一个事实的三个副本）。
+ *
+ * ## `damage: 1` 必须配「跳过无敌帧」
+ *
+ * ☠️ 苦力怕的 `CreeperService.damage()` 有 200ms 无敌帧（`now < st.flashedUntil` 时**不扣血**）。
+ * 徒手按住左键连点时两次击打间隔可能 < 200ms ⇒ 第二下被吞 ⇒ 违反用户「每击打一次都让
+ * 对方血量减 1」。故 `Game.punchEntity()` 走 `damageEntity(..., { ignoreIFrames: true })`
+ * （苦力怕专属的第四个参数；丧尸/士兵本来就没有无敌帧）。
+ */
+export const ARM_PUNCH = Object.freeze({
+  /** 每击伤害（用户裁定固定 1，与武器 catalog 的 25/35/50 刻意不同量级） */
+  damage: 1,
+  /** 击打射程（格）。用户 2026-12-09 裁定取 10（与小动物 `PASSIVE.touchRange` 同值） */
+  range: 10,
+  /** 退避距离（格）。用户裁定「退避一格」 */
+  knockbackDistance: 1.0,
+});
+
+/**
  * position 合法性：必须是 3 个有限数。
  * 校验放在类型侧而非 manager 侧 —— 各类型的 state 形状不同（M6 丧尸还有 yaw/health），
  * 只有 definition 知道自己的合法形状（M5 规格 §2「spawn 仅在 definition.create(state)

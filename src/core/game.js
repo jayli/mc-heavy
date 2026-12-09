@@ -31,7 +31,7 @@ import { WeatherState, RAIN } from '../render/weather.js';
 import { WeaponModelLoader } from '../render/weapon-model-loader.js';
 import { AudioManager } from '../render/audio-manager.js';
 // v2.64：音量表 / 飞龙吼叫间隔 / 死亡爆散配色的唯一权威在各自 config（红线 1：不在装配层写字面量）。
-import { SOUND_VOLUMES, DRAGON_SHOUT, ignisAttackSound, BOSS_HIT_SOUND, SOLDIER_HIT_SOUND, SOLDIER_FIRE_SOUND, SOLDIER_DEATH_SOUND, PLAYER_GUNSHOT_HURT_SOUND, FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND, PASSIVE_TOUCH_SOUND } from '../render/audio-config.js';
+import { SOUND_VOLUMES, DRAGON_SHOUT, ignisAttackSound, BOSS_HIT_SOUND, SOLDIER_HIT_SOUND, SOLDIER_FIRE_SOUND, SOLDIER_DEATH_SOUND, PLAYER_GUNSHOT_HURT_SOUND, FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND, ARM_HIT_SOUND } from '../render/audio-config.js';
 import { ZOMBIE_MODEL_DEFS } from '../render/zombie-model.js';
 import { ViewWeapon } from '../render/view-weapon.js';
 import { ViewArm, loadPlayerSkinTexture } from '../render/view-arm.js';
@@ -86,7 +86,7 @@ import { ChargeRing } from '../ui/charge-ring.js';
 import { ZOMBIE } from '../entities/zombies/zombie-config.js';
 import { WorldEditor } from './world-editor.js';
 import { EntityManager } from '../entities/entity-manager.js';
-import { probeDefinition, WEAPON_HITTABLE_TYPES } from '../entities/entity-types.js';
+import { probeDefinition, WEAPON_HITTABLE_TYPES, ARM_HITTABLE_TYPES, ARM_PUNCH } from '../entities/entity-types.js';
 import { EntityRenderLayer, createProbeRenderDef } from '../render/entity-render-layer.js';
 import { ZombieService, zombieDefinition } from '../entities/zombies/zombie-system.js';
 import { SoldierService, soldierDefinition } from '../entities/soldiers/soldier-system.js';
@@ -986,7 +986,13 @@ export class Game {
     this.creepers = new CreeperService({
       entities: this.entities, world: this.world,
       onExplode: (pos) => this._creeperExplode(pos),
-      onKnockback: () => {},
+      // 击退视觉补间（2026-12-09 用户：「苦力怕被手臂锤一下后有一个后退的动作，现在苦力怕的
+      // 后退动作是闪移，要像 soldier 一样和小动物一样，要有一个缓动的动画」）。
+      // ☠️ **这里原来写的是 `() => {}`** —— 服务层照常把权威位置移满，但渲染层收不到通知
+      //   ⇒ 击退在画面上就是瞬移。与丧尸/士兵/被动生物/龙/焰魔/守卫同口径。
+      // ⚠️ **闭包延迟取值**（与 passives 同一手法）：本行早于 `creeperRenderer` 创建，
+      //   击退发生时它必已就位；加载失败为 null 则跳过。
+      onKnockback: (id, dx, dz) => this.creeperRenderer?.noteKnockback(id, dx, dz),
     });
     this.creeperRenderer = new CreeperRenderer({
       scene: this.scene,
@@ -1494,6 +1500,10 @@ export class Game {
       // 摸小动物（2026-12-03）：服务注入供射线用，回调供执行用（同 minecarts / onIgniteTnt 手法）。
       passives: this.passives,
       onTouchPassive: (id) => this.touchPassive(id),
+      // 徒手击打（2026-12-09）：同手法 —— 射线用注入的 EntityManager，执行回调交给装配层
+      // （伤害/击退距离/方向的权威都在 `punchEntity` + `ARM_PUNCH`）。
+      entities: this.entities,
+      onPunchEntity: (id) => this.punchEntity(id),
       // M8：TNT 引爆路由。**透传返回值** —— player 的 `igniteTnt()` 据此告诉调用方是否
       // 真的引爆了（false = 去重命中）。左键挖块与枪击命中两条路径都经此函数落到
       // `explodeTnt()`（去重集合的单一权威在本类，见其注释）。
@@ -3935,9 +3945,17 @@ export class Game {
    * 守卫作纵深防御（构造器阶段或装配顺序错时不会抛 TypeError）。装配完成后该守卫自然不再触发。
    *
    * @param {string} id @param {number} amount @param {number} nowMs
+   * @param {{ignoreIFrames?: boolean, muteHitSound?: boolean}} [opts]
+   *   `ignoreIFrames` —— **只给徒手击打用**（2026-12-09）：苦力怕 `damage()` 有 200ms
+   *   无敌帧，按住左键连点时第二下会被吞，而用户口径是「每击打一次都让对方血量减 1」。
+   *   缺省 `false` ⇒ 武器/炮塔/TNT 全部路径**逐位不变**（只有苦力怕分支读它）。
+   *   `muteHitSound` —— **只给徒手击打用**（2026-12-09）：手臂打 soldier 时用户要的是
+   *   `touch.mp3`，而 soldier 分支自带 `carbine_impact_wet`（用户 2026-11-24 定的）⇒
+   *   不静音会变成两声。缺省 `false` ⇒ 枪/剑/TNT 打 soldier 照旧响。**只有 soldier 分支读它**
+   *   （丧尸/苦力怕本就没有受击音）。
    * @returns {{dead: boolean, health: number}|null} 未知 id / 不可击中类型返回 null
    */
-  damageEntity(id, amount, nowMs) {
+  damageEntity(id, amount, nowMs, { ignoreIFrames = false, muteHitSound = false } = {}) {
     const entity = this.entities.get(id);
     if (!entity) return null;
     let result = null;
@@ -3945,7 +3963,7 @@ export class Game {
     else if (entity.type === CREEPER_TYPE) {
       // 批次二：苦力怕。同形状契约（红闪 + 致死立即 despawn，不留尸）。
       if (!this.creepers) return null;
-      result = this.creepers.damage(id, amount, nowMs);
+      result = this.creepers.damage(id, amount, nowMs, { ignoreIFrames });
     }
     else if (entity.type === PASSIVE_TYPE) {
       // 批次二：被动生物（猪/牛/羊）。同形状契约：红闪 + 致死置 dead 留尸。
@@ -3969,7 +3987,9 @@ export class Game {
       // carbine_impact_wet.wav」）。**这里原来一行都没有** ⇒ 士兵挨枪只有枪声、
       // 没有受击反馈（扣血/红闪/伤害数字/报警全对，纯静默缺陷）。
       // ⚠️ 致死一击不播：那一下由 `_onEntityDeath` 播 `SOLDIER_DEATH_SOUND`，叠加会变成两声。
-      if (result && !result.dead) {
+      // ⚠️ **徒手击打静音**（2026-12-09 用户：手臂打 soldier 只要 `touch.mp3`）——
+      //    不静音的形态是两声叠在一起，而「响了几个音」的判据要靠这条才拓得到。
+      if (result && !result.dead && !muteHitSound) {
         this.audioManager?.play(SOLDIER_HIT_SOUND, SOUND_VOLUMES[SOLDIER_HIT_SOUND]);
       }
     }
@@ -4120,10 +4140,64 @@ export class Game {
     const d = Math.hypot(ex - p.x, ez - p.z);
     if (!(d > 1e-6)) return false;
     const k = PASSIVE.touchDistance / d;
-    // 音量走 `SOUND_VOLUMES`（红线 1）：调音量只改那张表
-    this.audioManager?.play(PASSIVE_TOUCH_SOUND, SOUND_VOLUMES[PASSIVE_TOUCH_SOUND]);
+    // 音量走 `SOUND_VOLUMES`（红线 1）：调音量只改那张表。
+    // 素材 `touch.mp3` 自 2026-12-09 起同时服务徒手打敌人（见 `ARM_HIT_SOUND`）。
+    this.audioManager?.play(ARM_HIT_SOUND, SOUND_VOLUMES[ARM_HIT_SOUND]);
     // 时间基准必须 performance.now()（与渲染层红闪判定同源，禁 Date.now()）
     return this.passives.touch(id, (ex - p.x) * k, (ez - p.z) * k, performance.now());
+  }
+
+  /**
+   * 徒手打一下敌人（2026-12-09 用户：「手臂击打丧尸 / 苦力怕 / soldier」）。
+   *
+   * ## 三条用户裁定
+   *   ① **每击打一次扣 1 血**（`ARM_PUNCH.damage`）；
+   *   ② **退避一格**（`ARM_PUNCH.knockbackDistance`）—— 用户原话「跟用剑砍他们的退避效果
+   *      一样，只是移植到手臂上来」，故**直接复用 `knockbackEntity()`**（同一份服务层位移 +
+   *      渲染层补间，不是另写一条）；
+   *   ③ 射程 10 格（`ARM_PUNCH.range`，与摸小动物一致，用户 2026-12-09 选定）。
+   *
+   * ## 为何不走 `touchPassive` / 不给 service 加新方法
+   *
+   * 「打」= 伤害 + 击退 + 红闪 + 伤害数字 + 死亡音与特效，**与武器完全同构** ⇒ 复用
+   * `damageEntity()`（含士兵班组报警 / 死亡音 / 爆散 / 伤害数字的全部接线）与
+   * `knockbackEntity()`。在 service 层新开一个 `punch()` 只会复制一份同样的逻辑
+   * （红线 1 精神：不为新入口复制既有玩法路径）。
+   *
+   * ☠️ **必须 `ignoreIFrames: true`**：苦力怕有 200ms 无敌帧，按住左键连点时第二下会被吞
+   *   ⇒ 违反「每击打一次都让对方血量减 1」。丧尸/士兵本来就没有无敌帧，该参数对它们无作用。
+   *
+   * ## 退化情形：不猜方向
+   *
+   * 水平重合（d ≤ 1e-6）⇒ 击退方向退化。此时**仍要扣血**（用户口径是「每击打一次都减 1」），
+   * 只跳过击退 —— `knockbackEntity()` 自己对退化返回 false，伤害不受它影响。
+   *
+   * @param {string} id @returns {boolean} false = 未知 id / 非 `ARM_HITTABLE_TYPES` 类型
+   */
+  punchEntity(id) {
+    const entity = this.entities.get(id);
+    // ☠️ **必须再过一道 `ARM_HITTABLE_TYPES`**：装配层入口不能假定调用方（Player 射线）
+    //    已经过滤过 —— 未来任何新调用点直接传 id 就能打到 Boss / 小动物。
+    if (!entity || !ARM_HITTABLE_TYPES.includes(entity.type)) return false;
+    const now = performance.now();
+    // ☠️ **`muteHitSound: true` 是必需的**（2026-12-09 用户：「都换成 touch.mp3」）：
+    // soldier 分支自带 `carbine_impact_wet`（用户 2026-11-24 定的），不静音就是两声。
+    // 枪/剑/TNT 打 soldier 不传这个参数 ⇒ 照旧响（零回归）。
+    const result = this.damageEntity(id, ARM_PUNCH.damage, now,
+      { ignoreIFrames: true, muteHitSound: true });
+    if (!result) return false;
+    // 手臂击中音：`touch.mp3`（用户 2026-12-09 裁定统一用它，含苦力怕/丧尸/soldier）。
+    // ☠️ **必须在 `damageEntity` 之后、且与「未命中/未知 id」的早退分开**：
+    //    `damageEntity` 内部已可能播了死亡音（致死一击），这里再播 touch 会叠成两声；
+    //    但用户口径是「击中一次就配上声音」⇒ **致死那一下也要响**（与 `SOLDIER_HIT_SOUND`
+    //    「致死不播」的口径刻意不同：那条是为了不与死亡音叠加，而本条是用户对「击中」的
+    //    明确要求 —— 击杀时听到的是 touch + 死亡音两声）。
+    // ⚠️ 音量走 `SOUND_VOLUMES`（红线 1），不在装配层写字面量。
+    this.audioManager?.play(ARM_HIT_SOUND, SOUND_VOLUMES[ARM_HIT_SOUND]);
+    // 致死一击不击退（实体已 despawn 或已置 dead，`knockbackEntity` 自己会拒收）。
+    // 伤害不受击退成败影响：贴墙推不动时照样扣了 1 血。
+    if (!result.dead) this.knockbackEntity(id, ARM_PUNCH.knockbackDistance);
+    return true;
   }
 
   /**

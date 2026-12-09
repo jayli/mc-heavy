@@ -232,7 +232,16 @@ test('苦力怕: 致死立即 despawn 不留尸（deadLingerSeconds = 0）', () 
 function makeLiftFixture() {
   const { svc, entities, world, reg, floorY } = makeService();
   const renderer = new CreeperRenderer({ scene: new THREE.Scene() });
-  return { svc, entities, world, reg, floorY, renderer };
+  // ☠️ **必须按 Game 的装配方式接上 `onKnockback`**（`game.js` 的 `new CreeperService({…})`
+  //    里那个注入钩子）—— 不接的话 `svc.knockback()` 只改权威位置、渲染层收不到通知，
+  //    判据就是在测「没接线的状态」而非「缓动对不对」。
+  // ⚠️ 闭包延迟取值（与 Game 装配同一手法）：renderer 在本行之后才创建。
+  const wired = { svc: null, renderer };
+  wired.svc = new CreeperService({
+    entities, world,
+    onKnockback: (id, dx, dz) => wired.renderer.noteKnockback(id, dx, dz),
+  });
+  return { svc: wired.svc, entities, world, reg, floorY, renderer };
 }
 
 function creeperMatrixY(renderer, id) {
@@ -340,6 +349,110 @@ test('苦力怕渲染: 缓动与膨胀共存（scale 仍是纯 swell 因子，y 
   assertTrue(Math.abs(s.x - (1 + 0.5 * CREEPER.swellScale)) < 0.01,
     `膨胀 scale 不受缓动影响，实测 ${s.x}`);
   assertTrue(renderer.liftOffsetOf(id) < 0, '同时仍须欠下 y 滞后');
+});
+
+// ---------------------------------------------------------------------------
+// 击退视觉缓动（2026-12-09 用户：「苦力怕被手臂锤一下后有一个后退的动作，现在苦力怕的
+// 后退动作是闪移，要像 soldier 一样和小动物一样，要有一个缓动的动画」）
+//
+// 与上台阶缓动同一根因、同一修法：服务层 `knockback()` 瞬时把权威 `state.position` 移满
+// （AABB / 实体射线 / 方块碰撞 / AI 起点全读它，不能滞后），**只滞后渲染水平位置**。
+//
+// ☠️ 判据必须落在**实例矩阵**（`getMatrixAt` 的平移分量）：只断言内部 offset 会漏掉
+//    「算对了但没写进矩阵」—— 而那正是「闪移」的形态。
+// ---------------------------------------------------------------------------
+
+/** 读实例矩阵里实际发布的水平位置（body 部件，x/z = 矩阵元素 12/14） */
+function creeperMatrixXZ(renderer, id) {
+  const m = new THREE.Matrix4();
+  renderer.meshes.body.getMatrixAt(renderer.slotOf(id), m);
+  return [m.elements[12], m.elements[14]];
+}
+
+test('苦力怕渲染: 击退那一帧渲染位置滞后于物理位置（不是瞬移）', () => {
+  const { svc, floorY, renderer } = makeLiftFixture();
+  const id = svc.spawn([8.5, floorY, 8.5]);
+  assertNotNull(id);
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  // 服务层击退 1 格（与徒手击打 / 剑同一条路径）
+  assertTrue(svc.knockback(id, 0, 1), '前提：击退必须受理');
+  const physZ = svc.get(id).state.position[2];
+  renderer.sync(svc.activeEntities(), 1000 / 120, 1 / 120);
+  const [, renderZ] = creeperMatrixXZ(renderer, id);
+  // ☠️ **瞬移的形态是首帧就到物理位置** —— 本用例拆的就是它。
+  assertTrue(renderZ < physZ - 0.5,
+    `渲染 z 须滞后于物理（渲染 ${renderZ} / 物理 ${physZ}）`);
+  assertTrue(renderZ >= physZ - 1 - 1e-6, `渲染 z 不得退到旧位置之前（渲染 ${renderZ}）`);
+  assertTrue(renderer.knockOffsetZOf(id) > 0.5, '内部 offset 须欠下补间');
+});
+
+test('苦力怕渲染: 击退后单调追平并最终精确收敛到物理位置', () => {
+  const { svc, floorY, renderer } = makeLiftFixture();
+  const id = svc.spawn([8.5, floorY, 8.5]);
+  assertNotNull(id);
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  assertTrue(svc.knockback(id, 0, 1));
+  const physZ = svc.get(id).state.position[2];
+  // 同步一次把 offset 欠上，再逐帧推进
+  renderer.sync(svc.activeEntities(), 1000 / 120, 1 / 120);
+  let prev = -Infinity;
+  let ms = 1000 / 120;
+  for (let i = 2; i <= 70; i++) {
+    ms = i * 1000 / 120;
+    renderer.sync(svc.activeEntities(), ms, 1 / 120);
+    const [, z] = creeperMatrixXZ(renderer, id);
+    assertTrue(z >= prev - 1e-9, `渲染 z 必须单调不降（第 ${i} 帧 ${z} < 上一帧 ${prev}）`);
+    assertTrue(z <= physZ + 1e-9, `渲染 z 不得越过物理位置（第 ${i} 帧 ${z} > ${physZ}）`);
+    prev = z;
+  }
+  // 70 帧 @120Hz = 583ms；DECAY_RATE=12 + CUTOFF=0.004 ⇒ 约 467ms 归零
+  assertTrue(Math.abs(creeperMatrixXZ(renderer, id)[1] - physZ) < 1e-6,
+    `最终渲染 z 必须精确等于物理 z（实测 ${creeperMatrixXZ(renderer, id)[1]} vs ${physZ}）`);
+  assertEqual(renderer.knockOffsetZOf(id), 0, 'offset 须归零');
+});
+
+test('苦力怕渲染: noteKnockback 对未渲染 id 返回 false（不抛错）', () => {
+  const { renderer } = makeLiftFixture();
+  assertEqual(renderer.noteKnockback('never', 1, 0), false);
+});
+
+test('苦力怕渲染: 多只互不干扰 + slot 复用不继承击退偏移', () => {
+  const { svc, entities, floorY, renderer } = makeLiftFixture();
+  const a = svc.spawn([8.5, floorY, 8.5]);
+  const b = svc.spawn([12.5, floorY, 8.5]);
+  assertNotNull(a); assertNotNull(b);
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  assertTrue(svc.knockback(a, 1, 0));
+  renderer.sync(svc.activeEntities(), 1000 / 120, 1 / 120);
+  assertTrue(renderer.knockOffsetXOf(a) > 0.5, 'A 被击退须有滞后');
+  assertEqual(renderer.knockOffsetXOf(b), 0, 'B 未被击退，offset 恒 0');
+  assertClose(creeperMatrixXZ(renderer, b)[0], 12.5, 1e-9, 'B 渲染 x 恒等于物理 x');
+  // slot 复用：A 回收 → 新实例拿同一 slot
+  const slotA = renderer.slotOf(a);
+  entities.despawn(a, 'test');
+  renderer.sync(svc.activeEntities(), 2000 / 120, 1 / 120);
+  const c = svc.spawn([4.5, floorY, 8.5]);
+  assertNotNull(c, '前提：slot 已归还');
+  renderer.sync(svc.activeEntities(), 3000 / 120, 1 / 120);
+  assertEqual(renderer.slotOf(c), slotA, '前提：slot 被复用');
+  assertEqual(renderer.knockOffsetXOf(c), 0, '新实例不得继承上一只的击退偏移');
+});
+
+test('苦力怕渲染: 击退缓动与上台阶缓动正交（y 滞后与水平滞后互不影响）', () => {
+  const { svc, entities, floorY, renderer } = makeLiftFixture();
+  const id = svc.spawn([8.5, floorY, 8.5]);
+  assertNotNull(id);
+  renderer.sync(svc.activeEntities(), 0, 1 / 120);
+  entities.applyAsyncPose({
+    id, generation: entities.get(id).generation, position: [8.5, floorY + 1, 8.5],
+  });
+  assertTrue(svc.knockback(id, 0, 1));
+  renderer.sync(svc.activeEntities(), 1000 / 120, 1 / 120);
+  assertTrue(renderer.liftOffsetOf(id) < 0, 'y 滞后须独立存在');
+  assertTrue(renderer.knockOffsetZOf(id) > 0.5, '水平滞后须独立存在');
+  const [x, z] = creeperMatrixXZ(renderer, id);
+  assertClose(x, 8.5, 1e-9, 'x 不得被 y 缓动影响');
+  assertTrue(z < svc.get(id).state.position[2] - 0.5, 'z 须含水平滞后');
 });
 
 // ---------------------------------------------------------------------------

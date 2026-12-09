@@ -36,10 +36,22 @@ export const FIREWORK_LAUNCH_SOUND = 'firework-fire';
 export const FIREWORK_BURST_SOUND = 'firework-boom';
 
 /**
- * 徒手摸小动物的音效 id（用户 2026-12-07）。
+ * **手臂击中任何实体**的音效 id（用户 2026-12-07 定素材 / 2026-12-09 定范围）。
  *
- * 用户原话：「玩家徒手推动物的时候，增加一个音效：touch.mp3」。
+ * 用户 2026-12-07：「玩家徒手推动物的时候，增加一个音效：touch.mp3」。
  * 素材由用户放入 `assets/sounds/touch.mp3`（0.398s / 44.1kHz 立体声），**零烘焙、零转码**。
+ *
+ * ## 语义扩展（2026-12-09）
+ *
+ * 用户 2026-12-09：「手臂打击小动物、苦力怕、Soldier、丧尸 等等实体的时候，击中一次就配上
+ * 声音 hited.mp3」—— 随后**当场撤回**并改为：「都换成 touch.mp3，即苦力怕被手臂锤也用
+ * touch.mp3」。⇒ **手臂击中任何实体都用本音**，包括：
+ *   · 摸小动物（`Game.touchPassive()`）；
+ *   · 徒手打丧尸 / 苦力怕 / soldier（`Game.punchEntity()`）。
+ *
+ * ☠️ **为何不新开一个 `ARM_HIT_SOUND = 'hited'`**：用户先批准 hited 再撤回成 touch，
+ * 两个 id 各自一份常量的形态就是「改了触发点忘改另一边」⇒ 两处声音不一致。
+ * 保持**一个常量**（本条），语义扩展只改触发点。
  *
  * ## 触发口径（用户 2026-12-07 在 `ask_user_question` 里选定「摸到就响」）
  *
@@ -47,11 +59,17 @@ export const FIREWORK_BURST_SOUND = 'firework-boom';
  * 另一读法「只有真的推动才响」被否掉的理由：动物挤在角落/贴墙时按左键会完全无声，
  * 而玩家只能靠 200ms 红闪确认「这一下摸到了」（`PASSIVE.flashMs`）。
  *
- * ⚠️ **唯一的消费点是 `Game.touchPassive()`**（`src/core/game.js`）。
+ * ## 两条消费点
+ *
+ * ① `Game.touchPassive()`（`src/core/game.js`）—— 摸小动物；
+ * ② `Game.punchEntity()`（同上）—— 徒手打丧尸/苦力怕/soldier。
+ *
  * ⚠️ **必须进 `SOUND_IDS`**：漏了 ⇒ `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出
  * （静默无声，而页面照常能玩）。
+ * ⚠️ **旧名 `PASSIVE_TOUCH_SOUND` 已删除**（不留别名）：留别名的形态是「两处 import 各自
+ * 维护、改了一个忘另一个」，而语义已从「只摸动物」扩到「手臂击中任何实体」。
  */
-export const PASSIVE_TOUCH_SOUND = 'touch';
+export const ARM_HIT_SOUND = 'touch';
 
 /**
  * 预加载的效果音 id（与 `weapon-catalog` 的 sound 字段一致）。
@@ -158,11 +176,12 @@ export const PASSIVE_TOUCH_SOUND = 'touch';
   // ⚠️ 漏这一行 = `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出（静默无声）。
   // 唯一权威见下面的 `FIREWORK_LAUNCH_SOUND` / `FIREWORK_BURST_SOUND`。
   FIREWORK_LAUNCH_SOUND, FIREWORK_BURST_SOUND,
-  // 徒手摸小动物（用户 2026-12-07：「玩家徒手推动物的时候，增加一个音效：touch.mp3」）。
+  // 手臂击中任何实体（用户 2026-12-07：「玩家徒手推动物的时候，增加一个音效：touch.mp3」
+  // → 2026-12-09 扩展到徒手打丧尸/苦力怕/soldier，先批 hited 后**撤回**成 touch）。
   // 文件由用户放入 `assets/sounds/`，**零烘焙、零转码**。
   // ⚠️ 漏这一行 = `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出（静默无声）。
-  // 唯一权威见上面的 `PASSIVE_TOUCH_SOUND`。
-  PASSIVE_TOUCH_SOUND,
+  // 唯一权威见上面的 `ARM_HIT_SOUND`。
+  ARM_HIT_SOUND,
   // v3.30 KV-9 卡宾枪与雨天音效（烘焙产物，配方来自 bj-shooting-game 的 Web Audio 合成器）。
   // ⚠️ **清单派生自 `CARBINE_AUDIO_IDS`**（红线 1）—— 手写 12 个 id 会在新增配方时漏改。
   ...CARBINE_AUDIO_IDS]);
@@ -316,7 +335,7 @@ export const SOUND_VOLUMES = Object.freeze({
    */
   [FIREWORK_BURST_SOUND]: 0.75,
   /**
-   * 徒手摸小动物的音效（`touch.mp3`）。
+   * 手臂击中任何实体的音效（`touch.mp3`）。
    *
    * ⚠️ **取值按实测响度对齐**（ffmpeg volumedetect / astats）：
    *   `touch.mp3` 均值 **−21.9 dB** / 峰值 **−4.5 dB** / 长 **0.398s**；
@@ -326,7 +345,7 @@ export const SOUND_VOLUMES = Object.freeze({
    *   **−33.0 dB**（比 touch 轻 11 dB），抄它的 0.6 会让摸一下变成「拍桌子」。
    * ⚠️ 调音量只改这一个数，不动触发点（红线 1）。
    */
-  [PASSIVE_TOUCH_SOUND]: 0.45,
+  [ARM_HIT_SOUND]: 0.45,
 });
 
 /**

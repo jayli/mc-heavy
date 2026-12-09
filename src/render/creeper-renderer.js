@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { remapFaceUV } from './zombie-model.js';
 import { StepLift, STEP_LIFT_EPSILON } from '../player/step-lift.js';
+import { KnockbackEase } from './knockback-ease.js';
 
 const UV_FACES = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
 import { CREEPER } from '../entities/creeper/creeper-config.js';
@@ -98,6 +99,17 @@ export class CreeperRenderer {
     this._poses = new Array(maxActive).fill(null).map(() => ({
       entityId: null, walkPhase: 0,
       lift: new StepLift(CREEPER.maxStep),
+      /**
+       * 击退视觉补间（2026-12-09 用户：「苦力怕被手臂锤一下后有一个后退的动作，现在苦力怕的
+       * 后退动作是闪移，要像 soldier 一样和小动物一样，要有一个缓动的动画」）。
+       *
+       * 与 `lift` 同一分工（见 `render/knockback-ease.js` 模块注释）：服务层 `knockback()`
+       * 瞬时把权威 `state.position` 移满（AABB / 实体射线 / 方块碰撞 / AI 起点全读它，不能
+       * 滞后），**只滞后渲染水平位置**。**逐 slot 一份** —— 共享会让多只互相打断。
+       * ☠️ 不得改成「每帧比渲染与物理位置、差得多就补间」：苦力怕 AI 每帧位移与击退位移
+       *    分帧后同一量级，阈值两侧都会误伤。故触发是显式事件（`noteKnockback`）。
+       */
+      knock: new KnockbackEase(),
       /** 上一帧物理 y（null = 未对齐）。首帧必须不触发缓动 */
       prevY: null,
     }));
@@ -120,6 +132,8 @@ export class CreeperRenderer {
         pose.walkPhase = 0;
         pose.prevY = null;
         pose.lift.offset = 0;
+        pose.knock.offsetX = 0;
+        pose.knock.offsetZ = 0;
       }
       this._writeSlot(slot, pose, e.state, nowMs, dt);
     }
@@ -147,6 +161,8 @@ export class CreeperRenderer {
 
     // 上台阶缓动（三分支与丧尸/士兵/焰魔/守卫逐条同义，见 `_advanceLift`）
     this._advanceLift(pose, state.position[1], dt);
+    // 击退补间：只滞后渲染水平位置，权威 state.position 不动（与 lift 同分工）
+    pose.knock.update(dt);
 
     const swell = Number.isFinite(state.swell) ? state.swell : 0;
     // 膨胀 + 呼吸抖动（上游 swellS）
@@ -158,7 +174,13 @@ export class CreeperRenderer {
     else if (state.fuse > 0 && (Math.floor(state.fuse / 0.1) & 1)) hex = WHITE;
     _color.setHex(hex);
 
-    _root.position.set(state.position[0], state.position[1] + pose.lift.offset, state.position[2]);
+    // 水平减 `knock.offset`：击退的补间落在这一处 —— 触发当帧渲染位置仍在**旧位置**，
+    // 再 ease-out 追平（与丧尸/士兵/被动生物同口径）。y 项与既有 lift 一字未动。
+    _root.position.set(
+      state.position[0] - pose.knock.offsetX,
+      state.position[1] + pose.lift.offset,
+      state.position[2] - pose.knock.offsetZ,
+    );
     _root.rotation.set(0, state.yaw, 0);
     _root.scale.set(s, s, s);
     _root.updateMatrix();
@@ -200,6 +222,30 @@ export class CreeperRenderer {
   }
 
   slotOf(id) { return this._slots.get(id) ?? -1; }
+
+  /**
+   * 登记一次击退（由 `CreeperService.knockback` 经 Game 装配的注入钩子调）。
+   * @param {string} id @param {number} dx @param {number} dz **实际**水平位移（格）
+   * @returns {boolean} false = 该 id 当前没有 slot（未渲染，无需补间）
+   */
+  noteKnockback(id, dx, dz) {
+    const slot = this._slots.get(id);
+    if (slot === undefined) return false;
+    this._poses[slot].knock.trigger(dx, dz);
+    return true;
+  }
+
+  /** @param {string} id @returns {number} 只读测试接口：当前 x 击退补间偏移（格） */
+  knockOffsetXOf(id) {
+    const slot = this._slots.get(id);
+    return slot === undefined ? 0 : this._poses[slot].knock.offsetX;
+  }
+
+  /** @param {string} id @returns {number} 只读测试接口：当前 z 击退补间偏移（格） */
+  knockOffsetZOf(id) {
+    const slot = this._slots.get(id);
+    return slot === undefined ? 0 : this._poses[slot].knock.offsetZ;
+  }
 
   /** @param {string} id @returns {number} 只读测试接口：当前 y 缓动偏移（格，≤ 0） */
   liftOffsetOf(id) {

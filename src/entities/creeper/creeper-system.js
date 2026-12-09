@@ -156,14 +156,22 @@ export class CreeperService {
     return out;
   }
 
-  /** 伤害：致死立即 despawn（苦力怕不留尸，与丧尸同口径） */
-  damage(id, amount, nowMs) {
+  /**
+   * 伤害：致死立即 despawn（苦力怕不留尸，与丧尸同口径）。
+   *
+   * @param {string} id @param {number} amount @param {number} nowMs
+   * @param {{ignoreIFrames?: boolean}} [opts]
+   *   `ignoreIFrames` —— **只给徒手击打用**（2026-12-09 用户：「每击打一次都让对方血量减 1」）。
+   *   缺省 `false` ⇒ 武器/炮塔/TNT 路径逐位不变（无敌帧是上游 `hurtT > 4` 的语义）。
+   * @returns {{dead: boolean, health: number}|null}
+   */
+  damage(id, amount, nowMs, { ignoreIFrames = false } = {}) {
     const e = this.entities.get(id);
     if (!e || e.type !== CREEPER_TYPE) return null;
     const st = e.state;
     if (st.dead || st.exploded) return { dead: true, health: 0 };
     const now = Number.isFinite(nowMs) ? nowMs : 0;
-    if (now < st.flashedUntil) return { dead: false, health: st.health };
+    if (!ignoreIFrames && now < st.flashedUntil) return { dead: false, health: st.health };
     const health = st.health - (Number.isFinite(amount) ? amount : 0);
     if (health <= 0) {
       this.entities.despawn(id, 'killed');
