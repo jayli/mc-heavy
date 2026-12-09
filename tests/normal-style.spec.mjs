@@ -483,6 +483,142 @@ test('普通⑤：启动即普通档时首帧就是目标状态（不等外部�
   expect(state.shadowStrength, '前提：阴影真的开着（否则上一条恒真）').toBeGreaterThan(0);
 });
 // ---------------------------------------------------------------------------
+// v3.58：地平线雾色（用户 2026-12-09「天地相接处的雾色太脏，雾色改成 rgb(164 181 201)，
+// 下半球也都用这个颜色」）
+//
+// ⚠️ **判据全部落在交付物文件上**，不碰实现细节（雾色怎么算的是烘焙期的自由）。
+//
+// ## 判据钉的两条不变式
+//
+// ① **下半球 + 0~3° 全域逐位同色**（无渐变）—— 用户第二轮的教训：下半球过渡带
+//    会让「天空中有雾地表没雾」。
+// ② **不得回到暖灰** —— 原图脏灰带实测 B−R = −3.3（el 0°）。
+//
+// ⚠️ **采样必须量化到面像素栅格**（见 ring 的注释）：产物的分界 `dir.y = horizonHazeTop`
+// 不一定落在像素边界上，任意仰角的 `Math.round` 可能跨到另一侧。
+// ---------------------------------------------------------------------------
+test('普通⑧：下半球与 0~3° 逐位同色（无渐变），且不得回到暖灰', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/?vd=2&seed=12345');
+
+  const measure = await page.evaluate(async (dir) => {
+    const NAMES = ['posx', 'negx', 'posy', 'negy', 'posz', 'negz'];
+    const faces = {};
+    for (const n of NAMES) {
+      const img = new Image();
+      img.src = `${dir}/${n}.jpg`;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      faces[n] = { w: img.width, h: img.height, data: ctx.getImageData(0, 0, img.width, img.height).data };
+    }
+    const pix = (f, x, y) => {
+      const a = faces[f]; const i = ((y * a.w) + x) * 4;
+      return [a.data[i], a.data[i + 1], a.data[i + 2]];
+    };
+    /** 世界方向 → 立方图面 + 面内像素 */
+    const sample = (d) => {
+      const ax = Math.abs(d[0]), ay = Math.abs(d[1]), az = Math.abs(d[2]);
+      let f, u, v;
+      if (ax >= ay && ax >= az) {
+        if (d[0] > 0) { f = 'posx'; u = (-d[2] / ax + 1) / 2; v = (1 - d[1] / ax) / 2; }
+        else { f = 'negx'; u = (d[2] / ax + 1) / 2; v = (1 - d[1] / ax) / 2; }
+      } else if (ay >= ax && ay >= az) {
+        if (d[1] > 0) { f = 'posy'; u = (d[0] / ay + 1) / 2; v = (d[2] / ay + 1) / 2; }
+        else { f = 'negy'; u = (d[0] / ay + 1) / 2; v = (1 - d[2] / ay) / 2; }
+      } else if (d[2] > 0) { f = 'posz'; u = (d[0] / az + 1) / 2; v = (1 - d[1] / az) / 2; }
+      else { f = 'negz'; u = (1 - d[0] / az) / 2; v = (1 - d[1] / az) / 2; }
+      const a = faces[f];
+      return pix(f, Math.min(a.w - 1, Math.max(0, Math.round(u * (a.w - 1)))),
+        Math.min(a.h - 1, Math.max(0, Math.round(v * (a.h - 1)))));
+    };
+    /**
+     * 一圈（360°）采样：均值 + 逐通道极值。
+     *
+     * ⚠️ **把请求仰角量化到面像素栅格**（`vq = round((1-dir.y)/2*1023)/1023`，再反推 `dir.y`）。
+     *
+     * 为什么必须量化：产物的雾色分界在 `dir.y = horizonHazeTop`（= sin 3° = 0.05234），
+     * **不一定落在面的像素边界上**；任意仰角经 `Math.round` 取整后可能落到分界的**另一侧**
+     * ⇒ 量到的是天空而不是雾色。（v3.58 前一轮的实测教训：el=0.05° 跨到了 `dir.y > 0` 的
+     * 天空侧，读数差 74 灰阶 ⇒ 判据假红。）
+     */
+    const ring = (elDeg) => {
+      const acc = [0, 0, 0]; let n = 0;
+      const mn = [255, 255, 255], mx = [0, 0, 0];
+      for (let az = 0; az < 360; az += 5) {
+        const a = az * Math.PI / 180, e = elDeg * Math.PI / 180;
+        const d0 = [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)];
+        const vq = Math.round((1 - d0[1]) / 2 * 1023) / 1023;
+        const yq = 1 - 2 * vq;
+        const h = Math.sqrt(Math.max(0, 1 - yq * yq));
+        const p = sample([Math.sin(a) * h, yq, Math.cos(a) * h]);
+        for (let c = 0; c < 3; c++) {
+          acc[c] += p[c]; mn[c] = Math.min(mn[c], p[c]); mx[c] = Math.max(mx[c], p[c]);
+        }
+        n++;
+      }
+      const m = acc.map((v) => v / n);
+      return { mean: m, mn, mx, br: m[2] - m[0] };
+    };
+    // 雾色区内部（0~3°）：-0.5 / -2 / -45 / -85 / 2.5
+    // 渐变区与天空区：4.5 / 6 / 9 / 20
+    return {
+      horizon: ring(-0.5), below2: ring(-2), below45: ring(-45), below85: ring(-85),
+      above2: ring(2.5), fade45: ring(4.5), fade6: ring(6), sky9: ring(9), sky20: ring(20),
+    };
+  }, '/assets/sky/normal');
+
+  const fmt = (m) => `(${m.mean.map((v) => v.toFixed(0)).join(',')}) 极差[${m.mx.map((v, i) => v - m.mn[i]).join(',')}] B−R ${m.br.toFixed(1)}`;
+  console.log('NORMAL-HAZE:', JSON.stringify({
+    horizon: fmt(measure.horizon), below2: fmt(measure.below2), below45: fmt(measure.below45),
+    below85: fmt(measure.below85), above2: fmt(measure.above2),
+    fade45: fmt(measure.fade45), fade6: fmt(measure.fade6), sky9: fmt(measure.sky9), sky20: fmt(measure.sky20),
+  }));
+
+  // ① **主判据：雾色区全域逐位同色**（下半球 + 0~3°，无渐变）。
+  //    拿地平线那一圈的均值做基准，四个深度都必须**逐位相等**。
+  //    ⚠️ 用**均值**而不是单点：JPEG 量化残差是 ±1~2；真渐变在 −45°/−85° 上会差十几到几十灰阶。
+  const base = measure.horizon.mean;
+  for (const [name, m] of [['−2°', measure.below2], ['−45°', measure.below45],
+    ['−85°', measure.below85], ['+2.5°', measure.above2]]) {
+    const diff = m.mean.map((v, i) => Math.abs(v - base[i]));
+    expect(Math.max(...diff),
+      `地平线与 el=${name} 不同色：地平线 (${base.map((v) => v.toFixed(0)).join(',')}) `
+      + `vs ${name} (${m.mean.map((v) => v.toFixed(0)).join(',')}) —— 雾色区存在渐变（用户明确不要）`)
+      .toBeLessThanOrEqual(2);
+  }
+
+  // ② **全方向一致**：雾色区不得有任何方位偏离（转一圈不能看到一条带）。
+  //    逐通道极差 ≤ 3（JPEG 量化残差量级）；真渐变/方位相关会是十几灰阶。
+  for (const [name, m] of [['地平线', measure.horizon], ['−45°', measure.below45]]) {
+    expect(Math.max(...m.mx.map((v, i) => v - m.mn[i])),
+      `${name} 逐通道极差 ${m.mx.map((v, i) => v - m.mn[i]).join(',')} —— 某个方位偏离了雾色`)
+      .toBeLessThanOrEqual(3);
+  }
+
+  // ③ **不得回到暖灰**（原始缺陷）。
+  //    原图脏灰带实测 B−R = −3.3（el 0°）；下界 40 远高于它。
+  expect(measure.horizon.br,
+    `地平线 B−R=${measure.horizon.br.toFixed(1)} 仍偏灰/偏暖（原脏灰图是 −3.3）`)
+    .toBeGreaterThan(40);
+
+  // ④ **渐变区真的在渐变**（用户裁定「向上渐变回天空」）：
+  //    3°~8° 内必须单调从雾色走向天空 —— 两个中间点的色都必须**严格介于**两者之间。
+  //    这条抓的是「渐变带被误删」（那会让 3° 处变成硬分界）或「渐变带盖太高」。
+  const d45 = Math.max(...measure.fade45.mean.map((v, i) => Math.abs(v - base[i])));
+  const d6 = Math.max(...measure.fade6.mean.map((v, i) => Math.abs(v - base[i])));
+  const d9 = Math.max(...measure.sky9.mean.map((v, i) => Math.abs(v - base[i])));
+  expect(d45, `el=4.5° 与雾色差 ${d45.toFixed(1)} —— 渐变带起点没动（3°~8° 的过渡被删了？）`)
+    .toBeGreaterThan(2);
+  expect(d6, `el=6° 与雾色差 ${d6.toFixed(1)} —— 渐变带中点仍在雾色上（过渡太窄？）`)
+    .toBeGreaterThan(d45);
+  expect(d9, `el=9° 与雾色差 ${d9.toFixed(1)} —— 9° 已完全交回天空（过渡带盖太高了？）`)
+    .toBeGreaterThan(d6);
+});
+
+// ---------------------------------------------------------------------------
 // v3.48：立方图里真的有云
 //
 // ⚠️ **判据全部落在交付物文件上**，不碰实现细节（云怎么算的是烘焙期的自由）。

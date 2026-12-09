@@ -303,11 +303,90 @@ const smoothstep = (e0, e1, x) => {
  * ⚠️ **只作用于大气天空**：云（`S`）、日轮/光晕、云透射率 `T` 一律不过这道调色 ——
  * 用户只要求改背景天空，云要仍是白云。云的环境光回调也仍喂**未调色**的天空
  * （否则云跟着变暗，与参考截图的白云不符）。
- * ⚠️ 天底半的地面色由**调色后**的地平线色派生（见 main 里的 horizonColor），
+ * ⚠️ 天底半的地面色已改为与雾色**同色**（v3.58；见 `hazeLin`），
  * 否则两半编码不同源 → 地平线处出现台阶。
  */
 function gradeSky(L) {
   return [0, 1, 2].map((c) => P.skyGradeGain[c] * Math.pow(Math.max(L[c], 1e-8), P.skyGradePower));
+}
+
+// ------------------------------------------------------------------ 地平线雾色（v3.58）
+
+/** 3×3 线性方程组（列主元高斯消元）。 */
+function solve3(A, b) {
+  const a = A.map((row, i) => [...row, b[i]]);
+  for (let i = 0; i < 3; i++) {
+    let p = i;
+    for (let k = i + 1; k < 3; k++) if (Math.abs(a[k][i]) > Math.abs(a[p][i])) p = k;
+    [a[i], a[p]] = [a[p], a[i]];
+    for (let k = i + 1; k < 3; k++) {
+      const f = a[k][i] / a[i][i];
+      for (let j = i; j < 4; j++) a[k][j] -= f * a[i][j];
+    }
+  }
+  const x = [0, 0, 0];
+  for (let i = 2; i >= 0; i--) {
+    let s = a[i][3];
+    for (let j = i + 1; j < 3; j++) s -= a[i][j] * x[j];
+    x[i] = s / a[i][i];
+  }
+  return x;
+}
+
+/**
+ * 对「烘焙期编码链」求逆：`agxToneMap(lin × bakeTonemapExposure)` → 目标 8bit 色。
+ *
+ * ## 为什么需要求逆
+ *
+ * `horizonHazeColor` 写的是**产物 8bit 色**（改它即可直接预览效果），
+ * 而合成发生在**编码之前**的线性空间 ⇒ 必须先反推出「什么线性值经 AgX+punch 后
+ * 恰好等于这个 8bit 色」。三通道联立牛顿迭代（AgX 的 inset/outset 是矩阵，
+ * 单通道求逆会偏色）。
+ *
+ * ⚠️ 求不出来就**抛错**，不静默回落一个近似值 —— 雾色是本轮交付物本身。
+ */
+function invertBakeTonemap(target8) {
+  const E = P.bakeTonemapExposure;
+  const target = target8.map((v) => v / 255);
+  let x = [0.5, 0.5, 0.5];
+  let res = Infinity;
+  for (let it = 0; it < 300; it++) {
+    const f = agxToneMap(x.map((v) => v * E));
+    const r = [0, 1, 2].map((i) => f[i] - target[i]);
+    res = Math.max(...r.map(Math.abs));
+    if (res < 1e-10) break;
+    const J = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    const h = 1e-6;
+    for (let j = 0; j < 3; j++) {
+      const xp = x.slice();
+      xp[j] += h;
+      const fp = agxToneMap(xp.map((v) => v * E));
+      for (let i = 0; i < 3; i++) J[i][j] = (fp[i] - f[i]) / h;
+    }
+    const d = solve3(J, r);
+    x = x.map((v, i) => Math.max(v - d[i], 1e-7));
+  }
+  // 自检：回代后必须逐位回到目标 8bit（写错目标色/曝光时这里真红，而不是烘出一张错图）
+  const back = agxToneMap(x.map((v) => v * E)).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255));
+  if (res > 1e-6 || back.some((v, i) => v !== target8[i])) {
+    throw new Error(
+      `[normalsky] 雾色求逆失败：目标 ${target8.join(',')} → 回代 ${back.join(',')}（残差 ${res.toExponential(2)}）`,
+    );
+  }
+  return x;
+}
+
+/**
+ * 雾色权重（v3.58）：
+ *   · `dir.y ≤ horizonHazeTop`（地平线到天底**全域** + 向上盖到 3°）→ **1**（纯雾色）
+ *   · `horizonHazeTop ~ +horizonHazeFade`（3°~8°）→ smoothstep 平滑降到 0
+ *   · 更高 → 0（完全交回原有大气天空）
+ *
+ * ⚠️ **下半球恒为 1，不做任何过渡**（用户 2026-12-09 的教训：下半球的过渡带会让
+ * 「天空中有雾地表没雾一样」）。
+ */
+function hazeWeight(dirY) {
+  return 1 - smoothstep(P.horizonHazeTop, P.horizonHazeTop + P.horizonHazeFade, dirY);
 }
 
 /**
@@ -343,16 +422,34 @@ function sunDisc(dir, sunDir, sampleTrans) {
   return out;
 }
 
-function buildFace(faceIdx, sunDir, sampleTrans, sampleMS, horizonColor, clouds) {
+function buildFace(faceIdx, sunDir, sampleTrans, sampleMS, hazeLin, clouds) {
   const png = new PNG({ width: SIZE, height: SIZE });
   const denom = SIZE - 1;
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
       const dir = faceDir(faceIdx, x / denom, y / denom);
       let rgb;
-      if (dir[1] >= P.groundBlend) {
+      if (dir[1] <= P.horizonHazeTop) {
+        // ☠️ **v3.58：雾色区 = 整个下半球 + 向上盖到 `horizonHazeTop`（3°）**。
+        //
+        // 用户 2026-12-09：「雾色改成 rgb(164 181 201)，下半球也都用这个颜色」。
+        // · **无过渡带**（旧 `groundBlend` 已删）—— 下半球的过渡会让「天上有雾、地表没雾」。
+        // · **无亮度比例**（旧 `groundFactor` 已删）—— 天底比地平线暗正是同一缺陷的成因。
+        // · 不画云、不画日轮（天底半不画云是上游几何限制；日轮 `horizon` 项本就在 ≤0 时为 0）。
+        //
+        // ⚠️ `hazeLin` 是 `horizonHazeColor`（产物 8bit）经烘焙色调映射求逆得到的线性值
+        //   ⇒ 编码后逐位等于目标色，全方向零差异。
+        rgb = agxToneMap(hazeLin.map((v) => v * P.bakeTonemapExposure));
+      } else {
         // 上半：纯大气（经 v3.49 幂律调色，v3.49b 取中点亮度）+ 日轮/光晕 + 体积云（v3.48）
-        const sky = gradeSky(skyRadiance(dir, sunDir, sampleTrans, sampleMS));
+        //
+        // ⚠️ v3.58 雾色：在线性空间、**加日轮与云之前**混入（与 gradeSky 同层）。
+        //   · 放在 `base` 之后 → 日轮光晕与云都会被染蓝（用户明确「云要仍是白云」）。
+        //   · 放在编码之后 → 两半不同源，地平线出现台阶。
+        //   · 权重在 `horizonHazeTop`(3°) ~ `+horizonHazeFade`(8°) 内平滑降到 0（见 hazeWeight）。
+        const graded = gradeSky(skyRadiance(dir, sunDir, sampleTrans, sampleMS));
+        const w = hazeWeight(dir[1]);
+        const sky = [0, 1, 2].map((c) => graded[c] + (hazeLin[c] - graded[c]) * w);
         const disc = sunDisc(dir, sunDir, sampleTrans);
         const base = [0, 1, 2].map((c) => sky[c] + disc[c]);
         // ⚠️ 云在**线性空间**里合成（`base×T + S`），与上游 lighting pass 的
@@ -362,19 +459,6 @@ function buildFace(faceIdx, sunDir, sampleTrans, sampleMS, horizonColor, clouds)
         // 云的线性亮度是天空的 21~50 倍，线性路线必然削顶成死白
         // （实测：云像素 lum 251.1、整片纯白）。曲线与运行时同源。
         rgb = agxToneMap(shaded.map((v) => v * P.bakeTonemapExposure));
-      } else {
-        // 天底半：中性地面色（不画地形 —— 用户红线）。
-        // 过渡带内与「贴地平线的天空」平滑混合，避免地平线处出现硬边。
-        // ⚠️ 天底半**不画云**：那里是地面，`t=(CB-camY)/sin(elev)` 在仰角≤0 时也无解。
-        //
-        // ⚠️ 地面色原本在「线性 × bakeExposure」空间里定的（旧口径）⇒
-        // 这里把它反推回线性，再与天空一起走 AgX，保证两半的编码同源、地平线不出现台阶。
-        const upDir = norm3([dir[0], Math.max(dir[1], 0.002), dir[2]]);
-        const skyLin = gradeSky(skyRadiance(upDir, sunDir, sampleTrans, sampleMS));
-        const groundLin = horizonColor.map((v) => (v / P.bakeExposure) * P.groundFactor);
-        const w = smoothstep(-P.groundBlend, P.groundBlend, dir[1]);
-        const mixed = [0, 1, 2].map((c) => groundLin[c] + (skyLin[c] - groundLin[c]) * w);
-        rgb = agxToneMap(mixed.map((v) => v * P.bakeTonemapExposure));
       }
       const o = ((y * SIZE) + x) << 2;
       // `agxToneMap` 已返回 sRGB 0..1 ⇒ 直接量化，不再 `srgbEncode`。
@@ -398,13 +482,11 @@ async function main() {
   const ms = bakeMultiScatter(sampleTrans);
   const sampleMS = makeSampler(ms, P.msSize, P.msSize);
 
-  // 地平线色（天底半的中性地面色由它派生）：取朝阳侧地平方向的辐射
-  // ⚠️ v3.49：必须先过 `gradeSky` 再乘 bakeExposure —— 天底半的天空分量也过了调色，
-  // 两半同源才不会出现地平线台阶（buildFace 里除回 bakeExposure 的口径不变）。
-  const horizDir = norm3([sunDir[0], 0.02, sunDir[2]]);
-  const horizonColor = gradeSky(skyRadiance(horizDir, sunDir, sampleTrans, sampleMS))
-    .map((v) => v * P.bakeExposure);
-  console.log(`[normalsky] 地平线色（线性）${horizonColor.map((v) => v.toFixed(4)).join(', ')}`);
+  // 地平线雾色（v3.58）：产物 8bit 目标色 → 反推烘焙前线性值（自检不过就抛错）
+  const hazeLin = invertBakeTonemap(P.horizonHazeColor);
+  console.log(`[normalsky] 地平线雾色 8bit ${P.horizonHazeColor.join(',')}`
+    + ` → 线性 ${hazeLin.map((v) => v.toFixed(4)).join(', ')}`
+    + `（下半球全域 + 向上盖到 dir.y=${P.horizonHazeTop}，再渐变 ${P.horizonHazeFade} 回天空）`);
 
   // ---------------------------------------------------------------- 体积云（v3.48）
   // 三个噪声输入全部在 Node 生成（确定性），再交给云求值器。
@@ -451,7 +533,7 @@ async function main() {
 
   for (let i = 0; i < NORMAL_SKY_FACES.length; i++) {
     const tFace = Date.now();
-    const png = buildFace(i, sunDir, sampleTrans, sampleMS, horizonColor, clouds);
+    const png = buildFace(i, sunDir, sampleTrans, sampleMS, hazeLin, clouds);
     const b64 = png.data.toString('base64');
     const out = await page.evaluate(async ({ w, h, data, q }) => {
       const c = document.getElementById('c');
