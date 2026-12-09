@@ -3,8 +3,10 @@
 > **日期**：2026-12-09
 > **来源**：2026-12-09 x86 真实游戏 trace（`Trace-20261209T000158.json`）的 **P1** 项 ——
 > 见 [`2026-12-08-section-view-hoist-bounds-design.md`](2026-12-08-section-view-hoist-bounds-design.md) 的 **§11.4**。
+> ⚠️ **该文的 P1 排序依据（「~10× 于方案 C」）已在本文 §0.1 撤回**，需按 §11.9 订正。
 > **性质**：补齐 RPC 层一处**早该做而未做**的能力 —— 回包方向的 `transfer`。
 > **状态**：**设计已定，尚未实施**。本文件只记录方案与实测，**未改任何生产代码**。
+> **收益量级**：**待 M5 实测**（§0.1）—— **不得预支**。
 > **实施计划**：[`docs/superpowers/plans/2026-12-09-rpc-reply-transfer.md`](../plans/2026-12-09-rpc-reply-transfer.md)
 > **关联**：v3.81 的 [`2026-12-07-mesh-dispatch-time-budget-design.md`](2026-12-07-mesh-dispatch-time-budget-design.md) **§9** 记录了同一缺陷
 > （「属共享基础设施（要改 `installRpcHandler` 的回包 transfer），**本 issue 不动**」）；本设计是**兑现那个被挂起的项**。
@@ -19,10 +21,36 @@
 回包侧漏了；而 worker 侧的 `packGeom()`（`world-worker.js:76`）**本就是为了 transfer 而写的**，
 只是 `installRpcHandler` 这个唯一出口没传第二个参数 ⇒ 那层打包白做，退化成克隆。
 
-x86 trace 实测成本：worker 侧 `postMessage` **876ms / 5032 条（174µs/条）** + 主线程接收 `HandlePostMessage` **722ms / 5032 次**
-（p95 821µs / max 1250µs）—— **合计约 1.6s / 38s**，是同 trace 里方案 C（`getSectionView`）收益的 **~15 倍**。
+### 0.1 ⚠️ 收益量级：**待实测，不得预支**（2026-12-09 订正）
 
-⚠️ **全部实测数字来自 x86 / Intel i7-9750H / 60Hz**；arm / 120Hz 上未验证（§7）。
+**旧版本写的「合计约 1.6s / 38s，是方案 C 收益的 ~15 倍」已撤回 —— 那个数字把整条 174µs 都算成了 transfer 的收益。**
+
+**三条否定理由**（均基于 x86 trace 自身，不靠跨平台外推）：
+
+1. **同一份 trace 里已有天然对照**：派发侧 `postMessage`（`scheduler.js:627`）**已经用了 transfer**，
+   搬 18³×(2+1+1) = **23.3KB**，实测仍要 **144.6µs/次**（§11.3）。
+   ⇒ **一条零拷贝消息在 x86 上就要 144.6µs** —— 这个量级是**每次调用的固定开销**（消息路由、任务投递、
+   事件循环唤醒 + 5 worker 竞争），**transfer 消不掉**。回包侧 174µs 与它的差才是候选收益，
+   而 131KB 的克隆成本不会超过同 trace 里 `getSectionView` 拼 23.3KB 的 **43.3µs**。
+2. **174µs 本身不可采信为绝对值**：§8④ 与 §11.6 的 **M5** 都写明「profiler 全程开会放大同步 stall，
+   需关 profiler 重测」—— §1 的表一边用它算收益、一边在 §8 说它不可采信。
+3. **分子分母不同源**：174µs 是「5 个 worker 线程的 `postMessage` self 合计」，
+   而 5032 是**主线程侧按 `traceId` 去重**的计数（§8①）—— **两侧条数口径不一致**；
+   且 5032 条里只有 `gen`（131KB）值得算克隆成本：`mesh` 在多数地表 section 只有 opaque 通道有几何，
+   `light` 每帧至多 1 条（`LIGHT_DISPATCH_PER_FRAME = 1`），`ai` 无 buffer。
+
+⇒ **准确的说法**：本项消除**回包方向按字节计的结构化克隆**；**绝对收益必须由 M5
+（关 profiler 的「无 transfer / 加 transfer」双向对照）实测给出，不得预支。**
+
+⚠️ **不得据旧版的 15× 结论重排优先级** —— §11.4 的 P1 排序与 §11.7 的 G7（「P1~P3 应先于方案 C 落地」）
+已失去量级依据，见 §11.9 的订正。**同 trace 里最硬的两个数字是 P2（`optimize()` 20~47ms 尖刺，6 个 >35ms 帧）
+与 P3（`getBoundingSphereAt` 每帧 682ms）。**
+
+### 0.2 平台口径
+
+⚠️ **x86 部分全部实测数字来自 x86 / Intel i7-9750H / 60Hz**；arm / 120Hz 上未验证（§7）。
+**arm 实测（2026-12-09，本机 arm64，零 flag 无 profiler）只用于验证 Web 语义与相对单价，
+不得当作 x86 的收益估计，也不得把 x86 的量级外推到 arm。**
 
 ---
 
@@ -38,6 +66,26 @@ x86 trace 实测成本：worker 侧 `postMessage` **876ms / 5032 条（174µs/�
 | 消息总数 | **5032** | 按 `traceId` **去重**后（原始事件数 15036 是 3 倍假象，§8） |
 
 **主线程 idle 59.1%** ⇒ 这 722ms 不在「等 CPU」，而是实打实花在反序列化上。
+
+⚠️ **上表是「回包缺 transfer 这个缺陷存在」的证据，不是「transfer 能省这么多」的证据**（订正见 §0.1）：
+174µs 里固定开销占主导（派发侧已零拷贝的 23.3KB 消息实测 144.6µs/次），
+且 174µs 含 profiler 放大、876ms 的分母与 5032 不同源。
+
+### 1.1 arm 侧实测（2026-12-09，本机 arm64 / 零 flag / **无 profiler**）
+
+**仅用于验证 Web 语义与相对单价**（不得当作 x86 收益估计）：
+
+| 回包形状 | clone | transfer | 差 |
+|---|---:|---:|---:|
+| `gen`（4 buffer / 131072 B） | 31.7µs/条 | 12.7µs/条 | **19.0µs/条** |
+| `mesh` 三通道全空（12 个零长 buffer） | 4.3µs | 8.5µs | **−4.2µs（变慢 96%）** |
+| `mesh` opaque 有几何 + 另两通道空 | 17.2µs | 13.8µs | 3.4µs |
+| 同上，只 transfer **非空** buffer | 17.2µs | **11.6µs** | **5.6µs** |
+| 8 字节单 buffer（`nonEmpty`） | 2.2µs | 2.2µs | ≈0 |
+
+⇒ **两条与平台无关的结论**：① transfer 的收益**只与字节量相关**（8 字节 ≈ 0，131KB ≈ 19µs）；
+② **零长度 buffer 的 transfer 纯亏**（§3.3④）。
+⇒ **arm 上的 delta 不能直接乘以 x86 的条数** —— 两边架构、线程调度、profiler 条件都不同。
 
 ---
 
@@ -84,21 +132,31 @@ function packGeom(g) {
 
 ⇒ **这是 2026-08-19 写下的「先欠着，M3 调优时再补」**。
 
-#### 2.3a ☠️ **M3 这个里程碑从未作为独立计划存在 —— 该承诺从一开始就没有承接方**
+#### 2.3a ☠️ **M3 存在且已完成，但六任务里没有一项接这一项 —— 欠账是「排期了却漏了」**
 
-⚠️ **不是「过期」，是「从未被排期」**（2026-12-09 核实）：
+⚠️ **本节 2026-12-09 实测订正**：旧版本写「M3 从未作为独立计划存在 / 挂给一个不存在的里程碑」**不成立**。
 
-- `docs/superpowers/plans/` 共 **80 个计划文件**，其中只有 **M0 / M1 / M2 / M4 ~ M9** —— **没有 M3**。
-- 所以 M1 写下的「M3 调优时再给 `installRpcHandler` 加 transfer 支持」**没有承接者**：
-  没有任何计划文件会在某个时刻提醒「该做了」。
+**事实**（已核实）：
+
+- `docs/superpowers/plans/2026-08-20-phase1-remaining-roadmap.md:81` 就是
+  `### M3 性能达标与收尾 ✅ 完成并提交（2026-09-02，82da106）`，**M3-1~M3-6 六任务齐全**
+  （视距 8 调优 / 预算双档标定 / 雨效 / HUD + 随机种子 / 性能回归基线脚本 / 性能报告）。
+- `docs/roadmap.md:160` 有 M3 行并标 ✅；`docs/roadmap.md:11` 写「M0~M3 全部完成并验收达标」。
+
+**准确的欠账性质**：M1 写下的「M3 调优时再给 `installRpcHandler` 加 transfer 支持」
+**有承接方（M3 确实排期并完成了），但六任务里没有一项覆盖回包 transfer**
+（对该文件 M3 章节 grep `installRpcHandler` = **0 命中**）—— 尤其 M3-2「预算参数标定」
+与 M3-5「性能回归基线脚本」都碰了 IPC / 调度，却没把这一项纳进去。
+
 - 之后 v3.81（`2026-12-07-mesh-dispatch-time-budget-design.md` §9）**第二次**记下同一缺陷并写明
   「属共享基础设施（要改 `installRpcHandler` 的回包 transfer），**本 issue 不动**」。
 
-⇒ **这笔欠账被挂起两次、均未兑现**，直到 2026-12-09 的 trace 把它量成了 1.6s / 38s。
+⇒ **这笔欠账被挂起两次、均未兑现**，直到 2026-12-09 的 trace 把它量成了待修项。
 
 > **这解释了它为何能潜伏 3 个多月**：它被写成一个「未来某里程碑会处理」的待办，
-> 而那个里程碑不存在 ⇒ **没有任何机制会在某个时刻提醒你「该做了」**。
-> ⚠️ **教训**：把待办挂在「未来的 M3」上时，若 M3 不存在，欠账就是永久的。
+> 而**即便那个里程碑存在并完成了，也没人会回头核对这个待办** ⇒ **没有机制会在某个时刻提醒你「该做了」**。
+> ⚠️ **教训（比旧版更准）**：把待办挂在「未来的 M3」上而**不在 M3 的任务表里立项**，
+> 欠账就是永久的 —— **里程碑存在不等于待办被排期**。
 
 #### 2.3b 代码基本没变 —— 是**证据**变了，不是代码退化了
 
@@ -126,10 +184,10 @@ M1 当时真正想说的事实是：**主线程**无法为 **worker 的回包**�
 ⇒ **结论（要改 `installRpcHandler`）与本设计一致**；**理由（“无法在响应侧 transfer”）不准**。
 **该误解没有留下错误代码** —— 它已被同一句里的「M3 调优时再给 installRpcHandler 加 transfer 支持」覆盖。
 
-#### 2.3d ☠️ 该段的成本估算已被实测推翻
+#### 2.3d ☠️ 该段的成本估算已被实测推翻 —— **但推翻它的不是「174µs」，是「真实节奏」**
 
-原文估「structured clone 3×128KB 约 **1-2ms**」；
-2026-12-09 trace 实测 **worker 侧 876ms / 5032 条 = 174µs/条 + 主线程 722ms**（合计约 1.6s / 38s）。
+原文估「structured clone 3×128KB 约 **1-2ms**」（单次字节拷贝口径）；
+2026-12-09 x86 trace 实测 **worker 侧 876ms / 5032 条 = 174µs/条 + 主线程 722ms**。
 
 **差异来源**（两条）：
 
@@ -138,6 +196,12 @@ M1 当时真正想说的事实是：**主线程**无法为 **worker 的回包**�
 2. 当时**没有真实游戏节奏的 trace**，只有微基准。
 
 ⇒ **M1 当时判「M1 接受」不是判断失误，而是证据不足**；现在有证据了，所以该补上。
+
+⚠️ **但不得把 174µs 当作 transfer 的收益上界** —— 两条理由（详见 §0 与 §1 的订正）：
+① 174µs 是**带 profiler** 的数（§8④ 已写明不可采信为绝对值）；
+② **同一份 x86 trace 里派发侧的 `postMessage` 已经用了 transfer**（`scheduler.js:627`），
+   **23.3KB 零拷贝消息实测仍要 144.6µs/次**（§11.3）⇒ **固定开销在 x86 上占主导**，
+   transfer 消掉的是两者之差对应的克隆成本，**远小于 174µs**。
 
 ### 2.4 「作者知道但误判了影响范围」的旁证
 
@@ -157,13 +221,14 @@ M1 当时真正想说的事实是：**主线程**无法为 **worker 的回包**�
 | 「设计缺陷」 | ❌ 太重 —— 设计意图（transfer）在 `packGeom()` 与派发侧都体现了 |
 | 「实现 bug」 | ❌ 太轻 —— 不是某处写错，是**架构出口层缺一个能力**，导致 7 个 handler 全部受影响 |
 | 「文档过时 / 代码退化」 | ❌ 不准确 —— GEN 回包字节量自 M1 只变 **0.006%**（§2.3b）；变的是**证据**，不是代码 |
-| **「早该做而未做的挂起欠账」** | ✅ **准确** —— M1 明写「M3 再补」，而 **M3 从未作为独立计划存在**（§2.3a），此后 v3.81 第二次「不动」 |
+| **「早该做而未做的挂起欠账」** | ✅ **准确** —— M1 明写「M3 再补」，而 **M3 排期并完成了却没接这一项**（§2.3a），此后 v3.81 第二次「不动」 |
 
 ⇒ **所以它是「本来就该做掉的」**。用户 2026-12-09 的判断成立。
 
 > ⚠️ **定性口径（写给后续读者）**：本项**不是**「老代码跟不上新现状」——
-> 是 **M1 基于一个偏乐观的成本估算做了取舍，并把它挂在一个不存在的里程碑（M3）上**；
-> 代码基本没变，但真实 trace 显示那个估算低估了一个数量级（§2.3d）。
+> 是 **M1 基于一个偏乐观的成本估算做了取舍，并把它挂在 M3 上却未在 M3 任务表里立项**；
+> 代码基本没变，但真实 trace 显示那个估算低估了固定开销（§2.3d）。
+> ⚠️ **但「该做」不等于「收益大」** —— 收益量级见 §0 / §1 的订正（**待 M5 实测**，不得预支）。
 
 ---
 
@@ -194,24 +259,58 @@ worker 侧未来若出现模块级 buffer 复用（性能优化里很常见的�
 
 | handler | 回包形状 | buffer 字段 |
 |---|---|---|
-| `gen` | `{cx, cz, blocks, meta, light, nonEmpty}` | 4 个，**全在顶层** |
+| `gen` | `{cx, cz, blocks, meta, light, nonEmpty}` | 4 个，**全在顶层**（实测 65536+32768+32768+8 = **131080 B**） |
 | `mesh` | `{cx, sy, cz, version, channels: {opaque/cutout/transparent: {positions, uvs, packed, indices}}, stats}` | 12 个，**两层嵌套** |
 | `light` | `{cx, cz, light, version, inputs}` | 1 个，**可为 `null`** |
-| `layout` / `atlas-meta` / `debug-flags` / `ai` | 无 buffer | 0 个 |
+| **`layout`** | region 对象（26 个顶层键） | ☠️ **8 个 `Int32Array` 视图，合计 13392 B**（见下方订正） |
+| `atlas-meta` / `debug-flags` / `ai` | `true` / `true` / `{updates}` | 0 个 |
 
 ⇒ **不能写死字段名**，也不能用 B/C 的通用扫描。
+
+⚠️ **订正（2026-12-09 实测）：旧版写「`layout` 无 buffer」不成立。**
+`layout` 回包里带 8 个 `Int32Array`（`sky.skyIslands` 1120 B / `sky.cloudClusters` 2760 B /
+`scatter.cityScatter` 5808 B / `scatter.outsideScatter` 432 B / `giantTrees.{forest,beach,banyan}` 560/680/0 B /
+`azaleaTrees` 2032 B，合计 **13392 B**）—— **它们是 typed array 视图，不是 `ArrayBuffer`**。
+
+**本设计不给 `layout` 加 transfer**（§9），但必须知道两点：
+
+1. **它们目前走结构化克隆**（typed array 视图会被克隆成新视图，底层的 `ArrayBuffer` 不移交）——
+   13392 B / region，量级远小于 `gen` 的 131KB ⇒ **不在本项范围内**（若要优化是另一个独立项）。
+2. **`hasEnvelope` 判据不受影响**：实测 `layout` 回包**不含 `result` / `transfer` 键**
+   （已核：`atlas-meta` / `debug-flags` 返 `true`，`ai` 返 `{updates}`，三者均无这两个键）⇒
+   不会被误判成套封。**但若将来给 `layout` 加 transfer，那 8 个视图里有的（如 `skyBase.cloudClusters`）可能是模块级缓存产物的视图** ——
+   transfer 它会**静默 detach 掉缓存**（§5.1 的隐性约束）。**本设计不碰它**。
 
 **② `light` 的 `light` 字段有 `null` 分支**
 
 `world-worker.js:171`：`light: center ? center.light.buffer : null`
 
-若 transfer 列表含 `null`，`postMessage` 抛 `DataCloneError`。**必须 `.filter(Boolean)`**。
+若 transfer 列表含 `null`，`postMessage` 抛 **`TypeError`**（实测：`Failed to convert value to 'object'`；
+**不是** `DataCloneError`，见 §5.2 订正）。**必须 `.filter(Boolean)`**。
 ⚠️ **这个分支只在异常路径触发**（中心列不在送来的列里），平时不跑 ⇒ **不处理就是「看起来能跑、只在特定分支炸」**。
 
 **③ `nonEmpty` 只有 8 字节**
 
-transfer 它省不了什么，但同列表一起传没有坏处 —— 且它**本来就是 `ArrayBuffer`**（`scanNonEmptySections(...).buffer`），
+transfer 它省不了什么（实测 8 字节单 buffer：clone 2.2µs vs transfer 2.2µs，无差异），
+但同列表一起传没有坏处 —— 且它**本来就是 `ArrayBuffer`**（`scanNonEmptySections(...).buffer`），
 留作克隆反而形状不一致。**建议一起 transfer**（`world-worker.js:113` 的注释需同步更新）。
+⚠️ **但它同时是 §5.2c 唯一的陷阱位**（唯一每次调用都新建的 buffer）⇒ **必须用局部变量**。
+
+**④ ☠️ 零长度 buffer 的 transfer 比克隆贵（2026-12-09 实测新增）**
+
+`mesh` 的 `cutout` / `transparent` 通道在多数地表 section **是空的**（0 顶点 ⇒ 4 个零长度 buffer）。
+实测（同机 arm64，3000 条/轮，6 轮交替）：
+
+| 回包形状 | clone | transfer | 相对 |
+|---|---:|---:|---|
+| 三通道全空（12 个零长 buffer） | 4.3µs | 8.5µs | **慢 96%** |
+| opaque 有几何 + 另两通道空 | 17.2µs | 13.8µs | 快 20% |
+| 同上，但**只 transfer 非空 buffer** | 17.2µs | **11.6µs** | **快 33%** |
+
+⇒ **零长度 buffer 的 transfer 纯亏**（detach 记账成本 > 克隆 0 字节的成本）。
+**建议实现里按 `byteLength > 0` 过滤**（`gen` / `light` 的 buffer 恒非空，不受影响；
+只有 `mesh` 的空通道受益）—— 这条**不是**必须（语义等价，只是单价差 3.1µs/条），
+但**若实现就写进 `packGeom` 侧或 handler 侧，须在 §6 判据里钉住「空通道仍能正常回包」**。
 
 ---
 
@@ -257,9 +356,14 @@ transfer 它省不了什么，但同列表一起传没有坏处 —— 且它**�
 ⇒ **形态 A（显式声明）把这个约束变成可评审的**：复用 buffer 的 handler 必须在 `transfer` 列表里**不写**它，
 评审时能看见。**这是 §3.2 选 A 的落地价值。**
 
-### 5.2 `light: null` 分支会抛 `DataCloneError`
+### 5.2 `light: null` 分支会抛 `TypeError`（不是 `DataCloneError`）
 
 见 §3.3②。**必须在构造 transfer 列表时 `.filter(Boolean)`。**
+
+⚠️ **错误类型（2026-12-09 实测订正）**：Chromium 下 transfer 列表含 `null` 抛的是
+**`TypeError: Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': Failed to convert value to 'object'`**
+—— **不是** `DataCloneError`。判据（§6④）用 try/catch 断言「不抛错」，故不受影响；
+但**负向验证 N1 与任何按 message 关键字匹配的断言必须按 `TypeError` 写**。
 
 ### 5.2b ☠️ transfer 列表含**重复** buffer 会抛 `DataCloneError`（形态 A 特有）
 
@@ -272,12 +376,29 @@ transfer 它省不了什么，但同列表一起传没有坏处 —— 且它**�
 ⚠️ **不得为了“容错”做静默去重**（如 `[...new Set(transfer)]`）：静默去重会**掩盖**「同一个 buffer 被两处引用」的
 逻辑错误 —— 那种错误本来就是 bug，应当抛出来。
 
-⇒ **判据（§6 新增）**：transfer 列表含重复 buffer 时**必须抛错**。
+⇒ **判据（§6 新增）**：transfer 列表含重复 buffer 时**必须抛错**。**这是响亮失败**（实测 Chromium：
+`DataCloneError: ... ArrayBuffer at index 1 is a duplicate of an earlier ArrayBuffer.`），
+**不需要 console 取证**。
 
-### 5.2c ☠️ `result` 与 `transfer` 必须引用**同一个** buffer 对象
+### 5.2c ☠️ `result` 与 `transfer` 必须引用**同一个** buffer 对象 —— **不同源是静默失效，不抛错**
 
-`postMessage` 要求 transfer 列表里的 buffer **必须出现在消息中**（反之不要求）。
-若 `result.nonEmpty` 与 `transfer` 里的 `nonEmpty` **不是同一个对象** ⇒ 抛 `DataCloneError`。
+⚠️ **本节 2026-12-09 实测订正**：旧版本写「不同源 ⇒ 抛 `DataCloneError`」**不成立**。
+
+**实测（真实 Chromium，arm64）**：
+
+```js
+const result = { nonEmpty: mk() };   // 第 1 次调用
+self.postMessage({ result }, [mk()]); // 第 2 次调用（另一个对象）
+// ⇒ 正常发送、不抛错；transfer 列表里那个 buffer 被 detach（byteLength → 0）
+// ⇒ 主线程拿到的是 result 里那个的**克隆**，内容全对
+```
+
+**准确的语义是**：transfer 列表里的 buffer **不要求**出现在消息中（规范只要求反之：
+消息里的 `Transferable` 必须列进列表才能被移交）。**列表里一个不在消息中的 buffer 会被静默 detach**，
+消息里那个同名字段照常克隆。
+
+⇒ **所以「不同源」的后果不是抛错，而是该字段静默退化成结构化克隆** ——
+与 §5.1「漏掉某个 buffer」**完全同类**（内容全对、只是不零拷贝）。
 
 **本仓的三个 handler 里只有 `gen` 的 `nonEmpty` 有这个陷阱**：
 
@@ -289,11 +410,44 @@ transfer 它省不了什么，但同列表一起传没有坏处 —— 且它**�
 ☠️ **误写形态**：
 ```js
 result:    { nonEmpty: scanNonEmptySections(column.blocks).buffer },
-transfer: [..., scanNonEmptySections(column.blocks).buffer],   // ← 另一个 buffer ⇒ 抛错
+transfer: [..., scanNonEmptySections(column.blocks).buffer],   // ← 另一个 buffer ⇒ 静默退化成克隆
 ```
 ✔ **正确形态**：`const nonEmpty = scanNonEmptySections(column.blocks).buffer;` 后两处复用同一个。
 
-⇒ **判据（§6 新增 / 负向 N6）**：故意写成两次调用时**必须抛 `DataCloneError`**。
+⇒ **判据（§6 判据 ⑦ / 负向 N6）**：故意写成两次调用时**不得抛错**，
+**必须靠 worker 侧 detach 取证**（`nonEmpty` 的 `byteLength` 保持非 0 ⇒ 判据红）。
+**N6 因此归入「静默失效」类，与 N5/N3 同类 —— 与 N7（响亮失败）不可互相代替。**
+
+### 5.2e ☠️ **「响亮失败」在生产里不响亮 —— scheduler 静默吞掉所有 reject**
+
+⚠️ **本节是 2026-12-09 新发现的原理级盲区**（旧版把 N1/N2/N4/N7 归为「响亮失败」，那个说法**只在 fixture 里成立**）。
+
+**事实**：`installRpcHandler` 的 `catch` 会把 `DataCloneError` / `TypeError` 转成
+`{ ok: false, error }` ⇒ `pool.call` 的 promise **reject**。而**主线程三个消费方全部静默吞掉它**：
+
+| 消费方 | 代码 | 失败后果 |
+|---|---|---|
+| GEN | `scheduler.js:169` `.catch(() => { this._inflightGen.delete(key); })` | 删在途标记 ⇒ **下帧重新派发** ⇒ 若缺陷是确定性的（重复 buffer / 漏 `filter`），**每帧重试、永久失败**（地形永远不出来） |
+| MESH | `scheduler.js:629` `.catch(() => { this._inflightMesh.delete(skey); })` | 同上：**每帧重试**（`takeDirty` 已消费脏标记，靠 `_pendingMesh`/邻居重查补发 ⇒ 永久重试） |
+| LIGHT | `scheduler.js:473` `.catch(() => { this._inflightLight.delete(key); })` | 同上 |
+
+**且三个 `catch` 回调都不记 `console`、不记计数器**（已核实：全文件无 `console.warn/error`、无失败计数）。
+
+⇒ **所以 N1 / N2 / N4 / N7 的「响亮」仅在 `test-worker-pool.html` / `test-worker-gen.html` fixture 里成立**
+（那里的 `check()` 会把 reject 变成红项）；**在真实游戏里，同样的缺陷表现为**
+**「地形/网格永远加载不出来，而控制台一片安静」** —— 既不崩也不报错。
+
+⚠️ **本设计不修改 scheduler 的错误处理**（§9「主线程消费方零改动」；那属于另一个独立项），
+但**必须在判据里把这个差异钉住**：
+
+- **N1/N2/N4/N7 的 RED 判据一律跑 fixture**（它们在那里是真的红）；
+- **不得**在任何 spec 里用「真实游戏里 RPC 失败会被发现」当作防线 —— **它不会**；
+- **实施时必须自查**：三个 handler 的 `transfer` 列表**逐个 buffer 核对**（因为运行期无任何错误信号），
+  **这是 §6.1 取证 worker 不可省的第二个理由**（第一个是「主线程数值判据零判别力」）。
+
+⚠️ **另有一条推论**：因为失败是「每帧重试、永久失败」，**确定性缺陷不会被运行期自愈**，
+但**同时也不会被任何监控发现** ⇒ 本项的**全部**防线都在测试期（§6 判据 + §6.1 取证），
+**运行期零防线**。
 
 ### 5.2d ✔ 已核实：`scanNonEmptySections` 的 4 字节对齐约束**不受 transfer 影响**
 
@@ -333,41 +487,112 @@ transfer 之后主线程拿到的 `ArrayBuffer` 与 worker 侧**脱离**，不�
    （`worker-pool` 已在 `tools/test-tiers.mjs:34` 登记）
 2. **新增：回包 transfer 生效**（核心判据）—— handler 返回 `{ result, transfer }` ⇒
    主线程拿到的 buffer 内容正确 **且 worker 侧原 buffer 已 detach**（`byteLength === 0`）。
+   ⚠️ **「内容正确」是回归护栏而非 RED 判据**（结构化克隆也给满长度 buffer）——
+   **真正的 RED 判据是 worker 侧 detach**，取证手法见 §6.1。
 3. **新增：无 transfer 的 handler 不受影响** —— 返回裸 `result`（非 `{result, transfer}` 形状）
    的 handler 仍正常工作（**向后兼容判据**：7 个 handler 里 4 个不含 buffer，**必须**继续能跑）。
 4. **新增：`null` 不进 transfer 列表** —— handler 返回 `{ result: { light: null }, transfer: [null] }` 或
-   transfer 列表含 `null` 时**不得抛 `DataCloneError`**。
+   transfer 列表含 `null` 时**不得抛错**（实测抛的是 **`TypeError`**，不是 `DataCloneError`，见 §5.2）。
 5. **新增：真实 worker 回包** —— `gen` / `mesh` / `light` 三个 handler 经 `WorkerPool` 往返后，
    主线程拿到的 `blocks` / `meta` / `light` / `nonEmpty` / `channels.*.{positions,uvs,packed,indices}`
    **内容与 transfer 前逐位相同**（`src/tests/test-worker-gen.html` 已有 GEN 往返用例可扩展）。
 6. **新增：重复 buffer 必须抛错** —— transfer 列表含同一个 `ArrayBuffer` 两次时**必须抛 `DataCloneError`**
-   （**不得静默去重**，见 §5.2b）。
-7. **新增：`result` 与 `transfer` 引用不同 buffer 时必须抛错** —— 见 §5.2c（`gen` 的 `nonEmpty` 陷阱）。
+   （**不得静默去重**，见 §5.2b）。**这是响亮失败**，不需取证。
+7. **新增：`result` 与 `transfer` 引用不同 buffer 时该字段必须仍是零拷贝** —— 见 §5.2c
+   （`gen` 的 `nonEmpty` 陷阱）。⚠️ **它不抛错**（实测），**必须靠 worker 侧 detach 取证**；
+   「不同源」与「漏 transfer」是同一类静默失效。
+8. **新增：空通道仍能正常回包** —— `mesh` 三通道全空（12 个零长 buffer）时回包仍正常
+   （若实现按 §3.3④ 只 transfer 非空 buffer，**空 buffer 不在列表里也不得报错**）。
+
+### 6.1 ☠️ 取证手法：**包装 `self.postMessage`**（非侵入，判别力已实测验证）
+
+⚠️ **不可行的方案（在 `installRpcHandler` 里 `console.log(transfer.map(t => t.byteLength))`）**：
+
+- **测不出「漏掉的 buffer」** —— 漏掉的 buffer 根本不在 `transfer` 数组里，它的 `byteLength` 不会被打印；
+- `transfer` 是所有 handler 共用的局部变量，`gen`(4) / `mesh`(12) 混跑时**分不清哪个 0 属于谁**；
+- 它是**生产代码里的临时 console.log**，必须事后移除（移除前跑 bench 会污染性能数据）。
+
+✔ **可行方案（2026-12-09 实测验证）**：**在测试 worker 里 import 真实 `world-worker.js` 后，
+包装 `self.postMessage`**，逐条记录回包的 transfer 完整性 —— **生产代码零改动**：
+
+```js
+import { installRpcHandler } from '<repo>/src/core/worker-pool.js';
+import '<repo>/src/workers/world-worker.js';   // 真实 handler 装到 self.onmessage
+const realOnMessage = self.onmessage;          // 保存真实入口
+
+const walk = (v, seen, acc) => { /* 递归收集 ArrayBuffer / ArrayBuffer.isView */ };
+const realPost = self.postMessage.bind(self);
+self.__probe = [];
+self.postMessage = (msg, transfer) => {
+  if (msg && msg.__rpc === true && msg.ok === true) {
+    const inResult = walk(msg.result, new Set(), []);
+    const tset = new Set(transfer || []);
+    self.__probe.push({
+      transferLen: (transfer || []).length,
+      resultBufLen: inResult.length,
+      missed: inResult.filter((x) => !tset.has(x)).map((x) => x.byteLength),   // 仍走克隆
+      orphan: (transfer || []).filter((x) => !inResult.includes(x)).map((x) => x.byteLength), // 静默 detach
+      afterLens: (transfer || []).map((x) => x.byteLength),                    // 移交后应全 0
+    });
+  }
+  return realPost(msg, transfer);
+};
+self.onmessage = (ev) => { /* `__probeRead` 分支用 realPost 回 probe，其余转 realOnMessage */ };
+```
+
+**判别力已实测**（真实 `world-worker.js`，未改生产代码）：
+
+- `gen`（现状）：`{transferLen: 0, resultBufLen: 4, missed: [65536, 32768, 32768, 8], orphan: [], afterLens: []}`
+  ⇒ **`missed` 非空 = transfer 未生效**，且能**按字节量指出是哪个 buffer**；
+- `layout`（现状）：`{transferLen: 0, resultBufLen: 8, missed: [1120, 2760, 5808, 432, 560, 680, 0, 2032], orphan: []}`
+  ⇒ **顺带发现了 §3.3① 的事实错误**（`layout` 有 8 个 typed array 视图）。
+
+⇒ **因此 N3 / N5 / N6 三条负向验证都归入「静默失效」类，必须用本节取证**；
+N1 / N2 / N4 / N7 是响亮失败（spec 红），不需取证。
+
+⚠️ **包装 worker 的三个前提**（已实测）：① 它是 **module worker**（要 `import` 真实文件）；
+② 必须**先 import 再保存 `self.onmessage`**（import 是同步执行 `installRpcHandler`）；
+③ 包装 `self.postMessage` 不影响真实 handler 的执行（只拦出参）。
 
 ### Tier 2 / 4
 
-8. `npm run check`（arch + data + lint）
-9. **`npm run bench -- --check`（热路径必跑，~5min）** —— 见 §7.3
-10. 消费方 spec：`render-terrain`（`drawCalls < 100` 冻结门）、`m3-fullscene`、`sun-shadow`、`water-reflect`
-11. **性能复测（§7.2 的 M5）** —— 关 profiler 重测 worker 侧 `postMessage` + 主线程 `HandlePostMessage`
+9. `npm run check`（arch + data + lint）
+10. **`npm run bench -- --check`（热路径必跑，~5min）** —— 见 §7.3
+11. 消费方 spec：`render-terrain`（`drawCalls < 100` 冻结门）、`m3-fullscene`、`sun-shadow`、`water-reflect`
+    ⚠️ **另需 `structure-gen`**（真实 world-worker 往返 + genP95 10ms 冻结门）——
+    `installRpcHandler` 是**全部 worker handler 的唯一出口**，不能只算主线程侧消费方。
+12. **性能复测（§7.2 的 M5）** —— 关 profiler 重测 worker 侧 `postMessage` + 主线程 `HandlePostMessage`
 
 > ☠️ **冻结断言纪律**：`src/tests/test-worker-gen.html` 有 **`gen p95 < 8ms`** 这条**冻结断言**。
 > transfer **应该让它变快**；但**若实测反而变慢而变红 ⇒ 停下报告，不擅自改断言、不放宽阈值**
 > （项目规则：计划里标「冻结」的数字不符时停下来报告）。
+> ⚠️ **预期方向**：§1.1 的 arm 实测显示 `gen` 形状 transfer 快 19µs/条，**方向为正**；
+> 但 `gen p95 < 8ms` 量的是 **GEN 整体**（含 `fillColumn` / `applyStructures` / 光照），
+> IPC 只占其中一小块 ⇒ **不得预期它会明显改善，只不得变慢**。
 
 ### 负向验证（必需环节）
 
 注入后**读回源码确认落地**（用 `edit`，**禁 `sed -i`**），还原用 `cp` 副本（**禁 `git checkout`**）：
 
-| # | 注入 | 必须真 FAIL |
-|---|---|---|
-| N1 | transfer 列表**不** `.filter(Boolean)`（`light: null` 分支） | 判据 4（`DataCloneError`） |
-| N2 | 把 `installRpcHandler` 的 transfer 参数**去掉**（退回克隆） | 判据 2（worker 侧 buffer 未 detach） |
-| N3 | `mesh` 的 transfer 列表**漏掉 `cutout` 通道** | 判据 5（`channels.cutout.*` 内容不符 / 未 detach） |
-| N4 | 把裸 `result` 也当 `{result, transfer}` 解析（破坏向后兼容） | 判据 3（4 个无 buffer 的 handler 全挂） |
-| N5 | `gen` 的 transfer 列表漏 `nonEmpty` | 判据 5（`nonEmpty` 未 detach） |
-| **N6** | `gen` 把 `nonEmpty` 写成**两次** `scanNonEmptySections(...)` 调用（§5.2c） | **判据 7**（`DataCloneError`：`result` 与 `transfer` 不是同一个 buffer） |
-| **N7** | transfer 列表里把同一个 buffer 写**两次**（§5.2b） | **判据 6**（`DataCloneError`：duplicate） |
+| # | 注入 | 必须真 FAIL | 类型 |
+|---|---|---|---|
+| N1 | transfer 列表**不** `.filter(Boolean)`（`light: null` 分支） | 判据 4（抛 **`TypeError`**，不是 `DataCloneError`） | 响亮 |
+| N2 | 把 `installRpcHandler` 的 transfer 参数**去掉**（退回克隆） | 判据 2（主线程拿到套封） | 响亮 |
+| N3 | `mesh` 的 transfer 列表**漏掉 `cutout` 通道** | 判据 5 + §6.1 取证（stash 里 `cutout` 4 个 buffer 非 0） | ☠️ **静默** |
+| N4 | 把裸 `result` 也当 `{result, transfer}` 解析（破坏向后兼容） | 判据 3（4 个无 buffer 的 handler 全挂） | 响亮 |
+| N5 | `gen` 的 transfer 列表漏 `nonEmpty` | 判据 5 + §6.1 取证（stash 里 `nonEmpty` 非 0） | ☠️ **静默** |
+| **N6** | `gen` 把 `nonEmpty` 写成**两次** `scanNonEmptySections(...)` 调用（§5.2c） | 判据 7 + §6.1 取证（stash 里 `nonEmpty` 非 0）——**不抛错** | ☠️ **静默** |
+| **N7** | transfer 列表里把同一个 buffer 写**两次**（§5.2b） | 判据 6（`DataCloneError`：duplicate） | 响亮 |
+
+⚠️ **N6 的类型已订正**：旧版写「N6 是响亮失败、直接抛 `DataCloneError`」**不成立**（§5.2c 实测）——
+**N6 与 N5/N3 同类，都是「内容全对、只是不零拷贝」的静默失效**，必须用 §6.1 取证。
+**N6 与 N5 也不可互相代替**：N5 验的是「列表写漏」，N6 验的是「同名字段不同源」。
+
+⚠️ **「响亮」只在 fixture 里成立（§5.2e 新发现）**：
+生产里 scheduler 的三个 `.catch(() => {...})`（`scheduler.js:169` / `:473` / `:629`）
+**静默吞掉所有 reject 且不记 console/计数器** ⇒ N1/N2/N4/N7 在真实游戏里
+表现为「地形/网格永远加载不出来、控制台安静」，**不是报错**。
+⇒ **它们的 RED 判据一律跑 fixture**；**不得**把「运行期会报错」当防线（它不会）。
 
 ---
 
@@ -376,35 +601,42 @@ transfer 之后主线程拿到的 `ArrayBuffer` 与 worker 侧**脱离**，不�
 ### 7.1 语义层：零影响（架构无关）
 
 transfer 是 **Web 标准语义**，行为在 x86 与 arm 上**逐位相同** —— detach 语义、所有权移交、
-`DataCloneError` 触发条件都是规范定义的，与 CPU 架构无关。
+`DataCloneError` / `TypeError` 触发条件都是规范定义的，与 CPU 架构无关。
 
 ⇒ **不存在「arm 上 transfer 行为不同」这回事。** 这一层可以放心。
+**§1.1 / §5.2b / §5.2c / §5.2 / §6.1 的语义实测都是在 arm64 上做的** —— 它们验证的是规范语义，
+**与平台无关**，所以这些结论**对 x86 同样成立**。
 
-### 7.2 性能层：方向为正，量级未验证
+### 7.2 性能层：方向为正，**量级必须由 M5 实测给出**
 
 transfer 消除的是**结构化克隆的字节拷贝 + 序列化**，这部分与架构关系较弱 ——
-无论 x86 还是 arm，拷贝 131KB 都比移交指针贵。**方向大概率同向为正。**
+无论 x86 还是 arm，拷贝 131KB 都比移交指针贵。**方向为正。**
 
-**但两个 arm 特有的不确定点**：
+⚠️ **但收益上界由「每次调用的固定开销」决定，而不是由字节量决定**：
 
 | 不确定点 | 说明 | 后果 |
 |---|---|---|
-| **`postMessage` 的固定开销占比** | transfer 消除**按字节计**的部分，消除不了**每次调用的固定成本**（消息路由、任务投递、事件循环唤醒）。x86 实测 174µs/条，**arm 未测** | 若 arm 固定成本占比更高 ⇒ 相对收益**缩小**（但不会变负） |
+| **`postMessage` 的固定开销占比** | transfer 消除**按字节计**的部分，消除不了**每次调用的固定成本**（消息路由、任务投递、事件循环唤醒）。**x86 实测：已零拷贝的 23.3KB 派发侧消息仍要 144.6µs/次**（§11.3）；arm 实测：零长度 buffer 的 transfer 反而比克隆贵（§3.3④） | 固定开销占比越高 ⇒ 相对收益**越小** |
 | **arm 统一内存架构** | Apple Silicon 是统一内存，`ArrayBuffer` 移交理论上比 x86 更便宜（无跨 NUMA 拷贝） | **可能让 arm 收益更大** —— ⚠️ **这是推断，未实测** |
+
+⚠️ **「arm 收益更大」不得反过来推出「x86 收益也大」** —— §0.1 已说明：
+x86 上固定开销占主导（144.6µs 基准），所以 **transfer 消掉的比例在 x86 上只会更低、不会更高**。
 
 ### 7.3 arm 侧纪律（与既有规则一致）
 
-- **「~15× 于方案 C」这个量级比是 x86 结论，arm 上未验证**（§11.8 of 前序设计稿已写明）
+- **「~15× 于方案 C」这个量级比已撤回**（§0.1）—— **任何平台都不得引用**
 - 实施时 **arm 侧必须单独跑 `npm run bench -- --check`**（`docs/m3-baseline.json` 生成于 2026-09-02 的 `apple/metal-3`）
 - **回退 >10% 即停下报告，不改阈值、不改基线文件**
-- ⚠️ **120Hz 帧预算只有 8.33ms**：若 arm 上 `HandlePostMessage` 也是 0.19ms/帧量级，占 2.3%；
-  **真正要盯的不是本项，而是 P2 的 `optimize()` 尖刺（20~47ms）** —— 后者在 120Hz 上会直接打穿
+- ⚠️ **120Hz 帧预算只有 8.33ms**：**真正要盯的不是本项，而是 P2 的 `optimize()` 尖刺（20~47ms）** ——
+  后者在 120Hz 上会直接打穿（单次尖刺 = 2.4~5.6 帧预算）
 
 ### 7.4 本项在 arm 上的风险等级
 
 **低。** 理由：① 语义层零风险（§7.1）；② 消除的是与架构弱相关的字节拷贝（§7.2）；
 ③ 不动渲染发布路径、不动 mesher、不动任何冻结常量。
 ⇒ **本项是 P1~P5 里 arm 风险最低的一项**，也是「本来就该做」的补齐。
+
+⚠️ **但「风险低」不等于「收益大」** —— 见 §0.1：收益量级**待 M5 实测**。
 
 ---
 
@@ -432,8 +664,9 @@ transfer 消除的是**结构化克隆的字节拷贝 + 序列化**，这部分�
 - **不改版本协议**：`(columnKey, version)` 语义、版本校验逻辑**一字不动**（红线 7）。
 - **不改主线程消费方**：`_onGenResult` / `_onMeshResult` / `_onLightResult` / `unpackGeom` **零改动**。
 - **不动 mesher / BatchedMesh / 任何冻结常量**。
-- **不给 `layout` / `atlas-meta` / `debug-flags` / `ai` 加 transfer**：它们无 buffer（§3.3①），
-  但**必须保持能跑**（判据 3 的向后兼容）。
+- **不给 `layout` / `atlas-meta` / `debug-flags` / `ai` 加 transfer**：它们不在本项范围（§3.3①）——
+  ⚠️ **但 `layout` 实际带 8 个 `Int32Array` 视图（13392 B，仍走结构化克隆）**，见 §3.3① 订正；
+  **另三项实测确实无 buffer**。四者**必须保持能跑**（判据 3 的向后兼容）。
 
 ---
 
@@ -441,9 +674,15 @@ transfer 消除的是**结构化克隆的字节拷贝 + 序列化**，这部分�
 
 - `src/core/worker-pool.js` 的 `installRpcHandler`：**约 5 行**（取 `transfer` + `.filter(Boolean)` + 传参）
 - `src/workers/world-worker.js` 的 3 个 handler：`gen` / `mesh` / `light` 的 `return` 形状改为 `{ result, transfer }`
-- 判据新增：`src/tests/test-worker-pool.html`（+ `tools/test-tiers.mjs` 已在 `worker-pool` 登记）+ `src/tests/test-worker-gen.html`
-- **无新文件、无新依赖、无协议变更**
-- 预计：TDD 判据 → 实现 → 负向验证 N1~N5 → `npm run check` → 消费方 spec → `npm run bench -- --check` → **M5 关 profiler 复测**
+- 判据新增：`src/tests/test-worker-pool.html`（+ `tools/test-tiers.mjs` 已在 `worker-pool` 登记）
+  + `src/tests/test-worker-gen.html` + **`tests/worker-gen.spec.mjs`（需加 §6.1 取证所需的 console/第二条 RPC 断言）**
+- **无新依赖、无协议变更**（回包字段形状不变，只多一个伴随的 transfer 列表）
+- 预计：TDD 判据 → 实现 → 负向验证 **N1~N7** → `npm run check` → 消费方 spec（含 `structure-gen`）
+  → `npm run bench -- --check` → **M5 关 profiler 复测（给出收益的实测值）**
+
+⚠️ **收益不得在实施前预支**：本设计的产出是「补齐一个早该有的能力」（§2），
+而**不是**「38 秒省 1.6 秒」—— 后者已撤回（§0.1）。**实施后必须用 M5 给出实测收益**，
+并据实订正 §0.1 与前序文档的 §11.4 排序。
 
 ---
 
@@ -452,9 +691,27 @@ transfer 消除的是**结构化克隆的字节拷贝 + 序列化**，这部分�
 | 前序 | 关系 |
 |---|---|
 | **v3.81**（`2026-12-07-mesh-dispatch-time-budget-design.md`）**§9** | 该文记录了同一缺陷并写明「属共享基础设施（要改 `installRpcHandler` 的回包 transfer），**本 issue 不动**」⇒ **本设计是兑现那个被挂起的项**，不与 v3.81 的闸门结论冲突 |
-| **M1 计划**（`2026-08-19-m1-voxel-core-loop.md:1119`） | 该文写明「M3 调优时如需零拷贝再给 `installRpcHandler` 加 transfer 支持」，而 **M3 从未作为独立计划存在**（80 个计划文件里只有 M0/M1/M2/M4~M9，§2.3a）⇒ **本设计是兑现那笔从未被排期的欠账** |
-| **v3.83**（`2026-12-08-section-view-hoist-bounds-design.md`）**§11.4** | 该文把本项排为 **P1**，并把方案 C（`getSectionView`）下调为 **P4** ⇒ **本设计是 P1 的落地**，与方案 C 正交、互不依赖 |
+| **M1 计划**（`2026-08-19-m1-voxel-core-loop.md:1119`） | 该文写明「M3 调优时如需零拷贝再给 `installRpcHandler` 加 transfer 支持」；**M3 确实排期并完成了（`2026-08-20-phase1-remaining-roadmap.md:81` 六任务），但六任务里没有一项接这一项**（§2.3a 订正）⇒ **本设计是兑现那笔「排期了却漏了」的欠账** |
+| **v3.83**（`2026-12-08-section-view-hoist-bounds-design.md`）**§11.4** | 该文把本项排为 **P1**（理由是「量级 ~10× 于方案 C」）；**该量级依据已撤回**（§0.1）⇒ 见下方「⚠️ §11.4 的 P1 排序与 G7 需订正」 |
 | **方案 C 的 G0**（IPC 单价定性） | **正交且互补**：G0 要定性「`postMessage` 单价是否随派发节奏变化」；本设计直接消除按字节计的克隆成本。**两者都做完才能完整解释 174µs/条 的构成** |
 
 ⚠️ **v3.81 的结论一字不改**：`meshDispatchBudgetMs` 3/6ms 在默认 `low` 档不破门、不建议上调 ——
 本设计降低的是**回包接收**成本，与**派发闸门**正交。
+
+### 11.9 ⚠️ 前序文档 §11.4 的 P1 排序与 §11.7 的 G7 需订正
+
+**待办（本设计不擅自改前序文档 —— 但实施前必须先订正，否则优先级决策建立在已撤回的数字上）**：
+
+| 前序文档位置 | 现有内容 | 需订正为 |
+|---|---|---|
+| `2026-12-08-section-view-hoist-bounds-design.md` §11.4 P1 行 | 「worker 侧 876ms/5032 条 + 主线程 722ms……**量级 ~10× 于方案 C**」 | **量级依据撤回**：876ms/722ms 是「缺陷存在」的证据，**不是 transfer 的收益上界**（§0.1 三条理由）；P1 的排序依据须重定 |
+| 同上 §11.7 **G7** | 「P1~P3 应当先于方案 C 落地，否则方案 C 的收益被它们掩盖」 | **G7 失效**：P1 收益量级未知（待 M5），无法断言它「掩盖」方案 C |
+| 同上 §11.8 表格 | 「P1 在 arm 上未必仍 > P4」 | 仍成立，但**应补一句**：P1 与 P4 的量级在**两个平台上都未实测**（不只 arm） |
+
+**同 trace 里最硬的两个数字**（优先级决策应基于它们）：
+
+- **P2** `_ensureCapacity` → `optimize()` 尖刺：**单次 20~47ms，6 个 >35ms 帧** —— 在 120Hz（8.33ms 预算）上直接打穿
+- **P3** `getBoundingSphereAt`：**每帧 682ms**（占帧脚本 7.1%）—— 每帧稳定开销，非尖刺
+
+⇒ **建议**：实施本项前，先把 §11.4 的 P1 行与 §11.7 的 G7 按上表订正；
+本项仍值得做（§2「本来就该做」），但**不得以「P1 收益最大」为理由抢占 P2/P3 的排期**。
