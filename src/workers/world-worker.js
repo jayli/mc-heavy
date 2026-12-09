@@ -105,14 +105,23 @@ installRpcHandler({
     const world = new WorldData(registry);
     world.add(column);
     computeBlocklightRegion(world, p.cx, p.cz, registry);
+    // ☠️ `nonEmpty` **必须**先存进局部变量：`scanNonEmptySections(...)` 每次调用都新建一个 buffer，
+    // 若在 `result` 和 `transfer` 里各调一次 ⇒ 两者不是同一个 buffer ⇒ **不抛错**，
+    // 但 `result.nonEmpty` 静默退化成结构化克隆（设计稿 §5.2c 实测）。
+    // （`column.blocks.buffer` 等多次取 `.buffer` 返回同一个对象，不新建。）
+    const nonEmpty = scanNonEmptySections(column.blocks).buffer;
     return {
-      cx: p.cx, cz: p.cz,
-      blocks: column.blocks.buffer,
-      meta: column.meta.buffer,
-      light: column.light.buffer,
-      // 非空 section 位图（issue #5 修正版）：8 字节，走结构化克隆（回包无 transfer 参数）。
-      // 主线程 `Scheduler._onGenResult` 消费它跳过零几何 section 的 mesh 派发。
-      nonEmpty: scanNonEmptySections(column.blocks).buffer,
+      result: {
+        cx: p.cx, cz: p.cz,
+        blocks: column.blocks.buffer,
+        meta: column.meta.buffer,
+        light: column.light.buffer,
+        // 非空 section 位图（issue #5 修正版）：8 字节，随其余 buffer 一起 transfer。
+        // （旧注释写「走结构化克隆（回包无 transfer 参数）」，该前提已被 installRpcHandler 的 transfer 支持消除。）
+        // 主线程 `Scheduler._onGenResult` 消费它跳过零几何 section 的 mesh 派发。
+        nonEmpty,
+      },
+      transfer: [column.blocks.buffer, column.meta.buffer, column.light.buffer, nonEmpty],
     };
   },
 

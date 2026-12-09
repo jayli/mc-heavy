@@ -29,6 +29,10 @@
     const r = await pool.call('gen', { cx: 0, cz: 0, seed: 12345, edits: [] }, { transfer: [] }).promise;
     results.genMs.push(performance.now() - t0);
     check('gen returns buffers', r.blocks instanceof ArrayBuffer && r.blocks.byteLength === 32768 * 2);
+    // 回包 transfer 不改变内容：4 个 buffer 解包后与既有断言同口径（回归护栏，非 RED 判据）
+    check('gen reply content intact after transfer',
+      new Uint8Array(r.nonEmpty).length === 8 && new Uint16Array(r.blocks).length === 32768
+      && new Uint8Array(r.meta).length === 32768 && new Uint8Array(r.light).length === 32768);
     const blocks = new Uint16Array(r.blocks);
     const h = generateHeight(8, 8, 12345);
     const idx = blockIndex(8, h, 8);
@@ -107,6 +111,67 @@
     check('light: no sun shadow (under overhang full bright)', underCenter === 15);
     check('light: no gradient (edge == center)', underEdge === underCenter);
     check('light: open area still full bright', openSky === 15);
+
+    // 7. 回包 transfer 的 worker 侧取证（设计稿 §6.1）：包装 self.postMessage，生产代码零改动。
+    //    ⚠️ 主线程 buffer 长度无法区分 transfer 与克隆（结构化克隆也给满长度）
+    //    ⇒ 真正的判据是 worker 侧 transfer 列表完整性。
+    //    ⚠️ blob worker 里 import.meta.url 不可用 ⇒ 必须用 resourceUrl() 拼绝对 URL。
+    const probeCode = `
+      import { installRpcHandler } from '${resourceUrl('src/core/worker-pool.js')}';
+      import '${resourceUrl('src/workers/world-worker.js')}';   // 真实 handler 装到 self.onmessage
+      const realOnMessage = self.onmessage;                     // 必须 import 之后再存
+      const walk = (v, seen, acc) => {
+        if (!v || typeof v !== 'object' || seen.has(v)) return acc;
+        seen.add(v);
+        if (v instanceof ArrayBuffer) { acc.push(v); return acc; }
+        if (ArrayBuffer.isView(v)) { acc.push(v.buffer); return acc; }
+        for (const k of Object.keys(v)) walk(v[k], seen, acc);
+        return acc;
+      };
+      const realPost = self.postMessage.bind(self);
+      self.__probe = [];
+      self.postMessage = (msg, transfer) => {
+        if (msg && msg.__rpc === true && msg.ok === true) {
+          const inResult = walk(msg.result, new Set(), []);
+          const tset = new Set(transfer || []);
+          const rec = {
+            transferLen: (transfer || []).length,
+            resultBufLen: inResult.length,
+            missed: inResult.filter((x) => !tset.has(x)).map((x) => x.byteLength),
+            orphan: (transfer || []).filter((x) => !inResult.includes(x)).map((x) => x.byteLength),
+            afterLens: [],
+          };
+          self.__probe.push(rec);
+          // ⚠️ afterLens **必须在 postMessage 返回之后**读：移交发生在 postMessage 内部，
+          // 调用前读到的恒是满长度（实测：调用前 [65536,32768,32768,8] / 返回后 [0,0,0,0]）。
+          // （本注释在模板字符串内，不得出现反引号。）
+          const ret = realPost(msg, transfer);
+          rec.afterLens = (transfer || []).map((x) => x.byteLength);
+          return ret;
+        }
+        return realPost(msg, transfer);
+      };
+      self.onmessage = (ev) => {
+        const d = ev.data;
+        if (d && d.__rpc === true && d.method === '__probeRead') {
+          realPost({ __rpc: true, id: d.id, ok: true, result: { probe: self.__probe } });
+          return;
+        }
+        return realOnMessage(ev);
+      };
+    `;
+    const probeUrl = URL.createObjectURL(new Blob([probeCode], { type: 'text/javascript' }));
+    const probePool = new WorkerPool({ workerUrl: probeUrl, size: 1 });
+    await probePool.call('gen', { cx: 5, cz: 5, seed: 12345, edits: [] }).promise;
+    const probe = (await probePool.call('__probeRead', {}).promise).probe;
+    probePool.dispose();
+    results.genTransferProbe = probe;
+    const last = probe[probe.length - 1];
+    check('gen transfer: no missed buffer',
+      last.transferLen === 4 && last.resultBufLen === 4 && last.missed.length === 0);
+    check('gen transfer: no orphan buffer', last.orphan.length === 0);
+    check('gen transfer: all handed off', last.afterLens.every((x) => x === 0));
+
     pool.dispose();
     window.__WORKER_GEN_RESULTS__ = results;
   }
