@@ -379,26 +379,43 @@ test('徒手击打: Game.punchEntity 拒收非 ARM_HITTABLE_TYPES（不让新调
 });
 
 test('徒手击打: punchEntity 的类型门 —— 手臂表拒 Boss，镐子表收 Boss（2026-12-09 第二轮裁定）', () => {
-  // ☠️ **本条只钉「门」，不钉 Boss 血量** —— `game.js:3996-4016` 的三个 Boss 分支各有
-  // `if (!this.dragons/ignises/guardians) return null` 守卫，而本 fixture 不注入 Boss service
-  // ⇒ 单测层造不出「血量 −1」（实测）。**血量判据落在 `tests/pickaxe.spec.mjs`（真游戏页）**。
-  // 这里能钉的是「换了表就换受理结果」—— 即那道具名硬门真的读第二个参数。
+  // ☠️ **必须有一条断言「传镐子表 → true」**（最终 review I3）：
+  // 初版四条断言全是 `false`，而「让 `punchEntity` 完全忽略第二个参数」
+  // （退回 `ARM_HITTABLE_TYPES.includes`）**四条仍全绿** ⇒ 无判别力。
+  // 故这里注入一个 stub `dragons` service，让 `damageEntity` 的 dragon 分支真能扣血，
+  // 从而钉住「换了表就换受理结果」。
   const f = makeFixture();
   const { game, entities } = f;
-  // 用 fixture 已注册的 probe definition 注册一个 dragon 类型实体（只验门，不验伤害）
+  // 用 fixture 已注册的 probe definition 注册一个 dragon 类型实体
   entities.registerType('dragon', probeDefinition);
-  entities.spawn({ id: 'd1', type: 'dragon', state: { position: [8.5, f.floorY, 20.5] } });
+  entities.spawn({ id: 'd1', type: 'dragon', state: { position: [8.5, f.floorY, 20.5], health: 100 } });
+  // stub dragon service（真 `DragonService.damage` 契约：返回 `{ dead, health }`；
+  // `punchEntity` 未致死时会再调 `knockbackEntity` → `dragons.knockback`）
+  let damaged = 0;
+  game.dragons = {
+    damage(id, amount) {
+      damaged++;
+      const e = entities.get(id);
+      const next = (e?.state?.health ?? 100) - amount;
+      if (e) e.state = { ...e.state, health: next };
+      return { dead: next <= 0, health: next };
+    },
+    knockback() { return true; },
+  };
   // ① 缺省表 = 手臂口径 ⇒ 拒收 Boss（既有调用点逐位不变）
   assertEqual(game.punchEntity('d1'), false, '手臂表必须拒收 Boss');
+  assertEqual(damaged, 0, '手臂表不得进 damageEntity');
   // ② 显式传手臂表 ⇒ 同样拒收
   assertEqual(game.punchEntity('d1', ARM_HITTABLE_TYPES), false, '显式手臂表仍拒 Boss');
-  // ③ 传镐子表 ⇒ 门放行（damageEntity 因无 dragons service 返回 null ⇒ punchEntity false，
-  //    但**不再是被类型门拒的** —— 用 probe 类型对照区分两者）
-  assertEqual(game.punchEntity('d1', PICKAXE_HITTABLE_TYPES), false,
-    'fixture 无 Boss service ⇒ damageEntity 返回 null（不是类型门拒的）');
+  assertEqual(damaged, 0, '显式手臂表也不得进 damageEntity');
+  // ③ **传镐子表 ⇒ 必须 true**（这条是判别力所在：忽略第二参数的退法会让它红）
+  assertEqual(game.punchEntity('d1', PICKAXE_HITTABLE_TYPES), true, '镐子表必须受理 Boss');
+  assertEqual(damaged, 1, '镐子表必须真的进 damageEntity 一次');
+  assertEqual(entities.get('d1').state.health, 99, 'Boss 血量必须真的 −1');
   // ④ 对照：probe 在**两张表里都不在** ⇒ 无论传哪张表都被类型门拒
   entities.spawn({ id: 'p2', type: 'probe', state: { position: [8.5, f.floorY, 22.5] } });
   assertEqual(game.punchEntity('p2', PICKAXE_HITTABLE_TYPES), false, 'probe 不在镐子表');
+  assertEqual(game.punchEntity('p2'), false, 'probe 也不在手臂表');
   f.player.dispose();
 });
 

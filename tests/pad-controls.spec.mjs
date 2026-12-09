@@ -276,7 +276,7 @@ test('Pad 真实触摸：点跳按钮玩家真的跳起来（y 上升后落回�
   }
 });
 
-test('Pad 真实触摸：点「挖」真的挖掉方块、点「放」真的放下一块', async ({ browser }) => {
+test('Pad 真实触摸：单击「挖」不删、按住三连挥才删、点「放」真的放下一块', async ({ browser }) => {
   test.setTimeout(240_000);
   const { ctx, page } = await touchContext(browser);
   try {
@@ -297,10 +297,20 @@ test('Pad 真实触摸：点「挖」真的挖掉方块、点「放」真的放�
     expect(setup.id, '前提：那块 stone 真的在').toBeGreaterThan(0);
     expect(setup.blockPos).toEqual([setup.bx, setup.by, setup.bz]);
 
+    // ☠️ **判据按新事实更新（2026-12-09 用户裁定）**：`tap` = 按下即抬起 = **单击**
+    // ⇒ 手臂只挥一次、**不删方块**。这是「单击只挥不删」的反向验证，不是放宽阈值。
     await page.touchscreen.tap(...Object.values(await centerOf(page, 'mc-pad-dig')));
+    await page.waitForTimeout(600);
+    const afterTap = await page.evaluate(({ bx, by, bz }) =>
+      window.__MC_GAME__.world.getBlockId(bx, by, bz), setup);
+    expect(afterTap, '单击「挖」不得删方块（只挥一次）').toBeGreaterThan(0);
+
+    // **按住 400ms（> 0.3s 三连挥）** ⇒ 真的挖掉（与鼠标同一条 `primaryDown` 路径）
+    await holdTouch(page, 'mc-pad-dig', 400);
+    await page.waitForTimeout(300);
     const dug = await page.evaluate(({ bx, by, bz }) =>
       window.__MC_GAME__.world.getBlockId(bx, by, bz), setup);
-    expect(dug, '点「挖」必须把那格真的变空气').toBe(0);
+    expect(dug, '按住三连挥必须把那格真的变空气').toBe(0);
 
     // 放：重新瞄地面（挖掉那块后视线会打到更远处），取真实 prevPos 作落点
     const place = await page.evaluate(() => {

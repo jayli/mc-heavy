@@ -2426,10 +2426,18 @@ export class Game {
 
   /**
    * 打开一个模态面板（幂等：同一 owner 重复 push 不叠层）。
+   *
+   * ☠️☠️ **必须在这里清手臂三连挥**（2026-12-09 最终 review I1）：
+   * 面板是**点击打开 / 点击关闭**的，而打开时 `exitPointerLock` 让 `mouseup` 收不到
+   * ⇒ `primaryUp` 不跑；主循环又因 `uiModal` 跳过 `player.update` ⇒ `_armDigUpdate` 冻结。
+   * 若清零只挂在 `Player` 的 `keydown` 守卫上，**全程零 keydown 的真实路径**上
+   * `holding` 会冻在 true、`swingsDone` 残留 ⇒ 关面板后只补 1 次就删掉准心对的方块。
    * @param {string} owner 面板标识（'settings' | 'inventory'）
    */
   pushModal(owner) {
     if (!this._modals.includes(owner)) this._modals.push(owner);
+    // 开面板那一刻就清零（不能等玩家按键）
+    this.player?._armDigReset?.();
   }
 
   /**
@@ -2440,6 +2448,8 @@ export class Game {
   popModal(owner) {
     const i = this._modals.indexOf(owner);
     if (i >= 0) this._modals.splice(i, 1);
+    // 关面板时再清一道（防御：其它路径开的面板 / 未来新增的入口）
+    this.player?._armDigReset?.();
   }
 
   perfSnapshot() { return this.perf.snapshot(); }

@@ -138,7 +138,7 @@ test.describe('镐子与手臂三连挥', () => {
     expect(r.c.arm, '手臂档：手臂可见').toBe(true);
   });
 
-  test('判据 3：镐子单击 ⇒ 立即删 + 镐子挥一次', async ({ page }) => {
+  test('判据 3：镐子单击 ⇒ 立即删 + 镐子挥一次（且下一帧真的推进）', async ({ page }) => {
     const cell = await aimAtStone(page);
     const r = await page.evaluate(async (c) => {
       const g = window.__MC_GAME__;
@@ -148,11 +148,32 @@ test.describe('镐子与手臂三连挥', () => {
       g.player.primaryDown({});
       const after = g.world.getBlockId(c.x, c.y, c.z);
       const swingRightAfter = g.pickaxeView.state.swingProgress;
+      // ☠️ **必须跑真实帧循环**（不是手调 `pickaxeView.update`）——
+      // 这条是 C1 的防线：生产代码里若从不调 `pickaxeView.update()`，
+      // `swingProgress` 会永久钉在 0、`drawProgress` 永久钉在 0（永久收起姿态）。
+      for (let i = 0; i < 3; i++) await new Promise((res) => requestAnimationFrame(res));
+      const swingLater = g.pickaxeView.state.swingProgress;
       g.player.primaryUp();
-      return { after, before, swingRightAfter };
+      return { after, before, swingRightAfter, swingLater };
     }, cell);
     expect(r.after, '镐子单击必须立即删（不走三连挥）').toBe(0);
     expect(r.swingRightAfter, '挥动必须当场从 0 起（短命特效：同步取样）').toBe(0);
+    // ☠️ **真实帧循环必须推进它** —— C1（`update` 从未被调）会让这条红
+    expect(r.swingLater, '真实帧循环必须推进镐子挥动（否则 update 从未被调）').toBeGreaterThan(0);
+  });
+
+  test('判据 22：镐子档的举起动画必须收敛（drawProgress → 1）', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+      const g = window.__MC_GAME__;
+      await g.selectWeapon('pickaxe');
+      const atSwitch = g.pickaxeView.drawProgress;
+      // 跑够真实帧（drawSpeed = 4/s ⇒ 0.25s 收敛）
+      await new Promise((res) => setTimeout(res, 900));
+      return { atSwitch, settled: g.pickaxeView.drawProgress, visible: g.pickaxeView.mesh.visible };
+    });
+    expect(r.visible, '镐子档必须可见').toBe(true);
+    // ☠️ `update` 从未被调时 `drawProgress` 永久停在 0 ⇒ 永久收起姿态（equip=1）
+    expect(r.settled, '举起动画必须收敛到 1（否则永久停在收起姿态）').toBe(1);
   });
 
   test('判据 4：镐子右键放方块 + 挥一次', async ({ page }) => {
@@ -522,7 +543,12 @@ test.describe('镐子与手臂三连挥', () => {
     expect(r.block, '切回后单击不得删（残留进度的形态）').not.toBe(0);
   });
 
-  test('判据 17：按住 → 开背包（模态）→ 松开 → 关背包 ⇒ 再按一下不得删', async ({ page }) => {
+  test('判据 17：按住 → 点击开面板（模态）→ 松开 → 点击关面板 ⇒ 再按一下不得删', async ({ page }) => {
+    // ☠️☠️ **全程不得派发任何 keydown**（最终 review I1 实测的缺陷）：
+    // 面板是**点击打开 / 点击关闭**的（`inventory.js:149` / `settings-panel.js:1906`），
+    // 而 `exitPointerLock` 让 `mouseup` 收不到 ⇒ `primaryUp` 不跑。
+    // 若清零只挂在 `keydown` 守卫上，这条真实路径上**零 keydown** ⇒
+    // `holding` 冻在 true + `swingsDone` 残留 ⇒ 关面板后只补 1 次就删。
     const cell = await aimAtStone(page);
     const r = await page.evaluate(async (c) => {
       const g = window.__MC_GAME__;
@@ -530,22 +556,31 @@ test.describe('镐子与手臂三连挥', () => {
       await new Promise((res) => setTimeout(res, 300));
       g.player.primaryDown({});
       for (let i = 0; i < 12; i++) g.player._armDigUpdate(1 / 60);   // 挥 2 次
-      // 开模态（背包）
+      const before = g.player._armDig.swingsDone;
+      // 玩家**点击** ⚙ 打开面板 —— 不派发 keydown
       const modal = { id: 'test-modal' };
       g.pushModal?.(modal);
-      // 模态期间玩家松开左键 —— 但 primaryUp 被模态守卫拦（模拟：这里直接调，不走事件）
-      // 真实形态：mouseup 收不到 ⇒ 不调 primaryUp；keydown 触发模态门的 armDigReset
-      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyZ' }));
-      const holdingAfterModal = g.player._armDig.holding;
+      // 模态期间玩家松开左键 —— `mouseup` 被 pointer-lock 守卫拦（真实形态）
+      // 这里不调 primaryUp（模拟守卫拦掉）；也不派发任何 keydown。
+      const holdingDuringModal = g.player._armDig.holding;
+      // 玩家**点击**空白处关闭面板
       g.popModal?.(modal);
-      // 再按一下推进 0.15s
+      const holdingAfterClose = g.player._armDig.holding;
+      // 再按一下推进 0.15s（若残留 2 次则只补 1 次就删）
       g.player.primaryDown({});
       for (let i = 0; i < 9; i++) g.player._armDigUpdate(1 / 60);
       g.player.primaryUp();
-      return { holdingAfterModal, block: g.world.getBlockId(c.x, c.y, c.z) };
+      return {
+        before, holdingDuringModal, holdingAfterClose,
+        swingsAfterClose: g.player._armDig.swingsDone,
+        block: g.world.getBlockId(c.x, c.y, c.z),
+      };
     }, cell);
-    expect(r.holdingAfterModal, '模态门必须清零（否则 holding 冻在 true）').toBe(false);
-    expect(r.block, '关背包后单击不得删').not.toBe(0);
+    expect(r.before, '前提：已挥 2 次').toBe(2);
+    // ☠️ **开面板那一刻就必须清零**（不能等 keydown）
+    expect(r.holdingDuringModal, '打开模态时必须清零（不能只靠 keydown 守卫）').toBe(false);
+    expect(r.holdingAfterClose, '关闭模态后不得残留 holding').toBe(false);
+    expect(r.block, '关面板后单击不得删').not.toBe(0);
   });
 
   test('判据 18：手臂仍打不到 Boss（镐子的 Boss 能力不反向污染手臂）', async ({ page }) => {

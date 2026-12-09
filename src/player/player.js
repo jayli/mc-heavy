@@ -620,6 +620,13 @@ export class Player {
       });
     }
     if (this.viewArm) this.viewArm.update(dt, bobState);
+    // 镐子视图模型（2026-12-09）—— **与 `viewArm` 同一行位置、同一 `bobState`**。
+    // ☠️☠️ **漏掉这一行 = 镐子永久停在收起姿态、不挥、不随步伐晃**（最终 review C1 实测）：
+    // `setWeapon('pickaxe')` 置 `drawProgress = 0`，`swing()` 置 `swingElapsed = 0`，
+    // 而只有 `update(dt)` 会推进它们 ⇒ 不调时 `equip = (1-0)² = 1`（永久 `equipDrop`）、
+    // `swingProgress` 永久 0（`swinging = true` 但曲线项全 0）。
+    // 手臂在镐子档是隐藏的 ⇒ 没有任何其它运动线索。
+    if (this.pickaxeView) this.pickaxeView.update(dt, bobState);
     if (this.tracerRenderer) this.tracerRenderer.update(dt, aim);
   }
 
@@ -1228,6 +1235,20 @@ export class Player {
       this.digBlock(this._armDigMods);
       this._armDigMods = {};
     }
+  }
+
+  /**
+   * 清零手臂三连挥（装配层在**打开/关闭模态面板**时调）。
+   *
+   * ☠️ **为什么要在 `pushModal`/`popModal` 上调**（2026-12-09 最终 review I1）：
+   * 面板是**点击**开关的，而 `exitPointerLock` 让 `mouseup` 收不到 ⇒ `primaryUp` 不跑；
+   * 主循环又因 `uiModal` 跳过 `player.update` ⇒ `_armDigUpdate` 冻结。
+   * 只靠 `keydown` 守卫时，**全程零 keydown 的真实路径**上 `holding` 冻在 true
+   * ⇒ 关面板后只补 1 次就删掉准心对的方块。
+   */
+  _armDigReset() {
+    armDigReset(this._armDig);
+    this._armDigMods = {};
   }
 
   /**
