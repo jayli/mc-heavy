@@ -138,14 +138,22 @@ installRpcHandler({
       missing: false,
     };
     const result = buildSectionMesh(view, registry, _atlasMeta || {}, p.cx, p.sy, p.cz);
+    const channels = {
+      opaque: packGeom(result.opaque),
+      cutout: packGeom(result.cutout),
+      transparent: packGeom(result.transparent),
+    };
+    // ☠️ `transfer` 必须是 12 个元素（3 通道 × 4 buffer）。**漏任一个的表现是静默部分失效** ——
+    // 主线程拿到的几何**仍然全对**（那 4 个 buffer 只是改走克隆）⇒ 数值判据零判别力，
+    // 只能靠 worker 侧取证（设计稿 §6.1）。
+    const transfer = [];
+    for (const name of ['opaque', 'cutout', 'transparent']) {
+      const g = channels[name];
+      transfer.push(g.positions, g.uvs, g.packed, g.indices);
+    }
     return {
-      cx: p.cx, sy: p.sy, cz: p.cz, version: p.version,
-      channels: {
-        opaque: packGeom(result.opaque),
-        cutout: packGeom(result.cutout),
-        transparent: packGeom(result.transparent),
-      },
-      stats: result.stats,
+      result: { cx: p.cx, sy: p.sy, cz: p.cz, version: p.version, channels, stats: result.stats },
+      transfer,
     };
   },
 
@@ -174,12 +182,19 @@ installRpcHandler({
     }
     computeSkylightRegion(world, p.cx, p.cz, registry);
     computeBlocklightRegion(world, p.cx, p.cz, registry);
+    const lightBuf = center ? center.light.buffer : null;
     return {
-      cx: p.cx, cz: p.cz,
-      // 中心列不在送来的列里（调用方漏送）→ light 为 null，主线程按「无结果」处理
-      light: center ? center.light.buffer : null,
-      version: center ? center.version : undefined,
-      inputs,
+      result: {
+        cx: p.cx, cz: p.cz,
+        // 中心列不在送来的列里（调用方漏送）→ light 为 null，主线程按「无结果」处理
+        light: lightBuf,
+        version: center ? center.version : undefined,
+        inputs,
+      },
+      // `filter(Boolean)` 在 installRpcHandler 里统一做（worker-pool.js），
+      // 这里 lightBuf 为 null 时列表里就是 [null]，被过滤成 [] —— 不抛错
+      // （实测：null 进 transfer 列表抛的是 TypeError，不是 DataCloneError，§5.2）。
+      transfer: [lightBuf],
     };
   },
 

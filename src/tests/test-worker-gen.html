@@ -6,6 +6,7 @@
   import { WorkerPool } from '../core/worker-pool.js';
   import { resourceUrl } from '../core/resource-url.js';
   import { WorldData } from '../voxel/world-data.js';
+  import { ChunkColumn } from '../voxel/chunk-column.js';
   import { Scheduler } from '../core/scheduler.js';
   import { createRegistry } from '../voxel/block-registry.js';
   import { BLOCKS } from '../voxel/blocks-data.js';
@@ -164,13 +165,74 @@
     const probePool = new WorkerPool({ workerUrl: probeUrl, size: 1 });
     await probePool.call('gen', { cx: 5, cz: 5, seed: 12345, edits: [] }).promise;
     const probe = (await probePool.call('__probeRead', {}).promise).probe;
-    probePool.dispose();
     results.genTransferProbe = probe;
     const last = probe[probe.length - 1];
     check('gen transfer: no missed buffer',
       last.transferLen === 4 && last.resultBufLen === 4 && last.missed.length === 0);
     check('gen transfer: no orphan buffer', last.orphan.length === 0);
     check('gen transfer: all handed off', last.afterLens.every((x) => x === 0));
+
+    // 8. 真实 mesh handler 的回包 transfer（Task 3 的真 RED 判据）：
+    //    用真实 gen 回包的 blocks/light 造一个 section view 发给 mesh。
+    //    ⚠️ 选一个**三通道都有几何**的 section（放水 + 树叶），否则空通道本就不在列表里。
+    const mStoneId = reg.idOf('stone'), waterId = reg.idOf('water');
+    // ☠️ cutout 必须选**未声明 opaque** 的方块：`dark_oak_leaves` 声明了 "opaque":true
+    // ⇒ 走 opaque 通道而非 cutout（实测：选它时 12 个 buffer 全 0 长度）。
+    const grassId = reg.idOf('short_grass');
+    const mBlocks = new Uint16Array(r.blocks.slice(0));
+    const mLight = new Uint8Array(r.light.slice(0));
+    const mMeta = new Uint8Array(r.meta.slice(0));
+    // 在 column (0,0) 的 section 4（y=64..79）里造一个 **全封闭空腔**：6 面 stone 壳 +
+    // 内部放 water + 树叶 ⇒ opaque/cutout/transparent 三通道都会出几何。
+    // ☠️ section 4 的世界 y = WORLD_MIN_Y(-32) + 4×16 = **32..47**（实测：写 Y0=64 时 view 里
+    // 一个方块都没有 ⇒ 12 个 buffer 全 0 长度）。空腔必须落在 [33, 46] 内。
+    const S = 16, Y0 = 32;
+    const at = (x, y, z) => blockIndex(x, y, z);
+    for (let x = 3; x <= 12; x++) for (let z = 3; z <= 12; z++) {
+      mBlocks[at(x, Y0, z)] = mStoneId; mBlocks[at(x, Y0 + 9, z)] = mStoneId;
+    }
+    for (let y = Y0 + 1; y <= Y0 + 8; y++) for (let k = 3; k <= 12; k++) {
+      mBlocks[at(3, y, k)] = mStoneId; mBlocks[at(12, y, k)] = mStoneId;
+      mBlocks[at(k, y, 3)] = mStoneId; mBlocks[at(k, y, 12)] = mStoneId;
+    }
+    mBlocks[at(7, Y0 + 4, 7)] = waterId;
+    mBlocks[at(8, Y0 + 4, 8)] = waterId;
+    mBlocks[at(7, Y0 + 6, 7)] = grassId;
+    mBlocks[at(8, Y0 + 6, 8)] = grassId;
+    const mWorld = new WorldData(reg);
+    const mCol = new ChunkColumn(0, 0);
+    mCol.blocks = mBlocks; mCol.light = mLight; mCol.meta = mMeta;
+    mWorld.add(mCol);
+    const mView = mWorld.getSectionView(0, 4, 0);
+    await probePool.call('mesh', {
+      cx: 0, sy: 4, cz: 0,
+      data: mView.data.buffer, light: mView.light.buffer, meta: mView.meta.buffer,
+      version: 1,
+    }, { transfer: [mView.data.buffer, mView.light.buffer, mView.meta.buffer] }).promise;
+    const meshProbe = (await probePool.call('__probeRead', {}).promise).probe;
+    results.meshTransferProbe = meshProbe;
+    const m = meshProbe[meshProbe.length - 1];
+    // 12 个 buffer（3 通道 × 4）全部移交；空通道的零长度 buffer 也允许在列表里（§3.3④ 可选优化）
+    check('mesh transfer: no missed buffer',
+      m.resultBufLen === 12 && m.missed.length === 0);
+    check('mesh transfer: no orphan buffer', m.orphan.length === 0);
+    check('mesh transfer: all handed off', m.afterLens.length > 0 && m.afterLens.every((x) => x === 0));
+    check('mesh transfer: three channels have geometry',
+      m.resultBufLen === 12 && m.transferLen === 12);
+
+    // 9. 真实 light handler 的回包 transfer（含 1 个 buffer）
+    await probePool.call('light', {
+      cx: 0, cz: 0,
+      columns: [{ cx: 0, cz: 0, version: 1, blocks: mBlocks.slice().buffer }],
+    }, { transfer: [] }).promise;
+    const lightProbe = (await probePool.call('__probeRead', {}).promise).probe;
+    results.lightTransferProbe = lightProbe;
+    const l = lightProbe[lightProbe.length - 1];
+    check('light transfer: no missed buffer',
+      l.resultBufLen === 1 && l.transferLen === 1 && l.missed.length === 0);
+    check('light transfer: all handed off', l.afterLens.length === 1 && l.afterLens[0] === 0);
+
+    probePool.dispose();
 
     pool.dispose();
     window.__WORKER_GEN_RESULTS__ = results;

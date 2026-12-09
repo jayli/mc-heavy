@@ -56,6 +56,29 @@
         const b = new Float32Array(2).buffer;
         return { result: { buf: a }, transfer: [b] };
       },
+      // mesh 形状：channels 两层嵌套，12 个 buffer
+      replyNested: (payload) => {
+        const mk = () => ({ positions: new Float32Array(3).buffer, uvs: new Float32Array(2).buffer,
+                            packed: new Uint32Array(1).buffer, indices: new Uint32Array(3).buffer });
+        const ch = { opaque: mk(), cutout: mk(), transparent: mk() };
+        const transfer = [];
+        for (const name of ['opaque', 'cutout', 'transparent']) {
+          for (const k of ['positions', 'uvs', 'packed', 'indices']) transfer.push(ch[name][k]);
+        }
+        return { result: { channels: ch, count: transfer.length }, transfer };
+      },
+      // 空通道形状（§3.3④）：三通道全空 → 12 个零长度 buffer
+      replyNestedEmpty: () => {
+        const mk = () => ({ positions: new Float32Array(0).buffer, uvs: new Float32Array(0).buffer,
+                            packed: new Uint32Array(0).buffer, indices: new Uint32Array(0).buffer,
+                            vertexCount: 0, indexCount: 0 });
+        const ch = { opaque: mk(), cutout: mk(), transparent: mk() };
+        const transfer = [];
+        for (const name of ['opaque', 'cutout', 'transparent']) {
+          for (const k of ['positions', 'uvs', 'packed', 'indices']) transfer.push(ch[name][k]);
+        }
+        return { result: { channels: ch }, transfer };
+      },
     }));
   `;
   const blobUrl = URL.createObjectURL(new Blob([workerCode], { type: 'text/javascript' }));
@@ -138,6 +161,22 @@
     // 判别力：transfer 未生效时两个都是 8（[8,8]）⇒ 红；生效后 [8,0] ⇒ 绿。
     check('mismatched result/transfer silent-degrade fingerprint',
       s11.lens.length === 2 && s11.lens[0] === 8 && s11.lens[1] === 0);
+
+    // 12. 嵌套 channels 的 transfer：12 个 buffer 全部移交
+    const r10 = await pool.call('replyNested', {}).promise;
+    check('nested transfer unwrapped', r10 && r10.channels !== undefined && r10.count === 12);
+    check('nested transfer intact',
+      r10.channels && r10.channels.opaque.positions.byteLength === 12
+      && r10.channels.cutout.uvs.byteLength === 8
+      && r10.channels.transparent.indices.byteLength === 12);
+    const s10 = await pool.call('readStash', {}).promise;
+    check('nested transfer worker-side detached', s10.lens.length === 12 && s10.lens.every((x) => x === 0));
+
+    // 13. 空通道（§3.3④）：12 个零长度 buffer 也必须正常回包
+    const r13 = await pool.call('replyNestedEmpty', {}).promise;
+    check('empty channels still reply',
+      r13 && r13.channels && r13.channels.opaque.positions.byteLength === 0
+      && r13.channels.transparent.indices.byteLength === 0);
 
     pool.dispose();
     window.__WORKER_POOL_RESULTS__ = results;
