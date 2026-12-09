@@ -101,7 +101,7 @@ export const ABOUT_PARAGRAPH = '我小学三年级，妈妈让我专心学习，
  * 键位的事实来源是 `player/player.js` 的输入绑定：
  *   WASD 移动 / 鼠标看与挖放 / 空格跳 / R 切武器 / Z 背包 / B 召 Boss / X、C、V 生成丧尸、士兵、苦力怕。
  * （2026-12-07 用户裁定：HUD 看板里的玩法文案已整块删除，本页是玩法说明的**唯一落位**。）
- * 玩法层的出处：`player/weapons/weapon-catalog.js`（六件武器与 Storm Lance / Cinder Fall）、
+ * 玩法层的出处：`player/weapons/weapon-catalog.js`（七件武器与 Storm Lance / Cinder Fall）、
  * `player/inventory.js` 的 `buildItemNames`（炮塔 / 矿车 / 巢穴等特殊物品都在背包里）、
  * `entities/bosses/boss-registry.js`（高台地带、大竞技场、废弃堡垒、围场四张图有 Boss）、
  * `player/castle-heal.js`（回城回血）。
@@ -110,8 +110,8 @@ export const ABOUT_PARAGRAPH = '我小学三年级，妈妈让我专心学习，
 export const ABOUT_HOWTO_TITLE = '玩法';
 export const ABOUT_HOWTO_LINES = Object.freeze([
   'WASD：移动 | Space：跳 | F：飞行开关(Space升高,Shift降低)',
-  '左键：挖方块 / 开枪 | 右键：放方块',
-  'Ctrl+左键：互动（点燃 TNT / 启动矿车，加 Shift 后退 / 开关烟花）',
+  '左键：徒手按住三下挖方块 / 持镐点一下挖 / 开枪 | 右键：放方块',
+  'Ctrl+左键：互动（点燃 TNT / 启动矿车，加 Shift 后退 / 开关烟花）—— 仅徒手',
   '矿车撞TNT引发爆炸，TNT爆炸点燃烟花',
   'R：换武器 | 持剑长按 2 秒放闪电、3 秒放燃烧岩石',
   'B：召唤 Boss | X/C/V：召唤丧尸/士兵/苦力怕',

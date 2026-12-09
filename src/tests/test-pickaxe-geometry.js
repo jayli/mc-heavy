@@ -101,6 +101,22 @@ test('pickaxe-geo: UV 全部落在 [0,1]（v 轴已翻）', async () => {
   }
 });
 
+test('pickaxe-geo: 第一个不透明像素的正面 UV 逐值钉住（v 轴必须翻）', async () => {
+  // ☠️ **上面那条「全部落在 [0,1]」对 v 轴颠倒无判别力**（负向验证实测：漏翻后仍全绿）——
+  // 翻转后 v 仍在 [0,1] 内，只是上下颠倒（贴图镜像）。本条钉**具体值**。
+  // 第一个不透明像素实测 = 图像 (6, 2) ⇒ 期望正面 UV：
+  //   u0 = 6/16 = 0.375 / u1 = 7/16 = 0.4375 / vBot = 1 − 3/16 = 0.8125 / vTop = 1 − 2/16 = 0.875
+  const src = await loadRgba();
+  const g = extrudeItemPixels(src);
+  // 第一个 quad = 第一个不透明像素的正面（实现按行优先遍历，首个 quad 就是它）
+  const uvs = g.uv.slice(0, 8);
+  assertEqual(uvs[0], 0.375, 'u0 = 6/16');
+  assertEqual(uvs[2], 0.4375, 'u1 = 7/16');
+  assertEqual(uvs[1], 0.8125, 'vBot = 1 − (y+1)/H（v 轴已翻）');
+  assertEqual(uvs[5], 0.875, 'vTop = 1 − y/H（v 轴已翻）');
+  // 漏翻 v 轴时 vBot 会是 3/16 = 0.1875、vTop = 2/16 = 0.125 ⇒ 上面两条会红
+});
+
 test('pickaxe-geo: 顶点属性长度自洽（position/normal/uv 三者同长，index 3 的倍数）', async () => {
   const g = extrudeItemPixels(await loadRgba());
   assertEqual(g.position.length, g.normal.length, 'position 与 normal 同长');
