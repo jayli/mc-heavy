@@ -97,6 +97,19 @@ export class WorkerPool {
 
 /**
  * worker 侧：注册 RPC handler。
+ *
+ * handler 可返回两种形状：
+ *  - **裸 `result`** —— 无 transfer 需求（向后兼容，`layout` / `atlas-meta` / `debug-flags` / `ai`）。
+ *  - **`{ result, transfer }`** —— 形态 A 显式声明：`result` 回传本体，`transfer` 列出要**零拷贝移交**
+ *    的 `ArrayBuffer`（可含假值，内部过滤）。
+ *
+ * ☠️ **`transfer` 列表是人工手写的，两类误写后果不同**：
+ *  - 同一个 buffer 写两次 ⇒ `postMessage` 抛 `DataCloneError`（**不得**静默去重，那会掩盖逻辑错误）；
+ *  - `result` 与 `transfer` 引用**不同** buffer ⇒ **不抛错**，该字段静默退化成结构化克隆。
+ *    （实测 2026-12-09：transfer 列表里的 buffer 不要求出现在消息中；不在消息中的那个被静默 detach。）
+ * ☠️ **漏写一个 buffer 的表现是「内容全对、只是不零拷贝」** ⇒ 主线程数值判据零判别力，
+ *    必须靠 worker 侧取证（设计稿 §6.1）。
+ *
  * @param {Record<string, (payload: *) => * | Promise<*>>} handlers
  */
 export function installRpcHandler(handlers) {
@@ -109,8 +122,17 @@ export function installRpcHandler(handlers) {
       return;
     }
     try {
-      const result = await handler(msg.payload);
-      self.postMessage({ __rpc: true, id: msg.id, ok: true, result });
+      const out = await handler(msg.payload);
+      // 形态 A：handler 显式声明 { result, transfer }；裸返回值视为「无 transfer」（向后兼容）。
+      // 判据 `'result' in out && 'transfer' in out` 是刻意的 —— 只认**两个键都在**的形状，
+      // 避免把「恰好有个叫 result 字段的普通回包」误判成套封（那会静默吞掉真实 result）。
+      // `filter(Boolean)` 是载荷性的 —— light handler 的 `light` 字段在异常分支为 null
+      // （world-worker.js:171），null 进 transfer 列表会让 postMessage 抛 TypeError
+      // （实测：`Failed to convert value to 'object'`，不是 DataCloneError）。
+      const hasEnvelope = out && typeof out === 'object' && 'result' in out && 'transfer' in out;
+      const result = hasEnvelope ? out.result : out;
+      const transfer = hasEnvelope ? (out.transfer || []).filter(Boolean) : [];
+      self.postMessage({ __rpc: true, id: msg.id, ok: true, result }, transfer);
     } catch (err) {
       self.postMessage({ __rpc: true, id: msg.id, ok: false, error: String(err && err.message || err) });
     }

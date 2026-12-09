@@ -7,12 +7,56 @@
 
   const workerCode = `
     import { installRpcHandler } from '${location.origin}/src/core/worker-pool.js';
-    installRpcHandler({
+    // 取证包装：递归收集 handler 返回值里**全部** ArrayBuffer（含 handler 漏掉的）挂到
+    // self.__stash，installRpcHandler 发完后用第二条 RPC 读 byteLength（设计稿 §6.1）。
+    // 生产代码零改动 —— 包装只在测试 worker 里。
+    const walk = (v, seen, out) => {
+      if (!v || typeof v !== 'object' || seen.has(v)) return out;
+      seen.add(v);
+      if (v instanceof ArrayBuffer) { out.push(v); return out; }
+      if (ArrayBuffer.isView(v)) { out.push(v.buffer); return out; }
+      for (const k of Object.keys(v)) walk(v[k], seen, out);
+      return out;
+    };
+    const withStash = (handlers) => {
+      const out = {};
+      for (const [name, fn] of Object.entries(handlers)) {
+        out[name] = async (payload) => {
+          const r = await fn(payload);
+          self.__stash = walk(r, new Set(), []);
+          return r;
+        };
+      }
+      out.readStash = () => ({ lens: (self.__stash || []).map((x) => x.byteLength) });
+      return out;
+    };
+    installRpcHandler(withStash({
       echo: (payload) => ({ got: payload }),
       slow: async (payload) => { await new Promise(r => setTimeout(r, payload.ms)); return { done: true }; },
       boom: () => { throw new Error('task-failed'); },
       sumTransfer: (payload) => ({ sum: payload.arr.reduce((a, b) => a + b, 0), detached: payload.arr.length === 0 }),
-    });
+      // 回包 transfer：返回 { result, transfer }，主线程拿到 result 本体、worker 侧 buffer 被 detach
+      replyTransfer: (payload) => {
+        const arr = new Float32Array(payload.n);
+        arr.fill(7);
+        return { result: { n: payload.n, buf: arr.buffer }, transfer: [arr.buffer] };
+      },
+      // 裸 result：向后兼容，4 个无 buffer 的真实 handler 走这条
+      replyPlain: (payload) => ({ got: payload }),
+      // transfer 列表含 null：light handler 的异常分支形态，不得抛错（实测抛 TypeError 非 DataCloneError）
+      replyNullTransfer: () => ({ result: { light: null }, transfer: [null] }),
+      // transfer 列表含重复 buffer：规范要求必须抛 DataCloneError（§5.2b）—— 响亮失败
+      replyDuplicate: () => {
+        const buf = new Float32Array(2).buffer;
+        return { result: { buf }, transfer: [buf, buf] };
+      },
+      // result 与 transfer 引用不同 buffer：不抛错，**静默退化成克隆**（§5.2c 实测）—— 必须取证
+      replyMismatch: () => {
+        const a = new Float32Array(2).buffer;
+        const b = new Float32Array(2).buffer;
+        return { result: { buf: a }, transfer: [b] };
+      },
+    }));
   `;
   const blobUrl = URL.createObjectURL(new Blob([workerCode], { type: 'text/javascript' }));
 
@@ -57,6 +101,43 @@
     // 6. cancel 后池子仍健康
     const r6 = await pool.call('echo', { i: 1 }).promise;
     check('pool healthy after cancel', r6.got.i === 1);
+
+    // 7. 回包 transfer：主线程拿到 result 本体（不是套封）+ worker 侧 buffer 已 detach
+    const r7 = await pool.call('replyTransfer', { n: 8 }).promise;
+    check('reply transfer unwrapped', r7 && r7.n === 8 && r7.buf instanceof ArrayBuffer);
+    check('reply transfer content', r7.buf && new Float32Array(r7.buf).every((v) => v === 7));
+    check('reply transfer main-side intact', r7.buf && r7.buf.byteLength === 32);
+    const s7 = await pool.call('readStash', {}).promise;
+    check('reply transfer worker-side detached', s7.lens.length === 1 && s7.lens[0] === 0);
+
+    // 8. 裸 result 向后兼容
+    const r8 = await pool.call('replyPlain', { v: 9 }).promise;
+    check('plain result still works', r8.got.v === 9);
+
+    // 9. transfer 列表含 null 不抛错（实测抛的是 TypeError，不是 DataCloneError）
+    let nullOk = false;
+    try {
+      const r9 = await pool.call('replyNullTransfer', {}).promise;
+      nullOk = r9.light === null;
+    } catch (e) { nullOk = false; }
+    check('null in transfer list tolerated', nullOk);
+
+    // 10. 重复 buffer 必须抛 DataCloneError（§5.2b，不得静默去重）—— 响亮失败
+    let dupThrew = false;
+    try { await pool.call('replyDuplicate', {}).promise; } catch (e) { dupThrew = /duplicate|DataClone/i.test(String(e && e.message)); }
+    check('duplicate buffer in transfer list throws', dupThrew);
+
+    // 11. result 与 transfer 不同源：**不抛错**（§5.2c 实测），必须靠 worker 侧取证
+    let mismatchRes = null;
+    try { mismatchRes = await pool.call('replyMismatch', {}).promise; } catch (e) { mismatchRes = null; }
+    check('mismatched result/transfer does not throw', mismatchRes !== null);
+    const s11 = await pool.call('readStash', {}).promise;
+    // 不同源的**静默退化指纹**（§5.2c）：walk 顺序 = [result.buf, transfer[0]]
+    //   result.buf  → 不在 transfer 列表里 ⇒ **不 detach**（仍 8B，改走结构化克隆）
+    //   transfer[0] → 不在消息里         ⇒ **静默 detach**（0B）
+    // 判别力：transfer 未生效时两个都是 8（[8,8]）⇒ 红；生效后 [8,0] ⇒ 绿。
+    check('mismatched result/transfer silent-degrade fingerprint',
+      s11.lens.length === 2 && s11.lens[0] === 8 && s11.lens[1] === 0);
 
     pool.dispose();
     window.__WORKER_POOL_RESULTS__ = results;
