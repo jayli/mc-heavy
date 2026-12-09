@@ -261,16 +261,96 @@ test('Pad DOM：dispose 摘掉节点并释放按住的键', () => {
 
 // --- Player 侧：鼠标与 Pad 共用的那一条左键语义 ---
 
-test('Player.primaryDown：徒手 ⇒ 真的挖掉命中的方块（与鼠标左键同一条路径）', () => {
+test('Player.primaryDown：手臂单击只挥不删（2026-12-09 用户裁定）', () => {
   const f = makeFixture();
   const { player, world, reg } = f;
-  // 前方 3 格立一块 stone，俯视瞄它
   world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
   const t = aimFrom(f, [0, -0.35, 1]);
   assertNotNull(t, '前提：射线须命中');
+  player.primaryDown({});
+  player.primaryUp();          // 单击：立刻松开
+  player._armDigUpdate(0.4);   // 推进超过一整轮，确认没有延迟删除
+  assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '单击不得删方块');
+  player.dispose();
+});
+
+test('Player.primaryDown：手臂按住三连挥 ⇒ 真的挖掉（与鼠标左键同一条路径）', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  aimFrom(f, [0, -0.35, 1]);
   assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '前提：那块 stone 还在');
   player.primaryDown({});
-  assertEqual(world.getBlockId(8, f.floorY, 11), 0, 'primaryDown 必须真的挖掉它');
+  for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);   // 0.5s > 0.3s
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '按住三连挥必须真的挖掉它');
+  player.dispose();
+});
+
+test('Player.primaryDown：手臂按住不连删（删完第一格后视线落到第二格，继续按住不得删它）', () => {
+  // ☠️ **实测标定**（AGENTS.md「断言前先在真实数据上跑一次」）：`aimFrom(f, [0,-0.35,1])`
+  // 的 fwd = (0, -0.3304, 0.9439)，命中 `blockPos = [8, -23, 11]`（dist 2.649）——
+  // **12 被 11 完全挡住**，所以「放 11+12 然后断言 12 仍在」是恒真的（与不连删无关）。
+  // 真正的判据：删掉 11 后**重算视线**（它落到 12），再继续按住一整轮也不得删 12。
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  world.setBlock(8, f.floorY, 12, reg.idOf('stone'));
+  aimFrom(f, [0, -0.35, 1]);
+  player.primaryDown({});
+  for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);   // 第一轮：删掉 11
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '前提：第一轮删掉了 11');
+  // 重算视线（模拟真实帧循环每帧重发 DDA）：现在应打到 12
+  const t2 = aimFrom(f, [0, -0.35, 1]);
+  assertEqual(t2.blockPos.join(','), `8,${f.floorY},12`, '前提：删掉 11 后视线落到 12');
+  for (let i = 0; i < 180; i++) player._armDigUpdate(1 / 60);  // 继续按住 3s
+  assertTrue(world.getBlockId(8, f.floorY, 12) !== 0, '按住不放不得删第二格（用户否决连删）');
+  player.dispose();
+});
+
+test('Player.primaryDown：ctrl+左键不走三连挥（用户裁定 ctrl 类立即生效）', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  aimFrom(f, [0, -0.35, 1]);
+  player.primaryDown({ ctrl: true });
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, 'ctrl+左键必须立即挖掉');
+  player.dispose();
+});
+
+test('Player.primaryDown：镐子单击即删（继承手臂同一条 digBlock 链路）', async () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  aimFrom(f, [0, -0.35, 1]);
+  await player.selectWeapon('pickaxe');
+  player.primaryDown({});
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '镐子单击必须立即删');
+  player.primaryUp();
+  player.dispose();
+});
+
+test('Player.primaryDown：镐子 ctrl+左键完全无反应（2026-12-09：ctrl 动作只保留在手臂上）', async () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  aimFrom(f, [0, -0.35, 1]);
+  await player.selectWeapon('pickaxe');
+  player.primaryDown({ ctrl: true });
+  assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '镐子 ctrl+左键不得删方块');
+  // 也不得走三连挥（不是「延后删」）
+  for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);
+  assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '不得延后删');
+  player.primaryUp();
+  player.dispose();
+});
+
+test('Player.currentTouchTypes：手臂三类 / 镐子七类（含三个 Boss）', async () => {
+  const f = makeFixture();
+  const { player } = f;
+  assertEqual([...player.currentTouchTypes()].join(','), 'zombie,creeper,soldier', '手臂只三类');
+  await player.selectWeapon('pickaxe');
+  assertEqual([...player.currentTouchTypes()].join(','),
+    'zombie,creeper,soldier,dragon,ignis,guardian', '镐子七类');
   player.dispose();
 });
 

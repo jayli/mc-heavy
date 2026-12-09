@@ -1503,7 +1503,7 @@ export class Game {
       // 徒手击打（2026-12-09）：同手法 —— 射线用注入的 EntityManager，执行回调交给装配层
       // （伤害/击退距离/方向的权威都在 `punchEntity` + `ARM_PUNCH`）。
       entities: this.entities,
-      onPunchEntity: (id) => this.punchEntity(id),
+      onPunchEntity: (id) => this.punchEntity(id, this.player.currentTouchTypes()),
       // M8：TNT 引爆路由。**透传返回值** —— player 的 `igniteTnt()` 据此告诉调用方是否
       // 真的引爆了（false = 去重命中）。左键挖块与枪击命中两条路径都经此函数落到
       // `explodeTnt()`（去重集合的单一权威在本类，见其注释）。
@@ -4002,16 +4002,19 @@ export class Game {
       result = this.ignises.damage(id, amount, nowMs);
       // v3.15：焰魔受击音（用户 2026-11-18）。**这里原来一行都没有** ⇒ 焰魔挨枪只有枪声、
       // 没有受击反馈（扣血/红闪/伤害数字全对，纯静默缺陷）。与守卫共用 BOSS_HIT_SOUND。
-      if (result && !result.dead) {
+      // 2026-12-09：`muteHitSound` 扩到 Boss 分支 —— 镐子打 Boss 时 `punchEntity` 会另播
+      // `touch.mp3`，不静音就是两声（与 soldier 那条同口径）。缺省 false ⇒ 枪/剑/TNT 逐位不变。
+      if (result && !result.dead && !muteHitSound) {
         this.audioManager?.play(BOSS_HIT_SOUND, SOUND_VOLUMES[BOSS_HIT_SOUND]);
       }
     } else if (entity.type === GUARDIAN_TYPE) {
       // 末影守卫：同形状契约。v3.15 起受击音与焰魔**统一**为 `BOSS_HIT_SOUND`
       //（原来是守卫专属的 `guardian_hurt`，用户 2026-11-18 裁定统一掉）。
       // 玩家被打仍走 `_damagePlayer` → ignis_hurt，两条路径不混。
+      // 2026-12-09：`muteHitSound` 同焰魔那条（镐子打守卫不叠两声）。
       if (!this.guardians) return null;
       result = this.guardians.damage(id, amount, nowMs);
-      if (result && !result.dead) {
+      if (result && !result.dead && !muteHitSound) {
         this.audioManager?.play(BOSS_HIT_SOUND, SOUND_VOLUMES[BOSS_HIT_SOUND]);
       }
     } else return null;
@@ -4172,13 +4175,17 @@ export class Game {
    * 水平重合（d ≤ 1e-6）⇒ 击退方向退化。此时**仍要扣血**（用户口径是「每击打一次都减 1」），
    * 只跳过击退 —— `knockbackEntity()` 自己对退化返回 false，伤害不受它影响。
    *
-   * @param {string} id @returns {boolean} false = 未知 id / 非 `ARM_HITTABLE_TYPES` 类型
+   * @param {string} id
+   * @param {readonly string[]} [hittableTypes] 允许受理的类型清单。**缺省 `ARM_HITTABLE_TYPES`**
+   *   ⇒ 既有调用点（单测/spec 直接调 `punchEntity(id)`）逐位不变。镐子传 `PICKAXE_HITTABLE_TYPES`。
+   * @returns {boolean} false = 未知 id / 非 `hittableTypes` 类型
    */
-  punchEntity(id) {
+  punchEntity(id, hittableTypes = ARM_HITTABLE_TYPES) {
     const entity = this.entities.get(id);
-    // ☠️ **必须再过一道 `ARM_HITTABLE_TYPES`**：装配层入口不能假定调用方（Player 射线）
-    //    已经过滤过 —— 未来任何新调用点直接传 id 就能打到 Boss / 小动物。
-    if (!entity || !ARM_HITTABLE_TYPES.includes(entity.type)) return false;
+    // ☠️ **必须再过一道类型门**：装配层入口不能假定调用方（Player 射线）已经过滤过。
+    //    未来任何新调用点直接传 id 就能打到 Boss / 小动物 —— 而手臂**刻意**打不到 Boss，
+    //    镐子能（用户 2026-12-09 第二轮裁定），故这道门必须**按调用方传的表**判。
+    if (!entity || !hittableTypes.includes(entity.type)) return false;
     const now = performance.now();
     // ☠️ **`muteHitSound: true` 是必需的**（2026-12-09 用户：「都换成 touch.mp3」）：
     // soldier 分支自带 `carbine_impact_wet`（用户 2026-11-24 定的），不静音就是两声。

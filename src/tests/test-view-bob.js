@@ -448,6 +448,10 @@ test('view-arm: 徒手可见；持枪时隐藏；dispose 无残留', () => {
   assertTrue(arm.mesh.visible, '徒手须显示手臂');
   arm.setWeapon('pistol');
   assertFalse(arm.mesh.visible, '持枪须隐藏手臂');
+  // 镐子（2026-12-09 用户裁定「拿镐子时只显镐子」）：ViewArm 的 isArm 判据是 `id === 'arm'`
+  // ⇒ 镐子档必须自动隐藏手臂。☠️ 若这里红，说明 ViewArm 多了「工具也显手臂」的分支。
+  arm.setWeapon('pickaxe');
+  assertFalse(arm.mesh.visible, '拿镐子须隐藏手臂（用户裁定只显镐子）');
   arm.dispose();
   assertEqual(camera.children.length, 0, 'dispose 后相机不得残留节点');
 });

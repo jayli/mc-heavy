@@ -17,12 +17,14 @@ import { attachmentMeta, SUPPORT_RULES } from '../voxel/block-support.js';
 import { PLAYER_MAX_HEALTH } from './health.js';
 import { WeaponController } from './weapons/weapon-controller.js';
 import { WEAPON_IDS, WEAPONS } from './weapons/weapon-catalog.js';
+// 手臂三连挥状态机（2026-12-09 用户裁定：删方块须按住连挥三次）。three-free，零 IO。
+import { createArmDig, armDigStart, armDigAdvance, armDigReset } from './weapons/arm-dig.js';
 import { NEST_ALIAS_BLOCK } from '../entities/zombie-nests/nest-config.js';
 import { TURRET_ALIAS_BLOCK, defaultTurretRotation } from '../entities/turrets/turret-config.js';
 import { MINECART_ITEM, MINECART_TYPE, MINECART, isTrackBlock } from '../entities/minecarts/minecart-config.js';
 import { PASSIVE_TYPE, PASSIVE } from '../entities/passive/passive-config.js';
 // 徒手击打（2026-12-09 用户：手臂打丧尸/苦力怕/soldier）。纯常量模块，不是 service。
-import { ARM_HITTABLE_TYPES, ARM_PUNCH } from '../entities/entity-types.js';
+import { ARM_HITTABLE_TYPES, ARM_PUNCH, PICKAXE_HITTABLE_TYPES } from '../entities/entity-types.js';
 import { footstepSurfaceOf, FOOTSTEP_LOOPS, otherFootstepId } from './footstep-surface.js';
 // Pad 触屏操控层（2026-12-04）：视角增量与鼠标同源灵敏度。
 // 它是 three-free / DOM-free 的纯数据模块，不会把 UI 依赖传染进 player。
@@ -286,6 +288,20 @@ export class Player {
      */
     this.viewArm = weaponRuntime?.viewArm ?? null;
     /**
+     * 镐子视图模型（2026-12-09，Game 注入；缺省 null ⇒ fixture 只玩法不出视觉）。
+     * 与 `viewArm` / `viewWeapon` / `carbineView` **四者互斥**：同一时刻只显其一。
+     * @type {import('../render/pickaxe-view.js').PickaxeView | null}
+     */
+    this.pickaxeView = weaponRuntime?.pickaxeView ?? null;
+    /**
+     * 手臂三连挥状态机（2026-12-09 用户裁定：删除方块须按住连挥三次）。
+     * ⚠️ **玩法状态放在 Player 而不是 ViewArm**：`ViewArm` 在 fixture 里常为 null，
+     * 放渲染层的形态是「无视图模型时三连挥静默失效」。
+     */
+    this._armDig = createArmDig();
+    /** `primaryDown` 传入的修饰键快照 —— 第 3 次挥完那一帧用（不得重新读事件） */
+    this._armDigMods = {};
+    /**
      * 跑动视角晃动（纯逻辑，无 three —— 见 view-bob.js 文件头）。
      * 自己构造而非注入：它不依赖任何渲染资源，且 fixture 也需要它（物理一旦走动就晃）。
      */
@@ -377,7 +393,15 @@ export class Player {
       // 否则模态期间新按的键仍会写入 keys（主循环虽跳过 player.update，
       // 但 keys 残留会在关闭后粘滞）并改选中格。M4 在此挂 KeyR 切武器，
       // 无守卫则面板开着按 R 会切武器并播 gun_load 音效。
-      if (this._isModal()) { this.keys.clear(); return; }
+      if (this._isModal()) {
+        this.keys.clear();
+        // ☠️☠️ **模态期间必须清三连挥**（2026-12-09 第二轮补充）：
+        // 面板打开时主循环跳过 `player.update` ⇒ `_armDigUpdate` 不跑 ⇒ `holding` 冻在 true；
+        // 且 `primaryUp` 的 `mouseup` 被 pointer-lock / 模态守卫拦 ⇒ **松开没清零**。
+        // 形态：关背包后手臂仍 holding，再按一下只补 1 次就删。
+        armDigReset(this._armDig);
+        return;
+      }
       // 方向键也参与移动（v1.80）→ 需吞掉默认行为（滚动页面 / 触发聚焦元素）。
       // 只对方向键 preventDefault，不影响 F5 / F12 等浏览器快捷键。
       if (ARROW_CODES.has(e.code)) e.preventDefault();
@@ -568,6 +592,9 @@ export class Player {
     this.target = r.hit ? r : null;
     // 武器专用射线（2026-11-25）：只在「三把枪 + 破坏开关关」时多发一条，判据放行装饰性非实心方块。
     this.weaponTarget = this._castWeaponTarget([cp.x, cp.y, cp.z], [dir.x, dir.y, dir.z]);
+    // 手臂三连挥推进（2026-12-09）。⚠️ **位置**：必须在 `this.target` 算好之后（`digBlock`
+    // 内部读它）且在 `viewArm.update` 之前。
+    this._armDigUpdate(dt);
     if (this.target) {
       this._highlight.visible = true;
       this._highlight.position.set(r.blockPos[0] + 0.5, r.blockPos[1] + 0.5, r.blockPos[2] + 0.5);
@@ -994,11 +1021,20 @@ export class Player {
      * 故 KV-9 **不走 viewWeapon.select**，而是让它 select(ARM) 把旧节点摸掉。
      */
     const isCarbine = !!WEAPONS[id]?.carbine;
-    if (isCarbine) {
+    const isTool = !!WEAPONS[id]?.tool;
+    if (isTool) {
+      // 镐子（2026-12-09）：**不走 viewWeapon.select** —— `WEAPON_ASSET_URLS` 无 pickaxe
+      // ⇒ 会抛 `no url`（同 KV-9 那条）。照 KV-9 手法让它 select(ARM) 把旧枪/剑节点摸掉。
       if (this.viewWeapon) await this.viewWeapon.select(WEAPON_IDS.ARM);
+      this.carbineView?.unmount();
+      this.pickaxeView?.setWeapon(id);
+    } else if (isCarbine) {
+      if (this.viewWeapon) await this.viewWeapon.select(WEAPON_IDS.ARM);
+      this.pickaxeView?.setWeapon(WEAPON_IDS.ARM);   // ☠️ 必须隐，否则镐子与枪重叠
       this.carbineView?.mount();
     } else {
       this.carbineView?.unmount();
+      this.pickaxeView?.setWeapon(WEAPON_IDS.ARM);   // ☠️ 同上
       if (this.viewWeapon) await this.viewWeapon.select(id);
     }
     /**
@@ -1008,6 +1044,8 @@ export class Player {
      * 而玩家已经拿着加特林了）。切枪即清是上游 `reset()` 的语义。
      */
     this.carbineFx?.clear();
+    // 切武器清三连挥（否则「按住挥 2 次 → 切枪 → 切回手臂」会残留进度 ⇒ 单击就删）
+    armDigReset(this._armDig);
     /**
      * v3.74 枪口特效也要清，而且**两个分支都走到这里**（本行在 if/else 之后）。
      * 只清「进入」分支的形态是：切走后旧火星还在飞、旧火光还亮着（已记教训）。
@@ -1018,8 +1056,10 @@ export class Player {
     if (this.viewArm) this.viewArm.setWeapon(id);
     // v2.65：近战剑不播 gun_load（那是枪的上膛音；剑的出场音就是挥砍时的 player_swing）
     // v3.30：KV-9 也不播 —— 它有自己的三段换弹音，叠一声 gun_load 会多一响。
+    // 2026-12-09：镐子（tool）也不播 —— 它的反馈是挥动 + `delete` 音，响上膛音是错的。
     const weapon = WEAPONS[id];
-    if (id !== WEAPON_IDS.ARM && !weapon?.melee && !weapon?.carbine && this.audioManager) {
+    if (id !== WEAPON_IDS.ARM && !weapon?.melee && !weapon?.carbine && !weapon?.tool
+      && this.audioManager) {
       this.audioManager.play('gun_load', 0.4);
     }
     return this.weaponController.debugState().selectedId;
@@ -1134,9 +1174,70 @@ export class Player {
    */
   primaryDown(mods = {}) {
     if (this.audioManager) void this.audioManager.unlock();
-    if (this.weaponController.debugState().selectedId === WEAPON_IDS.ARM) {
+    const id = this.weaponController.debugState().selectedId;
+    const isArm = id === WEAPON_IDS.ARM;
+    // 镐子（tool）：走**手臂同一条** digBlock 链路（继承放块/删块/拾矿车/引爆TNT/touch/碎片/音效）
+    const isTool = !!WEAPONS[id]?.tool;
+    if (isTool) {
+      // ☠️☠️ **ctrl+左键完全无反应**（用户 2026-12-09：ctrl 动作只保留在手臂上）。
+      // 早退必须在 digBlock 之前 —— digBlock 里的 ctrl 分支（矿车 activate / 烟花 toggle）
+      // 若被走到就是「迁移了 ctrl 动作」，正是用户否决的。
+      // ⚠️ TNT 引爆 / 拾矿车**不是** ctrl 动作 ⇒ 镐子照常继承（走下面的 digBlock）。
+      if (mods.ctrl) return;
       this.digBlock(mods);
+    } else if (isArm) {
+      // ☠️ ctrl+左键**不走三连挥**（用户裁定：TNT / 矿车 / 烟花保持单击立即生效）
+      if (!mods.ctrl) this._armDigBegin(mods);
+      else this.digBlock(mods);
     } else this.weaponController.pointerDown(this._buildAim());
+  }
+
+  /**
+   * 启动一轮三连挥（存 mods 快照；0.3s 后那一帧用它，不得重新读事件）。
+   *
+   * ☠️☠️ **必须先同步跑一遗 `_digInteract(mods)`**：矿车 / 摸动物 / 打实体 / TNT / 烟花
+   * 这五个分支全在 `digBlock()` 内部，而三连挥把「真删」推到 0.3s 之后 ——
+   * 不先跑它们的形态是「打丧尸也要按住三下」（用户 2026-12-09 明确裁定：
+   * **只有删方块要三次**，打/摸/ctrl 保持单击立即生效）。
+   * `_digInteract` 返回 true = 已处理（不得再启动三连挥）。
+   */
+  _armDigBegin(mods) {
+    // 手臂挥动（v1.50 口径：试图挖就挥手）—— 与 digBlock 开头那次同口径
+    if (this.viewArm) this.viewArm.swing();
+    if (this._digInteract(mods)) return;
+    this._armDigMods = mods;
+    armDigStart(this._armDig);
+  }
+
+  /**
+   * 每帧推进三连挥（`update` 调）。满三次 ⇒ 用**快照 mods** 调 digBlock。
+   *
+   * ⚠️ **驱动入口而非绕过路径**：单测直接调本方法（不调 `player.update(dt)`）——
+   * 后者会跑真实物理（玩家下坠/走动），`this.target` 每帧重算，视线可能离开目标格。
+   */
+  _armDigUpdate(dt) {
+    const s = this._armDig;
+    if (!s.holding) return;
+    const r = armDigAdvance(s, dt);
+    if (r.swingStarted) {
+      if (this.viewArm) this.viewArm.swing();
+      if (this.pickaxeView) this.pickaxeView.swing();
+    }
+    if (r.completed) {
+      // ☠️ 用**当前**的 `this.target`（不得缓存 blockPos）—— 0.3s 内准心可能已移开
+      this.digBlock(this._armDigMods);
+      this._armDigMods = {};
+    }
+  }
+
+  /**
+   * 当前武器能 touch 到哪些实体类型（2026-12-09 用户第二轮裁定）。
+   * 手臂 = `ARM_HITTABLE_TYPES`（三类）；镐子 = `PICKAXE_HITTABLE_TYPES`（六类，含三个 Boss）。
+   * @returns {readonly string[]}
+   */
+  currentTouchTypes() {
+    const id = this.weaponController?.debugState().selectedId;
+    return WEAPONS[id]?.tool ? PICKAXE_HITTABLE_TYPES : ARM_HITTABLE_TYPES;
   }
 
   /**
@@ -1144,6 +1245,8 @@ export class Player {
    * 与 `primaryDown` 成对，两条输入路径共用。
    */
   primaryUp() {
+    // 未满三次即松手 ⇒ 清零、零删除（用户裁定「单击只挥不删」）
+    armDigReset(this._armDig);
     this.weaponController.pointerUp(this._buildAim());
   }
 
@@ -1281,7 +1384,8 @@ export class Player {
    *
    * 与 `_raycastPassive()` **逐字同口径**（实体命中唯一入口 = `EntityManager.raycast`，
    * 红线 6；DDA 方块遮挡比较相等距离按方块优先），只有 predicate 与射程常量不同：
-   *   · predicate 读 `ARM_HITTABLE_TYPES`（丧尸/苦力怕/士兵，**不含** Boss 与小动物）；
+   *   · predicate 读 **`currentTouchTypes()`**（2026-12-09 起）—— 手臂 = 丧尸/苦力怕/士兵
+   *     （不含 Boss 与小动物），镐子 = 那三类 + 飞龙/焰魔/末影守卫；
    *   · 射程 = `ARM_PUNCH.range`（10 格，用户 2026-12-09 选「与小动物一致」）。
    *
    * ⚠️ **留尸/已自爆的实体打不到**：各 definition 的 `raycastAabb` 对 `dead`/`exploded`
@@ -1292,8 +1396,10 @@ export class Player {
     if (!this.entities) return null;
     const pos = this.camera.position;
     const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation);
+    // ☠️ **不得写死 `ARM_HITTABLE_TYPES`** —— 镐子能 touch 三个 Boss（用户第二轮裁定）。
+    const types = this.currentTouchTypes();
     const hit = this.entities.raycast([pos.x, pos.y, pos.z], [dir.x, dir.y, dir.z],
-      ARM_PUNCH.range, (entity) => ARM_HITTABLE_TYPES.includes(entity.type));
+      ARM_PUNCH.range, (entity) => types.includes(entity.type));
     if (!hit) return null;
     // 与矿车/小动物同一根因：沿途轨道薄片会把它判成「被挡住」。
     if (!(hit.dist < this._entityOcclusionDist([pos.x, pos.y, pos.z], [dir.x, dir.y, dir.z]))) return null;
@@ -1309,8 +1415,14 @@ export class Player {
   }
 
   /**
-   * 挖块（徒手左键）。`mods` 由 `onMouseDown` 传入修饰键快照 —— 矿车交互分流需要
+   * 挖块（徒手/镐子左键）。`mods` 由 `onMouseDown` 传入修饰键快照 —— 矿车交互分流需要
    * ctrl（激活）/ shift（后退）。缺省 `{}` → 不触发任何矿车分支（fixture / 测试 API 直接调）。
+   *
+   * ## 2026-12-09 拆成两半（手臂三连挥改造）
+   * `digBlock` = **挥动 + 交互前置判定 + 真删**。三连挥只包住「真删」那一半，
+   * 交互那半（矿车 / 摸动物 / 打实体 / 烟花 / TNT）必须**单击立即生效**
+   * （用户裁定 R4：「只有删方块要三次」）。
+   * ⚠️ **本函数的语义与早退顺序逐字未变** —— 19 处直调 `digBlock()` 的 spec / 单测零回归。
    * @param {{ctrl?: boolean, shift?: boolean}} [mods]
    */
   digBlock(mods = {}) {
@@ -1323,7 +1435,28 @@ export class Player {
     // 这不是纯视觉细节 —— 挖掘是**按住连续点**，无反馈会让玩家以为卡住了。
     // 代价：越肩挖空气也会挥手，但这正是原版行为。
     if (this.viewArm) this.viewArm.swing();
+    // 镐子也挥一次（拿镐子时手臂已隐藏 —— 用户裁定「只显镐子」）。
+    // ⚠️ **位置同手臂那条：必须在所有早退分支之前**（v1.49 教训）。
+    // ⚠️ **隐藏态调 `swing()` 无副作用**（不渲染），故两者都调、各自判可见性。
+    if (this.pickaxeView) this.pickaxeView.swing();
 
+    if (this._digInteract(mods)) return;
+    this._digRemove();
+  }
+
+  /**
+   * 交互前置判定（矿车 / 摸动物 / 打实体 / 烟花 / TNT）。
+   *
+   * ## 为什么单独抽出来（2026-12-09）
+   * 手臂三连挥把「真删」推到 0.3s 之后，而这五个分支**必须单击立即生效**
+   * （用户裁定 R4）⇒ 手臂按下时先同步跑一遗本函数，命中即 return（不启动三连挥）。
+   *
+   * ⚠️ **本函数里不得有任何删方块代码** —— `recordRemovedBlock` / `editor.setBlock` /
+   * `delete` 音 / `spawnDigBurst` 四行**只能**在 `_digRemove()` 里，否则手臂单击就删了。
+   * @param {{ctrl?: boolean, shift?: boolean}} [mods]
+   * @returns {boolean} true = 已处理（调用方不得再删方块）
+   */
+  _digInteract(mods = {}) {
     // 矿车交互优先（mc-lite：左键先判矿车再挖块）。ctrl+左键 = 激活；徒手左键 = 拾取。
     if (mods.ctrl || this.minecarts) {
       const hit = this._raycastMinecart();
@@ -1333,7 +1466,7 @@ export class Player {
         } else {
           this.minecarts.pickUp(hit.id);
         }
-        return;
+        return true;
       }
       // ⚠️ **ctrl+左键未命中矿车时不得 `return`** —— 要继续走下面的既有挖块逻辑（含 TNT 引爆分支）。
       // 理由：mc-heavy 的 TNT 引爆已在 `digBlock()` 内（M8 交付：徒手左键命中 tnt 即引爆），
@@ -1364,10 +1497,12 @@ export class Player {
       if (nearest) {
         if (nearest === pet) this.touchPassive(pet.id);
         else this.punchEntity(punch.id);
-        return;
+        return true;
       }
     }
-    if (!this.target) return;
+    // 烟花 / TNT 两个分支需要 `this.target`（读 blockPos）⇒ 无 target 时直接 false
+    // （等价于原 `digBlock` 里的 `if (!this.target) return;`）。
+    if (!this.target) return false;
     const [x, y, z] = this.target.blockPos;
     const id = this.world.getBlockId(x, y, z);
     // 烟花方块（2026-12-06 用户）：**ctrl+左键切换开关态**，普通左键仍是挖块。
@@ -1376,13 +1511,27 @@ export class Player {
     // 位置在矿车分支之后 —— 矿车优先（用户没改这个优先级）。
     if (mods.ctrl && this._onToggleFirework && isFireworkBlock(id, this.registry)) {
       this._onToggleFirework(x, y, z);
-      return;
+      return true;
     }
     // M8：命中 tnt → 引爆而非挖块。⚠️ **这是新增偏离**：mc-lite **没有**「普通左键挖块命中
     // tnt 即引爆」这条入口（它只有 ctrl+左键 `PlayerInteraction.js:172` 与枪击 `:1048`）。
     // 本仓库把徒手挖块也接成引爆，是因为 mc-heavy 的左键挖块是 `digBlock()`（无 ctrl 修饰键
     // 路径）—— 记进 M8 验收报告偏离表。
-    if (id === this.registry.idOf('tnt')) { this.igniteTnt(x, y, z); return; }
+    if (id === this.registry.idOf('tnt')) { this.igniteTnt(x, y, z); return true; }
+    // 未命中任何交互对象 ⇒ 交给 `_digRemove()` 真删一格
+    return false;
+  }
+
+  /**
+   * 真删一格（交互前置判定未命中时调）。
+   *
+   * ⚠️ **`recordRemovedBlock` / `editor.setBlock` / `delete` 音 / `spawnDigBurst` 四行
+   * 只能在这里** —— 留在 `_digInteract` 里会让手臂单击就删（违反用户裁定 R3）。
+   */
+  _digRemove() {
+    if (!this.target) return;
+    const [x, y, z] = this.target.blockPos;
+    const id = this.world.getBlockId(x, y, z);
     // M8：不可破坏门控改读 registry 单一权威（此前只硬拦 bedrock 字面量）。徒手拦截保留 ——
     // editor 的 bedrock 门控只覆盖 bedrock，故两处都要拦。M9 追加 playground 两项后，
     // 这一行自动覆盖它们（无需改代码 —— 单一权威的收益）。
@@ -1654,6 +1803,8 @@ export class Player {
     this.lastRemovedBlock = null;
     // 手臂挥动（mc-lite `PlayerInteraction.js:143` 同语义：放置成功才 `swing()`）
     if (this.viewArm) this.viewArm.swing();
+    // 镐子也挥一次（拿镐子时手臂已隐藏 —— 用户裁定「只显镐子」）
+    if (this.pickaxeView) this.pickaxeView.swing();
     // v2.51：放置音效（用户 2026-11-04：「放置方块… put.mp3」）。
     // ⚠️ **音量 0.6 是本仓裁定值**（mc-lite `PlayerInteraction.js:315/768` 是 0.3）——
     // v2.53 用户 2026-11-05 要求放大，与挖块同档，理由见 `digBlock` 处的注释。
@@ -1688,6 +1839,8 @@ export class Player {
   _placeSpecialSwing(id, origin) {
     const ok = this._placeSpecial(id, origin);
     if (ok && this.viewArm) this.viewArm.swing();
+    // 镐子同理（拿镐子放巢穴/炮塔/矿车时否则不挥 —— 静默）
+    if (ok && this.pickaxeView) this.pickaxeView.swing();
     return ok;
   }
 
@@ -1769,6 +1922,9 @@ export class Player {
     }
     if (this.viewWeapon) this.viewWeapon.dispose();
     if (this.viewArm) this.viewArm.dispose();
+    if (this.pickaxeView) this.pickaxeView.dispose();
+    // 三连挥清零（与模态门同一理由：dispose 后状态不得残留）
+    armDigReset(this._armDig);
     if (this.tracerRenderer) this.tracerRenderer.dispose();
   }
 

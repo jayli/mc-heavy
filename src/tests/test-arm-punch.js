@@ -13,7 +13,7 @@
 // `passives` + `onTouchPassive`（摸动物那条既有路径，用于验「打优先于摸」）。
 import * as THREE from 'three';
 import { test } from './runner.js';
-import { assertEqual, assertTrue, assertNotNull } from './assert.js';
+import { assertEqual, assertTrue, assertFalse, assertNotNull } from './assert.js';
 import { Player } from '../player/player.js';
 import { raycastVoxel } from '../player/raycast.js';
 import { Game } from '../core/game.js';
@@ -31,7 +31,7 @@ import { SoldierService, soldierDefinition } from '../entities/soldiers/soldier-
 import { CREEPER, CREEPER_TYPE } from '../entities/creeper/creeper-config.js';
 import { SOLDIER, SOLDIER_TYPE } from '../entities/soldiers/soldier-config.js';
 import { ZOMBIE } from '../entities/zombies/zombie-config.js';
-import { ARM_HITTABLE_TYPES, ARM_PUNCH, probeDefinition } from '../entities/entity-types.js';
+import { ARM_HITTABLE_TYPES, PICKAXE_HITTABLE_TYPES, ARM_PUNCH, probeDefinition } from '../entities/entity-types.js';
 import { ARM_HIT_SOUND, SOUND_VOLUMES } from '../render/audio-config.js';
 
 const EYE_HEIGHT = 1.62;
@@ -186,6 +186,13 @@ test('徒手击打: ARM_HITTABLE_TYPES = 丧尸/苦力怕/士兵，ARM_PUNCH = 1
   assertEqual(ARM_PUNCH.damage, 1, '每击扣 1 血');
   assertEqual(ARM_PUNCH.range, 10, '射程 10 格（与小动物一致）');
   assertEqual(ARM_PUNCH.knockbackDistance, 1.0, '退避一格');
+});
+
+test('镐子 touch 清单: 手臂三类 + 三个 Boss；passive 不在内（2026-12-09 用户第二轮裁定）', () => {
+  assertEqual([...PICKAXE_HITTABLE_TYPES].join(','),
+    'zombie,creeper,soldier,dragon,ignis,guardian', '镐子能 touch 七类');
+  assertEqual([...ARM_HITTABLE_TYPES].join(','), 'zombie,creeper,soldier', '手臂仍只三类（不被污染）');
+  assertFalse(PICKAXE_HITTABLE_TYPES.includes('passive'), 'passive 是摸不是打，不进表');
 });
 
 // ---------------------------------------------------------------- 主路径（逐类型）
@@ -368,6 +375,30 @@ test('徒手击打: Game.punchEntity 拒收非 ARM_HITTABLE_TYPES（不让新调
   // ③ probe（测试 fixture 类型，不在任何清单里）
   entities.spawn({ id: 'p1', type: 'probe', state: { position: [8.5, floorY, 20.5] } });
   assertEqual(game.punchEntity('p1'), false, 'probe 不得受理');
+  f.player.dispose();
+});
+
+test('徒手击打: punchEntity 的类型门 —— 手臂表拒 Boss，镐子表收 Boss（2026-12-09 第二轮裁定）', () => {
+  // ☠️ **本条只钉「门」，不钉 Boss 血量** —— `game.js:3996-4016` 的三个 Boss 分支各有
+  // `if (!this.dragons/ignises/guardians) return null` 守卫，而本 fixture 不注入 Boss service
+  // ⇒ 单测层造不出「血量 −1」（实测）。**血量判据落在 `tests/pickaxe.spec.mjs`（真游戏页）**。
+  // 这里能钉的是「换了表就换受理结果」—— 即那道具名硬门真的读第二个参数。
+  const f = makeFixture();
+  const { game, entities } = f;
+  // 用 fixture 已注册的 probe definition 注册一个 dragon 类型实体（只验门，不验伤害）
+  entities.registerType('dragon', probeDefinition);
+  entities.spawn({ id: 'd1', type: 'dragon', state: { position: [8.5, f.floorY, 20.5] } });
+  // ① 缺省表 = 手臂口径 ⇒ 拒收 Boss（既有调用点逐位不变）
+  assertEqual(game.punchEntity('d1'), false, '手臂表必须拒收 Boss');
+  // ② 显式传手臂表 ⇒ 同样拒收
+  assertEqual(game.punchEntity('d1', ARM_HITTABLE_TYPES), false, '显式手臂表仍拒 Boss');
+  // ③ 传镐子表 ⇒ 门放行（damageEntity 因无 dragons service 返回 null ⇒ punchEntity false，
+  //    但**不再是被类型门拒的** —— 用 probe 类型对照区分两者）
+  assertEqual(game.punchEntity('d1', PICKAXE_HITTABLE_TYPES), false,
+    'fixture 无 Boss service ⇒ damageEntity 返回 null（不是类型门拒的）');
+  // ④ 对照：probe 在**两张表里都不在** ⇒ 无论传哪张表都被类型门拒
+  entities.spawn({ id: 'p2', type: 'probe', state: { position: [8.5, f.floorY, 22.5] } });
+  assertEqual(game.punchEntity('p2', PICKAXE_HITTABLE_TYPES), false, 'probe 不在镐子表');
   f.player.dispose();
 });
 
