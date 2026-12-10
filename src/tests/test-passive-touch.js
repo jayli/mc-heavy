@@ -202,7 +202,7 @@ test('摸小动物: 动物在墙后 ⇒ 摸不到（挖掉的是墙）', () => {
   player.dispose();
 });
 
-test('摸小动物: ctrl+左键不被 touch 吞掉（TNT 引爆优先）', () => {
+test('摸小动物: ctrl 是死键 —— 按着 ctrl 点 ⇒ 既不摸也不引爆（2026-12-10 用户裁定）', () => {
   const f = makeFixture();
   const { player, svc, world, reg, floorY, ignited } = f;
   const id = svc.spawn([8.5, floorY, 13.5], { species: 'pig' });
@@ -216,9 +216,16 @@ test('摸小动物: ctrl+左键不被 touch 吞掉（TNT 引爆优先）', () =>
   assertEqual(player._raycastPassive()?.id ?? null, id, '前提：不带 ctrl 时本来摸得到');
   // 直接钉 target 到 TNT 格（DDA 命中的是它顶面/侧面，格坐标须是 TNT）
   player.target = { hit: true, blockPos: [8, floorY, 15], prevPos: [8, floorY + 1, 15], normal: [0, 1, 0], dist: 7 };
-  player.digBlock({ ctrl: true });
-  assertEqual(ignited.length, 1, 'ctrl+左键必须仍引爆 TNT');
+  // ① ctrl ⇒ 完全无反应（`primaryDown` 开头早退）
+  player.primaryDown({ ctrl: true });
+  player.primaryUp();
+  assertEqual(ignited.length, 0, 'ctrl+左键不得引爆 TNT（ctrl 是死键）');
   assertEqual(svc.get(id).state.flashedUntil, 0, 'ctrl 时不得摸动物');
+  // ② 无修饰键 ⇒ 实体优先于 TNT（既有优先级：矿车 > 实体 > 烟花 > TNT）
+  player.primaryDown({});
+  player.primaryUp();
+  assertTrue(svc.get(id).state.flashedUntil > 0, '无修饰键时必须摸到动物');
+  assertEqual(ignited.length, 0, '摸到动物时不得引爆身后的 TNT');
   player.dispose();
 });
 

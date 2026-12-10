@@ -17,7 +17,7 @@
 // 烟花方块是玩家放的（稀疏），且可能**极多**（玩家可以放几百个）。
 // 每帧扫全部已加载 column 的 32768 格是 O(列数 × 32768) —— 实测不可接受。
 // 故改为：**每 tick 扫「本系统登记过的格」**，而登记由三处写入驱动：
-//   ① Ctrl+左键切换（玩家点的那一格，立刻登记）；
+//   ① 徒手单击切换（玩家点的那一格，立刻登记；2026-12-10 起，原 ctrl+左键）；
 //   ② TNT 爆炸半径命中（`_applyExplosion` 里登记）；
 //   ③ column ready 时扫一遍该 column 的 edits（**只扫 edits，不扫整列** —— 玩家放的
 //      烟花方块必然是 edit，天然只在这个稀疏层里）。
@@ -119,7 +119,7 @@ export class FireworkSystem {
   unregister(x, y, z) { this._cells.delete(`${x},${y},${z}`); }
 
   /**
-   * 切换一格的开关态（Ctrl+左键）。**唯一写入口仍是 WorldEditor**（红线 1）。
+   * 切换一格的开关态（徒手单击；2026-12-10 起，原 ctrl+左键）。**唯一写入口仍是 WorldEditor**（红线 1）。
    * @returns {boolean|null} 新状态；该格不是烟花方块 → null（零写入）
    */
   toggle(x, y, z) {

@@ -145,7 +145,7 @@ test('Pad 面板：盒① 三列（TNT | 枪械 | Pad 操作）、六按钮、�
   }
 });
 
-test('Pad 开关：默认不显示 → 点开启后 13 个按钮可见 → 持久化 → reload 仍显示 → 点关闭隐藏', async ({ browser }) => {
+test('Pad 开关：默认不显示 → 点开启后 12 个按钮可见 → 持久化 → reload 仍显示 → 点关闭隐藏', async ({ browser }) => {
   test.setTimeout(240_000);
   const { ctx, page } = await touchContext(browser);
   try {
@@ -173,7 +173,7 @@ test('Pad 开关：默认不显示 → 点开启后 13 个按钮可见 → 持�
     expect(stored, '必须落 localStorage（否则重进游戏回到关闭）').toBe(true);
     await page.locator('#settings-close').click();
 
-    // 13 个按钮全部可见且文案非空
+    // 12 个按钮全部可见且文案非空（2026-12-10：Ctrl 键已删）
     const shown = await page.evaluate(() => {
       const root = document.getElementById('mc-pad');
       const bs = [...root.querySelectorAll('button')];
@@ -185,7 +185,7 @@ test('Pad 开关：默认不显示 → 点开启后 13 个按钮可见 → 持�
         z: getComputedStyle(root).zIndex,
       };
     });
-    expect(shown.n, '4 方向 + 1 跳 + 3 动作 + 5 功能键').toBe(13);
+    expect(shown.n, '4 方向 + 1 跳 + 3 动作 + 4 功能键').toBe(12);
     expect(shown.allVisible).toBe(true);
     expect(shown.allLabeled).toBe(true);
     expect(shown.z, 'z-index 58：高于红闪 56、低于 ⚙ 60').toBe('58');

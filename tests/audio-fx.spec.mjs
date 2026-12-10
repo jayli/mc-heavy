@@ -457,7 +457,7 @@ test('烟花：开启后发射响 firework-fire、燃爆响 firework-boom（真�
     const on = g.fireworks.toggle(bx, by, bz);
     return { bx, by, bz, on, fire: base['firework-fire'] ?? 0, boom: base['firework-boom'] ?? 0 };
   });
-  expect(placed.on, '前置：Ctrl+左键等价切换必须真的开启').toBe(true);
+  expect(placed.on, '前置：切换必须真的开启（`fireworks.toggle` 是开关态唯一写入口）').toBe(true);
 
   // ⚠️ **必须等真实帧循环**：直接调 `fireworks.update()` 会绕过装配层接线
   // （即「系统能播，但游戏里没人调它」的假绿）。

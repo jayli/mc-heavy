@@ -241,3 +241,24 @@ HEAD 侧 **107.75 / 110.44 / 109.95**（同样 1 绿 2 红）⇒ 分布完全重
 
 **未跑**：`npm test` 全套（不是全局基础设施，消费方已 grep 穷尽）；
 `bench --check`（不碰热路径，关态 `display:none` 零 draw call）。
+
+---
+
+## 8. 修订（2026-12-10 用户裁定：Ctrl 按钮删除）
+
+**用户诉求**：「把 ctrl + 单击的这个动作彻底转移到徒手单击的动作上……原本的 ctrl+单击的动作
+就可以废弃掉了」⇒ **ctrl 变成死键**，本层的 Ctrl 按钮随之删除。
+
+| 位置 | 改什么 |
+|---|---|
+| `PAD_KEYS` | 删 `ctrl` 项 ⇒ 只剩 `Z / X / C / V` 四个，**全部 `hold: false`**（不再有按住型功能键） |
+| `pad-controls.js` `_buildActions` | 「挖」不再透传修饰键：直接 `primaryDown({})`（`primaryDown` 已在 `mods.ctrl` 时早退） |
+| `PAD_GEOM.keys` 竖排 | 总高自动变 **4 格 + 3 缝 = 264**（由 `padKeysColumnHeight()` 派生，无硬编码） |
+| 判据 | `test-pad-controls-config.js` 键表 ≡ Z/X/C/V **且不得含 `ControlLeft`**；`test-pad-controls.js` 12 个按钮 + `btn('ctrl') === null`；`tests/pad-controls.spec.mjs` 12 个按钮 |
+
+☠️ **删按钮而不是留着**：留着一个什么都不做的按钮是**静默失效**（玩家按了以为坏了），
+而 `PAD_KEYS` 里留着 `ControlLeft` 还会让「挖」继续透传 `ctrl` 修饰键
+（虽然 `primaryDown` 已早退，但那是不靠调用方自觉的隐式依赖）。
+
+**实测**：面板 12 个按钮全部可见且文案非空、跳 132 > 次大 74、最小 60 ≥ 44、
+与五个既有 HUD 零重叠、⚙ 仍是最上层（`tests/pad-controls.spec.mjs` 全绿）。

@@ -482,7 +482,7 @@ test('徒手击打: 未注入 entities（fixture）⇒ digBlock 行为与改动�
   player.dispose();
 });
 
-test('徒手击打: ctrl+左键不被击打吞掉（TNT 引爆优先）', () => {
+test('徒手击打: ctrl 是死键 —— 按着 ctrl 点 ⇒ 既不打也不引爆（2026-12-10 用户裁定）', () => {
   const f = makeFixture();
   const { player, world, reg, floorY, ignited } = f;
   const id = f.zombies.spawn([8.5, floorY, 13.5]);
@@ -494,9 +494,16 @@ test('徒手击打: ctrl+左键不被击打吞掉（TNT 引爆优先）', () => 
   assertEqual(player._raycastArmPunch()?.id ?? null, id, '前提：不带 ctrl 时本来打得到');
   player.target = { hit: true, blockPos: [8, floorY, 15], prevPos: [8, floorY + 1, 15], normal: [0, 1, 0], dist: 7 };
   const hp0 = f.entities.get(id).state.health;
-  player.digBlock({ ctrl: true });
-  assertEqual(ignited.length, 1, 'ctrl+左键必须仍引爆 TNT');
+  // ① ctrl ⇒ 完全无反应（`primaryDown` 开头早退）
+  player.primaryDown({ ctrl: true });
+  player.primaryUp();
+  assertEqual(ignited.length, 0, 'ctrl+左键不得引爆 TNT（ctrl 是死键）');
   assertEqual(f.entities.get(id).state.health, hp0, 'ctrl 时不得打敌人');
+  // ② 无修饰键 ⇒ 实体优先于 TNT（既有优先级：矿车 > 实体 > 烟花 > TNT）
+  player.primaryDown({});
+  player.primaryUp();
+  assertEqual(hp0 - f.entities.get(id).state.health, ARM_PUNCH.damage, '无修饰键时必须打到敌人');
+  assertEqual(ignited.length, 0, '打到敌人时不得引爆身后的 TNT');
   player.dispose();
 });
 

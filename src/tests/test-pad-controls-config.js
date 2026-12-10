@@ -29,16 +29,19 @@ async function readSource(rel) {
   return (await fetch(url)).text();
 }
 
-test('Pad 按键表：顺序与键码 ≡ 用户给的 Ctrl / Z / X / C / V', () => {
-  assertDeepEqual(PAD_KEYS.map((k) => k.label), ['Ctrl', 'Z', 'X', 'C', 'V'],
-    '顺序是用户 2026-12-04 指定的，不得重排');
+test('Pad 按键表：顺序与键码 ≡ 用户给的 Z / X / C / V（Ctrl 键已删）', () => {
+  // 2026-12-10 用户裁定：ctrl+单击整体迁到徒手单击 ⇒ ctrl 是死键，Pad 上的 Ctrl 按钮删除。
+  assertDeepEqual(PAD_KEYS.map((k) => k.label), ['Z', 'X', 'C', 'V'],
+    '顺序是用户 2026-12-04 指定的（Ctrl 已删，不得重排其余四个）');
   assertDeepEqual(PAD_KEYS.map((k) => k.code),
-    ['ControlLeft', 'KeyZ', 'KeyX', 'KeyC', 'KeyV'],
+    ['KeyZ', 'KeyX', 'KeyC', 'KeyV'],
     '键码必须与 player.js / inventory.js 真实绑定的 e.code 一致');
-  // Ctrl 是**修饰键**（按住才生效），其余四个是点一下的动作键。
-  // 混了会得到「点一下 Ctrl 就永久激活矿车模式」或「按住 Z 连开背包」。
-  assertEqual(PAD_KEYS[0].hold, true, 'Ctrl 必须是按住型');
-  for (const k of PAD_KEYS.slice(1)) {
+  // ☠️ **不得再有 ControlLeft**：留着它就是「按着 ctrl 点挖」仍透传修饰键，
+  // 而 `primaryDown` 已在 ctrl 时早退 ⇒ 那个按钮变成一个什么都不做的死按钮。
+  assertTrue(!PAD_KEYS.some((k) => k.code === 'ControlLeft'),
+    'Ctrl 按钮必须已删除（ctrl 已是死键）');
+  // 四个都是**一次性动作**（点按型）：做成按住会以键盘重复率连刷实体 / 连开背包。
+  for (const k of PAD_KEYS) {
     assertEqual(k.hold, false, `${k.label} 必须是点按型（一次性动作）`);
   }
 });
@@ -76,7 +79,7 @@ test('Pad 几何：派生尺寸与常量一致（不写第二份算式）', () =
     '十字外接边长 = 3 格 + 2 缝');
   assertEqual(padKeysColumnHeight(),
     PAD_GEOM.keys.size * PAD_KEYS.length + PAD_GEOM.gap * (PAD_KEYS.length - 1),
-    '功能键竖排总高 = 5 格 + 4 缝');
+    '功能键竖排总高 = 格数 + 缝（Ctrl 删除后自动变 4 格 + 3 缝）');
 });
 
 test('Pad 层级：58 嵌在红闪 56 与设置按钮 60 之间，且绝不 100+', () => {

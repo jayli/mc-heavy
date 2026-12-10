@@ -775,3 +775,55 @@ const CYCLE_ORDER = [ARM, PICKAXE, PISTOL, MAG7, MINIGUN, SWORD, CARBINE];
 - **单击（按住 30~230ms）恰好起 1 次挥动**；
 - **相邻两次挥动的起点间隔恒 = 周期**；
 - **`completed` 帧 `swingStarted === false`**（整轮恰好 3 次，不得出现第 4 次）。
+
+## 9. 修订（2026-12-10 用户裁定：ctrl+单击整体迁到徒手单击）
+
+### 9.1 诉求
+
+> 「我已经把徒手删除方块的动作从单击变为了按住不放删除方块，这样就把单击动作释放出来了，
+> 所以接下来我希望把 ctrl + 单击的这个动作彻底转移到徒手单击的动作上……原本的 ctrl+单击的
+> 动作就可以废弃掉了，从整体上降低游戏操作难度。」
+
+### 9.2 四条裁定（`ask_user_question`）
+
+| # | 岔路 | 裁定 |
+|---|---|---|
+| ① | 矿车拾取放哪（单击原先是拾取） | **按住三连挥拾取**，单击 = 激活 |
+| ② | 烟花方块还能不能按住拆 | **仍可按住拆除**，单击 = 切换开关 |
+| ③ | 镐子要不要也触发这些互动 | **仅徒手**（镐子单击仍删方块 / 拾取矿车 / 引爆 TNT） |
+| ④ | 按着 ctrl 点、Pad 的 Ctrl 按钮 | **ctrl 完全无反应**；Pad 的 Ctrl 按钮删除 |
+
+### 9.3 迁移后语义表
+
+| 对象 | 单击（松手且未满三挥） | 按住满三挥 | 镐子单击 |
+|---|---|---|---|
+| 矿车 | **激活**（Shift = 后退） | **拾取** | 拾取 |
+| 烟花方块 | **切换开关** | **拆除** | 挖掉 |
+| TNT | **引爆**（按下即生效，不延迟） | — | 引爆 |
+| 摸动物 / 打实体 | 摸 / 打（按下即生效，不延迟） | — | 摸 / 打（镐子表含 Boss） |
+| 普通方块 | 只挥不删 | 删一格 | 删一格 |
+| ctrl+左键 | **完全无反应** | — | 完全无反应 |
+
+### 9.4 实现要点
+
+| 位置 | 改什么 |
+|---|---|
+| `player.js` `_armTap` | 新增字段：按下时命中的**延迟判定**对象快照（`{kind:'minecart',id}` / `{kind:'firework',cell}`） |
+| `player.js` `_armDigBegin` | 扫描一次 → 延迟判定类只起挥并记快照；按下即生效类（摸/打/TNT）补挥一次就 return；否则普通挖块 |
+| `player.js` `primaryUp` | **松手那一帧**触发 `_armTapInteract`（互动）；`completed` 帧已把 `_armTap` 清成 null ⇒ 不重复 |
+| `player.js` `_armDigUpdate` | `completed` 帧：有快照 ⇒ `_armHoldInteract`（拾取 / 拆除）；否则照旧 `digBlock(mods, {swing:false})` |
+| `player.js` `_scanInteractTarget` | **优先级链唯一权威**（矿车 > 实体 > 烟花 > TNT），两条路径共用 |
+| `player.js` `primaryDown` | `mods.ctrl` ⇒ **先 `_armDigReset()` 再早退**；镐子/持枪分支也先清零（防 `_armTap` 跨档残留） |
+| `player.js` `_digRemove(cell)` | 新增可选显式格（拆烟花按快照删，**先复核那一格仍是烟花**） |
+| `pad-controls-config.js` | 删 Ctrl 键 ⇒ `PAD_KEYS` 四个全点按型（右上角 5 键 → 4 键） |
+| `pad-controls.js` | 「挖」不再透传修饰键 |
+| `settings-panel.js` | 玩法文案改「徒手单击：互动」 |
+
+### 9.5 判据
+
+- `tests/minecarts.spec.mjs`：徒手单击激活（且**按下那一刻不激活**）/ 按住三挥拾取 / ctrl 死键 / 单击不误挖沿途轨道
+- `tests/pickaxe.spec.mjs`：判据 9/10（ctrl 死键）/ 10b（镐子单击烟花 = 挖掉）/ 10c（徒手单击切换、按住拆除）
+- `src/tests/test-pad-controls.js`：徒手单击矿车激活 + Shift 后退 / 按住拾取 / 烟花单击切换 + 按住拆除 / 清零后松手零互动
+- `src/tests/test-pad-controls-config.js`：`PAD_KEYS` ≡ Z/X/C/V 且无 `ControlLeft`
+- `tests/pad-controls.spec.mjs`：12 个按钮
+

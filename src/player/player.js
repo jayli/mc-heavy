@@ -5,7 +5,7 @@ import { scanPlaceCells } from './place-ray.js';
 import { findAttachmentCell } from './attach-ray.js';
 import { findRailCell } from './rail-ray.js';
 import { RAIL_DROP_ITEM } from '../voxel/rail-shape.js';
-// 烟花方块（2026-12-06）：ctrl+左键切换开关态的判据。
+// 烟花方块（2026-12-06）：徒手单击切换开关态的判据（2026-12-10 起，原 ctrl+左键）。
 import { isFireworkBlock } from '../voxel/firework-state.js';
 import { PlayerPhysics } from './physics.js';
 import { StepLift } from './step-lift.js';
@@ -213,7 +213,7 @@ export class Player {
     this._onIgniteTnt = onIgniteTnt;
     /**
      * 烟花方块开关切换回调（2026-12-06）：Game 注入 `(x,y,z) => this.fireworks.toggle(x,y,z)`。
-     * 与 `onIgniteTnt` 同手法（Player 不反向依赖 core/）。缺省 null → ctrl+左键不切状态。
+     * 与 `onIgniteTnt` 同手法（Player 不反向依赖 core/）。缺省 null → 徒手单击不切状态。
      */
     this._onToggleFirework = onToggleFirework;
     /** 当前选中的受控创造模式物品名（null = 走常规背包槽）。见 CREATIVE_SPECIALS */
@@ -299,8 +299,19 @@ export class Player {
      * 放渲染层的形态是「无视图模型时三连挥静默失效」。
      */
     this._armDig = createArmDig();
-    /** `primaryDown` 传入的修饰键快照 —— 第 3 次挥完那一帧用（不得重新读事件） */
+    /** `primaryDown` 传入的修饰键快照 —— 第 3 次挥完那一帧 / 单击松手那一帧用（不得重新读事件） */
     this._armDigMods = {};
+    /**
+     * 徒手按下时命中「**延迟判定**」互动的快照（2026-12-10 用户裁定：ctrl+单击整体迁到徒手单击）。
+     *
+     * 形态：`{ kind: 'minecart', id }` 或 `{ kind: 'firework', cell: [x, y, z] }`；null = 本次按下
+     * 没有命中这类对象（普通挖块 / 按下即生效的交互）。
+     *
+     * ☠️ **为什么必须快照而不是松手时重扫**：松手那一刻准心可能已经移开（0.6s 的按住窗口里
+     * 玩家会转视角），重扫会把互动打到玩家没点过的东西上；而 `completed` 帧对**普通方块**仍读
+     * 当前 `this.target`（既有口径，未改）。
+     */
+    this._armTap = null;
     /**
      * 跑动视角晃动（纯逻辑，无 three —— 见 view-bob.js 文件头）。
      * 自己构造而非注入：它不依赖任何渲染资源，且 fixture 也需要它（物理一旦走动就晃）。
@@ -399,7 +410,9 @@ export class Player {
         // 面板打开时主循环跳过 `player.update` ⇒ `_armDigUpdate` 不跑 ⇒ `holding` 冻在 true；
         // 且 `primaryUp` 的 `mouseup` 被 pointer-lock / 模态守卫拦 ⇒ **松开没清零**。
         // 形态：关背包后手臂仍 holding，再按一下只补 1 次就删。
-        armDigReset(this._armDig);
+        // ☠️ **待定的单击互动也必须清**（2026-12-10）：与 holding 残留同一根因 ——
+        // 否则「按住 → 开面板 → 关面板 → 松手」会把互动打在早已移开的对象上。
+        this._armDigReset();
         return;
       }
       // 方向键也参与移动（v1.80）→ 需吞掉默认行为（滚动页面 / 触发聚焦元素）。
@@ -1052,7 +1065,8 @@ export class Player {
      */
     this.carbineFx?.clear();
     // 切武器清三连挥（否则「按住挥 2 次 → 切枪 → 切回手臂」会残留进度 ⇒ 单击就删）
-    armDigReset(this._armDig);
+    // ☠️ 同时清待定的单击互动（`_armTap`）：按下矿车后切到枪再切回来，松手不得激活那辆车。
+    this._armDigReset();
     /**
      * v3.74 枪口特效也要清，而且**两个分支都走到这里**（本行在 if/else 之后）。
      * 只清「进入」分支的形态是：切走后旧火星还在飞、旧火光还亮着（已记教训）。
@@ -1175,52 +1189,81 @@ export class Player {
    *（那道守卫不得移除）。Pad 侧直接调本方法 ⇒ **不绕守卫、也不写第二份挖/射逻辑**
    *（红线 1）。鼠标路径只是换了个调用点，判据与顺序逐字未动。
    *
-   * 徒手 ⇒ `digBlock(mods)`；持枪 ⇒ `weaponController.pointerDown(aim)`
+   * 徒手 ⇒ `_armDigBegin(mods)`（交互立即生效 / 互动延迟到松手 / 挖块按住三连挥）；
+   * 镐子 ⇒ `digBlock(mods)`；持枪 ⇒ `weaponController.pointerDown(aim)`
    *（手枪/加特林按住连射由 `triggerHeld` 驱动，MAG7 单发）。
-   * @param {{ctrl?: boolean, shift?: boolean}} [mods] 修饰键快照（矿车激活 / TNT 引爆）
+   *
+   * ## 2026-12-10：ctrl 彻底废弃（用户裁定）
+   * 原 ctrl+单击的两个动作（**激活矿车** / **开关烟花**）已迁到**徒手单击**，
+   * ctrl 变成死键：按着 ctrl 点左键**完全无反应**（不挥、不挖、不射、不互动）。
+   * @param {{ctrl?: boolean, shift?: boolean}} [mods] 修饰键快照（shift = 矿车后退）
    */
   primaryDown(mods = {}) {
     if (this.audioManager) void this.audioManager.unlock();
+    // ☠️☠️ **ctrl 必须在这里早退**（用户 2026-12-10 裁定「ctrl 完全无反应」）——
+    // 早退放在最前面，徒手 / 镐子 / 持枪三档**一视同仁**：既不启动三连挥，也不开枪。
+    // ⚠️ **早退前必须清掉上一次按下遗留的待定状态**：mouseup 被 pointer-lock / 模态守卫
+    // 拦掉时 `_armTap` 会停在非 null，而 ctrl 按下**不走 `_armDigBegin`**（那里才清它）
+    // ⇒ 随后那个 `primaryUp` 会把陈旧的互动打在早已移开的对象上。
+    if (mods.ctrl) { this._armDigReset(); return; }
     const id = this.weaponController.debugState().selectedId;
     const isArm = id === WEAPON_IDS.ARM;
     // 镐子（tool）：走**手臂同一条** digBlock 链路（继承放块/删块/拾矿车/引爆TNT/touch/碎片/音效）
+    // ⚠️ **镐子不继承徒手单击的互动**（用户裁定「仅徒手」）：单击矿车仍是**拾取**、单击烟花方块
+    //   仍是**挖掉**，都不会激活 / 切换。
     const isTool = !!WEAPONS[id]?.tool;
     if (isTool) {
-      // ☠️☠️ **ctrl+左键完全无反应**（用户 2026-12-09：ctrl 动作只保留在手臂上）。
-      // 早退必须在 digBlock 之前 —— digBlock 里的 ctrl 分支（矿车 activate / 烟花 toggle）
-      // 若被走到就是「迁移了 ctrl 动作」，正是用户否决的。
-      // ⚠️ TNT 引爆 / 拾矿车**不是** ctrl 动作 ⇒ 镐子照常继承（走下面的 digBlock）。
-      if (mods.ctrl) return;
+      // ☠️ **防御性清零**：`_armTap` 只应由徒手档写，但 mouseup 被 pointer-lock 守卫拦掉时
+      // 它会停在非 null；镐子/枪档的 `primaryUp` 仍会读它 ⇒ 不得让陈旧互动跨档触发。
+      this._armDigReset();
       this.digBlock(mods);
     } else if (isArm) {
-      // ☠️ ctrl+左键**不走三连挥**（用户裁定：TNT / 矿车 / 烟花保持单击立即生效）
-      if (!mods.ctrl) this._armDigBegin(mods);
-      else this.digBlock(mods);
-    } else this.weaponController.pointerDown(this._buildAim());
+      this._armDigBegin(mods);
+    } else {
+      this._armDigReset();
+      this.weaponController.pointerDown(this._buildAim());
+    }
   }
 
   /**
-   * 启动一轮三连挥（存 mods 快照；第 3 挥挥完那一帧用它，不得重新读事件）。
+   * 徒手按下：分三类分流（2026-12-10 起）。
    *
-   * ☠️☠️ **必须先同步跑一遗 `_digInteract(mods)`**：矿车 / 摸动物 / 打实体 / TNT / 烟花
-   * 这五个分支全在 `digBlock()` 内部，而三连挥把「真删」推到 0.6s 之后 ——
-   * 不先跑它们的形态是「打丧尸也要按住三下」（用户 2026-12-09 明确裁定：
-   * **只有删方块要三次**，打/摸/ctrl 保持单击立即生效）。
-   * `_digInteract` 返回 true = 已处理（不得再启动三连挥）。
+   * ① **按下即生效**（用户 2026-12-09 裁定 R4，保持不变）：摸小动物 / 打实体 / **引爆 TNT**
+   *    —— 命中即补挥一次并 return，不启动三连挥。
+   * ② **延迟判定**（本次迁移的原 ctrl 动作）：**矿车** / **烟花方块**
+   *    —— 按下先起挥并记 `_armTap` 快照；**松手且未满三挥 = 单击 = 互动**
+   *    （激活矿车，Shift 后退 / 切换烟花开关）；**按满三挥 = 拾取矿车 / 拆除烟花方块**。
+   * ③ 都没命中 ⇒ 普通挖块（按住三连挥才真删，单击只挥不删）。
    *
-   * ## 2026-12-10 节奏修订（用户实玩：「单击左键就挥一次」）
-   * ☠️ **本方法不得自己调 `viewArm.swing()`**：修订前这里同步挥一次，而状态机的
-   * `first` 分支在下一帧**又**返回 `swingStarted` ⇒ **一次点击至少挥两次**（实测 40ms 单击挥 2 次）。
-   * 现在**起挥只有状态机一个来源**：
-   *   · 命中交互（打/摸/矿车/TNT/烟花）⇒ 这里补挥**一次**就 return（单击立即生效）；
-   *   · 未命中 ⇒ `armDigStart` + `_armDigUpdate(0)`（零步长推进，同步起第 1 挥，不白等一帧）。
+   * ☠️ **优先级保持既有顺序**：矿车 > 实体（摸/打）> 烟花 > TNT。
+   * ☠️ **本方法不得自己调 `viewArm.swing()`**（除「按下即生效」那三条补挥一次）：
+   * 起挥只有状态机一个来源 —— 2026-12-10 修订前的形态是「按下同步挥 + 状态机下一帧再挥」
+   * ⇒ 一次点击挥两次。
    */
   _armDigBegin(mods) {
-    if (this._digInteract(mods)) {
-      // 交互分支不走三连挥，但「试图挖就挥手」（v1.50 口径）仍要挥一次
+    this._armTap = null;
+    // 扫描一次（唯一权威的优先级链），按「命中哪一类」决定本次按下的形态。
+    const hit = this._scanInteractTarget();
+    // ① 延迟判定（原 ctrl 动作）：矿车 / 烟花方块
+    //    —— 按下先起挥并记快照；松手 = 互动，按满三挥 = 拾取 / 拆除。
+    //    ⚠️ **烟花必须要求回调已注入**：缺省时（fixture）若也延迟，单击会既不切也不挖。
+    if (hit && (hit.kind === 'minecart'
+      || (hit.kind === 'firework' && this._onToggleFirework))) {
+      // 快照直接存扫描结果（`hit` 已是 `{kind, id}` / `{kind, cell}` 形状，且是新对象）
+      this._armTap = hit;
+    } else if (hit && (hit.kind === 'pet' || hit.kind === 'punch')) {
+      // ② 实体交互（摸动物 / 打实体）：按下即生效，补挥一次（v1.50「试图挖就挥手」）
       if (this.viewArm) this.viewArm.swing();
+      if (hit.kind === 'pet') this.touchPassive(hit.id);
+      else this.punchEntity(hit.id);
+      return;
+    } else if (hit && hit.kind === 'tnt') {
+      // ③ TNT：按下即引爆（用户要的「徒手单击触发 TNT 爆炸」）
+      if (this.viewArm) this.viewArm.swing();
+      this.igniteTnt(hit.cell[0], hit.cell[1], hit.cell[2]);
       return;
     }
+    // ④ 都没命中（或烟花方块但回调缺省）⇒ 普通挖块：按住三连挥才真删
     this._armDigMods = mods;
     armDigStart(this._armDig);
     // ☠️ **零步长推进是接线的一部分**：漏掉它 = 按下后白等一个周期才起第 1 挥。
@@ -1246,8 +1289,12 @@ export class Player {
       if (this.pickaxeView) this.pickaxeView.swing();
     }
     if (r.completed) {
-      // ☠️ 用**当前**的 `this.target`（不得缓存 blockPos）—— 0.6s 内准心可能已移开
-      this.digBlock(this._armDigMods, { swing: false });
+      // 按满三挥：命中延迟判定的对象 ⇒ 走「按住」那一半（拾取矿车 / 拆除烟花方块）；
+      // 否则照旧走 `digBlock()`（它用**当前**的 `this.target` —— 0.6s 内准心可能已移开）。
+      const tap = this._armTap;
+      this._armTap = null;
+      if (tap) this._armHoldInteract(tap);
+      else this.digBlock(this._armDigMods, { swing: false });
       this._armDigMods = {};
     }
   }
@@ -1264,6 +1311,9 @@ export class Player {
   _armDigReset() {
     armDigReset(this._armDig);
     this._armDigMods = {};
+    // ☠️ **待定的单击互动也必须清**：否则「按住 → 开面板 → 关面板 → 松手」会把互动
+    // 打在早已移开的对象上（与 holding 残留同一根因）。
+    this._armTap = null;
   }
 
   /**
@@ -1282,8 +1332,52 @@ export class Player {
    */
   primaryUp() {
     // 未满三次即松手 ⇒ 清零、零删除（用户裁定「单击只挥不删」）
+    const tap = this._armTap;
+    const mods = this._armDigMods;
     armDigReset(this._armDig);
+    this._armDigMods = {};
+    this._armTap = null;
+    // ☠️ **单击互动在松手这一帧触发**（用户 2026-12-10 裁定：ctrl+单击迁到徒手单击）——
+    // 按满三挥的那一帧 `_armDigUpdate` 已把 `_armTap` 清成 null ⇒ 不会既互动又拾取。
+    if (tap) this._armTapInteract(tap, mods);
     this.weaponController.pointerUp(this._buildAim());
+  }
+
+  /**
+   * 徒手**单击**（松手且未满三挥）触发的互动 —— 原 ctrl+单击的两个动作。
+   * @param {{kind:'minecart', id:string}|{kind:'firework', cell:number[]}} tap 按下时的快照
+   * @param {{shift?: boolean}} [mods] 按下时的修饰键快照（shift = 矿车后退）
+   */
+  _armTapInteract(tap, mods = {}) {
+    if (tap.kind === 'minecart') {
+      // ☠️ **不判准心**：按快照的 id 激活（`activate` 内部自己判「无邻轨 → 拒绝」）。
+      this.minecarts?.activate(tap.id, !!mods.shift);
+      return;
+    }
+    if (tap.kind === 'firework') {
+      const [x, y, z] = tap.cell;
+      // 回调缺省（fixture 未注入）⇒ 无反应（与旧 ctrl 分支的 `&& this._onToggleFirework` 同口径）
+      if (this._onToggleFirework) this._onToggleFirework(x, y, z);
+    }
+  }
+
+  /**
+   * 徒手**按满三挥**时对延迟判定对象做的动作（与单击互动互斥）。
+   * @param {{kind:'minecart', id:string}|{kind:'firework', cell:number[]}} tap 按下时的快照
+   */
+  _armHoldInteract(tap) {
+    if (tap.kind === 'minecart') {
+      // 拾取（despawn + 清索引）—— 原来的「徒手单击拾取」迁到这里。
+      this.minecarts?.pickUp(tap.id);
+      return;
+    }
+    if (tap.kind === 'firework') {
+      const [x, y, z] = tap.cell;
+      // ☠️ **必须复核那一格仍是烟花方块**：按住期间它可能被换成别的方块，
+      // 照快照删会误删无关方块（静默失效）。
+      if (!isFireworkBlock(this.world.getBlockId(x, y, z), this.registry)) return;
+      this._digRemove([x, y, z]);
+    }
   }
 
   /**
@@ -1345,7 +1439,7 @@ export class Player {
    *   所以薄片虽不挡人/不挡子弹，却仍挡**交互射线**：
    *   实测 DDA 在车前 0.98 格就命中沿途轨道（1.706 vs 实体 2.683）
    *   ⇒ `!(hit.dist < target.dist)` 成立 ⇒ 永远判「车被方块挡住」
-   *   ⇒ Ctrl+左键不启动，且落回 digBlock 把沿途轨道挖了。
+   *   ⇒ 互动不启动，且落回 digBlock 把沿途轨道挖了。
    *
    * **修法（方案 B）**：只放宽**实体交互的遮挡比较**，主射线一律不动
    *   ⇒ 挖/放方块仍能正常命中轨道（落点不跑偏）。
@@ -1382,7 +1476,7 @@ export class Player {
     if (!hit) return null;
     // 方块遮挡：DDA 命中更近 → 矿车被挡住。
     // ⚠️ **遮挡距离忽略轨道薄片**（见 _entityOcclusionDist）：轨道与车同格，
-    //   用 this.target.dist 会把沿途轨道当成遮挡物 ⇒ Ctrl+左键永远点不到车。
+    //   用 this.target.dist 会把沿途轨道当成遮挡物 ⇒ 永远点不到车。
     if (!(hit.dist < this._entityOcclusionDist([pos.x, pos.y, pos.z], [dir.x, dir.y, dir.z]))) return null;
     return hit;
   }
@@ -1451,20 +1545,18 @@ export class Player {
   }
 
   /**
-   * 挖块（徒手/镐子左键）。`mods` 由 `onMouseDown` 传入修饰键快照 —— 矿车交互分流需要
-   * ctrl（激活）/ shift（后退）。缺省 `{}` → 不触发任何矿车分支（fixture / 测试 API 直接调）。
+   * 挖块（镐子左键 / 手臂三连挥 `completed` 帧 / 测试 API 直调）。
+   *
+   * ## 2026-12-10：ctrl 分支已整体废弃（用户裁定）
+   * 原 `mods.ctrl` 的两个动作（激活矿车 / 开关烟花）已迁到**徒手单击**
+   * （`_armDigBegin` + `primaryUp` 的 `_armTapInteract`）。本方法现在恒为**无修饰键**语义：
+   * 矿车 = **拾取**、烟花方块 = **挖掉**、TNT = 引爆。
+   * ☠️ **`primaryDown` 在 `mods.ctrl` 时已早退** ⇒ 真实输入路径永远进不到这里；
+   * 直调 `digBlock({ctrl:true})` 的旧 spec / 单测必须改成新口径（见那些文件）。
    *
    * ## 2026-12-09 拆成两半（手臂三连挥改造）
-   * `digBlock` = **挥动 + 交互前置判定 + 真删**。三连挥只包住「真删」那一半，
-   * 交互那半（矿车 / 摸动物 / 打实体 / 烟花 / TNT）必须**单击立即生效**
-   * （用户裁定 R4：「只有删方块要三次」）。
-   * ⚠️ **本函数的语义与早退顺序逐字未变** —— 19 处直调 `digBlock()` 的 spec / 单测零回归。
-   *
-   * ## 2026-12-10：`opts.swing`（可选，缺省 `true`）
-   * 手臂三连挥的 `completed` 帧传 `{ swing: false }` —— 第 3 挥的动画已由状态机起过，
-   * 这里再挥一次会让一整轮出现第 4 次挥动（修订前实测 5 次）。
-   * ⚠️ **缺省 `{}` 逐位不变** ⇒ 19 处直调零回归。
-   * @param {{ctrl?: boolean, shift?: boolean}} [mods]
+   * `digBlock` = **挥动 + 交互前置判定 + 真删**。
+   * @param {{ctrl?: boolean, shift?: boolean}} [mods] **已无消费方**（保留形参以免旧调用点报错）
    * @param {{swing?: boolean}} [opts] `swing: false` = 本次不触发挥动（调用方已挥过）
    */
   digBlock(mods = {}, opts = {}) {
@@ -1491,81 +1583,91 @@ export class Player {
   /**
    * 交互前置判定（矿车 / 摸动物 / 打实体 / 烟花 / TNT）。
    *
-   * ## 为什么单独抽出来（2026-12-09）
-   * 手臂三连挥把「真删」推到 0.6s 之后，而这五个分支**必须单击立即生效**
-   * （用户裁定 R4）⇒ 手臂按下时先同步跑一遗本函数，命中即 return（不启动三连挥）。
+   * ## 2026-12-10：ctrl 分支已整体废弃（用户裁定）
+   * 原 `mods.ctrl` 的两个动作（激活矿车 / 开关烟花）已迁到**徒手单击**
+   * （见 `_armDigBegin` / `primaryUp` 的 `_armTapInteract`）。本函数现在只剩
+   * **无修饰键**语义（镐子单击与直调 `digBlock()` 的 spec / 单测走的就是它）：
+   * 矿车 = **拾取**、烟花方块 = **不响应**（交 `_digRemove()` 挖掉）、TNT = 引爆。
    *
    * ⚠️ **本函数里不得有任何删方块代码** —— `recordRemovedBlock` / `editor.setBlock` /
    * `delete` 音 / `spawnDigBurst` 四行**只能**在 `_digRemove()` 里，否则手臂单击就删了。
-   * @param {{ctrl?: boolean, shift?: boolean}} [mods]
+   * @param {{ctrl?: boolean, shift?: boolean}} [mods] **已无消费方**（保留形参以免旧调用点报错）
    * @returns {boolean} true = 已处理（调用方不得再删方块）
    */
   _digInteract(mods = {}) {
-    // 矿车交互优先（mc-lite：左键先判矿车再挖块）。ctrl+左键 = 激活；徒手左键 = 拾取。
-    if (mods.ctrl || this.minecarts) {
-      const hit = this._raycastMinecart();
-      if (hit) {
-        if (mods.ctrl) {
-          this.minecarts.activate(hit.id, !!mods.shift);   // shift → 后退
-        } else {
-          this.minecarts.pickUp(hit.id);
-        }
-        return true;
-      }
-      // ⚠️ **ctrl+左键未命中矿车时不得 `return`** —— 要继续走下面的既有挖块逻辑（含 TNT 引爆分支）。
-      // 理由：mc-heavy 的 TNT 引爆已在 `digBlock()` 内（M8 交付：徒手左键命中 tnt 即引爆），
-      // 若 ctrl 分支提前 return 会让「ctrl+左键点 TNT」不再引爆 —— 而当前（未改前）ctrl+左键
-      // 本来就会引爆（mods 根本没被检查）→ 那是功能回退。
-      // mc-lite 同口径：`PlayerInteraction.js` 的 ctrl 分支先试矿车、**再试 TNT**、最后才 return。
-      // 本仓库把 TNT 交给既有 digBlock 逻辑即可（不在此重写 TNT 分支）。
-    }
-    /**
-     * 徒手左键的**实体交互分流**（2026-12-03 摸小动物 / 2026-12-09 徒手击打）：
-     *   · 命中 `PASSIVE_TYPE` ⇒ **摸**（推 1 格、不扣血、不逃跑）；
-     *   · 命中 `ARM_HITTABLE_TYPES`（丧尸/苦力怕/士兵）⇒ **打**（扣 1 血 + 退避一格）。
-     * 两者都**不挖它身后的方块**；未命中则继续走下面的 TNT 引爆 / 挖块逻辑。
-     *
-     * ☠️ **两条射线必须取最近者，不能写成「先摸后打」**：`EntityManager.raycast` 每次只返回
-     *    满足 predicate 的最近一个实体，而两个 predicate 的类型集合**互斥** ——
-     *    丧尸站在小动物前面时，只发动物射线会「只看到后面的动物」⇒ 玩家明明对着丧尸
-     *    却摸到了动物（丧尸永远打不到）。故各发一条、再按 `dist` 择优。
-     * ☠️ **相等距离时按摸优先**（与「相等距离按方块优先」同一保守取向：不动既有行为）。
-     * ☠️ **ctrl+左键不参与**：ctrl 是明确的「引爆 TNT / 激活矿车」修饰意图，
-     *    被实体交互吞掉就是功能回退（同上面矿车分支那条「ctrl 未命中不得 return」的理由）。
-     * ⚠️ **手臂路径的挥动不在本函数里** —— 2026-12-10 起 `_armDigBegin` 是先判交互、
-     *    命中才补挥一次（见那里的注释）；`digBlock()` 路径（镐子 / ctrl / API 直调）
-     *    的挥动仍在它自己开头。
-     */
-    if (!mods.ctrl) {
-      const pet = this.passives ? this._raycastPassive() : null;
-      const punch = this.entities ? this._raycastArmPunch() : null;
-      const nearest = pet && punch ? (pet.dist <= punch.dist ? pet : punch) : (pet ?? punch);
-      if (nearest) {
-        if (nearest === pet) this.touchPassive(pet.id);
-        else this.punchEntity(punch.id);
-        return true;
-      }
-    }
-    // 烟花 / TNT 两个分支需要 `this.target`（读 blockPos）⇒ 无 target 时直接 false
-    // （等价于原 `digBlock` 里的 `if (!this.target) return;`）。
-    if (!this.target) return false;
-    const [x, y, z] = this.target.blockPos;
-    const id = this.world.getBlockId(x, y, z);
-    // 烟花方块（2026-12-06 用户）：**ctrl+左键切换开关态**，普通左键仍是挖块。
-    // ☠️ **必须 `mods.ctrl` 才切**：不持 ctrl 时点烟花方块要照旧挖掉它（否则玩家无法拆除）。
-    // ☠️ **切换后必须 `return`**：不得接着走下面的挖块逻辑（否则刚切完就被挖掉）。
-    // 位置在矿车分支之后 —— 矿车优先（用户没改这个优先级）。
-    if (mods.ctrl && this._onToggleFirework && isFireworkBlock(id, this.registry)) {
-      this._onToggleFirework(x, y, z);
-      return true;
-    }
-    // M8：命中 tnt → 引爆而非挖块。⚠️ **这是新增偏离**：mc-lite **没有**「普通左键挖块命中
-    // tnt 即引爆」这条入口（它只有 ctrl+左键 `PlayerInteraction.js:172` 与枪击 `:1048`）。
-    // 本仓库把徒手挖块也接成引爆，是因为 mc-heavy 的左键挖块是 `digBlock()`（无 ctrl 修饰键
-    // 路径）—— 记进 M8 验收报告偏离表。
-    if (id === this.registry.idOf('tnt')) { this.igniteTnt(x, y, z); return true; }
-    // 未命中任何交互对象 ⇒ 交给 `_digRemove()` 真删一格
-    return false;
+    void mods;
+    const hit = this._scanInteractTarget();
+    if (!hit) return false;
+    // **无修饰键**语义（镐子单击 / API 直调）：
+    // 矿车 = **拾取**（激活只属于徒手单击）、烟花方块 = **不响应**（交 `_digRemove()` 挖掉）。
+    if (hit.kind === 'minecart') { this.minecarts.pickUp(hit.id); return true; }
+    if (hit.kind === 'pet') { this.touchPassive(hit.id); return true; }
+    if (hit.kind === 'punch') { this.punchEntity(hit.id); return true; }
+    if (hit.kind === 'tnt') { this.igniteTnt(hit.cell[0], hit.cell[1], hit.cell[2]); return true; }
+    return false;   // firework ⇒ 落到 `_digRemove()` 挖掉
+  }
+
+  /**
+   * 交互目标扫描 —— **优先级链的唯一权威**（红线 1）。
+   *
+   * 徒手按下（`_armDigBegin`）与 `digBlock()`（镐子 / API 直调）两条路径只共用本方法，
+   * **各自写一份链必然漂移**（2026-12-10 迁移时就差点写出两份）。
+   *
+   * 优先级（保持既有顺序，**不得调换**）：矿车 > 实体（摸/打）> 烟花方块 > TNT。
+   * ☠️ **两条实体射线必须取最近者**（`EntityManager.raycast` 每次只返回满足 predicate 的
+   * 最近一个实体，而两个 predicate 的类型集合互斥）⇒ 写成「先摸后打」会得到
+   * 「丧尸站在小动物前面时永远打不到」。**相等距离时按摸优先**（保守取向）。
+   * @returns {{kind:'minecart', id:string}|{kind:'pet', id:string}|{kind:'punch', id:string}
+   *          |{kind:'firework', cell:number[]}|{kind:'tnt', cell:number[]}|null}
+   */
+  _scanInteractTarget() {
+    const cart = this._raycastMinecart();
+    if (cart) return { kind: 'minecart', id: cart.id };
+    const ent = this._pickEntityInteraction();
+    if (ent) return ent;
+    const fw = this._fireworkCellAtTarget();
+    if (fw) return { kind: 'firework', cell: fw };
+    const tnt = this._tntCellAtTarget();
+    if (tnt) return { kind: 'tnt', cell: tnt };
+    return null;
+  }
+
+  /**
+   * 实体交互择优（摸动物 / 打实体）—— **两条射线取最近**。
+   *
+   * 抽出成独立方法的原因：徒手按下路径（`_armDigBegin`）与 `digBlock()` 路径（镐子 / API 直调）
+   * 必须用**逐字相同**的择优口径；写两份必然漂移（红线 1）。
+   * @returns {{kind:'pet'|'punch', id:string}|null}
+   */
+  _pickEntityInteraction() {
+    const pet = this.passives ? this._raycastPassive() : null;
+    const punch = this.entities ? this._raycastArmPunch() : null;
+    // ☠️ **相等距离时按摸优先**（保守取向，不动既有行为）。
+    const nearest = pet && punch ? (pet.dist <= punch.dist ? pet : punch) : (pet ?? punch);
+    if (!nearest) return null;
+    return { kind: nearest === pet ? 'pet' : 'punch', id: nearest.id };
+  }
+
+  /**
+   * 准心所指的那一格是不是烟花方块。
+   * @returns {number[]|null} `[x, y, z]`（`target.blockPos`）；不是 ⇒ null
+   */
+  _fireworkCellAtTarget() {
+    if (!this.target) return null;
+    const cell = this.target.blockPos;
+    const id = this.world.getBlockId(cell[0], cell[1], cell[2]);
+    return isFireworkBlock(id, this.registry) ? [cell[0], cell[1], cell[2]] : null;
+  }
+
+  /**
+   * 准心所指的那一格是不是 TNT。
+   * @returns {number[]|null} `[x, y, z]`；不是 ⇒ null
+   */
+  _tntCellAtTarget() {
+    if (!this.target) return null;
+    const cell = this.target.blockPos;
+    return this.world.getBlockId(cell[0], cell[1], cell[2]) === this.registry.idOf('tnt')
+      ? [cell[0], cell[1], cell[2]] : null;
   }
 
   /**
@@ -1573,10 +1675,13 @@ export class Player {
    *
    * ⚠️ **`recordRemovedBlock` / `editor.setBlock` / `delete` 音 / `spawnDigBurst` 四行
    * 只能在这里** —— 留在 `_digInteract` 里会让手臂单击就删（违反用户裁定 R3）。
+   * @param {number[]} [cell] 显式指定要删的格（徒手按满三挥拆烟花方块时传按下时的快照）；
+   *        缺省读**当前** `this.target`（既有口径，逐字不变）
    */
-  _digRemove() {
-    if (!this.target) return;
-    const [x, y, z] = this.target.blockPos;
+  _digRemove(cell = null) {
+    const src = cell ?? this.target?.blockPos;
+    if (!src) return;
+    const [x, y, z] = src;
     const id = this.world.getBlockId(x, y, z);
     // M8：不可破坏门控改读 registry 单一权威（此前只硬拦 bedrock 字面量）。徒手拦截保留 ——
     // editor 的 bedrock 门控只覆盖 bedrock，故两处都要拦。M9 追加 playground 两项后，
@@ -1969,8 +2074,8 @@ export class Player {
     if (this.viewWeapon) this.viewWeapon.dispose();
     if (this.viewArm) this.viewArm.dispose();
     if (this.pickaxeView) this.pickaxeView.dispose();
-    // 三连挥清零（与模态门同一理由：dispose 后状态不得残留）
-    armDigReset(this._armDig);
+    // 三连挥 + 待定单击互动清零（与模态门同一理由：dispose 后状态不得残留）
+    this._armDigReset();
     if (this.tracerRenderer) this.tracerRenderer.dispose();
   }
 

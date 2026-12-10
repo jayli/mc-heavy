@@ -11,7 +11,7 @@
 // 「这些按钮的样式就可以用设置按钮的样式外观，pad 里的按钮大小可以适当的大一些」
 //
 // ⇒ 三条载荷性约束：
-//   ① 方向键**左下**、跳**右下且最大**、五个功能键**右上**；
+//   ① 方向键**左下**、跳**右下且最大**、功能键**右上**（2026-12-10 起 4 个：Ctrl 键已删）；
 //   ② 外观沿用 `#settings-btn`（半透明黑底 + 2px #555 边 + 4px 圆角 + 白字）；
 //   ③ 尺寸比 ⚙（33px）大一档 —— 触屏最小可点边长 44px（Apple HIG），故全部 ≥ 60px。
 
@@ -47,26 +47,27 @@ export const PAD_GEOM = Object.freeze({
   jump: Object.freeze({ size: 132, right: 20, bottom: 24 }),
   /** 跳左侧竖排的三个动作键（挖/放/换），边长 66 */
   action: Object.freeze({ size: 66, right: 168, bottom: 24 }),
-  /** 右上五个功能键竖排，边长 60；top 112 在 ⚙（top 66 + 高 33 = 底边 99）之下 */
+  /** 右上功能键竖排，边长 60；top 112 在 ⚙（top 66 + 高 33 = 底边 99）之下 */
   keys: Object.freeze({ size: 60, right: 12, top: 112 }),
 });
 
 /**
- * 右上五个功能键（**顺序即用户给的顺序**：Ctrl、z、x、c、v）。
+ * 右上四个功能键（**顺序即用户给的顺序**：z、x、c、v）。
+ *
+ * ## 2026-12-10：Ctrl 键已删除（用户裁定「ctrl 完全无反应」）
+ * 原先的 Ctrl 按钮是 `player.js` 的 `digBlock({ctrl})` 修饰键入口（激活矿车 / 开关烟花）。
+ * ctrl+单击的两个动作已整体迁到**徒手单击** ⇒ 修饰键不再存在，Pad 上的 Ctrl 按钮**删掉**
+ * （右上角 5 键 → 4 键）。键盘的 ControlLeft 仍然能按（浏览器里无害），只是不再有任何效果。
  *
  * `code` 必须与真实键盘绑定的 `e.code` 逐字一致：
- *   · `ControlLeft` —— `player.js` 的 `digBlock({ctrl})` 修饰键（激活矿车 / 引爆 TNT）；
  *   · `KeyZ` —— `ui/inventory.js` 的背包 toggle；
  *   · `KeyX` / `KeyC` / `KeyV` —— `player.js` 的丧尸 / 士兵 / 苦力怕生成入口。
  *
- * ⚠️ **`hold` 区分按住型与点按型，混了就是缺陷**：
- *   · Ctrl 是**修饰键**，本身不产生动作 ⇒ 必须按住（写进 `player.keys`），
- *     做成点按会让「点一下 Ctrl」永久停在激活态；
- *   · 其余四个是**一次性动作**，派发真实 keydown/keyup（与键盘同路径，
- *     自动继承 `!e.repeat` 与模态守卫），做成按住会以键盘重复率连刷实体。
+ * ⚠️ **四个都是点按型**（`hold: false`）：做成按住会以键盘重复率连刷实体 / 连开背包。
+ * ⚠️ **`PAD_KEYS` 现在全是点按型** ⇒ `pad-controls.js` 的 `k.hold` 分支仍保留
+ * （它同时服务方向键与跳的 `_bindHold`），但本表里不再有 `hold: true` 的项。
  */
 export const PAD_KEYS = Object.freeze([
-  Object.freeze({ id: 'ctrl', label: 'Ctrl', code: 'ControlLeft', hold: true }),
   Object.freeze({ id: 'z', label: 'Z', code: 'KeyZ', hold: false }),
   Object.freeze({ id: 'x', label: 'X', code: 'KeyX', hold: false }),
   Object.freeze({ id: 'c', label: 'C', code: 'KeyC', hold: false }),
@@ -147,7 +148,7 @@ export function padDpadSpan() {
   return PAD_GEOM.dpad.size * 3 + PAD_GEOM.dpad.gap * 2;
 }
 
-/** 右上功能键竖排总高（5 格 + 4 缝）。 */
+/** 右上功能键竖排总高（格数 + 缝）。 */
 export function padKeysColumnHeight() {
   return PAD_GEOM.keys.size * PAD_KEYS.length + PAD_GEOM.gap * (PAD_KEYS.length - 1);
 }

@@ -11,7 +11,7 @@
 // 只测 PadControls 自己的回调会全绿而漏掉「按了挖没反应」这类主路径缺陷。
 import * as THREE from 'three';
 import { test } from './runner.js';
-import { assertEqual, assertTrue, assertFalse, assertNotNull } from './assert.js';
+import { assertEqual, assertTrue, assertFalse, assertNotNull, assertDeepEqual } from './assert.js';
 import { Player } from '../player/player.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
@@ -137,13 +137,13 @@ function btn(id) { return document.getElementById(`${PAD_ROOT_ID}-${id}`); }
 
 // --- DOM 结构与显示/隐藏 ---
 
-test('Pad DOM：4 方向 + 跳 + 3 动作 + 5 功能键 = 13 个按钮，全部有文案', () => {
+test('Pad DOM：4 方向 + 跳 + 3 动作 + 4 功能键 = 12 个按钮，全部有文案', () => {
   withPad((pad) => {
     const root = document.getElementById(PAD_ROOT_ID);
     assertNotNull(root, '根节点必须存在');
     const buttons = root.querySelectorAll('button');
     assertEqual(buttons.length, PAD_DPAD.length + 1 + PAD_ACTIONS.length + PAD_KEYS.length,
-      '按钮总数 = 4 方向 + 1 跳 + 3 动作 + 5 功能键');
+      '按钮总数 = 4 方向 + 1 跳 + 3 动作 + 4 功能键（Ctrl 键已删）');
     for (const b of buttons) {
       assertTrue(b.textContent.length > 0, `按钮 ${b.id} 文案不得为空（空字按钮是静默缺陷）`);
     }
@@ -152,6 +152,8 @@ test('Pad DOM：4 方向 + 跳 + 3 动作 + 5 功能键 = 13 个按钮，全部�
     for (const d of PAD_DPAD) assertNotNull(btn(d.id), `方向键 ${d.id}`);
     for (const a of PAD_ACTIONS) assertNotNull(btn(a.id), `动作键 ${a.id}`);
     for (const k of PAD_KEYS) assertNotNull(btn(k.id), `功能键 ${k.id}`);
+    // ☠️ **Ctrl 按钮必须不存在**（2026-12-10 用户裁定：ctrl 是死键）
+    assertEqual(btn('ctrl'), null, 'Ctrl 按钮必须已删除');
     assertFalse(pad.enabled, '默认关（settings.padControls 默认 false）');
     assertEqual(root.style.display, 'none', '关态必须 display:none（不是只 opacity:0）');
   });
@@ -188,14 +190,12 @@ test('Pad DOM：pointercancel 与 pointerup 同样释放键（iPad 来电/系统
   });
 });
 
-test('Pad DOM：Ctrl 是按住型修饰键，Z/X/C/V 是点按型（派发真实 keydown）', () => {
+test('Pad DOM：Z/X/C/V 四个都是点按型（派发真实 keydown，无 Ctrl 按钮）', () => {
   withPad((pad, f) => {
     pad.setEnabled(true);
-    // Ctrl：按住进 keys，抬起出 keys
-    pointer(btn('ctrl'), 'pointerdown');
-    assertTrue(f.player.keys.has('ControlLeft'), 'Ctrl 必须是按住型');
-    pointer(btn('ctrl'), 'pointerup');
-    assertFalse(f.player.keys.has('ControlLeft'), 'Ctrl 抬起须释放');
+    // ☠️ **Ctrl 按钮已删**（2026-12-10）：拿不到它，且它不得写 keys。
+    assertEqual(btn('ctrl'), null, 'Ctrl 按钮必须已删除');
+    assertFalse(f.player.keys.has('ControlLeft'), '不得有 ControlLeft 残留');
 
     // Z：派发真实 KeyboardEvent ⇒ 不进 keys（inventory.js 自己监听 toggle）
     const seen = [];
@@ -321,13 +321,21 @@ test('Player.primaryDown：手臂按住不连删（删完第一格后视线落�
   player.dispose();
 });
 
-test('Player.primaryDown：ctrl+左键不走三连挥（用户裁定 ctrl 类立即生效）', () => {
+test('Player.primaryDown：ctrl 是死键 —— 徒手按着 ctrl 点 ⇒ 不挥、不挖、不互动（2026-12-10 用户裁定）', () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
   aimFrom(f, [0, -0.35, 1]);
+  let swings = 0;
+  player.viewArm = { swing() { swings++; }, dispose() {} };
   player.primaryDown({ ctrl: true });
-  assertEqual(world.getBlockId(8, f.floorY, 11), 0, 'ctrl+左键必须立即挖掉');
+  assertEqual(player._armDig.holding, false, 'ctrl 不得启动三连挥');
+  assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, 'ctrl+左键不得挖方块');
+  // 也不得延后删（不是「先挥后删」）
+  for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);
+  assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '不得延后删');
+  assertEqual(swings, 0, 'ctrl 不得挥手（完全无反应）');
+  player.primaryUp();
   player.dispose();
 });
 
@@ -343,7 +351,7 @@ test('Player.primaryDown：镐子单击即删（继承手臂同一条 digBlock �
   player.dispose();
 });
 
-test('Player.primaryDown：镐子 ctrl+左键完全无反应（2026-12-09：ctrl 动作只保留在手臂上）', async () => {
+test('Player.primaryDown：镐子 ctrl+左键同样完全无反应（ctrl 是死键，与武器档无关）', async () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
@@ -355,6 +363,93 @@ test('Player.primaryDown：镐子 ctrl+左键完全无反应（2026-12-09：ctrl
   for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);
   assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '不得延后删');
   player.primaryUp();
+  player.dispose();
+});
+
+// --- 2026-12-10：ctrl+单击整体迁到徒手单击（矿车 / 烟花方块） ---
+
+/**
+ * 假矿车服务：只实现 `Player` 用到的那三个面
+ * （`entities.raycast` / `activate` / `pickUp`）。
+ * ⚠️ `entities.raycast` 必须返回 `{ id, dist }`（`_raycastMinecart` 拿 `hit.dist` 与
+ * `_entityOcclusionDist` 比较，缺 `dist` 会恒判「被方块挡住」）。
+ */
+function fakeMinecarts(id = 'car-1') {
+  const log = [];
+  return {
+    log,
+    entities: { raycast: () => ({ id, dist: 1 }) },
+    activate(carId, backward) { log.push(['activate', carId, backward]); return true; },
+    pickUp(carId) { log.push(['pickUp', carId]); return true; },
+  };
+}
+
+test('徒手单击矿车 ⇒ 激活（原 ctrl+单击动作）；Shift ⇒ 后退', () => {
+  const f = makeFixture();
+  const { player } = f;
+  const carts = fakeMinecarts();
+  player.minecarts = carts;
+  aimFrom(f, [0, -0.35, 1]);
+  player.primaryDown({ shift: true });
+  // ☠️ **按下不得立即互动**：激活必须在松手那一帧（否则按住三挥也激活了）
+  assertEqual(carts.log.length, 0, '按下不得立即激活（互动在松手判定）');
+  for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);   // 单击：远小于一整轮
+  player.primaryUp();
+  assertDeepEqual(carts.log, [['activate', 'car-1', true]], '单击必须激活且 Shift 透传后退');
+  player.dispose();
+});
+
+test('徒手按住三连挥矿车 ⇒ 拾取（且不激活）', () => {
+  const f = makeFixture();
+  const { player } = f;
+  const carts = fakeMinecarts();
+  player.minecarts = carts;
+  aimFrom(f, [0, -0.35, 1]);
+  player.primaryDown({});
+  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);   // 0.7s > 0.6s 整轮
+  assertDeepEqual(carts.log, [['pickUp', 'car-1']], '按满三挥必须拾取');
+  player.primaryUp();
+  // ☠️ **松手不得再激活**：completed 帧已把待定互动清掉
+  assertDeepEqual(carts.log, [['pickUp', 'car-1']], '按满三挥后松手不得再激活');
+  player.dispose();
+});
+
+test('徒手单击烟花方块 ⇒ 切换开关；按住三连挥 ⇒ 拆除', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  const fwId = reg.idOf('firework_block');
+  world.setBlock(8, f.floorY, 11, fwId);
+  const toggled = [];
+  player._onToggleFirework = (x, y, z) => { toggled.push([x, y, z]); return true; };
+  aimFrom(f, [0, -0.35, 1]);
+  // ① 单击 ⇒ 切换（方块仍在）
+  player.primaryDown({});
+  for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);
+  player.primaryUp();
+  assertEqual(toggled.length, 1, '单击必须切换开关');
+  assertEqual(world.getBlockId(8, f.floorY, 11), fwId, '单击不得拆掉它');
+  // ② 按住三连挥 ⇒ 拆除（不再切换）
+  player.primaryDown({});
+  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+  player.primaryUp();
+  assertEqual(toggled.length, 1, '按满三挥不得再切换');
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '按满三挥必须真的拆掉');
+  player.dispose();
+});
+
+test('徒手按下后清零（模态/切武器走同一个入口）⇒ 待定的单击互动作废', () => {
+  const f = makeFixture();
+  const { player } = f;
+  const carts = fakeMinecarts();
+  player.minecarts = carts;
+  aimFrom(f, [0, -0.35, 1]);
+  player.primaryDown({});
+  for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);
+  // `_armDigReset` 是模态开/关与切武器共用的清零入口（`selectWeapon` 是 async，
+  // 本用例走同一个方法，避免引入无意义的 await）
+  player._armDigReset();
+  player.primaryUp();
+  assertEqual(carts.log.length, 0, '清零后松手不得触发任何互动');
   player.dispose();
 });
 

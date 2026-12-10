@@ -5,14 +5,20 @@
 // 用户诉求：「左下角是上下左右的按钮，右侧是跳的按钮（最大），在右上方是 Ctrl、z、x、c，v
 // 5 个按钮」「这些按钮的样式就可以用设置按钮的样式外观，pad 里的按钮大小可以适当的大一些」。
 //
+// ## 2026-12-10：右上角 Ctrl 按钮已删（用户裁定「ctrl 完全无反应」）
+// ctrl+单击的两个动作（激活矿车 / 开关烟花）已整体迁到**徒手单击** ⇒ 修饰键不再存在，
+// Pad 上的 Ctrl 按钮随之删除（5 键 → 4 键），`PAD_KEYS` 现在全是点按型。
+//
 // ## 三条载荷性口径（改任一条都会静默失效）
 //
-// ① **移动/跳/Ctrl 写 `player.keys`**（与键盘同一个 Set，红线 1）——
+// ① **移动/跳写 `player.keys`**（与键盘同一个 Set，红线 1）——
 //    不引入第二份移动状态，`_applyInput()` 一字未改就自动支持触屏。
 // ② **Z/X/C/V 派发真实 `KeyboardEvent`** —— 走 `player.js` / `inventory.js` 的既有监听器，
 //    自动继承 `!e.repeat`、模态守卫等门；复制一份业务逻辑必然漂移（M7 巢穴踩过同型）。
 // ③ **挖/放走 `player.primaryDown/primaryUp/placeBlock`** —— 与鼠标左右键**同一条路径**。
 //    Pad 不申请 pointer lock（iPad Safari 没有），也不拆那道守卫。
+//    ⚠️ **「挖」不再透传 ctrl**（2026-12-10）：`primaryDown({})` 不带修饰键，
+//    ctrl 在 `primaryDown` 开头就早退（死键）。
 //
 // ## 触屏事件的四个坑（都写进实现了）
 //
@@ -90,7 +96,7 @@ const PAD_CSS = `
   width: ${PAD_GEOM.action.size}px; height: ${PAD_GEOM.action.size}px;
   font-size: 22px;
 }
-/* 右上五个功能键竖排（Ctrl / Z / X / C / V） */
+/* 右上四个功能键竖排（Z / X / C / V）—— 2026-12-10 起 Ctrl 已删 */
 #${PAD_ROOT_ID} .mc-pad-key {
   right: ${PAD_GEOM.keys.right}px;
   width: ${PAD_GEOM.keys.size}px; height: ${PAD_GEOM.keys.size}px;
@@ -270,8 +276,9 @@ export class PadControls {
           if (this.game.uiModal) return;
           try { b.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
           b.classList.add('mc-pad-held');
-          // Ctrl 按住时透传修饰键（激活矿车 / 引爆 TNT），与鼠标 ctrl+左键同语义
-          this.game.player?.primaryDown({ ctrl: this._held.has('ControlLeft') });
+          // ☠️ **不得再透传 ctrl**（2026-12-10 用户裁定）：ctrl 已是死键，
+          // 且 Pad 上的 Ctrl 按钮已删 ⇒ 直接不带修饰键调（与鼠标无修饰键左键同一条）。
+          this.game.player?.primaryDown({});
         };
         const up = (e) => {
           e.preventDefault();

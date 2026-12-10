@@ -205,14 +205,16 @@ export const WEAPONS = freeze({
    * ☠️ **不得加 `carbine`**（走弹匣门）、☠️ **不得加 `automatic`**（镐子根本不进 pointerDown）。
    * ☠️ **无 `transform`**：姿态由 `pickaxe-view.js` 复用 `armPoseMatrix()` 链，不由 catalog 给。
    *
-   * ## 三处刻意不继承（2026-12-09 用户第二轮裁定）
-   * ① **ctrl+左键的全部动作**（激活矿车 / 后退 / 开关烟花）—— 用户：「ctrl+左键的动作不做迁移，
-   *    只保留在手臂上」⇒ `Player.primaryDown()` 在镐子档遇 `mods.ctrl` **直接 return**。
+   * ## 三处刻意不继承（2026-12-09 用户第二轮裁定 / 2026-12-10 更新）
+   * ① **徒手单击的互动**（激活矿车 / 后退 / 开关烟花）—— 2026-12-10 用户裁定：
+   *    ctrl+单击已废弃并整体迁到**徒手单击**，「仅徒手」⇒ 镐子单击对准矿车仍**拾取**、
+   *    对准烟花方块仍**挖掉**，不激活 / 不切换。
    * ② **三连挥** —— 镐子是「点一下删一下」。
    * ③ **手臂的 touch 清单** —— 镐子能 touch 三个 Boss，清单是 `PICKAXE_HITTABLE_TYPES`。
    *
-   * ⚠️ **TNT 引爆不是 ctrl 动作**（普通左键命中即引爆）⇒ 镐子照常继承。
-   * ⚠️ **拾矿车也不是 ctrl 动作**（普通左键拾取；ctrl+左键才是激活）⇒ 镐子继承拾取。
+   * ⚠️ **TNT 引爆不是互动**（无修饰键命中即引爆）⇒ 镐子照常继承。
+   * ⚠️ **ctrl 现在是死键**：`Player.primaryDown()` 在 `mods.ctrl` 时**无条件早退**
+   *    （与武器档无关）⇒ 镐子档也拿不到任何东西。
    */
   [WEAPON_IDS.PICKAXE]: {
     id: 'pickaxe', model: 'pickaxe', tool: true,

@@ -318,7 +318,7 @@ test.describe('镐子与手臂三连挥', () => {
     expect(Math.abs(r.z1 - r.z0), '退避一格').toBeGreaterThan(0.5);
   });
 
-  test('判据 7：镐子普通左键对准矿车 ⇒ 拾取（继承，非 ctrl）', async ({ page }) => {
+  test('判据 7：镐子单击对准矿车 ⇒ 拾取（镐子不继承徒手单击的激活）', async ({ page }) => {
     await page.evaluate(async () => {
       const g = window.__MC_GAME__;
       await g.selectWeapon('pickaxe');
@@ -328,19 +328,19 @@ test.describe('镐子与手臂三连挥', () => {
     expect(cart, '前提：铺轨 + 放车成功').not.toBeNull();
     const r = await page.evaluate(async ({ id }) => {
       const g = window.__MC_GAME__;
-      // 跑几帧让 target 稳定（照 minecarts.spec 的 setupCtrlActivate）
+      // 跑几帧让 target 稳定（照 minecarts.spec 的 setupTapActivate）
       for (let i = 0; i < 10; i++) await new Promise((res) => requestAnimationFrame(res));
       const before = g.entities.get(id) !== null;
-      g.player.primaryDown({});   // **普通左键**（不是 ctrl）
+      g.player.primaryDown({});   // **普通左键**（无修饰键）
       g.player.primaryUp();
       return { before, after: g.entities.get(id) !== null, cars: g.minecarts.cars().length };
     }, cart);
     expect(r.before, '前提：车在场上').toBe(true);
-    expect(r.after, '普通左键必须拾取矿车（继承手臂行为）').toBe(false);
+    expect(r.after, '镐子单击必须拾取矿车（不继承激活）').toBe(false);
     expect(r.cars, '拾取后车数归零').toBe(0);
   });
 
-  test('判据 8：镐子普通左键对准 TNT ⇒ 引爆（继承，非 ctrl）', async ({ page }) => {
+  test('判据 8：镐子单击对准 TNT ⇒ 引爆（无修饰键命中即引爆）', async ({ page }) => {
     const cell = await aimAtStone(page);
     const r = await page.evaluate(async (c) => {
       const g = window.__MC_GAME__;
@@ -360,10 +360,10 @@ test.describe('镐子与手臂三连挥', () => {
       g.explodeTnt = orig;
       return { ignited: ignited.length, cell: [c.x, c.y, c.z] };
     }, cell);
-    expect(r.ignited, '普通左键命中 TNT 必须引爆（不是 ctrl 动作）').toBeGreaterThan(0);
+    expect(r.ignited, '无修饰键命中 TNT 必须引爆').toBeGreaterThan(0);
   });
 
-  test('判据 9：镐子 ctrl+左键对准矿车 ⇒ 完全无反应', async ({ page }) => {
+  test('判据 9：ctrl 是死键 —— 镐子按着 ctrl 点矿车 ⇒ 完全无反应', async ({ page }) => {
     await page.evaluate(async () => {
       const g = window.__MC_GAME__;
       await g.selectWeapon('pickaxe');
@@ -394,13 +394,13 @@ test.describe('镐子与手臂三连挥', () => {
         trackSame: g.world.getBlockId(cell[0], cell[1], cell[2]) === trackBefore,
       };
     }, cart);
-    expect(r.stillThere, '镐子 ctrl+左键不得拾取/激活矿车（ctrl 动作只保留在手臂上）').toBe(true);
+    expect(r.stillThere, 'ctrl 不得拾取/激活矿车（ctrl 是死键）').toBe(true);
     expect(r.moving, '矿车必须保持 idle（不得被激活）').toBe('idle');
     expect(r.moved, '矿车不得被移动').toBe(0);
     expect(r.trackSame, '沿途轨道零误挖').toBe(true);
   });
 
-  test('判据 10：镐子 ctrl+左键对准烟花方块 ⇒ 不切开关', async ({ page }) => {
+  test('判据 10：ctrl 是死键 —— 镐子按着 ctrl 点烟花方块 ⇒ 不切开关也不删', async ({ page }) => {
     const cell = await aimAtStone(page);
     const r = await page.evaluate(async (c) => {
       const g = window.__MC_GAME__;
@@ -424,8 +424,67 @@ test.describe('镐子与手臂三连挥', () => {
       return { toggled, still, fw };
     }, cell);
     expect(r.err).toBeUndefined();
-    expect(r.toggled, '镐子 ctrl+左键不得切换烟花开关').toBe(0);
-    expect(r.still, '烟花方块不得被删').toBe(r.fw);
+    expect(r.toggled, 'ctrl 不得切换烟花开关（ctrl 是死键）').toBe(0);
+    expect(r.still, 'ctrl 不得删烟花方块').toBe(r.fw);
+  });
+
+  test('判据 10b：镐子单击烟花方块 ⇒ 挖掉（切换只属于徒手单击）', async ({ page }) => {
+    const cell = await aimAtStone(page);
+    const r = await page.evaluate(async (c) => {
+      const g = window.__MC_GAME__;
+      await g.selectWeapon('pickaxe');
+      await new Promise((res) => setTimeout(res, 300));
+      const fw = g.registry.idOf('firework_block');
+      if (!fw) return { err: 'no firework_block' };
+      g.editor.setBlock({ x: c.x, y: c.y, z: c.z, id: fw });
+      const cam = g.camera.position;
+      const dx = c.x + 0.5 - cam.x, dy = c.y + 0.5 - cam.y, dz = c.z + 0.5 - cam.z;
+      g.player.setTestAim([dx, dy, dz]);
+      let toggled = 0;
+      const orig = g.fireworks.toggle.bind(g.fireworks);
+      g.fireworks.toggle = (x, y, z) => { toggled++; return orig(x, y, z); };
+      g.player.primaryDown({});
+      g.player.primaryUp();
+      g.fireworks.toggle = orig;
+      return { toggled, still: g.world.getBlockId(c.x, c.y, c.z), fw };
+    }, cell);
+    expect(r.err).toBeUndefined();
+    expect(r.toggled, '镐子单击不得切换烟花开关').toBe(0);
+    expect(r.still, '镐子单击必须把它挖掉').toBe(0);
+  });
+
+  test('判据 10c：徒手单击烟花方块 ⇒ 切换开关且不删；按住三连挥 ⇒ 拆除', async ({ page }) => {
+    const cell = await aimAtStone(page);
+    const r = await page.evaluate(async (c) => {
+      const g = window.__MC_GAME__;
+      await g.selectWeapon('arm');
+      await new Promise((res) => setTimeout(res, 300));
+      const fw = g.registry.idOf('firework_block');
+      if (!fw) return { err: 'no firework_block' };
+      g.editor.setBlock({ x: c.x, y: c.y, z: c.z, id: fw });
+      const cam = g.camera.position;
+      const dx = c.x + 0.5 - cam.x, dy = c.y + 0.5 - cam.y, dz = c.z + 0.5 - cam.z;
+      g.player.setTestAim([dx, dy, dz]);
+      let toggled = 0;
+      const orig = g.fireworks.toggle.bind(g.fireworks);
+      g.fireworks.toggle = (x, y, z) => { toggled++; return orig(x, y, z); };
+      // ① 单击（按下 → 松手）
+      g.player.primaryDown({});
+      const mid = g.world.getBlockId(c.x, c.y, c.z);
+      g.player.primaryUp();
+      const afterTap = g.world.getBlockId(c.x, c.y, c.z);
+      // ② 按住三连挥
+      g.player.primaryDown({});
+      for (let i = 0; i < 42; i++) g.player._armDigUpdate(1 / 60);
+      g.player.primaryUp();
+      g.fireworks.toggle = orig;
+      return { toggled, mid, afterTap, afterHold: g.world.getBlockId(c.x, c.y, c.z), fw };
+    }, cell);
+    expect(r.err).toBeUndefined();
+    expect(r.mid, '按下那一刻不得切换（互动在松手判定）').toBe(r.fw);
+    expect(r.toggled, '单击必须恰好切换一次').toBe(1);
+    expect(r.afterTap, '单击不得删烟花方块').toBe(r.fw);
+    expect(r.afterHold, '按满三挥必须拆掉它').toBe(0);
   });
 
   test('判据 11：镐子单击打三个 Boss ⇒ 各自血量真的 −1', async ({ page }) => {

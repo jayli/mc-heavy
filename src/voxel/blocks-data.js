@@ -403,7 +403,7 @@ export const BLOCKS = [
   //   设 4 会让放置期写低 2 位 ⇒ 与掩码两套口径打架。
   {"name":"stone_brick_step","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step"},
   {"name":"acacia_fence","solid":true,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"fence"},
-  // 烟花方块（2026-12-06 用户）：默认关闭态，Ctrl+左键切换；被 TNT 炸到则开启。
+  // 烟花方块（2026-12-06 用户）：默认关闭态，徒手单击切换（2026-12-10 起，原 ctrl+左键）；被 TNT 炸到则开启。
   // ☠️ **必须末尾追加**：id = 注册顺序，插中间会让后面所有方块 id 前移
   //   ⇒ `fingerprintOfPrefix` 判据不成立 ⇒ 旧存档玩家建造被清空。
   // ☠️ **`orientationModes` 必须 0**：烟花开关态存在 meta 的高位（见 `voxel/firework-state.js`），
