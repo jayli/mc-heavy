@@ -191,6 +191,15 @@ test('接线：shadowMap 开关 + sunLight 阴影相机 + 三通道 cast/receive
   // 软化参数是 radius + blurSamples。**radius = 2.6 是 mc-lite 原值**（Engine.js:182）：
   // 分支原用 4 是「阴影乘在最终颜色上（影区纯黑）」时代的补偿值，改成「只衰减 skylight
   // 项 + 地板」后 radius=4 反而把阴影冲淡（实测谷底比值 0.852 vs r=2.6 的 0.726）。
+  //
+  // ⚠️ **2026-12-10 起接收端偏移改走 `material.receivedShadowPositionNode`**（不是内置
+  // `shadow.normalBias`，它仍为 0）：本仓几何只有 `position / uv / packed`，**没有 `normal`**
+  // ⇒ three 的 `normalLocal` 在缺属性时**静默返回常量 `(0,1,0)`**（`three.webgpu.js:15277`）
+  // ⇒ 内置 `normalWorld × normalBias` 恒为**世界向上**偏移，对 +X / ±Z 立面零作用。
+  // 实测内置扫描（立面暗带比值）：0 → 0.558 / 0.048 → 0.641 / 0.5 → 0.865 ——
+  // 数值「有效」靠的是把采样点往上抬 0.5 格（地面阴影整体平移），不是法线偏移。
+  // 故改用 packed bit10-12 已有的面法线，权威与标定见 `shade-params.js` 的
+  // `SHADOW_NORMAL_OFFSET`（0.45）与 `materials.js` 的挂载处。
   expect(s.radius).toBeCloseTo(2.6, 6);
   expect(s.blurSamples).toBe(8);
   expect(s.targetInScene, 'sunLight.target 须加入场景（否则 matrixWorld 不更新）').toBe(true);

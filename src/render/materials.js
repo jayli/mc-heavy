@@ -18,6 +18,8 @@ import {
 import {
   SHADOW_FLOOR, SUN_INTENSITY, FACE_NORMALS, NOON_SUN_DIR,
 } from './sun-shade.js';import { HEMI_GROUND } from './hemi-shade.js';
+// 阴影接收端沿面法线的偏移量（消除 VSM 假阴影，2026-12-10）—— 权威与推导见 shade-params.js。
+import { SHADOW_NORMAL_OFFSET } from './shade-params.js';
 // v3.50 云专属着色地板（three-free 常量与 CPU 参考实现，与 TSL 同公式 —— 红线 1）
 import {
   AO_CURVE_K, cloudSunFloorFor, cloudHemiFloorFor, cloudAoFloorFor,
@@ -204,6 +206,20 @@ const uShadowFloor = uniform(SHADOW_FLOOR);
 const uSunIntensity = uniform(SUN_INTENSITY);
 
 /**
+ * 阴影接收端沿面法线的偏移量（格）—— 消除 VSM 在深度不连续处的假阴影。
+ *
+ * 背景与实测（2026-12-10 用户实玩：沙漠台阶立面底部的「鱼鳞黑影」）、为何不能用 three 内置
+ * `shadow.normalBias`（几何无 `normal` 属性 ⇒ `normalLocal` 静默退化成常量 `(0,1,0)`）、
+ * 取值与代价 —— **全部在 `shade-params.js` 的 `SHADOW_NORMAL_OFFSET`**，此处不复制。
+ *
+ * ⚠️ **初值 = 该常量（不写字面量，红线 1）**；它 = 0 时偏移恒为 0 ⇒ 采样点逐位不变
+ * （零回归锚点，也是单变量 A/B 的关断旋钮）。
+ * ⚠️ **uniform 走 uniform buffer，不占顶点属性** ⇒ gpuVertexBytes 零增量（200MiB 门不受影响）。
+ * ⚠️ **与 style 无关** ⇒ `DayNight._apply` 不写它（同 `uCloudFaceContrast` 口径）。
+ */
+const uShadowNormalOffset = uniform(SHADOW_NORMAL_OFFSET);
+
+/**
  * 阴影不投射标记（packed bit14，mesher 从 registry.shadowCastTable 写入）：在**阴影 pass**
  * 逐片元 discard（mc-lite `isShadowEnabled:false` 的 cloud/花草/藤/灯等不投影）。
  * ⚠️ `maskShadowNode` 只被阴影 pass 消费（three.webgpu.js `_getShadowNodes`），主 pass 的
@@ -345,6 +361,27 @@ export function createVoxelMaterials(atlasTexture, sunLight = null, reflectTextu
     // 阴影 pass 逐片元排除不投影方块（bit14=1 → discard）。只在有阴影接线且本通道参与
     // 阴影时挂，fixture / transparent 路径不白付一次位运算。
     if (sunLight && receivesShadow) mat.maskShadowNode = noShadowCastBit.equal(0);
+    /**
+     * 阴影接收端沿**面法线**偏移（2026-12-10，消除 VSM 假阴影）。
+     *
+     * `receivedShadowPositionNode` 是 three 官方的接收端覆盖入口
+     * （`three.webgpu.js:44202` `setupShadowPosition`）⇒ `shadowPosition = shadowMatrix.mul(它)`，
+     * 替代默认的 `positionWorld + normalWorld × shadow.normalBias`。
+     *
+     * ⚠️ **为什么不用内置 `shadow.normalBias`**：本仓几何只有 `position / uv / packed`，
+     * 没有 `normal` ⇒ three 的 `normalLocal` 在缺属性时**静默返回常量 `(0,1,0)`**
+     * （`three.webgpu.js:15277`）⇒ 内置偏移恒为**世界向上**，对 +X / ±Z 立面零作用。
+     * 实测内置扫描：0 → 0.558 / 0.048（mc-lite 原值）→ 0.641 / 0.5 → 0.865 ——
+     * 数值「有效」靠的是把采样点往上抬 0.5 格（地面阴影整体平移），不是法线偏移。
+     * ⚠️ **方向用已有的 `faceNormalNode`**（packed bit10-12）⇒ **不新增顶点属性**
+     * （加一个 float 属性会撞 200MiB 的 gpuVertexBytes 门：193.83 → 219.68）。
+     * ⚠️ **只挂接收阴影的通道**（opaque / cutout）：transparent 不参与阴影（cast+receive 双 false）。
+     * ⚠️ **已知风险**：挂它会关掉 three 的 highPrecision 分支（`three.webgpu.js:45144` 的条件含它）
+     * ⇒ 阴影坐标 64-bit → 32-bit，须由像素判据兜。
+     */
+    if (sunLight && receivesShadow) {
+      mat.receivedShadowPositionNode = positionWorld.add(mul(faceNormalNode, uShadowNormalOffset));
+    }
     if (alphaTest > 0) { mat.alphaTest = alphaTest; }
     if (transparent) { mat.transparent = true; mat.depthWrite = false; }
     mat.side = side;
@@ -379,6 +416,9 @@ export function createVoxelMaterials(atlasTexture, sunLight = null, reflectTextu
       uCloudHemiFloor,
       // v3.52：面间对比强度（独立旋钮，与 style 无关 ⇒ _apply 不写）。
       uCloudFaceContrast,
+      // 2026-12-10：阴影接收端沿面法线偏移（与 style 无关 ⇒ _apply 不写；初值 = 常量）。
+      // 导出供 Tier 4 / 探针做单变量 A/B（uSunStrength / uCloudSoften 同款手法），**不进设置面板**。
+      uShadowNormalOffset,
     },
     /** v3.31：湿表面的 uniform 句柄（装配层每帧写 uWet） */
     wet: WET_SURFACE_UNIFORMS,
