@@ -21,6 +21,26 @@
 //   · **缩放** `baseScale = 1 / maxDim`（maxDim = bbox 三轴最大跨度，像素单位）。
 //   ☠️ **`1/maxDim` 必须显式施加** —— 漏算会得屏幕外的假坐标
 //   （KV-9 与手枪枪口锚点已两次踩过同一坑）。
+//
+// ## 姿态修正（2026-12-10 用户实玩缺陷：「镐子的姿态是瞄向前方的」）
+//
+// ☠️☠️ **根因**：贴图把镐子画在 **45° 对角线**上（柄末端像素 `(2,14)` → 柄上端像素 `(13,3)`，
+// PCA / 握点→镐头质心 / 柄拟合三口径实测均为 **45.00°**），而 `armPoseMatrix` 假设
+// 「局部 +y = 工具延伸方向」。手臂链把局部 +x 映到相机 `(-0.333, -0.683, -0.650)`、
+// 局部 +y 映到 `(0.369, 0.541, -0.756)` ⇒ 局部对角 (1,1,0) 的 **xy 分量抵消、只剩 z**
+// ⇒ 工具长轴在相机空间是 **(0.025, -0.100, -0.995)** —— 几乎纯朝前。
+//
+// **修法**：在姿态层叠一个**绕握点**的局部修正 `_hold`（右乘进链尾，
+// `M ← armPoseMatrix · hold`）⇒ 工具刚性挂在手臂上，挥动 / 步态 / 收起全部自动继承。
+// ⚠️ **几何层不动**（UV / 像素 / 局部 bbox 逐字不变）—— 朝向是姿态层的事。
+//
+// ⚠️ **修正量从目标反解、不写死四元数**：`_hold` 在模块加载时由
+// 「静止姿态下长轴 / 宽面法线在相机空间的当前值」与「目标值」算出
+// ⇒ 将来改了 `ARM_POSE`，镐子**仍然朝上**（钉的是不变式，不是现象）。
+//   · 长轴目标 `(0.13053, 0.99144, 0)` —— 参考图实测柄在屏幕上**右倾 7.5°**，
+//     按握点透视位置二分反解出的相机空间方向（校验：投影回屏幕正好 7.500°）；
+//   · 宽面法线目标 = 绕相机 y 轴偏航 30°（朝玩家偏左）—— 参考图里头部**右侧露出厚度面**。
+
 
 import * as THREE from 'three';
 import { VIEW_ARM, armPoseMatrix } from './view-arm.js';
@@ -30,24 +50,124 @@ import { resourceUrl } from '../core/resource-url.js';
 /** 握点（贴图像素坐标）—— 柄末端：最左列的最下不透明像素（实测 `(2, 14)`）。 */
 const GRIP_PIXEL = Object.freeze([2, 14]);
 
+/** 柄上端像素（贴图坐标）—— 与握点一起定出**工具长轴**（实测 `(13, 3)`，对角 45.00°）。 */
+const AXIS_TOP_PIXEL = Object.freeze([13, 3]);
+
+/** 像素 → 格（**与 `createArmGeometry` 的 `S = 16` 同口径**，`view-arm.js`）。 */
+const PIXEL_SCALE = 16;
+
 /**
  * 镐子沿局部 +y 的抬高量（**格**，用户 2026-12-10 裁定「裸露的部分太小了，再让镐子向上露出一些」）。
  *
- * ## 为什么需要它（实测标定，非凭感觉）
- * 握点对齐手臂手端后，镐头大部分落在屏幕下方外面 —— 探针实测五档（同一机位、抬空背景）：
+ * ## 标定表（真实 832 顶点投影，fov 73 / 1280×720，**朝上姿态**下的实测值）
  *
- * | lift | NDC y 范围 | 视锥内角点 | 观感（截图确认） |
+ * | lift | 静止 NDC x 范围 | 视锥内顶点 | 全状态贴墙穿模 |
  * |---|---|---|---|
- * | 0（初版） | [−3.314, **−0.961**] | 1/8 | 只露柄末端一小块、**镐头完全在屏幕外** |
- * | 0.15 | [−1.734, −0.373] | 4/8 | 露得更多但镐头仍不全 |
- * | 0.3 | [−1.364, −0.262] | 4/8 | 同上 |
- * | 0.45 | [−1.174, −0.168] | 5/8 | 接近 |
- * | **0.6（采用）** | [−1.012, **−0.087**] | **7/8** | **整把镐子（柄 + 镐头）完整可见** |
+ * | 0.6 | [0.256, **1.047**] | 823/832（**镐头右尖出屏**） | 0.322 |
+ * | **0.7（采用）** | [0.263, **0.988**] | **832/832** | 0.355 |
+ * | 0.8 | [0.269, 0.939] | 832/832 | 0.388 |
  *
  * ☠️ **这是观感参数，不是玩法参数**：改它不影响碰撞/交互，只影响露出多少。
  * 判据 23 的⑥钉住「NDC y 上界 > −0.2」—— 防止将来又被改回只露一角。
  */
-const PICKAXE_LIFT = 0.6;
+const PICKAXE_LIFT = 0.7;
+
+/** 握点（局部几何坐标）：与 `_buildGeometry` 的归一化口径逐位一致。 */
+const GRIP_LOCAL = Object.freeze([0, VIEW_ARM.cube.y / PIXEL_SCALE + PICKAXE_LIFT, 0]);
+
+/**
+ * 镐子沿**相机空间**的纯竖直下移量（**格**，用户 2026-12-10 裁定「镐子看上去在屏幕里是悬空的，
+ * 请让镐子不要悬空，即向屏幕下方移动一些距离，让镐子的柄刚好在屏幕的下边缘」）。
+ *
+ * ## 档位历史（用户 2026-12-10 两轮）
+ * ① 初版悬空 110.4 px（NDC y −0.6933）⇒ 用户要求「柄刚好在屏幕下边缘」⇒ `−0.085`（实测 −0.9998）。
+ * ② **用户裁定**：「就要 −0.130，这是我精心调试好的最佳参数了」
+ *    ⇒ 柄末端**故意低于屏幕下边缘**（实测 NDC y **−1.1621**，掉出 58.3 px）。
+ *
+ * ## 为什么不用 `PICKAXE_LIFT`（实测对比，不是推测）
+ * 局部 +y 在相机空间是 `(0.369, 0.541, -0.756)` —— 沿它下移会**同时**改 x / y / z。
+ * 要让最低点贴下边缘需 `LIFT` 0.7 → 0.479，代价是 NDC x 从 `[0.263, 0.988]` 变成
+ * `[0.247, 1.134]` ⇒ **镐头右尖出屏**（视锥内 795/832）。用户只要「向下移」。
+ *
+ * ## 标定表（真实 832 顶点投影，fov 73 / 1280×720）
+ *
+ * | dy | 静止 NDC y 范围 | 距下沿 | 静止视锥内顶点 | NDC x（须不变） |
+ * |---|---|---|---|---|
+ * | 0（初版） | [**−0.6933**, 0.6336] | **110.4 px（悬空）** | 832/832 | [0.2631, 0.9880] |
+ * | −0.085 | [−0.9998, 0.3272] | 0.07 px（贴边） | 832/832 | [0.2631, 0.9880] |
+ * | **−0.130（用户裁定）** | [**−1.1621**, 0.1649] | **−58.3 px（柄末端出屏）** | 791/832 | [0.2631, 0.9880] |
+ *
+ * ⚠️ **在视图缩放之后施加**（`mesh.position` 已乘 `viewScale`，这里再减一个格数）。
+ * ⚠️ **不参与挥动 / bob / 收起**（它是屏幕落位，不是姿态）⇒ 叠在最终 position 上。
+ * ⚠️ **该档位的实测代价**（改它前先看）：静止视锥内 791/832、bbox 8 角 4/8、
+ * **挥动全程最少只有 75/832 个顶点在视锥内**（挥到中段时镐子大部分扫出屏幕）。
+ * 往 0 靠会重新悬空（用户已否决 110px 悬空形态）。
+ */
+const PICKAXE_SINK = -0.130;
+
+/**
+ * 工具长轴（**局部空间**单位向量）：握点像素 → 柄上端像素。
+ *
+ * ☠️ **不是 `(0,1,0)`**：贴图把镐子画在对角线上（实测 45.00°），
+ * 而 `_buildGeometry` 翻了 y（图像 y 向下 ⇒ 几何 y 向上），故两分量同号。
+ */
+const TOOL_AXIS_LOCAL = new THREE.Vector3(
+  (AXIS_TOP_PIXEL[0] - GRIP_PIXEL[0]) / PIXEL_SCALE,
+  (GRIP_PIXEL[1] - AXIS_TOP_PIXEL[1]) / PIXEL_SCALE,
+  0,
+).normalize();
+
+/** 宽面法线（局部 +z，挤出厚度的正向）。 */
+const TOOL_NORMAL_LOCAL = new THREE.Vector3(0, 0, 1);
+
+/**
+ * 静止姿态下工具长轴在**相机空间**的目标方向。
+ *
+ * 参考图（用户 2026-12-10 提供的正确姿态）实测：柄从屏幕 (957,638) 到 (1014,200)
+ * ⇒ 相对正上**右倾 7.5°**。按握点的透视位置二分反解（校验：投影回屏幕正好 7.500°）。
+ */
+const HOLD_AXIS_CAMERA = new THREE.Vector3(0.13053, 0.99144, 0).normalize();
+
+/**
+ * 静止姿态下宽面法线在**相机空间**的目标方向：绕相机 y 轴偏航 `HOLD_YAW_DEG`（朝玩家偏左）。
+ *
+ * 参考图里头部**右侧露出厚度面** ⇒ 宽面朝玩家偏左（法线 x 为负）。
+ * 取 30°：既露出厚度（0° 时右侧面恰好侧对玩家、不可见），又保住镐头的投影宽度。
+ */
+const HOLD_YAW_DEG = 30;
+const HOLD_NORMAL_CAMERA = new THREE.Vector3(
+  -Math.sin((HOLD_YAW_DEG * Math.PI) / 180), 0, Math.cos((HOLD_YAW_DEG * Math.PI) / 180),
+).normalize();
+
+/** 由「长轴 a + 法线 n」张成的正交基（列向量依次为 a / n⊥ / a×n⊥）。 */
+function frameOf(a, n) {
+  const b = new THREE.Vector3().crossVectors(a, n).normalize();
+  const n2 = new THREE.Vector3().crossVectors(b, a).normalize();
+  return new THREE.Matrix4().makeBasis(a.clone().normalize(), n2, b);
+}
+
+/**
+ * 绕握点的局部修正矩阵（模块加载时算一次）。
+ *
+ * 推导：设 `q0` = 静止姿态的链旋转（局部 → 相机），则相机空间里把
+ * 「当前长轴/法线」转到「目标长轴/法线」的旋转是 `Rcam = F(目标) · F(当前)ᵀ`，
+ * 换回局部空间即 `q0⁻¹ · Rcam · q0`（右乘进链尾）。
+ */
+const _hold = (() => {
+  const rest = armPoseMatrix(1, 0, new THREE.Matrix4());
+  const q0 = new THREE.Quaternion().setFromRotationMatrix(rest);
+  const curAxis = TOOL_AXIS_LOCAL.clone().applyQuaternion(q0);
+  const curNormal = TOOL_NORMAL_LOCAL.clone().applyQuaternion(q0);
+  const rCam = frameOf(HOLD_AXIS_CAMERA, HOLD_NORMAL_CAMERA)
+    .multiply(frameOf(curAxis, curNormal).transpose());
+  const qLocal = q0.clone().invert()
+    .multiply(new THREE.Quaternion().setFromRotationMatrix(rCam))
+    .multiply(q0);
+  const [gx, gy, gz] = GRIP_LOCAL;
+  return new THREE.Matrix4().makeTranslation(gx, gy, gz)
+    .multiply(new THREE.Matrix4().makeRotationFromQuaternion(qLocal))
+    .multiply(new THREE.Matrix4().makeTranslation(-gx, -gy, -gz));
+})();
 
 /** 模块级临时对象（每帧零分配，同 `ViewArm`）。 */
 const _m = new THREE.Matrix4();
@@ -130,7 +250,7 @@ export class PickaxeView {
     const handY = VIEW_ARM.cube.y;
     // 像素 → 格（**与 `createArmGeometry` 的 `S = 16` 同口径**，`view-arm.js:197`）。
     // ☠️ **漏这个除法 = 镐子比手臂大 28%**（用户实玩：画面里完全看不到）。
-    const S = 16;
+    const S = PIXEL_SCALE;
     // ☠️☠️ **必须翻 y**（用户 2026-12-09 实玩缺陷的根因）：
     // 挤出几何的 y 与图像 y **同向**（v 轴翻转只在 UV 层），
     // 而握点 `GRIP_PIXEL` 是图像最下（y 最大）⇒ 减去握点后整条镐子**朝 −y 伸**，
@@ -232,6 +352,11 @@ export class PickaxeView {
   _apply() {
     const equip = Math.pow(1 - this.drawProgress, 2);
     armPoseMatrix(this.swingProgress, equip, _m);
+    // ☠️ **朝向修正（2026-12-10）**：贴图把镐子画在 45° 对角线上，而手臂链假设
+    // 「局部 +y = 延伸方向」⇒ 不修正时工具长轴在相机空间是 (0.025, -0.100, -0.995)（纯朝前）。
+    // 右乘绕握点的局部修正 ⇒ 工具刚性挂在手臂上，挥动 / 步态 / 收起全部继承。
+    // ⚠️ **必须在 bob 之前**（bob 是相机空间最外层）。
+    _m.multiply(_hold);
     const amp = this._bobAmp;
     if (amp !== 0) {
       const ph = this._bobPhase;
@@ -245,11 +370,20 @@ export class PickaxeView {
       _m.premultiply(_tmp);
     }
     // 视图缩放（v3.60 同手臂）：相机空间最外层均匀缩放，position 与 scale 同乘 s。
+    // ⚠️ **scale 取常量而不取 `decompose` 的 `_scale`**：整条链只有平移 + 旋转
+    // （`armPoseMatrix` / `_hold` / bob 均无缩放），decompose 抽出的列向量长度是
+    // **1 ± 1 ULP**（叠加 `_hold` 后实测 1.0000000000000002 ⇒ 0.35 × 它 = 0.35000000000000003）。
+    // 取常量即「缩放只在姿态层」这条不变式的直接表达（实测 0.35000000000000003 vs 0.35）。
     const s = VIEW_ARM.viewScale * this.baseScale;
     _m.decompose(_pos, _quat, _scale);
     this.mesh.position.copy(_pos).multiplyScalar(VIEW_ARM.viewScale);
+    // 屏幕落位（2026-12-10 用户裁定，档位见 `PICKAXE_SINK` 的注释）：
+    // **纯相机空间竖直下移**，叠在视图缩放之后 —— 水平位置与远近逐位不变。
+    // ☠️ **不得改 `PICKAXE_LIFT` 实现**：局部 +y 在相机空间是 (0.369, 0.541, -0.756)，
+    // 沿它下移会连带把镐头右尖推出屏幕（实测 NDC x 上界 0.988 → 1.134）。
+    this.mesh.position.y += PICKAXE_SINK;
     this.mesh.quaternion.copy(_quat);
-    this.mesh.scale.copy(_scale).multiplyScalar(s);
+    this.mesh.scale.setScalar(s);
   }
 
   /** 只读状态（测试 / 调试用）。 */

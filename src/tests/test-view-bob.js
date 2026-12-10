@@ -513,6 +513,183 @@ test('pickaxe-view: 帧率无关 —— 粗步长与细步长落到同一姿态'
   assertTrue(Math.abs(a.view.mesh.position.y - b.view.mesh.position.y) < 1e-9, 'y 一致');
 });
 
+// ---------------------------------------------------------------- 镐子朝向（2026-12-10 用户实玩缺陷）
+//
+// 用户 2026-12-10：「镐子的姿态是瞄向前方的……真正的镐子的初始姿态应该是朝向上方的方向」。
+//
+// ☠️ **根因（实测，不是推测）**：贴图把镐子画在 **45° 对角线**上（柄末端像素 (2,14) →
+// 柄上端像素 (13,3)），而 `armPoseMatrix` 假设「局部 +y = 工具延伸方向」。
+// 手臂链把局部 +x 映到相机 (-0.333, -0.683, -0.650)、局部 +y 映到 (0.369, 0.541, -0.756)
+// ⇒ 局部对角 (1,1,0) 的 xy 分量**抵消**、只剩 z ⇒ 工具长轴在相机空间是
+// **(0.025, -0.100, -0.995)** —— 几乎纯朝前，正是用户看到的「瞄向前方」。
+//
+// ⚠️ **判据的输入必须是字面量**（policy §2.7 第 7 类）：长轴取贴图像素 (2,14)→(13,3)
+// 写死，不从被测代码的任何导出量派生。
+
+/** 工具长轴（局部空间单位向量）：柄末端像素 (2,14) → 柄上端像素 (13,3) */
+const PICK_AXIS_LOCAL = new THREE.Vector3(1, 1, 0).normalize();
+/** 宽面法线（局部 +z，挤出厚度的正向） */
+const PICK_NORMAL_LOCAL = new THREE.Vector3(0, 0, 1);
+
+/** 当前姿态下，工具长轴 / 宽面法线在**相机空间**的方向（mesh 挂在 camera 下 ⇒ matrix 即相机空间） */
+function pickAxesInCamera(view) {
+  const m = new THREE.Matrix4().compose(view.mesh.position, view.mesh.quaternion, view.mesh.scale);
+  return {
+    axis: PICK_AXIS_LOCAL.clone().transformDirection(m),
+    normal: PICK_NORMAL_LOCAL.clone().transformDirection(m),
+  };
+}
+const fmt3 = (v) => `(${v.x.toFixed(3)}, ${v.y.toFixed(3)}, ${v.z.toFixed(3)})`;
+
+test('pickaxe-view: 静止姿态的工具长轴必须朝上（用户 2026-12-10：原来瞄向前方）', () => {
+  const { view } = makePickaxe(null);
+  view.setWeapon('pickaxe');
+  view.update(1, {});   // drawProgress → 1（就位）、swingProgress = 1（不在挥动）
+  const { axis } = pickAxesInCamera(view);
+  // 修复前实测 (0.025, -0.100, -0.995) ⇒ 两条都红。
+  // ① 长轴必须基本朝上（|y| 是主导分量）
+  assertTrue(axis.y > 0.9,
+    `工具长轴必须朝上（y > 0.9），实测 ${fmt3(axis)}`);
+  // ② 长轴**不得朝前**（z 是负的才叫朝前；|z| 小 = 垂直于视线竖着）
+  assertTrue(Math.abs(axis.z) < 0.3,
+    `工具长轴不得朝前（|z| < 0.3），实测 z = ${axis.z.toFixed(3)}`);
+  // ③ 长轴不得倒向左/右太多（屏幕倾角 —— 参考图实测右倾 7.5°，容到 20°）
+  assertTrue(axis.x > 0 && axis.x < 0.35,
+    `工具长轴须略向右倾（0 < x < 0.35），实测 x = ${axis.x.toFixed(3)}`);
+});
+
+test('pickaxe-view: 静止姿态的宽面必须朝向玩家（看得见柄的正面纹理与头部厚度）', () => {
+  const { view } = makePickaxe(null);
+  view.setWeapon('pickaxe');
+  view.update(1, {});
+  const { normal } = pickAxesInCamera(view);
+  // 修复前实测 (0.868, -0.491, 0.072) —— 宽面法线几乎垂直于视线 ⇒ 看到的其实是侧面。
+  // 正面朝玩家：法线的 z 分量必须显著为正（相机看向 -z，+z 朝玩家）。
+  assertTrue(normal.z > 0.8,
+    `宽面法线必须朝玩家（z > 0.8），实测 ${fmt3(normal)}`);
+  // 参考图里头部右侧露出厚度面 ⇒ 法线朝玩家**偏左**（x 为负）
+  assertTrue(normal.x < 0,
+    `宽面法线须朝玩家偏左（x < 0，露出头部右侧厚度面），实测 x = ${normal.x.toFixed(3)}`);
+});
+
+test('pickaxe-view: 挥动全程不得有顶点越过近平面（near = 0.1）', () => {
+  // ☠️ **判据输入是字面量**（policy §2.7 第 7 类）：这里用 `pixels = null` 的空几何
+  // （Node 档无 PNG），故包围盒写死为真实几何的实测值 —— `PICKAXE_LIFT = 0.7` 下
+  // x[-0.03125, 0.78125] / y[0.54375, 1.35625] / z[-0.03125, 0.03125]。
+  // 改 `PICKAXE_LIFT` 时必须同步这里（否则这条测的是一个已不存在的盒子）。
+  const { view } = makePickaxe(null);
+  view.setWeapon('pickaxe');
+  view.update(1, {});
+  let worst = -Infinity;
+  for (let i = 0; i <= 100; i++) {
+    view.swingElapsed = (i / 100) * VIEW_ARM.swingDuration;
+    view.drawProgress = 1;
+    view.update(0, {});
+    const m = new THREE.Matrix4().compose(view.mesh.position, view.mesh.quaternion, view.mesh.scale);
+    for (const x of [-0.03125, 0.78125]) for (const y of [0.54375, 1.35625]) for (const z of [-0.03125, 0.03125]) {
+      const v = new THREE.Vector3(x, y, z).applyMatrix4(m);
+      worst = Math.max(worst, v.z);
+    }
+  }
+  assertTrue(worst < -CAMERA_NEAR,
+    `挥动全程不得越过近平面（z 须 < ${-CAMERA_NEAR}），实测最坏 ${worst.toFixed(4)}`);
+});
+
+// ---------------------------------------------------------------- 镐子落地（2026-12-10 用户实玩缺陷）
+//
+// 用户 2026-12-10：「镐子看上去在屏幕里是悬空的，请让镐子不要悬空，即向屏幕下方移动一些距离，
+// 让镐子的柄刚好在屏幕的下边缘。」
+//
+// ## 实测基线（修复前）
+// 柄末端四角的最低点 NDC y = **−0.6933** ⇒ 距屏幕下沿 **110.4 px**（720 高）—— 这就是“悬空”的量。
+//
+// ## 为什么不能用 `PICKAXE_LIFT`（实测对比）
+// 局部 +y 在相机空间是 `(0.369, 0.541, -0.756)` —— 沿它下移会**同时**改 x / y / z：
+// 拉到“最低点贴下边缘”需 `LIFT` 0.7 → 0.479，此时 NDC x 从 `[0.263, 0.988]` 变成 `[0.247, 1.134]`
+// ⇒ **镐头右尖出屏**（视锥内 795/832）。用户只要“向下移”，不要改水平位置与远近。
+//
+// ## 选用方案：相机空间**纯竖直**平移
+// 水平位置逐位不变（NDC x `[0.263, 0.988]` 保持）。
+// ⚠️ **`PICKAXE_LIFT` 保持 0.7 不变**（它是几何层的抬高量，改它会连带上面那条副作用）。
+//
+// ## 档位（用户 2026-12-10 裁定）
+// `PICKAXE_SINK = −0.130` —— 用户：「就要 −0.130，这是我精心调试好的最佳参数了」。
+// 该档位下柄末端 NDC y = **−1.1621**（**故意低于屏幕下边缘** 58.3 px）。
+// ⚠️ **上一版 `−0.085`（贴边，−0.9998）已被用户裁定取代** —— 下面判据钉的是新档位。
+//
+// ## ⚠️ 尺度说明（三个数字不能互相混用）
+//   · **NDC**（`[−1, 1]`）—— 判据里用的，**与窗口宽高比无关**（`y_ndc = y/(−z·tan(fov/2))`）；
+//   · **px**（720 高）—— 只用于描述“看起来差多少”；
+//   · **格**（`PICKAXE_SINK` 的单位）—— 相机空间位移。
+
+/** 柄末端四角（局部）：真实几何的实测包围盒下端 —— x∈[−0.03125, 0.03125] / y=0.54375 / z∈[−0.03125, 0.03125] */
+const PICK_TIP_Y = 0.54375;
+const PICK_TIP_XZ = [-0.03125, 0.03125];
+
+/** 柄末端四角的最低 NDC y（当前姿态） */
+function pickTipNdcY(view) {
+  const m = new THREE.Matrix4().compose(view.mesh.position, view.mesh.quaternion, view.mesh.scale);
+  let minY = Infinity;
+  for (const x of PICK_TIP_XZ) for (const z of PICK_TIP_XZ) {
+    const n = new THREE.Vector3(x, PICK_TIP_Y, z).applyMatrix4(m)
+      .applyMatrix4(new THREE.PerspectiveCamera(73, 1280 / 720, 0.1, 1000).projectionMatrix);
+    minY = Math.min(minY, n.y);
+  }
+  return minY;
+}
+
+test('pickaxe-view: 柄末端必须低于屏幕下边缘（用户 2026-12-10 裁定 -0.130）', () => {
+  // ## 裁定历史（用户 2026-12-10）
+  // ① 初版：悬空 110.4 px（NDC y −0.6933）⇒ 用户「让镐子的柄刚好在屏幕的下边缘」⇒ −0.085（−0.9998）。
+  // ② **用户 2026-12-10 裁定**：「就要 −0.130，这是我精心调试好的最佳参数了」
+  //    ⇒ 柄末端**故意低于屏幕下边缘**（实测 NDC y **−1.1621**，掉出 58.3 px）。
+  //
+  // ⚠️ 因此「不得掉出屏幕」那条已**不成立**——它是按上一版口径写的，按新事实更新（不是放宽阈值）：
+  // 现在的要求是「**不许再悬空**」（柄末端必须在下边缘之外 / 贴边），而不是「不许掉出」。
+  const { view } = makePickaxe(null);
+  view.setWeapon('pickaxe');
+  view.update(1, {});
+  const tipY = pickTipNdcY(view);
+  // ① **不得悬空**：柄末端不得回到下边缘之上（用户明确否决过 110px 悬空）
+  assertTrue(tipY < -0.97,
+    `柄末端不得悬空（NDC y < −0.97），实测 ${tipY.toFixed(4)}`);
+  // ② 钉用户裁定的档位实测值（−0.130 → −1.1621），两侧留 0.005 容差
+  assertClose(tipY, -1.162054, 0.005,
+    `柄末端须落在用户裁定的 −0.130 档（NDC y ≈ −1.1621），实测 ${tipY.toFixed(4)}`);
+});
+
+test('pickaxe-view: 下移必须是纯竖直的（水平位置与远近不得变）', () => {
+  // ☠️☠️ **本条曾是一个恒真判据（2026-12-10 负向验证抓到，已重写）**：
+  // 初稿比的是「两个顶点的 x 差 / z 差」—— **两点差值只取决于旋转 + 缩放，与平移完全无关**
+  // ⇒ 无论用 `PICKAXE_SINK` 还是改 `PICKAXE_LIFT` 实现，它都恒绿。
+  // 正解：钉**绝对量**（NDC x 范围 / 相机 z 范围），并把期望值写成字面量
+  //（policy §2.7 第 7 类：不从被测代码派生，否则注入时输入跟着变）。
+  //
+  // 字面量来源：**柄末端四角**（`PICK_TIP_XZ` + `PICK_TIP_Y`）的实测投影
+  // （fov 73 / 1280×720）。⚠️ **与 `PICKAXE_SINK` 的档位无关**（纯竖直平移不改 x / z）
+  // ⇒ 下面四个期望值在 −0.085 / −0.130 两档下逐位相同。
+  //   NDC x [0.490188, 0.535224]  相机 z [−0.393815, −0.367146]
+  // 改用 `PICKAXE_LIFT` 实现（0.7 → 0.479）时这些值都会变 ⇒ 真红。
+  const { view } = makePickaxe(null);
+  view.setWeapon('pickaxe');
+  view.update(1, {});
+  const m = new THREE.Matrix4().compose(view.mesh.position, view.mesh.quaternion, view.mesh.scale);
+  const cam = new THREE.PerspectiveCamera(73, 1280 / 720, 0.1, 1000);
+  let nx0 = Infinity, nx1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const x of PICK_TIP_XZ) for (const z of PICK_TIP_XZ) {
+    const v = new THREE.Vector3(x, PICK_TIP_Y, z).applyMatrix4(m);
+    z0 = Math.min(z0, v.z); z1 = Math.max(z1, v.z);
+    const n = v.clone().applyMatrix4(cam.projectionMatrix);
+    nx0 = Math.min(nx0, n.x); nx1 = Math.max(nx1, n.x);
+  }
+  // ① 相机 z 范围不得变（下移不得把镐子推远/拉近）
+  assertClose(z1, -0.367146, 1e-5, '相机 z 上界不得变（下移不得改远近）');
+  assertClose(z0, -0.393815, 1e-5, '相机 z 下界不得变（下移不得改远近）');
+  // ② 水平位置不得变（纯竖直下移不得带水平分量）
+  assertClose(nx0, 0.490188, 1e-5, '柄末端 NDC x 下界不得变（下移不得带水平分量）');
+  assertClose(nx1, 0.535224, 1e-5, '柄末端 NDC x 上界不得变（下移不得带水平分量）');
+});
+
 test('view-arm: 几何是 vanilla 4×12×4 像素盒 + 袖子（合并成一个 Mesh）', () => {
   // ⚠️ **字面量取自上游 `model.ts:161` 的 cube，不从 VIEW_ARM 派生**（policy §2.7 第 7 类）：
   // 断言输入若抄被测常量，注入「w: 4 → 5」时输入也变 5 → 断言恒真。
