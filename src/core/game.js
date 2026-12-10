@@ -163,7 +163,8 @@ import { WaterReflectDock } from '../ui/water-reflect-dock.js';
 import { BossHintHUD } from '../ui/boss-hint.js';
 import { Crosshair } from '../ui/crosshair.js';
 import { SettingsPanel } from '../ui/settings-panel.js';
-// Pad 触屏操控层（2026-12-04）：左下方向键 / 右下跳 / 右上 Ctrl Z X C V。
+// Pad 触屏操控层（2026-12-04）：左下方向键 / 右下跳 / 右上 Z X C V。
+// （2026-12-10 起 Ctrl 键已删：ctrl+单击整体迁到徒手单击，修饰键不再存在。）
 // ⚠️ **必须在 SettingsPanel 之前构造**：它要让位迷你地图与倒影调参坞，
 // 而那两者已在前面建好；面板本身不依赖 Pad（只调 setPadControlsEnabled）。
 import { PadControls } from '../ui/pad-controls.js';
@@ -1518,7 +1519,8 @@ export class Game {
       // 真的引爆了（false = 去重命中）。左键挖块与枪击命中两条路径都经此函数落到
       // `explodeTnt()`（去重集合的单一权威在本类，见其注释）。
       onIgniteTnt: (x, y, z) => this.explodeTnt(x, y, z),
-      // 烟花方块开关切换路由（2026-12-06）：ctrl+左键命中 firework_block 时调。
+      // 烟花方块开关切换路由（2026-12-06）：徒手单击命中 firework_block 时调
+      // （2026-12-10 起，原 ctrl+左键）。
       // 与 `onIgniteTnt` 同手法 —— Player 不反向依赖 core/。
       onToggleFirework: (x, y, z) => this.fireworks?.toggle(x, y, z) ?? null,
       // v3.38：跑动脚步声的「雨天湿地」判据（用户 2026-11-24）。
