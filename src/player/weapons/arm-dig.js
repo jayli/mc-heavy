@@ -5,8 +5,18 @@
 //   ② 挥满三次删一格后**不连删**（按住不放不开第二轮，必须松开再按）。
 //   ③ 只有删方块要三次；打实体 / 摸动物 / ctrl 类保持单击立即生效（门控在 Player 入口，不在本文件）。
 //
+// ## 2026-12-10 节奏修订（用户实玩：「单击左键就挥一次」「两次挥动之间要有间隔」）
+// 修订前实测（真实状态机 + 真实接线）：单击（40~80ms）起 **2** 次挥动；一整轮 **5** 次 `swing()`。
+// 两条根因：
+//   · `_armDigBegin` 同步 `swing()` 一次，而状态机的 `first` 分支在下一帧**又**返回 `swingStarted`
+//     ⇒ 一次点击至少挥两次，与按多久无关；
+//   · `completed` 帧调 `digBlock()`，其开头无条件 `swing()` ⇒ 第 3 挥被触发两次。
+// 修订后：挥动之间**有停顿**（`ARM_DIG_GAP_SECONDS`），且**只有状态机起挥**
+// （`_armDigBegin` 不再自己 `swing()`；`completed` 帧由调用方传 `{ swing: false }`）。
+//
 // ⚠️ **单次时长派生自 `view-arm-data.js` 的 `ARM_SWING_DURATION`**（红线 1）：
 // 写第二份 0.1 的形态是「动画时长与判据时长漂移」。
+// ⚠️ **周期派生自「挥 + 停」**，不写第二份 0.25（同上理由）。
 import { ARM_SWING_DURATION } from '../../render/view-arm-data.js';
 
 /** 一轮需要的连续挥动次数（用户裁定 3） */
@@ -15,14 +25,25 @@ export const ARM_DIG_SWINGS = 3;
 /** 单次挥动时长（秒）—— 派生，不复制字面量 */
 export const ARM_DIG_SWING_SECONDS = ARM_SWING_DURATION;
 
-/** @returns {{holding: boolean, swingsDone: number, elapsed: number}} */
+/** 两次挥动之间的停顿（秒）—— 用户 2026-12-10 裁定 0.15s（唯一权威写在这里） */
+export const ARM_DIG_GAP_SECONDS = 0.15;
+
+/** 挥动周期（秒）= 挥 + 停 —— 派生，不写第二份字面量 */
+export const ARM_DIG_CYCLE_SECONDS = ARM_DIG_SWING_SECONDS + ARM_DIG_GAP_SECONDS;
+
+/**
+ * @returns {{holding: boolean, swingsStarted: number, swingsDone: number, elapsed: number}}
+ *   `swingsStarted` = 本轮**已起挥**数（驱动动画）；`swingsDone` = 本轮**已挥完**数（驱动删除）。
+ *   两者在「有停顿」的时序下不同步：第 k 挥在 `(k-1)·CYCLE` 起、在 `(k-1)·CYCLE + SWING` 挥完。
+ */
 export function createArmDig() {
-  return { holding: false, swingsDone: 0, elapsed: 0 };
+  return { holding: false, swingsStarted: 0, swingsDone: 0, elapsed: 0 };
 }
 
 /** 左键按下：启动一轮（已满/半途的状态一律重置） */
 export function armDigStart(s) {
   s.holding = true;
+  s.swingsStarted = 0;
   s.swingsDone = 0;
   s.elapsed = 0;
 }
@@ -30,46 +51,52 @@ export function armDigStart(s) {
 /**
  * 每帧推进（仅 holding 时有效）。
  * @returns {{swingStarted: boolean, completed: boolean}}
- *   `swingStarted` = 本帧新开始一次挥动；`completed` = 本帧满三次（调用方据此删方块）。
+ *   `swingStarted` = 本帧新开始一次挥动；`completed` = 本帧第 3 挥挥完（调用方据此删方块）。
  *
- * 时序（用户裁定「连挥三次 0.3s，第三次挥完的瞬间删除」）：
- *   t=0      起挥 1（swingStarted）        swingsDone=0
- *   t=0.1    挥 1 完 + 起挥 2（swingStarted） swingsDone=1
- *   t=0.2    挥 2 完 + 起挥 3（swingStarted） swingsDone=2
- *   t=0.3    挥 3 完 ⇒ completed            swingsDone=3，**本帧不再起挥动**
+ * 时序（用户 2026-12-10 裁定「挥 0.1s + 停 0.15s，连挥三次，第 3 挥挥完的瞬间删除」）：
+ *   t=0                     起挥 1（swingStarted）        swingsStarted=1 swingsDone=0
+ *   t=0.1                   挥 1 完                        swingsDone=1
+ *   t=0.25  (= 1·CYCLE)     起挥 2（swingStarted）        swingsStarted=2
+ *   t=0.35                  挥 2 完                        swingsDone=2
+ *   t=0.5   (= 2·CYCLE)     起挥 3（swingStarted）        swingsStarted=3
+ *   t=0.6   (= 2·CYCLE+SW)  挥 3 完 ⇒ completed            swingsDone=3，**本帧不再起挥动**
+ *
  * ☠️ **completed 帧必须 `swingStarted: false`** —— 否则「完成帧再起一次」会让一整轮
- * 出现 4 次挥动（设计稿 §5.3 判据 13 钉的是「3 次归零再起」）。
+ * 出现第 4 次挥动（`test-arm-dig.js` 的「整轮恰好 3 次」钉的就是这一条）。
+ * ☠️ **`swingsStarted` 是唯一的起挥判据** —— `_armDigBegin` 不得自己再调 `viewArm.swing()`，
+ * 否则按下那一刻就会挥两次（2026-12-10 修订前的实测形态）。
  */
 export function armDigAdvance(s, dt) {
   if (!s.holding) return { swingStarted: false, completed: false };
   // ☠️ **EPS 必需**：60fps 累加 6 次 `1/60` 得 0.09999999999999999 < 0.1，
-  // 无 EPS 时 `floor(0.0999…/0.1)` = 0 ⇒ 每个挥动边界都晚一帧跨过（实测第 2 个边界推迟到第 13 帧）。
+  // 无 EPS 时边界会晚一帧跨过（修订前实测第 2 个边界推迟到第 13 帧）。
   const EPS = 1e-9;
-  const before = Math.floor((s.elapsed + EPS) / ARM_DIG_SWING_SECONDS);
-  // 本轮第一帧：立刻起第一次挥动（不能白等一个 swingSeconds）
-  const first = s.elapsed === 0 && s.swingsDone === 0;
   s.elapsed += dt;
-  const after = Math.floor((s.elapsed + EPS) / ARM_DIG_SWING_SECONDS);
-  const finish = () => {
+  const e = s.elapsed + EPS;
+  // 第 k 挥在 (k-1)·CYCLE 起、在 (k-1)·CYCLE + SWING 挥完；`min(N, …)` 封顶防止越界。
+  const started = Math.min(ARM_DIG_SWINGS, Math.floor(e / ARM_DIG_CYCLE_SECONDS) + 1);
+  const done = Math.min(ARM_DIG_SWINGS,
+    Math.floor((e - ARM_DIG_SWING_SECONDS) / ARM_DIG_CYCLE_SECONDS) + 1);
+  if (done >= ARM_DIG_SWINGS) {
     // ☠️ holding 置 false：这是「按住只回一次」的实现点。
     // 保留 true 会退化成按住连删（用户 2026-12-09 明确否决）。
     s.holding = false;
+    s.swingsStarted = ARM_DIG_SWINGS;
     s.swingsDone = ARM_DIG_SWINGS;
     return { swingStarted: false, completed: true };
-  };
-  // 粗步长（dt ≥ 0.3）一步跨完三次也必须 completed —— 判据 7「帧率无关」钉的就是这一条，
-  // 故 first 分支**不能**在推进前无条件 return。
-  if (after >= ARM_DIG_SWINGS) return finish();
-  if (first) return { swingStarted: true, completed: false };
-  if (after <= before) return { swingStarted: false, completed: false };
-  // 跨越了一个整挥动边界：上一挥完成 + 起下一挥
-  s.swingsDone = after;
-  return { swingStarted: true, completed: false };
+  }
+  if (done > s.swingsDone) s.swingsDone = done;
+  if (started > s.swingsStarted) {
+    s.swingsStarted = started;
+    return { swingStarted: true, completed: false };
+  }
+  return { swingStarted: false, completed: false };
 }
 
 /** 松开 / 切武器 / 模态 / dispose：清零（未满三次则零删除） */
 export function armDigReset(s) {
   s.holding = false;
+  s.swingsStarted = 0;
   s.swingsDone = 0;
   s.elapsed = 0;
 }

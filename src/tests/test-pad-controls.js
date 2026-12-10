@@ -261,16 +261,26 @@ test('Pad DOM：dispose 摘掉节点并释放按住的键', () => {
 
 // --- Player 侧：鼠标与 Pad 共用的那一条左键语义 ---
 
-test('Player.primaryDown：手臂单击只挥不删（2026-12-09 用户裁定）', () => {
+test('Player.primaryDown：手臂单击只挥不删，且恰好挥 1 次（2026-12-10 用户裁定）', () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
   const t = aimFrom(f, [0, -0.35, 1]);
   assertNotNull(t, '前提：射线须命中');
+  // fixture 不注入 viewArm ⇒ 钉一个只计数的替身（真实接线仍走 `primaryDown`）
+  // ⚠️ 替身必须带 `dispose` —— `player.dispose()` 会调它（缺了会在收尾 TypeError 假红）
+  let swings = 0;
+  player.viewArm = { swing() { swings++; }, dispose() {} };
   player.primaryDown({});
-  player.primaryUp();          // 单击：立刻松开
+  // ☠️ **必须先推进几帧再松手**（真实单击有 2~3 帧按下期）——
+  // 「按下即立刻松开、零帧推进」的夹具**抓不到**修订前的双挥缺陷：
+  // 第二个挥动来自状态机**下一帧**的 `first` 分支，零帧推进时它永不触发（实测假绿）。
+  for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);   // 0.1s（< 0.25s 周期）
+  player.primaryUp();          // 松开
   player._armDigUpdate(0.4);   // 推进超过一整轮，确认没有延迟删除
   assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '单击不得删方块');
+  // ☠️ 修订前实测：单击会挥 **2** 次（`_armDigBegin` 同步挥 + 状态机 `first` 分支再挥）
+  assertEqual(swings, 1, '单击必须恰好挥 1 次');
   player.dispose();
 });
 
@@ -280,9 +290,13 @@ test('Player.primaryDown：手臂按住三连挥 ⇒ 真的挖掉（与鼠标左
   world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
   aimFrom(f, [0, -0.35, 1]);
   assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '前提：那块 stone 还在');
+  let swings = 0;
+  player.viewArm = { swing() { swings++; }, dispose() {} };
   player.primaryDown({});
-  for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);   // 0.5s > 0.3s
+  // 0.7s > 0.6s（挥 0.1 + 停 0.15，周期 0.25，三挥 = 0.6s）
+  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
   assertEqual(world.getBlockId(8, f.floorY, 11), 0, '按住三连挥必须真的挖掉它');
+  assertEqual(swings, 3, '一整轮恰好挥 3 次（修订前实测 5 次）');
   player.dispose();
 });
 
@@ -297,7 +311,7 @@ test('Player.primaryDown：手臂按住不连删（删完第一格后视线落�
   world.setBlock(8, f.floorY, 12, reg.idOf('stone'));
   aimFrom(f, [0, -0.35, 1]);
   player.primaryDown({});
-  for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);   // 第一轮：删掉 11
+  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);   // 第一轮（0.7s）：删掉 11
   assertEqual(world.getBlockId(8, f.floorY, 11), 0, '前提：第一轮删掉了 11');
   // 重算视线（模拟真实帧循环每帧重发 DDA）：现在应打到 12
   const t2 = aimFrom(f, [0, -0.35, 1]);
@@ -344,6 +358,27 @@ test('Player.primaryDown：镐子 ctrl+左键完全无反应（2026-12-09：ctrl
   player.dispose();
 });
 
+test('Player.primaryDown：手臂单击命中 TNT ⇒ 立即引爆 + 恰好挥 1 次（交互分支不走三连挥）', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('tnt'));
+  const t = aimFrom(f, [0, -0.35, 1]);
+  assertNotNull(t, '前提：射线须命中');
+  assertEqual(t.blockPos.join(','), `8,${f.floorY},11`, '前提：命中的就是那块 TNT');
+  let swings = 0;
+  player.viewArm = { swing() { swings++; }, dispose() {} };
+  const ignited = [];
+  player._onIgniteTnt = (x, y, z) => { ignited.push([x, y, z]); return true; };
+  player.primaryDown({});
+  // ☠️ **不得启动三连挥**（否则打/引爆也要按住三下 —— 用户 2026-12-09 裁定 R4）
+  assertEqual(player._armDig.holding, false, '命中交互时不得启动三连挥');
+  assertEqual(ignited.length, 1, '单击必须立即引爆');
+  // ☠️ 交互分支的挥动**恰好一次**（本轮改过 `_armDigBegin` 的顺序：先判交互再补挥）
+  assertEqual(swings, 1, '交互分支必须恰好挥 1 次');
+  player.primaryUp();
+  player.dispose();
+});
+
 test('Player.currentTouchTypes：手臂三类 / 镐子七类（含三个 Boss）', async () => {
   const f = makeFixture();
   const { player } = f;
@@ -376,7 +411,7 @@ test('Player.applyLook：写 yaw/pitch 且钳制与鼠标路径一致', () => {
   player.dispose();
 });
 
-test('Pad 接线：点「挖」真的挖掉方块，点「放」真的放下一块（不是只调回调）', () => {
+test('Pad 接线：按住「挖」真的挖掉方块，点「放」真的放下一块（不是只调回调）', () => {
   withPad((pad, f) => {
     pad.setEnabled(true);
     const { world, reg, player } = f;
@@ -385,9 +420,12 @@ test('Pad 接线：点「挖」真的挖掉方块，点「放」真的放下一�
     const hit = player.target;
     assertNotNull(hit, '前提：射线须命中');
     const [hx, hy, hz] = hit.blockPos;
+    // ☠️ **2026-12-10 节奏修订后必须按住**：tap（按下即抬起）只挥一次、不删方块
+    // （用户裁定「单击左键就挥一次」）。按住 0.7s > 0.6s 才删。
     pointer(btn('dig'), 'pointerdown');
+    for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
     pointer(btn('dig'), 'pointerup');
-    assertEqual(world.getBlockId(hx, hy, hz), 0, '点「挖」必须真的把那格变空气');
+    assertEqual(world.getBlockId(hx, hy, hz), 0, '按住「挖」必须真的把那格变空气');
 
     // 放：选中槽是 stone（背包首项），瞄准地面 ⇒ 命中面前那一格应出现方块
     aimFrom(f, [0, -0.35, 1]);

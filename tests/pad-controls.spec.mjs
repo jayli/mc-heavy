@@ -297,16 +297,32 @@ test('Pad 真实触摸：单击「挖」不删、按住三连挥才删、点「�
     expect(setup.id, '前提：那块 stone 真的在').toBeGreaterThan(0);
     expect(setup.blockPos).toEqual([setup.bx, setup.by, setup.bz]);
 
-    // ☠️ **判据按新事实更新（2026-12-09 用户裁定）**：`tap` = 按下即抬起 = **单击**
-    // ⇒ 手臂只挥一次、**不删方块**。这是「单击只挥不删」的反向验证，不是放宽阈值。
+    // ☠️ **判据按新事实更新（2026-12-09 用户裁定 / 2026-12-10 节奏修订）**：
+    // `tap` = 按下即抬起 = **单击** ⇒ 手臂**恰好挥一次**、**不删方块**。
+    // 2026-12-10 修订前实测单击会挥 **2** 次（`_armDigBegin` 同步挥 + 状态机再挥）。
     await page.touchscreen.tap(...Object.values(await centerOf(page, 'mc-pad-dig')));
-    await page.waitForTimeout(600);
+    const tapSwings = await page.evaluate(() => {
+      const g = window.__MC_GAME__;
+      // ☠️ **计数口径**：不能采 `swingProgress === 0`（紧接着的 update 已把它推离 0）——
+      // 直接给 `swing` 装计数器，且必须在 tap **之后**装（tap 已同步起完第 1 挥）。
+      let n = 0;
+      const orig = g.viewArm.swing.bind(g.viewArm);
+      g.viewArm.swing = () => { n++; orig(); };
+      // 再等一整轮，确认没有延迟的第 2 次挥动
+      for (let i = 0; i < 60; i++) g.player._armDigUpdate(1 / 60);
+      const late = n;
+      g.viewArm.swing = orig;
+      return { late };
+    });
+    await page.waitForTimeout(300);
     const afterTap = await page.evaluate(({ bx, by, bz }) =>
       window.__MC_GAME__.world.getBlockId(bx, by, bz), setup);
     expect(afterTap, '单击「挖」不得删方块（只挥一次）').toBeGreaterThan(0);
+    expect(tapSwings.late, '单击后不得再补第 2 次挥动').toBe(0);
 
-    // **按住 400ms（> 0.3s 三连挥）** ⇒ 真的挖掉（与鼠标同一条 `primaryDown` 路径）
-    await holdTouch(page, 'mc-pad-dig', 400);
+    // **按住 700ms（> 0.6s：挥 0.1 + 停 0.15，周期 0.25 × 3）** ⇒ 真的挖掉
+    // （与鼠标同一条 `primaryDown` 路径）。☠️ 400ms 在 2026-12-10 修订后不够一整轮。
+    await holdTouch(page, 'mc-pad-dig', 700);
     await page.waitForTimeout(300);
     const dug = await page.evaluate(({ bx, by, bz }) =>
       window.__MC_GAME__.world.getBlockId(bx, by, bz), setup);

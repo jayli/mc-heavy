@@ -1,74 +1,145 @@
-// src/tests/test-arm-dig.js — 手臂三连挥挖掘状态机（2026-12-09 用户裁定）
-// three-free 纯函数，Node 可跑。判据见设计稿 §5.1。
+// src/tests/test-arm-dig.js — 手臂三连挥挖掘状态机（2026-12-09 用户裁定 / 2026-12-10 节奏修订）
+// three-free 纯函数，Node 可跑。判据见设计稿 §5.1 与修订 §8。
+//
+// ## 2026-12-10 修订（用户实玩：「单击左键就挥一次」「两次挥动之间要有间隔」）
+//   · 两次挥动之间**有停顿**（`ARM_DIG_GAP_SECONDS` = 0.15s），周期 = 挥 + 停；
+//   · 单击（按住 < 一个周期）**恰好起 1 次挥动** —— 现状实测单击会起 2 次；
+//   · `completed` 帧**不得**再起挥动 —— 现状实测整轮是 5 次 `swing()` 而不是 3 次。
 import { test } from './runner.js';
 import { assertEqual, assertTrue, assertFalse } from './assert.js';
 import {
-  ARM_DIG_SWINGS, ARM_DIG_SWING_SECONDS,
+  ARM_DIG_SWINGS, ARM_DIG_SWING_SECONDS, ARM_DIG_GAP_SECONDS, ARM_DIG_CYCLE_SECONDS,
   createArmDig, armDigStart, armDigAdvance, armDigReset,
 } from '../player/weapons/arm-dig.js';
 import { ARM_SWING_DURATION } from '../render/view-arm-data.js';
 
-test('arm-dig: 常量 —— 三次，且单次时长派生自 ARM_SWING_DURATION（红线 1）', () => {
+const DT = 1 / 60;
+
+/**
+ * 模拟玩家真实路径：`primaryDown → _armDigBegin`（交互未命中）→ 每帧 `_armDigUpdate(dt)`
+ * → 到 `holdSeconds` 时 `primaryUp`（`armDigReset`）。
+ *
+ * ⚠️ **零步长那一次是接线的一部分**（`_armDigBegin` 同步调 `_armDigUpdate(0)` 起第 1 挥），
+ * 故本模拟也必须在 `armDigStart` 之后先推一次 0 —— 漏掉它会让「单击恰好 1 次」变成恒真。
+ * @param {number} holdSeconds 按住时长
+ * @param {{totalSeconds?: number}} [opts]
+ */
+function simulateHold(holdSeconds, { totalSeconds = 1.5 } = {}) {
+  const s = createArmDig();
+  /** @type {number[]} 每次起挥的时刻（秒） */
+  const startTimes = [];
+  let starts = 0, completed = false, completedAt = null, t = 0, released = false;
+  armDigStart(s);
+  if (armDigAdvance(s, 0).swingStarted) { starts++; startTimes.push(0); }
+  for (let f = 0; f < Math.round(totalSeconds / DT); f++) {
+    const r = armDigAdvance(s, DT);
+    t += DT;
+    if (r.swingStarted) { starts++; startTimes.push(t); }
+    if (r.completed && !completed) { completed = true; completedAt = t; }
+    if (!released && t >= holdSeconds) { armDigReset(s); released = true; }
+  }
+  return { starts, completed, completedAt, startTimes, state: s };
+}
+
+test('arm-dig: 常量 —— 三次；单次时长派生自 ARM_SWING_DURATION；停顿 0.15s；周期派生（红线 1）', () => {
   assertEqual(ARM_DIG_SWINGS, 3, '用户裁定连挥三次');
   assertEqual(ARM_DIG_SWING_SECONDS, ARM_SWING_DURATION, '不得写第二份 0.1');
+  assertEqual(ARM_DIG_GAP_SECONDS, 0.15, '用户 2026-12-10 裁定：两次挥动之间停 0.15s');
+  assertEqual(ARM_DIG_CYCLE_SECONDS, ARM_DIG_SWING_SECONDS + ARM_DIG_GAP_SECONDS,
+    '周期必须派生（不得写第二份 0.25）');
 });
 
-test('arm-dig: 按住 0.1s/0.2s/0.3s 依次完成 1/2/3 次，第 3 次 completed', () => {
-  const s = createArmDig();
-  armDigStart(s);
-  let started = 0, completed = false;
-  for (let i = 0; i < 180; i++) {   // 180 × 1/60 = 3s，覆盖整轮
-    const r = armDigAdvance(s, 1 / 60);
-    if (r.swingStarted) started++;
-    if (r.completed) { completed = true; break; }
-  }
-  assertEqual(started, 3, '一整轮恰好起 3 次挥动');
-  assertTrue(completed, '第 3 次挥完必须 completed');
+test('arm-dig: 按住 ⇒ 起第 2/3 挥，第 3 挥**挥完**的瞬间 completed', () => {
+  const r = simulateHold(2);   // 按住 2s，跨过整轮
+  assertEqual(r.starts, 3, '一整轮恰好起 3 次挥动');
+  assertTrue(r.completed, '第 3 挥挥完必须 completed');
+  // ☠️ 删除必须落在「第 3 挥挥完」而不是「第 3 挥起点」：`(N-1)·CYCLE + SWING`
+  const expected = (ARM_DIG_SWINGS - 1) * ARM_DIG_CYCLE_SECONDS + ARM_DIG_SWING_SECONDS;
+  assertTrue(Math.abs(r.completedAt - expected) <= DT + 1e-9,
+    `completed 时刻必须 = 第 3 挥挥完（${expected}s），实测 ${r.completedAt}`);
 });
 
 test('arm-dig: completed 后 holding=false —— 按住不放不开第二轮（用户否决连删）', () => {
   const s = createArmDig();
   armDigStart(s);
-  for (let i = 0; i < 180 && s.holding; i++) armDigAdvance(s, 1 / 60);
+  for (let i = 0; i < 180 && s.holding; i++) armDigAdvance(s, DT);
   assertFalse(s.holding, '一轮结束必须停止');
   const before = s.swingsDone;
-  for (let i = 0; i < 120; i++) armDigAdvance(s, 1 / 60);
+  for (let i = 0; i < 120; i++) armDigAdvance(s, DT);
   assertEqual(s.swingsDone, before, '继续按住不得推进');
 });
 
-test('arm-dig: 单击（start 后立刻 reset）⇒ 零完成', () => {
+test('arm-dig: 单击（start 后立刻 reset）⇒ 零完成、零累计', () => {
   const s = createArmDig();
   armDigStart(s);
   armDigReset(s);
-  const r = armDigAdvance(s, 0.3);
+  const r = armDigAdvance(s, 0.6);
   assertFalse(r.completed, '单击不得 completed');
   assertEqual(s.swingsDone, 0, '单击不得累计');
 });
 
-test('arm-dig: 半途松手清零，再按从 0 起算（Review Focus 1）', () => {
+test('arm-dig: 半途松手清零（起挥数与挥完数都要清），再按从 0 起算', () => {
   const s = createArmDig();
   armDigStart(s);
-  for (let i = 0; i < 12; i++) armDigAdvance(s, 1 / 60);   // 0.2s = 2 次
-  assertEqual(s.swingsDone, 2, '前提：已挥 2 次');
+  for (let i = 0; i < 30; i++) armDigAdvance(s, DT);   // 0.5s = 起 3 挥、挥完 2 次
+  assertEqual(s.swingsStarted, 3, '前提：已起 3 挥');
+  assertEqual(s.swingsDone, 2, '前提：已挥完 2 次');
   armDigReset(s);
   assertEqual(s.swingsDone, 0, '松手清零');
+  assertEqual(s.swingsStarted, 0, '起挥计数也必须清零（否则松手后再按会少挥）');
   armDigStart(s);
   let completed = false;
-  for (let i = 0; i < 180 && !completed; i++) completed = armDigAdvance(s, 1 / 60).completed;
+  for (let i = 0; i < 180 && !completed; i++) completed = armDigAdvance(s, DT).completed;
   assertTrue(completed, '重新按满 3 次才 completed');
 });
 
-test('arm-dig: 帧率无关 —— dt=0.3 一步到位与 180 步细推进结果一致', () => {
+test('arm-dig: 帧率无关 —— dt=0.6 一步到位与细推进结果一致', () => {
   const a = createArmDig(); armDigStart(a);
-  const ra = armDigAdvance(a, 0.3);
+  const ra = armDigAdvance(a, 0.6);
   const b = createArmDig(); armDigStart(b);
   let rb = null;
-  for (let i = 0; i < 180; i++) { const r = armDigAdvance(b, 1 / 60); if (r.completed) { rb = r; break; } }
+  for (let i = 0; i < 180; i++) { const r = armDigAdvance(b, DT); if (r.completed) { rb = r; break; } }
+  assertTrue(ra.completed, '粗步长必须 completed（否则卡顿帧会漏删）');
   assertEqual(ra.completed, rb?.completed, '粗细步长 completed 必须一致');
+  assertFalse(ra.swingStarted, 'completed 帧不得再起挥动');
 });
 
-test('arm-dig: 摆动 3 次 —— 每次 swingStarted 恰好一次（调用方据此触发挥动动画）', () => {
+test('arm-dig: start 后零步长推进就要起第 1 挥（不白等一个周期）', () => {
   const s = createArmDig();
   armDigStart(s);
-  assertTrue(armDigAdvance(s, 0).swingStarted, 'start 后第一帧就要起第一次挥动');
+  assertTrue(armDigAdvance(s, 0).swingStarted, 'start 后立刻起第一次挥动');
+  assertFalse(armDigAdvance(s, 0).swingStarted, '零步长再推一次不得重复起挥');
+});
+
+test('arm-dig: 单击（按住 30~230ms）恰好起 1 次挥动 —— 用户 2026-12-10 诉求', () => {
+  for (const ms of [30, 60, 100, 150, 200, 230]) {
+    const r = simulateHold(ms / 1000);
+    assertEqual(r.starts, 1, `按住 ${ms}ms（单击）必须恰好挥 1 次`);
+    assertFalse(r.completed, `按住 ${ms}ms 不得删除`);
+  }
+});
+
+test('arm-dig: 相邻两次挥动的起点间隔恒 = 周期（挥 0.1s + 停 0.15s）', () => {
+  const r = simulateHold(2);
+  assertEqual(r.startTimes.length, 3, '前提：整轮 3 次');
+  for (let i = 1; i < r.startTimes.length; i++) {
+    const gap = r.startTimes[i] - r.startTimes[i - 1];
+    assertTrue(Math.abs(gap - ARM_DIG_CYCLE_SECONDS) <= DT + 1e-9,
+      `第 ${i + 1} 次的间隔必须 = ${ARM_DIG_CYCLE_SECONDS}s（实测 ${gap}）`);
+  }
+});
+
+test('arm-dig: completed 帧必须 swingStarted=false —— 整轮恰好 3 次，不得出现第 4 次', () => {
+  const s = createArmDig();
+  armDigStart(s);
+  let starts = 0, completedFrameStarted = null;
+  if (armDigAdvance(s, 0).swingStarted) starts++;
+  for (let i = 0; i < 180 && s.holding; i++) {
+    const r = armDigAdvance(s, DT);
+    if (r.swingStarted) starts++;
+    if (r.completed) completedFrameStarted = r.swingStarted;
+  }
+  assertEqual(starts, 3, '整轮恰好起 3 次挥动');
+  assertFalse(completedFrameStarted, 'completed 帧不得再起挥动（否则整轮出现第 4 次）');
+  assertEqual(s.swingsStarted, ARM_DIG_SWINGS, '状态里的起挥计数必须封顶在 3');
 });

@@ -1200,20 +1200,31 @@ export class Player {
   }
 
   /**
-   * 启动一轮三连挥（存 mods 快照；0.3s 后那一帧用它，不得重新读事件）。
+   * 启动一轮三连挥（存 mods 快照；第 3 挥挥完那一帧用它，不得重新读事件）。
    *
    * ☠️☠️ **必须先同步跑一遗 `_digInteract(mods)`**：矿车 / 摸动物 / 打实体 / TNT / 烟花
-   * 这五个分支全在 `digBlock()` 内部，而三连挥把「真删」推到 0.3s 之后 ——
+   * 这五个分支全在 `digBlock()` 内部，而三连挥把「真删」推到 0.6s 之后 ——
    * 不先跑它们的形态是「打丧尸也要按住三下」（用户 2026-12-09 明确裁定：
    * **只有删方块要三次**，打/摸/ctrl 保持单击立即生效）。
    * `_digInteract` 返回 true = 已处理（不得再启动三连挥）。
+   *
+   * ## 2026-12-10 节奏修订（用户实玩：「单击左键就挥一次」）
+   * ☠️ **本方法不得自己调 `viewArm.swing()`**：修订前这里同步挥一次，而状态机的
+   * `first` 分支在下一帧**又**返回 `swingStarted` ⇒ **一次点击至少挥两次**（实测 40ms 单击挥 2 次）。
+   * 现在**起挥只有状态机一个来源**：
+   *   · 命中交互（打/摸/矿车/TNT/烟花）⇒ 这里补挥**一次**就 return（单击立即生效）；
+   *   · 未命中 ⇒ `armDigStart` + `_armDigUpdate(0)`（零步长推进，同步起第 1 挥，不白等一帧）。
    */
   _armDigBegin(mods) {
-    // 手臂挥动（v1.50 口径：试图挖就挥手）—— 与 digBlock 开头那次同口径
-    if (this.viewArm) this.viewArm.swing();
-    if (this._digInteract(mods)) return;
+    if (this._digInteract(mods)) {
+      // 交互分支不走三连挥，但「试图挖就挥手」（v1.50 口径）仍要挥一次
+      if (this.viewArm) this.viewArm.swing();
+      return;
+    }
     this._armDigMods = mods;
     armDigStart(this._armDig);
+    // ☠️ **零步长推进是接线的一部分**：漏掉它 = 按下后白等一个周期才起第 1 挥。
+    this._armDigUpdate(0);
   }
 
   /**
@@ -1221,6 +1232,10 @@ export class Player {
    *
    * ⚠️ **驱动入口而非绕过路径**：单测直接调本方法（不调 `player.update(dt)`）——
    * 后者会跑真实物理（玩家下坠/走动），`this.target` 每帧重算，视线可能离开目标格。
+   *
+   * ## 2026-12-10 节奏修订
+   * ☠️ `completed` 帧必须传 `{ swing: false }`：第 3 挥的动画已在它的起点由状态机起过，
+   * `digBlock()` 开头那次无条件 `swing()` 会让它**再挥一次**（修订前实测整轮 5 次而非 3 次）。
    */
   _armDigUpdate(dt) {
     const s = this._armDig;
@@ -1231,8 +1246,8 @@ export class Player {
       if (this.pickaxeView) this.pickaxeView.swing();
     }
     if (r.completed) {
-      // ☠️ 用**当前**的 `this.target`（不得缓存 blockPos）—— 0.3s 内准心可能已移开
-      this.digBlock(this._armDigMods);
+      // ☠️ 用**当前**的 `this.target`（不得缓存 blockPos）—— 0.6s 内准心可能已移开
+      this.digBlock(this._armDigMods, { swing: false });
       this._armDigMods = {};
     }
   }
@@ -1444,9 +1459,15 @@ export class Player {
    * 交互那半（矿车 / 摸动物 / 打实体 / 烟花 / TNT）必须**单击立即生效**
    * （用户裁定 R4：「只有删方块要三次」）。
    * ⚠️ **本函数的语义与早退顺序逐字未变** —— 19 处直调 `digBlock()` 的 spec / 单测零回归。
+   *
+   * ## 2026-12-10：`opts.swing`（可选，缺省 `true`）
+   * 手臂三连挥的 `completed` 帧传 `{ swing: false }` —— 第 3 挥的动画已由状态机起过，
+   * 这里再挥一次会让一整轮出现第 4 次挥动（修订前实测 5 次）。
+   * ⚠️ **缺省 `{}` 逐位不变** ⇒ 19 处直调零回归。
    * @param {{ctrl?: boolean, shift?: boolean}} [mods]
+   * @param {{swing?: boolean}} [opts] `swing: false` = 本次不触发挥动（调用方已挥过）
    */
-  digBlock(mods = {}) {
+  digBlock(mods = {}, opts = {}) {
     // 手臂挥动（v1.50 口径，对齐 mc-lite）：**只要玩家试图挖掘就挥手，不管有没有成功**。
     // mc-lite 的 `PlayerInteraction.js` 无条件 `this.swing()`——命中路径 `:199-200`
     // （`removeBlock(hit, true); this.swing();`）与**未命中**的 `else` 分支 `:207`
@@ -1455,11 +1476,13 @@ export class Player {
     // 放在 `setBlock` 旁边时，上面任何一个 `return` 都会让挥动静默消失（v1.49 就是这样）。
     // 这不是纯视觉细节 —— 挖掘是**按住连续点**，无反馈会让玩家以为卡住了。
     // 代价：越肩挖空气也会挥手，但这正是原版行为。
-    if (this.viewArm) this.viewArm.swing();
-    // 镐子也挥一次（拿镐子时手臂已隐藏 —— 用户裁定「只显镐子」）。
-    // ⚠️ **位置同手臂那条：必须在所有早退分支之前**（v1.49 教训）。
-    // ⚠️ **隐藏态调 `swing()` 无副作用**（不渲染），故两者都调、各自判可见性。
-    if (this.pickaxeView) this.pickaxeView.swing();
+    if (opts.swing !== false) {
+      if (this.viewArm) this.viewArm.swing();
+      // 镐子也挥一次（拿镐子时手臂已隐藏 —— 用户裁定「只显镐子」）。
+      // ⚠️ **位置同手臂那条：必须在所有早退分支之前**（v1.49 教训）。
+      // ⚠️ **隐藏态调 `swing()` 无副作用**（不渲染），故两者都调、各自判可见性。
+      if (this.pickaxeView) this.pickaxeView.swing();
+    }
 
     if (this._digInteract(mods)) return;
     this._digRemove();
@@ -1469,7 +1492,7 @@ export class Player {
    * 交互前置判定（矿车 / 摸动物 / 打实体 / 烟花 / TNT）。
    *
    * ## 为什么单独抽出来（2026-12-09）
-   * 手臂三连挥把「真删」推到 0.3s 之后，而这五个分支**必须单击立即生效**
+   * 手臂三连挥把「真删」推到 0.6s 之后，而这五个分支**必须单击立即生效**
    * （用户裁定 R4）⇒ 手臂按下时先同步跑一遗本函数，命中即 return（不启动三连挥）。
    *
    * ⚠️ **本函数里不得有任何删方块代码** —— `recordRemovedBlock` / `editor.setBlock` /
@@ -1509,7 +1532,9 @@ export class Player {
      * ☠️ **相等距离时按摸优先**（与「相等距离按方块优先」同一保守取向：不动既有行为）。
      * ☠️ **ctrl+左键不参与**：ctrl 是明确的「引爆 TNT / 激活矿车」修饰意图，
      *    被实体交互吞掉就是功能回退（同上面矿车分支那条「ctrl 未命中不得 return」的理由）。
-     * 手臂挥动已在函数最前 ⇒ 摸/打时照样挥手，不另调一次。
+     * ⚠️ **手臂路径的挥动不在本函数里** —— 2026-12-10 起 `_armDigBegin` 是先判交互、
+     *    命中才补挥一次（见那里的注释）；`digBlock()` 路径（镐子 / ctrl / API 直调）
+     *    的挥动仍在它自己开头。
      */
     if (!mods.ctrl) {
       const pet = this.passives ? this._raycastPassive() : null;
