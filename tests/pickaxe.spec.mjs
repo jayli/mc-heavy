@@ -176,6 +176,66 @@ test.describe('镐子与手臂三连挥', () => {
     expect(r.settled, '举起动画必须收敛到 1（否则永久停在收起姿态）').toBe(1);
   });
 
+  test('判据 23：镐子网格必须与手臂同位同向（用户实玩：按 R 切镐子画面里完全看不到）', async ({ page }) => {
+    // ☠️☠️ **这是「数值判据全绿而画面错」的典型**（AGENTS.md 头号形态）：
+    // 判据 2/3/21 只读 `visible` / `swingProgress` / `opaquePixels` 等标志位与计数，
+    // 而镐子实际**朝 −y 伸出屏幕外**（NDC y 掉到 −6.4，8 个角点 0 个在视锥内）。
+    // 本条量**真实投影**：镐子必须像手臂一样朝 +y 延伸、且落在视锥内。
+    const r = await page.evaluate(async () => {
+      const g = window.__MC_GAME__;
+      const V = g.camera.position.constructor;
+      const probe = async (id, mesh) => {
+        await g.selectWeapon(id);
+        await new Promise((res) => setTimeout(res, 900));
+        mesh.updateMatrixWorld(true);
+        const cam = g.camera;
+        cam.updateMatrixWorld(true);
+        cam.updateProjectionMatrix();
+        const geo = mesh.geometry;
+        geo.computeBoundingBox();
+        const bb = geo.boundingBox;
+        const ndc = [];
+        const camY = [], camZ = [];
+        for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) {
+          const v = new V(x, y, z);
+          v.applyMatrix4(mesh.matrixWorld);
+          const w = v.clone();
+          v.applyMatrix4(cam.matrixWorldInverse);
+          camY.push(v.y); camZ.push(v.z);
+          const p = w.clone().project(cam);
+          ndc.push([p.x, p.y, p.z]);
+        }
+        return {
+          localY: [bb.min.y, bb.max.y],
+          camY: [Math.min(...camY), Math.max(...camY)],
+          camZ: [Math.min(...camZ), Math.max(...camZ)],
+          ndcYTop: Math.max(...ndc.map((p) => p[1])),
+          inFrustum: ndc.filter((p) => Math.abs(p[0]) <= 1 && Math.abs(p[1]) <= 1 && p[2] >= -1 && p[2] <= 1).length,
+        };
+      };
+      const arm = await probe('arm', g.viewArm.mesh);
+      const pick = await probe('pickaxe', g.pickaxeView.mesh);
+      return { arm, pick };
+    });
+    // ① 手臂（工作示例）必须至少一半角点在视锥内 —— 证明本判据口径正确
+    expect(r.arm.inFrustum, '前提：手臂至少 4/8 角点在视锥内（口径自校）').toBeGreaterThanOrEqual(4);
+    // ② ☠️ 镐子必须在视锥内（修复前 0/8 ⇒ 画面完全看不到）
+    expect(r.pick.inFrustum, '镐子必须落在视锥内（否则画面里完全看不到）').toBeGreaterThanOrEqual(3);
+    // ③ ☠️ 镐子必须像手臂一样**朝 +y 延伸**（局部 bbox y 上界 > 下界）
+    expect(r.pick.localY[1], '镐子局部 bbox 必须朝 +y 延伸（手臂是朝 +y）')
+      .toBeGreaterThan(r.pick.localY[0]);
+    // ④ 镐子**不得在相机背后**（z 必须全为负，同手臂）
+    expect(r.pick.camZ[1], '镐子不得有角点在相机背后（z 必须全为负）').toBeLessThan(0);
+    // ⑤ 镐子的相机空间 y 范围必须与手臂重叠（握点对齐手臂手端）
+    const overlap = Math.min(r.pick.camY[1], r.arm.camY[1]) - Math.max(r.pick.camY[0], r.arm.camY[0]);
+    expect(overlap, '镐子与手臂的相机空间 y 范围必须重叠（握点对齐手端）').toBeGreaterThan(0);
+    // ⑥ ☠️☠️ **露出量**（用户 2026-12-10 实玩：「裸露的部分太小了，再让镐子向上露出一些」）：
+    // 判据 ②~⑤ 只保证「在视锥内」，但实测 lift=0 时 NDC y 上界仅 **−0.961**
+    // （几乎贴着屏幕下沿）⇒ 画面里只露出柄末端一小块、**镐头完全在屏幕外**。
+    // 本条钉「镐头上端必须越过屏幕下三分之一」—— 抬到 −0.2 以上才算真露出。
+    expect(r.pick.ndcYTop, '镐头上端必须明显露出（否则只露柄末端）').toBeGreaterThan(-0.2);
+  });
+
   test('判据 4：镐子右键放方块 + 挥一次', async ({ page }) => {
     const r = await page.evaluate(async () => {
       const g = window.__MC_GAME__;

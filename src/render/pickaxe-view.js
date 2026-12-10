@@ -30,6 +30,25 @@ import { resourceUrl } from '../core/resource-url.js';
 /** 握点（贴图像素坐标）—— 柄末端：最左列的最下不透明像素（实测 `(2, 14)`）。 */
 const GRIP_PIXEL = Object.freeze([2, 14]);
 
+/**
+ * 镐子沿局部 +y 的抬高量（**格**，用户 2026-12-10 裁定「裸露的部分太小了，再让镐子向上露出一些」）。
+ *
+ * ## 为什么需要它（实测标定，非凭感觉）
+ * 握点对齐手臂手端后，镐头大部分落在屏幕下方外面 —— 探针实测五档（同一机位、抬空背景）：
+ *
+ * | lift | NDC y 范围 | 视锥内角点 | 观感（截图确认） |
+ * |---|---|---|---|
+ * | 0（初版） | [−3.314, **−0.961**] | 1/8 | 只露柄末端一小块、**镐头完全在屏幕外** |
+ * | 0.15 | [−1.734, −0.373] | 4/8 | 露得更多但镐头仍不全 |
+ * | 0.3 | [−1.364, −0.262] | 4/8 | 同上 |
+ * | 0.45 | [−1.174, −0.168] | 5/8 | 接近 |
+ * | **0.6（采用）** | [−1.012, **−0.087**] | **7/8** | **整把镐子（柄 + 镐头）完整可见** |
+ *
+ * ☠️ **这是观感参数，不是玩法参数**：改它不影响碰撞/交互，只影响露出多少。
+ * 判据 23 的⑥钉住「NDC y 上界 > −0.2」—— 防止将来又被改回只露一角。
+ */
+const PICKAXE_LIFT = 0.6;
+
 /** 模块级临时对象（每帧零分配，同 `ViewArm`）。 */
 const _m = new THREE.Matrix4();
 const _tmp = new THREE.Matrix4();
@@ -96,13 +115,12 @@ export class PickaxeView {
     this.opaquePixels = g.opaquePixels;
     this.quadCount = g.quadCount;
 
-    // 归一化：握点 → 手臂盒手端；整体按 1/maxDim 缩放
-    const spanX = g.bbox.max[0] - g.bbox.min[0];
-    const spanY = g.bbox.max[1] - g.bbox.min[1];
-    const spanZ = g.bbox.max[2] - g.bbox.min[2];
-    const maxDim = Math.max(spanX, spanY, spanZ);
-    // ☠️ 除零防御（`pixels: null` ⇒ maxDim = 0）
-    this.baseScale = maxDim > 0 ? 1 / maxDim : 1;
+    // 归一化：握点 → 手臂盒手端；像素 → 格（与手臂同口径）
+    // ☠️ **不再用 `1/maxDim` 做缩放**（2026-12-09 用户实玩缺陷后改）：
+    // 归一化已改在下面用 `S = 16` 完成（与 `createArmGeometry` 同口径），
+    // 再叠 `1/maxDim` 会把镐子缩到 0.022（看不见）。
+    // `baseScale` 保留字段（单测钉「缩放只在姿态层」的奇偶校验），恒为 1。
+    this.baseScale = 1;
 
     // 握点在**几何坐标**里的位置：像素 (gx, gy) 的盒占 x∈[gx, gx+1] / y∈[gy, gy+1]，
     // 握点取该像素的中心。
@@ -110,13 +128,21 @@ export class PickaxeView {
     const gripY = GRIP_PIXEL[1] + 0.5;
     // 手臂盒手端（`ARM_CUBE.y` = 盒的 y 下界，像素单位）
     const handY = VIEW_ARM.cube.y;
-
+    // 像素 → 格（**与 `createArmGeometry` 的 `S = 16` 同口径**，`view-arm.js:197`）。
+    // ☠️ **漏这个除法 = 镐子比手臂大 28%**（用户实玩：画面里完全看不到）。
+    const S = 16;
+    // ☠️☠️ **必须翻 y**（用户 2026-12-09 实玩缺陷的根因）：
+    // 挤出几何的 y 与图像 y **同向**（v 轴翻转只在 UV 层），
+    // 而握点 `GRIP_PIXEL` 是图像最下（y 最大）⇒ 减去握点后整条镐子**朝 −y 伸**，
+    // 手臂是**朝 +y**（局部 bbox y ∈ [−0.14, +0.64]）⇒ 镐子伸到屏幕下方外面
+    // （实测 NDC y ∈ [−6.4, +9.2]，8 个角点 **0 个**在视锥内）。
+    // 翻 y 后：柄末端在 y 最小处、镐头朝 +y，与手臂同向。
     const position = new Float32Array(g.position.length);
     for (let i = 0; i < g.position.length; i += 3) {
-      position[i] = g.position[i] - gripX;
-      // 几何 y 与像素 y 同向（挤出不翻 y；贴图翻转只在 UV 层）
-      position[i + 1] = g.position[i + 1] - gripY + handY;
-      position[i + 2] = g.position[i + 2];
+      position[i] = (g.position[i] - gripX) / S;
+      // 抬高 `PICKAXE_LIFT` 格（用户 2026-12-10：露出太少）—— 判据 23⑥钉住
+      position[i + 1] = (-(g.position[i + 1] - gripY) + handY) / S + PICKAXE_LIFT;
+      position[i + 2] = g.position[i + 2] / S;
     }
     const uv = new Float32Array(g.uv);
 
@@ -125,6 +151,10 @@ export class PickaxeView {
     geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(g.normal), 3));
     geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(g.index), 1));
+    // 翻 y 后法线的 y 分量也要翻（否则背面剔除 / 光照会反）
+    const nrm = geometry.getAttribute('normal');
+    for (let i = 0; i < nrm.count; i++) nrm.setY(i, -nrm.getY(i));
+    nrm.needsUpdate = true;
     this.geometry = geometry;
     if (this.mesh) this.mesh.geometry = geometry;
   }
