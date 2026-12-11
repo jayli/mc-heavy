@@ -58,6 +58,7 @@ const CORE = [
 
 /** UI / HUD / 面板 / 文案 / 存档交互 */
 const UI = [
+  'gpu-timer',          // 2026-12-11 per-pass GPU 时间戳探针（默认关 / ?dev 开 / 不改产品代码）
   'm3-hud',
   'm3-1-inventory',
   'inventory-tooltip',

@@ -284,19 +284,99 @@ npm run validate:weapon-assets
 
 - 浏览器内单测 `/src/tests/index.html`，结果在 `window.__MC_TEST_RESULTS__`
   （`{suites, passed, failed, total, duration, files, registered, passRate, selection}`，
-  用例要 `suites.flatMap(s => s.tests)`）；分档参数 `?only=light|heavy|nodesafe|<文件名>` / `?tier=fast|slow|all`。
-  ⚠️ 浏览器缺省 `tier=fast`（Node 侧缺省 `all`）；`only` 失配/过滤后为空一律抛错并把 `selectionError`
-  写进 `window.__MC_TEST_RESULTS__`（否则 spec 只看到「等 RESULTS 超时」，把配置拼错伪装成用例卡死）。
+  用例要 `suites.flatMap(s => s.tests)`）。分档参数见下方「浏览器内单测页」节。
   `test-enclave-minimap.js` 刻意不在 index.html 注册（它 `import fs from 'node:fs'` ⇒ 整页白屏），
   只在 Node 白名单里。
 - 基准页 `/src/bench/webgpu-publish.html`（`window.__BENCH__`）；游戏页暴露 `window.__MC_GAME__`
   与 `window.__MC_BOOT__`，Playwright 经此编程驱动（无头无键鼠）。
 - 一次性探针 spec 放 `tests/tmp-*.spec.mjs`（已 gitignore + `testIgnore`，勿提交；单跑要 `MC_ALLOW_TMP=1`）。
-- URL 开关（完整清单见 `src/ui/settings.js` 的 `resolveSettings` 与 `src/main.js`）：
-  会持久化的 `?vd= ?seed= ?style= ?budget= ?chunkpace= ?res=perf ?weather= ?volume= ?blur= ?guns= ?tntDamage= ?bgm= ?pad=`；
-  不持久化的构造选项 `?fog= ?ambient= ?storm= ?skybox=0 ?shadows=0 ?reflect=0 ?stats=0|1 ?log=0|1`
-  （Tier 4 做单变量 A/B 用）。⚠️ `?shadows=0` 只关阴影 pass，不关太阳方向推进；`?ambient` / `?storm`
-  生效值 = 设置项 AND 构造选项；URL 重复键静默取第一个（`?vd=4&…&vd=12` 里的 12 被忽略）。
+
+## URL 开关
+
+### 游戏页 `/`
+
+**两类，读点不同、是否落盘不同 —— 分类以 `src/main.js` 的实际读点为准。**
+
+#### A. 走 `resolveSettings`（`src/ui/settings.js`）—— URL > localStorage > 默认
+
+这 14 个是**设置项**：URL 值只覆盖本次启动的生效值，**不会自动写盘**；但面板一点任一开关就把
+**整个设置对象**落盘（`settings-panel.js` 的 `_save()` → `saveStoredSettings`），所以它们会随存档留存。
+
+| 参数 | 取值 | 含义 / 生效方式 |
+|---|---|---|
+| `vd` | 2~16 整数 | 视距（`clampVD`，越界钳制）。面板只有 8/12/16 三档，**2/4 是测试与调试专用**。改它要重载（BatchedMesh 容量构造期固定） |
+| `seed` | 正整数 | 世界 seed。**仅在无存档时生效**（有存档时 `game.js` 的 `if (hadMeta) this.seed = meta.seed` 恒读存档里的 seed，红线 2）；`newWorld` 会把新 seed 写回 URL |
+| `style` | `morning` / `noon` / `dusk` / `night` / `normal` | 视觉风格；非法值回落 `null`（日夜循环自动）。`null` 只能靠面板选，URL 写不出 |
+| `budget` | `high` / `low` | 帧预算档（M3-2）；其它值（含缺省）回落 `auto` |
+| `chunkpace` | 0~16 整数 | 每帧最多发布几个 section（0 = 不限）。**观感旋钮不是性能旋钮** |
+| `res` | `sharp` / `performance`（简写 `perf`） | 分辨率档：`sharp` = `devicePixelRatio` 原值，`performance` = dpr × 0.5。换算权威在 `render/pixel-ratio.js` |
+| `weather` | `rain` / `clear` | 启动即强制天气；其它值 → 自动随机周期。**只在启动时消费一次** |
+| `volume` | 0~1 | 音量（目前无音频消费方，面板未接线） |
+| `blur` | `1` / 其它 | 画质档：`1` = atlas 三线性 mipmap + anisotropy 8 消远处莫尔纹；默认像素风。改它要重载（mip 链创建期固定） |
+| `guns` | `1` / 其它 | 普通枪是否破坏方块（默认关，只有显式 `1` 开） |
+| `tntDamage` | `1` / 其它 | TNT 是否破坏地形（默认关） |
+| `bgm` | `1` / 其它 | 背景音乐（默认开） |
+| `pad` | `1` / 其它 | Pad 触屏操控层（默认关） |
+| `fog` | `1` / 其它 | 雾色融入天空（默认开）。**只走设置、不走构造选项**；`?skybox=0` 时恒关（没有立方图可采样） |
+
+⚠️ **`?fog=` 属于这一类**（旧文档把它归到「不持久化的构造选项」是错的 —— 它在 `resolveSettings` 里）。
+
+#### B. 构造选项（`src/main.js` 直接读，不经 `resolveSettings`）—— 永不落盘
+
+Tier 4 做**单变量 A/B** 用：改了不污染玩家存档。
+
+| 参数 | 口径 | 含义 |
+|---|---|---|
+| `shadows` | 只有 `0` 关 | 太阳阴影总开关（默认开）。**只关阴影 pass，不关太阳方向推进** |
+| `skybox` | 只有 `0` 关 | 天空盒（默认开）。关掉完全不加载、退回纯色天空 |
+| `reflect` | 只有 `0` 关 | 水面倒影（默认开）。关掉不跑反射 pass 且混合强度恒 0（逐位回到无倒影的原式） |
+| `ambient` | 只有 `0` 关 | 环境特效（森林落叶 / 草地萤火虫）的代码级隔离。**同时也是 A 类设置项**（`ambientFx`），生效值 = 两者 **AND** |
+| `storm` | 只有 `0` 关 | 雨天光影档的代码级隔离。**同时也是 A 类设置项**（`stormLighting`），生效值 = 两者 **AND** |
+| `stats` | `0` / `1` | 世界数据看板统计（`DEBUG_FLAGS.worldStats`，默认开）。`0` 关 / `1` 强制开 |
+| `log` | `0` / `1` | 世界数据看板控制台日志（`DEBUG_FLAGS.statsLog`，默认关） |
+| `dev` | 有且非 `0` | **per-pass GPU 时间戳探针**（`tests/gpu-timer.mjs`，见下节）。默认关 |
+
+⚠️ **`?ambient` / `?storm` 同时在 A、B 两类里** —— A 类是玩家意图（要落盘），B 类是代码级隔离
+（不落盘，供 spec 不改存档就关掉）。**只改一处会让另一处失效**（生效值取 AND）。
+
+#### 通用陷阱
+
+- **URL 重复键静默取第一个**：`?vd=4&…&vd=12` 里的 12 被忽略。
+- **B 类「只有 `0` 关」**：`?shadows=1`、`?shadows=true`、缺省都是**开**（与 A 类的 `=== '1'` 反向口径）。
+- **`?shadows=0` 只关阴影 pass，不关太阳方向推进**。
+
+### per-pass GPU 时间戳探针（`?dev`）
+
+`tests/gpu-timer.mjs`（515 行，浏览器侧 init script）+ `tests/gpu-timer.spec.mjs`（三条自检，归 `ui` 档）。
+**产品代码零改动** —— `src/` 下无任何文件 import 它，靠 `page.addInitScript({ path })` 注入。
+
+- **开**：URL 带 `?dev`（`?dev=0` 与不带参数都是关）。关着时只挂一个 `window.__MC_GPU_TIMER__`
+  句柄，**不碰任何 WebGPU 原型**。
+- **做什么**：给每个 `beginRenderPass` / `beginComputePass` 插一对 timestamp query，`encoder.finish()`
+  里 resolve + copy，`queue.submit()` 后 `mapAsync` 异步读回；顺带按 buffer label 统计
+  `queue.writeBuffer` 的字节与次数；**每 2 秒 `console.log` 一份窗口增量报表**。
+- **报表形状**：`<encoder.label> | <pipeline.label 或 ?>`，附 `[color×N]` / `[+depth]` 后缀。
+  ⚠️ **必须带 `encoder.label`** —— 只用 pipeline label 会撞名（倒影 pass 与主画面 pass 都以天空盒
+  `renderPipeline_Background.material_*` 开头，会被加在一起，而「倒影占多少」正是探针存在的理由）。
+  `renderContext_<id>` 的 id 在会话内稳定 ⇒ 用 `?shadows=0` / `?reflect=0` 做单变量对照即可认出谁是谁。
+- **已知限制**：① 需要 device 启用 `timestamp-query`（three 在 `init()` 里把 adapter 支持的全部特性
+  都请求了，通常已开；真没开时降级为只统计上传，不报错）；② Chrome 压时间戳精度（约 0.1ms 量级）
+  ⇒ **只看大头排序**，不能判断 0.05ms 级改动；③ **开着它测的数字不能与 `docs/m3-baseline.md` 比**
+  （那份基线不带计时）；④ `writeBuffer` 包装在 optimize 尖刺帧（v3.81 实测单帧 8798~10521 次调用）
+  有约 0.1~0.3ms 开销（**按调用次数估的，未实测**）—— 这正是它默认关闭的理由。
+- **看报表**：跑 `npx playwright test tests/gpu-timer.spec.mjs`（spec 把 `console` 事件接到输出），
+  或浏览器开 `http://localhost:8081/?dev&vd=4` 看 DevTools 控制台。
+
+### 浏览器内单测页 `/src/tests/index.html`
+
+| 参数 | 取值 | 含义 |
+|---|---|---|
+| `only` | 逗号分隔的**文件名**或**档位名** | 只跑指定文件 / 档位。档位名 `light` / `heavy` / `nodesafe` 由 spec 经 `window.__MC_TEST_GROUPS__` 注入（清单权威 `tools/test-tiers.mjs` 的 `UNIT_GROUPS`） |
+| `tier` | `fast` / `slow` / `all` | 浏览器缺省 `fast`（Node 侧缺省 `all`） |
+
+⚠️ **失配一律硬失败**：未知文件名 / 未知档位名 / 未知 tier 值 / 过滤后为空 / `only` 指定的文件在该
+tier 下一个都没跑到 —— 五种都抛错并把 `selectionError` 写进 `window.__MC_TEST_RESULTS__`
+（否则 spec 只看到「等 RESULTS 超时」，把配置拼错伪装成用例卡死）。
 
 ## 生成物（不要手改）
 
