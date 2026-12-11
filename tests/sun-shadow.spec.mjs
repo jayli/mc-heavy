@@ -152,8 +152,9 @@ test('接线：shadowMap 开关 + sunLight 阴影相机 + 三通道 cast/receive
     const rw = g.renderWorld;
     const sl = g.sunLight;
     if (!sl) return { hasSunLight: false };
-    // 远平面从权威常量读（红线 1：不写字面量；v3.90 起是 shade-params.js 的 SHADOW_CAMERA_FAR）
-    const { SHADOW_CAMERA_FAR } = await import('/src/render/shade-params.js');
+    // 远平面与贴图边长都从权威常量读（红线 1：不写字面量；far 自 v3.90 起是 shade-params.js 的
+    // SHADOW_CAMERA_FAR，mapSize 自 2026-12-11 起是 SHADOW_MAP_SIZE = 2560）
+    const { SHADOW_CAMERA_FAR, SHADOW_MAP_SIZE } = await import('/src/render/shade-params.js');
     const u = rw.materials.dayNight.uShadowStrength;
     return {
       hasSunLight: true,
@@ -169,6 +170,7 @@ test('接线：shadowMap 开关 + sunLight 阴影相机 + 三通道 cast/receive
       radius: sl.shadow.radius,
       blurSamples: sl.shadow.blurSamples,
       expectedFar: SHADOW_CAMERA_FAR,
+      expectedMapSize: SHADOW_MAP_SIZE,
       targetInScene: sl.target.parent === g.scene,
       opaqueCast: rw.meshes.opaque.castShadow,
       cutoutCast: rw.meshes.cutout.castShadow,
@@ -188,7 +190,8 @@ test('接线：shadowMap 开关 + sunLight 阴影相机 + 三通道 cast/receive
   expect(s.enabled, 'renderer.shadowMap.enabled 是硬门控').toBe(true);
   expect(s.type, 'shadowMap.type 须为 VSMShadowMap（DR-4b）').toBe(VSM_SHADOW_MAP);
   expect(s.castShadow).toBe(true);
-  expect(s.mapSize).toEqual([1024, 1024]);
+  expect(s.mapSize, `阴影贴图须等于权威常量 SHADOW_MAP_SIZE（${s.expectedMapSize}²）`)
+    .toEqual([s.expectedMapSize, s.expectedMapSize]);
   // far 从权威常量读（v3.90：300 → 400，因为它与 SUN_LIGHT_OFFSET 耦合，见 shade-params.js）
   expect(s.cam).toEqual({ left: -96, right: 96, top: 96, bottom: -96, near: 0.1, far: s.expectedFar });
   // VSM 口径（DR-4b）：不吃 bias/normalBias（mc-lite 的 0.00008 / 0.048 不移植），
@@ -1049,14 +1052,19 @@ test('阴影刷新不得让视锥外几何整帧消失（远端闪烁回归门�
  * `texelSnapOffset` 把相机中心吸附到纹素边界后，相机只按整纹素步进 → UV 分数部分恒定
  * → 同一世界点的阴影值恒定。
  *
- * **判据**：固定渲染相机 + 固定世界采样点（影子边缘），把玩家按**分数纹素**步长（0.05 格
- * ≈ 0.21 纹素，沿 X 与影子方向垂直 → 不改影子真实位置）推进，每步 `_updateSunPosition()`
+ * **判据**：固定渲染相机 + 固定世界采样点（影子侧边内 1 纹素），把玩家按**分数纹素**步长
+ * （TEXEL/5，沿 X 与影子方向垂直 → 不改影子真实位置）推进，每步 `_updateSunPosition()`
  * + 强制刷新，读该点亮度序列 → 断言跨全部步长恒定。
  *
- * **实测口径**（探针 P25，12 步）：
- *   · 对齐 ON：亮度恒 112.63（spread **0.00**）、纹素相位恒 0.6（spread 0.00）
- *   · 对齐 OFF：亮度 118.77↔123.79（spread **5.02**）、相位 0.013~0.947（spread 0.93）
- * 阈值取 spread ≤ 1.0：与破坏态 5.02 差 5×，不贴线。
+ * **实测口径**（2026-12-11 重标，24 步；采样点见下方 `EDGE_X` 的注释）：
+ *   · 对齐 ON：spread **0.00**、纹素相位 spread 0.00（1024² / 2560² / 4096² 三档均如此）
+ *   · 对齐 OFF：spread **20.03**（1024²）/ **14.58**（2560²）/ **12.10**（4096²）
+ * 阈值取 spread ≤ 1.0：与破坏态差 12~20×，不贴线。
+ *
+ * ☠️ **采样点必须按纹素口径定位（2026-12-11 教训）**：VSM 的 `radius` 单位是**纹素**，
+ * 采样点离影子侧边超过 `radius` 就落进饱和区 ⇒ **对分数纹素相位不敏感 ⇒ 主判据恒真**
+ * （缺陷态也读 0）。旧采样点写死世界偏移 0.5 格，在 1024² 下恰好 2.67 纹素（带边），
+ * 2560² 下变成 6.67 纹素（带外）⇒ 该用例在 2560² 下**失去判别力**。详见 `EDGE_X` 注释。
  *
  * ⚠️ **必须在 rAF 回调内读 canvas**：WebGPU swapchain canvas 在 rAF 外 drawImage 读到黑屏
  * （探针 P25 首版踩坑：全部读到 0）。本仓 Tier 4 逐帧读像素一律走 rAF 内采样。
@@ -1103,20 +1111,35 @@ test('纹素对齐：固定世界点在分数纹素步长移动下亮度恒定�
       for (let i = 0; i < d.length; i += 4) s += (d[i] + d[i + 1] + d[i + 2]) / 3;
       return s / (d.length / 4);
     };
-    const shadowPx = project(ox + 0.5, oz - 2.0);   // 影子边缘（noon 方向影子落 -Z 侧）
-    const litPx = project(ox + 0.5, oz + 3.0);       // 开阔受光区（sanity 参照）
-    const p = g.player.physics.pos;
-    const baseX = p.x;   // 玩家已在平台上（上方 setup），baseX = ox+0.5
-    // ⚠️ **纹素尺寸必须从配置读，不得写字面量**（红线 1）。旧版硬编码 256 是
-    // v1.70 之前 mapSize 恒为 256² 时代的写法 —— 改 1024² 后相位按旧尺度算就会得到
-    // 只取 0/0.25/0.5/0.75 四个离散值的假相位（实测 phaseSpread 0.75 而亮度 spread 恰为 0）。
     const MAP_W = g.sunLight.shadow.mapSize.width;
     const TEXEL = (g.sunLight.shadow.camera.right - g.sunLight.shadow.camera.left) / MAP_W;
-    // 步长按纹素口径取 1/5 纹素 × 12 步 ≈ 2.4 纹素（与旧版的 0.05 格≈0.21 纹素 × 12 ≈ 2.6 同量级
-    // → 跨越至少 1 个整纹素，保证能观测到「吸附后相位恒定」）。
-    // ⚠️ sanity floor ③ 要求 `targetTravel > 0.2` 格（证明相机真的动了）。纹素从 0.234 变
-    // 0.094 后，1/5 纹素 × 12 步只有 0.225 格（实测 0.1875 —— 因为吸附把它量化到整纹素）→
-    // 贴近 0.2 门槛。步数改成 24 步（≈ 4.8 纹素 ≈ 0.45 格）留足余量，不碰判据阈值。
+    // ☠️ **采样点必须按「纹素口径」定位，不得按世界格写死**（2026-12-11 探针实测）。
+    // 判据的相位敏感性来自 VSM 的模糊带，而 `radius`（2.6）的单位是**纹素**：
+    // 采样点离影子**侧边**必须 < 2.6 纹素才在带内。
+    //   · 旧采样点 `ox + 0.5, oz − 2.0`（世界偏移 0.5 格）：1024² 下 2.67 纹素 ≈ 带边
+    //     ⇒ 缺陷态（吸附关掉）spread **3.83**；**2560² 下 6.67 纹素 > 2.6 ⇒ 落在带外饱和区
+    //     ⇒ 缺陷态 spread 也是 0，主判据恒真**（实测 ON/OFF 两侧全 0，而 phaseSpread 1.0
+    //     证明缺陷注入生效）。
+    //   · **已排除的三个错误机制**（各一个探针）：刷新延迟（wait 2→8 帧仍 0，96 次刷新
+    //     都发生、中位 0.3ms）/ 屏幕 4×4 px 窗口的空间平均（1×1 px 仍 0）/ z 向饱和区
+    //     （八档 z 全扫全 0）。
+    // 现采样点 = **离侧边恰好 1.0 纹素**（`ox + 1.0×TEXEL`）、z = `oz − 1.0`（影子腹地）：
+    // 三档 mapSize 实测 ON spread 全 0 / OFF spread 20.03（1024²）/ 14.58（2560²）/
+    // 12.10（4096²），全部 ≫ 阈值 1.0 ⇒ 判别力比旧点更强（旧点 1024² 下只有 3.83），
+    // 且**随 mapSize 自动缩放**，将来改分辨率不会再恒真。
+    // ⚠️ z = −1.0 不是「碰巧在影子里」：3 格柱在 noon 方向的理论影长 3×0.6/0.8 = 2.25 格，
+    // `SHADOW_NORMAL_OFFSET` 0.45 把接收点偏移后实测影长约 1.91 格 ⇒ −1.0 稳在影内。
+    const EDGE_X = ox + 1.0 * TEXEL;
+    const SAMPLE_Z = oz - 1.0;
+    const shadowPx = project(EDGE_X, SAMPLE_Z);   // 影子侧边内 1 纹素（模糊带内 ⇒ 相位敏感）
+    const litPx = project(ox + 0.5, oz + 3.0);    // 开阔受光区（sanity 参照）
+    const p = g.player.physics.pos;
+    const baseX = p.x;   // 玩家已在平台上（上方 setup），baseX = ox+0.5
+    // 步长按纹素口径取 1/5 纹素 × 24 步 ≈ 4.8 纹素（跨越至少 1 个整纹素，保证能观测到
+    // 「吸附后相位恒定」）。⚠️ sanity floor ③ 要求 `targetTravel > 0.2` 格（证明相机真的动了）。
+    // 实测三档：1024² → 0.9375 / 2560² → 0.375 / 4096² → 0.1875（**贴近 0.2 门槛**）——
+    // ⚠️ 若将来把 mapSize 抬到 4096，步数须同比抬（如 48 步）以保 `targetTravel > 0.2`，
+    // **不放宽阈值**。
     const STEP = TEXEL / 5;
     const STEPS = 24;
     const seq = [], phases = [], litSeq = [], targets = [];
@@ -1133,7 +1156,7 @@ test('纹素对齐：固定世界点在分数纹素步长移动下亮度恒定�
         requestAnimationFrame(() => requestAnimationFrame(() => {
           const sh = g.sunLight.shadow;
           sh.updateMatrices(g.sunLight);
-          const c = new g.camera.position.constructor(ox + 0.5, P + 1.02, oz - 2.0).applyMatrix4(sh.matrix);
+          const c = new g.camera.position.constructor(EDGE_X, P + 1.02, SAMPLE_Z).applyMatrix4(sh.matrix);
           phases.push(+(((c.x * MAP_W) % 1 + 1) % 1).toFixed(4));
           targets.push(+g.sunLight.target.position.x.toFixed(4));
           const sv = readAt(shadowPx), lv = readAt(litPx);
@@ -1169,7 +1192,10 @@ test('纹素对齐：固定世界点在分数纹素步长移动下亮度恒定�
   const litMean = r.litSeq.reduce((a, b) => a + b, 0) / r.litSeq.length;
   expect(shadowMean, `影子边缘须读到几何而非天空（天空≈192）：${shadowMean.toFixed(1)}`).toBeLessThan(170);
   expect(shadowMean, `影子边缘须非黑屏：${shadowMean.toFixed(1)}`).toBeGreaterThan(40);
-  // sanity floor ②：采样点须真的在影区（比受光区显著暗）—— 否则「恒定」可能只是没阴影
+  // sanity floor ②：采样点须真的在影区（比受光区显著暗）—— 否则「恒定」可能只是没阴影。
+  // 实测（`ox + 1.0×TEXEL, oz − 1.0`）：ratio 0.5553（1024²）/ 0.6375（2560²）/ 0.719（4096²）
+  // —— 三档均 < 0.95。⚠️ 旧采样点 `oz − 2.0` 在 2560² 下实测 **0.961**（> 0.95）⇒
+  // 半影收窄（0.49 → 0.195 格）后它落到了影外沿，这是采样点必须按纹素口径重标的**第二个**理由。
   expect(shadowMean, `影子边缘须比受光区显著暗（证明在影区）：shadow=${shadowMean.toFixed(1)} lit=${litMean.toFixed(1)}`)
     .toBeLessThan(litMean * 0.95);
   // sanity floor ③：阴影相机须真的移动了（玩家动了 + `_updateSunPosition()` 跑了）——
@@ -1180,9 +1206,11 @@ test('纹素对齐：固定世界点在分数纹素步长移动下亮度恒定�
     `阴影相机须真的随玩家移动（否则用例没测到东西）：target 位移 ${r.targetTravel}，targets=${JSON.stringify(r.targets)}`)
     .toBeGreaterThan(0.2);
 
-  // 主判据：固定世界点在分数纹素步长移动下亮度恒定（对齐生效）
+  // 主判据：固定世界点在分数纹素步长移动下亮度恒定（对齐生效）。
+  // 破坏态实测（吸附关掉，探针同夹具）：spread **20.03**（1024²）/ **14.58**（2560²）/
+  // **12.10**（4096²）—— 全部 ≫ 阈值 1.0 ⇒ 判据真的有判别力（不是恒真）。
   expect(r.shadowSpread,
-    `纹素对齐后影子边缘亮度须跨全部步长恒定（破坏态实测 spread 5.02）：seq=${JSON.stringify(r.seq)}`)
+    `纹素对齐后影子边缘亮度须跨全部步长恒定（破坏态实测 spread 12.1~20.0）：seq=${JSON.stringify(r.seq)}`)
     .toBeLessThanOrEqual(1.0);
   // 纹素相位恒定（对齐的直接不变式：相机只按整纹素步进 → UV 小数部分不变）
   expect(r.phaseSpread,

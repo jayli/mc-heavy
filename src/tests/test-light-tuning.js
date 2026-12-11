@@ -84,7 +84,7 @@ test('光影微调：全局项恰为 shadowMapSize，且默认值等于权威常
   assertFalse(isGlobalTuningKey('shadowFloor'), 'per-style 项不得被当成全局');
   assertEqual(GLOBAL_TUNING_DEFAULTS.shadowMapSize, SHADOW_MAP_SIZE,
     '缺省须回落 shade-params.js 的权威常量（不写字面量）');
-  assertEqual(SHADOW_MAP_SIZE, 1024, 'v3.39 实测标定值（纹素 0.188 格）');
+  assertEqual(SHADOW_MAP_SIZE, 2560, '用户 2026-12-11 裁定值（纹素 0.075 格；原 v3.39 的 1024 / 0.188 格）');
 });
 
 test('光影微调：shadowMapSize 区间与 step 合法，且缺省落在区间内', () => {
@@ -238,7 +238,7 @@ test('光影微调：formatTuningText 行数与逐行格式（用户指定的格
     assertTrue(/^.+，[A-Za-z][\w[\]]*: -?\d+(\.\d{3})?$/.test(line),
       `行格式不符「参数名，变量名:值」：${line}`);
   }
-  assertTrue(lines.includes('阴影分辨率，shadowMapSize: 1024'), '整数项须不带小数位');
+  assertTrue(lines.includes(`阴影分辨率，shadowMapSize: ${SHADOW_MAP_SIZE}`), '整数项须不带小数位');
   assertEqual(text.endsWith('\n'), false, '末尾不带换行');
 });
 
@@ -411,7 +411,7 @@ test('光影微调：切回其余四档 punch 回落常量', () => {
 
 // ==================== ⑧ 全局项（shadowMapSize）的 DayNight 集成 ====================
 
-test('光影微调：构造即回调一次 shadowMapSize（缺省 1024）', () => {
+test(`光影微调：构造即回调一次 shadowMapSize（缺省 ${SHADOW_MAP_SIZE}）`, () => {
   const seen = [];
   makeDayNight({ visualStyle: 'normal', onShadowMapSize: (s) => seen.push(s) });
   assertEqual(seen.length, 1, '构造末尾须回调一次（启动即写 mapSize）');

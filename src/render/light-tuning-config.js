@@ -133,8 +133,9 @@ export const LIGHT_TUNING_KEYS = Object.freeze(LIGHT_TUNING_PARAMS.map((d) => d.
 /**
  * 全局项的缺省值（**单一权威**，红线 1）。
  *
- * ⚠️ 不得写成 `min`/`max` 推导 —— 缺省是 v3.39 实测标定的 1024（纹素 0.188 格），
- * 区间只是「可拖范围」。改缺省必须同步 `game.js` 的装配（它读同一个常量）。
+ * ⚠️ 不得写成 `min`/`max` 推导 —— 缺省是用户 2026-12-11 裁定的 2560（纹素 0.075 格；
+ * 原为 v3.39 实测标定的 1024 / 0.188 格），区间只是「可拖范围」。
+ * 改缺省必须同步 `game.js` 的装配（它读同一个常量）。
  */
 export const GLOBAL_TUNING_DEFAULTS = Object.freeze({ shadowMapSize: SHADOW_MAP_SIZE });
 

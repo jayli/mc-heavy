@@ -38,6 +38,15 @@ async function loadDefs(page) {
   });
 }
 
+/**
+ * 阴影贴图边长的权威值（红线 1：不写字面量 —— Tier 1 的 `test-light-tuning.js` 已钉住它等于 2560）。
+ * ⚠️ 本 spec 的三处 mapSize 断言都从这里读，**不写 `1024` / `2560` 字面量** ——
+ * 改了权威值后 spec 自动跟随（照 `sun-shadow.spec.mjs` 的 `expectedFar` 既有手法）。
+ */
+async function loadShadowMapSize(page) {
+  return page.evaluate(async () => (await import('/src/render/shade-params.js')).SHADOW_MAP_SIZE);
+}
+
 async function openPanel(page) {
   await page.locator('#settings-btn').click();
   await expect(page.locator('#settings-modal')).toBeVisible();
@@ -136,7 +145,8 @@ test('光影微调②：16 个滑块两列 9/7、无滚动条、初值等于当�
   }
   expect(st.shadowFloor, '未调整时 normal 档地板仍是 0.399').toBeCloseTo(0.399, 6);
   expect(st.exposure, '未调整时曝光仍是 1.63').toBeCloseTo(1.63, 6);
-  expect(st.mapSize, '未调整时阴影贴图仍是 1024²').toEqual([1024, 1024]);
+  const MAP = await loadShadowMapSize(page);
+  expect(st.mapSize, `未调整时阴影贴图须等于权威常量 ${MAP}²`).toEqual([MAP, MAP]);
 });
 
 test('光影微调③：拖滑块真改 uniform，拖到上界分母仍为正', async ({ page }) => {
@@ -248,7 +258,8 @@ test('光影微调⑨：阴影分辨率拖动真改 shadow.mapSize，且切风�
   await openTuning(page);
 
   const before = await page.evaluate(STATE);
-  expect(before.mapSize, '起点须是缺省 1024²').toEqual([1024, 1024]);
+  const MAP = await loadShadowMapSize(page);
+  expect(before.mapSize, `起点须是缺省 ${MAP}²`).toEqual([MAP, MAP]);
 
   // ① 拖动真改 mapSize（接线断言；像素级生效由 sun-shadow.spec 的专项用例拓）
   await slide(page, 'shadowMapSize', 2048);
@@ -389,7 +400,8 @@ test('光影微调⑦：复制参数文本格式正确；剪贴板失败时给�
   for (const line of lines.slice(1)) {
     expect(line, '每行格式「参数名，变量名:值」').toMatch(/^.+，[A-Za-z][\w[\]]*: -?\d+(\.\d{3})?$/);
   }
-  expect(lines, '整数项不带小数位').toContain('阴影分辨率，shadowMapSize: 1024');
+  const MAP = await loadShadowMapSize(page);
+  expect(lines, '整数项不带小数位').toContain(`阴影分辨率，shadowMapSize: ${MAP}`);
   await expect(page.locator('#mc-toast')).toContainText('已复制');
 
   // 两条路径都失败 ⇒ 必须给失败 toast，不得静默
@@ -464,12 +476,16 @@ test('光影微调⑧：对比度/饱和度只在普通档可调，且真的改�
  *
  * | mapSize | 纹素（格） | 实测比值 | 读法 |
  * |---|---|---|---|
- * | 1024²（缺省） | 0.1875 | **0.567** | 有影（v3.39 的 0.544 同量级） |
+ * | 1024²（**当时**的缺省） | 0.1875 | **0.567** | 有影（v3.39 的 0.544 同量级） |
  * | 2048² | 0.0938 | **0.548** | 有影且**更实**（半影窄一半） |
  * | 512² | 0.375 | **0.985** | **无影** —— 半影 2.6×0.375 ≈ 0.98 格比 3 格柱影还宽 |
  * | 回到 1024² | 0.1875 | **0.561** | 可逆（不残留） |
  *
- * 阈值：1024/2048 须 < 0.72（有影）；512 须 > 0.90（无影，**这条是负向对照** ——
+ * ⚠️ **2026-12-11 用户裁定缺省改为 2560²**（`SHADOW_MAP_SIZE`，纹素 0.075 格）。本用例的
+ * 「缺省档」臂**从权威常量读**（不写 1024 字面量）；它的实测比值**尚未单独标定**，由本用例
+ * 跑出的 `LIGHT-TUNING MAPSIZE:` 日志给出。**阈值一律不动**（见下）。
+ *
+ * 阈值：缺省/2048 须 < 0.72（有影）；512 须 > 0.90（无影，**这条是负向对照** ——
  * 它证明「分辨率真的进了着色器」，而不是「改了字段但贴图没变所以读数不变」）。
  * 2048 与 1024 的差（0.548 vs 0.567）只有 0.019 ⇒ **不断言两者谁更暗**
  * （贴图噪声 + VSM 半影形状足以盖过这个量级），只断言两者都有影。
@@ -477,7 +493,7 @@ test('光影微调⑧：对比度/饱和度只在普通档可调，且真的改�
  * ## RT 重建的独立证据
  *
  * 同时读 three 内部 `vsmShadowMapHorizontal.width` / `shadowMap.depthTexture.image`：
- * 三档分别是 1024 / 2048 / 512，且**主 node 之外的另外两个 node（反射替身）保持 1024**
+ * 三档分别是 缺省 / 2048 / 512，且**主 node 之外的另外两个 node（反射替身）保持启动缺省**
  * —— 替身的贴图按设计长期陈旧（v3.41 的刷新权隔离），不改它的尺寸是预期行为。
  *
  * ## 零 GPU 错误
@@ -589,46 +605,51 @@ test('光影微调⑪：拖阴影分辨率真的改变影子（像素 + RT 重�
     return { A, B, ratioAB: A / B, rt };
   };
 
-  const s1024 = await measure(1024);
+  // 缺省档从权威常量读（红线 1：不写 1024 / 2560 字面量）
+  const MAP = await loadShadowMapSize(page);
+  const sDef = await measure(MAP);
   const s2048 = await measure(2048);
   const s512 = await measure(512);
-  const sBack = await measure(1024);
+  const sBack = await measure(MAP);
   console.log('LIGHT-TUNING MAPSIZE:', JSON.stringify({
-    r1024: +s1024.ratioAB.toFixed(3), r2048: +s2048.ratioAB.toFixed(3),
+    default: MAP,
+    rDef: +sDef.ratioAB.toFixed(3), r2048: +s2048.ratioAB.toFixed(3),
     r512: +s512.ratioAB.toFixed(3), rBack: +sBack.ratioAB.toFixed(3),
-    rtSizes: { 1024: s1024.rt.sizes, 2048: s2048.rt.sizes, 512: s512.rt.sizes },
-    depthSizes: { 1024: s1024.rt.depthSizes, 2048: s2048.rt.depthSizes, 512: s512.rt.depthSizes },
+    rtSizes: { def: sDef.rt.sizes, 2048: s2048.rt.sizes, 512: s512.rt.sizes },
+    depthSizes: { def: sDef.rt.depthSizes, 2048: s2048.rt.depthSizes, 512: s512.rt.depthSizes },
     errs,
   }));
 
   // ① RT 真的按新尺寸重建（depthTexture 也在内 —— 它不在 textures 数组里，靠后端重建）
+  expect(sDef.rt.sizes, `缺省档 ${MAP} 的 VSM RT 须是 ${MAP}`).toContain(MAP);
+  expect(sDef.rt.depthSizes, `缺省档 ${MAP} 的 depthTexture 须是 ${MAP}`).toContain(MAP);
   expect(s2048.rt.sizes, '2048 档的 VSM RT 须重建到 2048').toContain(2048);
   expect(s2048.rt.depthSizes, '2048 档的 depthTexture 须重建到 2048').toContain(2048);
   expect(s512.rt.sizes, '512 档的 VSM RT 须重建到 512').toContain(512);
   expect(s512.rt.depthSizes, '512 档的 depthTexture 须重建到 512').toContain(512);
 
   // ② sanity：各档两区都须正常照亮（否则测的是黑屏，比值断言恒真）
-  for (const [name, s] of [['1024', s1024], ['2048', s2048], ['512', s512]]) {
+  for (const [name, s] of [[`缺省 ${MAP}`, sDef], ['2048', s2048], ['512', s512]]) {
     expect(s.A, `${name}: 影区须正常照亮：${s.A.toFixed(1)}`).toBeGreaterThan(40);
     expect(s.B, `${name}: 开阔区须正常照亮：${s.B.toFixed(1)}`).toBeGreaterThan(40);
   }
 
-  // ③ 1024 / 2048 都有影（实测 0.567 / 0.548，阈值 0.72 留 21% 余量）
-  expect(s1024.ratioAB, `1024² 缺省档须有影：${s1024.ratioAB.toFixed(3)}`).toBeLessThan(0.72);
+  // ③ 缺省 / 2048 都有影（1024/2048 实测 0.567 / 0.548，阈值 0.72 留 21% 余量；阈值不动）
+  expect(sDef.ratioAB, `缺省 ${MAP}² 须有影：${sDef.ratioAB.toFixed(3)}`).toBeLessThan(0.72);
   expect(s2048.ratioAB, `2048² 档须有影：${s2048.ratioAB.toFixed(3)}`).toBeLessThan(0.72);
   // ③b 影区不得归零（同 sun-shadow.spec 的①b：只有上界时「影区纯黑」也能全绿）
-  expect(s1024.ratioAB, `1024² 影区不得归零（地板生效）：${s1024.ratioAB.toFixed(3)}`).toBeGreaterThan(0.40);
+  expect(sDef.ratioAB, `缺省 ${MAP}² 影区不得归零（地板生效）：${sDef.ratioAB.toFixed(3)}`).toBeGreaterThan(0.40);
   expect(s2048.ratioAB, `2048² 影区不得归零（地板生效）：${s2048.ratioAB.toFixed(3)}`).toBeGreaterThan(0.40);
 
   // ④ **负向对照**：512² 的半影（2.6 纹素 × 0.375 格 ≈ 0.98 格）比 3 格柱影还宽 ⇒ 影子被糊掉。
   //    实测 0.985。这条证明「分辨率真的进了着色器」—— 若只改了 JS 字段而贴图没变，
-  //    512 档的读数会与 1024 档相同（都 < 0.72），本断言就会 FAIL。
+  //    512 档的读数会与缺省档相同（都 < 0.72），本断言就会 FAIL。
   expect(s512.ratioAB, `512² 档须测不到影子（半影比柱影宽）：${s512.ratioAB.toFixed(3)}`).toBeGreaterThan(0.90);
 
-  // ⑤ 可逆：改回 1024 读数回到缺省档量级（不残留旧贴图）
-  expect(sBack.ratioAB, `改回 1024² 须恢复有影：${sBack.ratioAB.toFixed(3)}`).toBeLessThan(0.72);
-  expect(Math.abs(sBack.ratioAB - s1024.ratioAB),
-    `改回 1024² 须回到缺省档读数（实测差 ${(sBack.ratioAB - s1024.ratioAB).toFixed(3)}）`).toBeLessThan(0.05);
+  // ⑤ 可逆：改回缺省读数回到缺省档量级（不残留旧贴图）
+  expect(sBack.ratioAB, `改回缺省 ${MAP}² 须恢复有影：${sBack.ratioAB.toFixed(3)}`).toBeLessThan(0.72);
+  expect(Math.abs(sBack.ratioAB - sDef.ratioAB),
+    `改回缺省 ${MAP}² 须回到缺省档读数（实测差 ${(sBack.ratioAB - sDef.ratioAB).toFixed(3)}）`).toBeLessThan(0.05);
 
   // ⑥ 零 GPU 错误（depthTexture 重建是这条路径唯一的结构性风险）
   expect(errs, `改分辨率全程不得出现 GPU 错误：${JSON.stringify(errs.slice(0, 5))}`).toEqual([]);
