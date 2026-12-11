@@ -40,6 +40,20 @@
 //   · 长轴目标 `(0.13053, 0.99144, 0)` —— 参考图实测柄在屏幕上**右倾 7.5°**，
 //     按握点透视位置二分反解出的相机空间方向（校验：投影回屏幕正好 7.500°）；
 //   · 宽面法线目标 = 绕相机 y 轴偏航 30°（朝玩家偏左）—— 参考图里头部**右侧露出厚度面**。
+//
+// ## 握持姿态自转（2026-12-11 用户裁定：「镐子的握持姿态，垂直的轴，从上向下看，顺时针转动 5 度」）
+//
+// 口径：
+//   · **竖直轴** = 相机 **+Y**（视图模型挂在 camera 下，屏幕的「上」就是相机 +Y）；
+//   · **从上向下看** = 俯视 ⇒ **顺时针** = 方位角 `atan2(x, −z)` **增大**
+//     （前 0° → 右 90° → 后 ±180° → 左 −90°）；
+//   · **转轴过握点**（工具在手里原地转，握点相机空间位置逐位不变）。
+//
+// ☠️ **符号**：three 的 `makeRotationY(θ)` 是 `x' = x·cosθ + z·sinθ / z' = −x·sinθ + z·cosθ`，
+// 即**右手系绕 +Y 正角 = 俯视逆时针** ⇒ 顺时针 5° = **θ = −5°**（改反了会把 7.5° 屏幕倾角转向玩家）。
+//
+// ⚠️ **不是「只把宽面 yaw 30° 改成 35°」**：长轴也必须跟着转（判据钉 `bearing(长轴) = 95°`，
+// 只转宽面时它仍是 90° ⇒ 真红）。
 
 
 import * as THREE from 'three';
@@ -139,6 +153,17 @@ const HOLD_NORMAL_CAMERA = new THREE.Vector3(
   -Math.sin((HOLD_YAW_DEG * Math.PI) / 180), 0, Math.cos((HOLD_YAW_DEG * Math.PI) / 180),
 ).normalize();
 
+/**
+ * 握持姿态绕**竖直轴**（相机 +Y，过握点）的自转角（**度**，用户 2026-12-11 裁定 5°）。
+ *
+ * 方向：**从上向下看顺时针** ⇒ 方位角 `atan2(x, −z)` 增大 ⇒ three `makeRotationY(−HOLD_SPIN_DEG)`。
+ *
+ * ⚠️ **观感参数**（同 `PICKAXE_LIFT` / `PICKAXE_SINK`）：只改镐子怎么握，不影响碰撞 / 交互。
+ * ⚠️ **改前实测**（`HOLD_SPIN_DEG = 0`）：长轴方位角 **90.000000°**、宽面法线 **−150.424516°**；
+ *    本档位下依次为 **95°** 与 **−145.424516°**（两者的 y 分量逐位不变）。
+ */
+const HOLD_SPIN_DEG = 5;
+
 /** 由「长轴 a + 法线 n」张成的正交基（列向量依次为 a / n⊥ / a×n⊥）。 */
 function frameOf(a, n) {
   const b = new THREE.Vector3().crossVectors(a, n).normalize();
@@ -158,7 +183,11 @@ const _hold = (() => {
   const q0 = new THREE.Quaternion().setFromRotationMatrix(rest);
   const curAxis = TOOL_AXIS_LOCAL.clone().applyQuaternion(q0);
   const curNormal = TOOL_NORMAL_LOCAL.clone().applyQuaternion(q0);
-  const rCam = frameOf(HOLD_AXIS_CAMERA, HOLD_NORMAL_CAMERA)
+  // 目标帧整体绕**相机 +Y**（过握点）自转 `HOLD_SPIN_DEG` —— 左乘在 `F(目标)` 之前，
+  // 效果是「先按原标定摆好，再整体绕竖直轴转」⇒ 长轴与宽面法线**同角**转动。
+  const spin = new THREE.Matrix4().makeRotationY((-HOLD_SPIN_DEG * Math.PI) / 180);
+  const rCam = spin
+    .multiply(frameOf(HOLD_AXIS_CAMERA, HOLD_NORMAL_CAMERA))
     .multiply(frameOf(curAxis, curNormal).transpose());
   const qLocal = q0.clone().invert()
     .multiply(new THREE.Quaternion().setFromRotationMatrix(rCam))
