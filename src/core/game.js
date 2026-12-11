@@ -27,7 +27,7 @@ import { DayNight, SUN_LIGHT_BASE_HEX, SUN_LIGHT_BASE_RGB, nightBlendOf } from '
 import { formatTuningText } from '../render/light-tuning-config.js';
 import { ShadowScheduler, SUN_DIR_GATE_DEG, sunDirectionChanged, texelSnapOffset } from '../render/shadow-manager.js';
 // 阴影贴图边长的权威常量（「光影微调」Tab 的 shadowMapSize 滑块与本处装配共用，红线 1）。
-import { SHADOW_MAP_SIZE } from '../render/shade-params.js';
+import { SHADOW_MAP_SIZE, SUN_LIGHT_OFFSET, SHADOW_CAMERA_FAR } from '../render/shade-params.js';
 import { RainEffect } from '../render/rain.js';
 import { WeatherState, RAIN } from '../render/weather.js';
 import { WeaponModelLoader } from '../render/weapon-model-loader.js';
@@ -502,13 +502,21 @@ export class Game {
     // 随手抬高 far**：VSM 的深度用 RGBA 半浮点存矩，near 0.1 不变、far 变大 ⇒ 深度分布被
     // 压缩 ⇒ **light-bleeding 漏光会变重**（VSM 的已知固有伪影，spec DR-4b 代价②）。要改
     // far 必须用「影区/开阔区亮度比」实测，不能只靠三角估算。
+    // far（**v3.90：300 → 400**）：⚠️ 它与 `SUN_LIGHT_OFFSET` **是耦合的** —— 接收点的光空间
+    // 深度 = `offset − (接收点 − target)·sunDir`，offset 每加 N，背太阳一侧的接收点深度就同加 N。
+    // offset 60→140 把最坏机位（dusk / 西向）的 `maxRecvDepth` 从 251 推到 **331** ⇒ far=300 会被
+    // 撞穿（实测 `recvBeyondFar` 385 个取样点）。实测证据与取值 400 的依据（影区/开阔区亮度比
+    // **逐位等于基线 0.7998** ⇒ 不引入 VSM light-bleeding）见 `shade-params.js` 的
+    // `SHADOW_CAMERA_FAR`。
+    // ⚠️ 历史告警仍有效：**不要为「留余量」随手抬高 far**（VSM 的深度用 RGBA 半浮点存矩，near 0.1
+    // 不变、far 变大 ⇒ 深度分布被压缩 ⇒ light-bleeding 漏光会变重）。本值是按那条判据实测过的。
     sunLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     sunLight.shadow.camera.left = -96;
     sunLight.shadow.camera.right = 96;
     sunLight.shadow.camera.top = 96;
     sunLight.shadow.camera.bottom = -96;
     sunLight.shadow.camera.near = 0.1;
-    sunLight.shadow.camera.far = 300;
+    sunLight.shadow.camera.far = SHADOW_CAMERA_FAR;
     // 软化参数（radius 默认 1 / blurSamples 默认 8，three.core.js LightShadow）。
     // mc-lite 的 bias 0.00008 / normalBias 0.048 不移植；radius + blurSamples 是 VSM 的
     // 软化参数。
@@ -784,6 +792,21 @@ export class Game {
     // 而消费端当时也未门控 → 关阴影后每次放/挖仍刷阴影（实测 drawCalls 168→402）。
     // 消费端已补**单点权威兜底**（帧循环处），此处门控是纵深防御 + 不变式文档化。
     this.editor.subscribe(() => { if (this.sunLight.castShadow) this.shadowScheduler.request(); });
+    // DR-5 按需刷新的**第四个**请求源：世界流式加载收敛（2026-12-11）。
+    //
+    // 根因（实测 seed 6409090 / 251.9,43.9,-558.9 / 面朝西俯瞰恶地高山）：
+    // 原有三个请求源（编辑 / 移动超 5 格 / 太阳方向过 0.5°）**都不覆盖「新几何加载完成」**
+    // ⇒ 玩家飞过去时第一帧触发一次重定位 + 刷新，那一刻世界还是空的；之后地形流式长出来，
+    // 阴影贴图**永久停在那个半空状态** ⇒ 透射出来的只有「刷新那一刻已存在的方块」的影子。
+    // 实测 recall（CPU 真值 DDA 对照 GPU 亮度差）：稳定后不碰 **0.233** / 强制重渲 **0.918**。
+    // ⚠️ 覆盖范围**不是**根因：该机位应有阴影的取样点只有 **0.1%** 落在阴影相机 ±96 方盒外，
+    // 而把覆盖翻倍到 ±192 后 recall 反而**降**（0.879 → 0.842，纹素 0.188 → 0.375 格，VSM 半影吃掉细影）。
+    //
+    // ⚠️ 用 `onSettled` 的**边沿**而不是「每次 section 发布就 request」：`docs/pitfalls.md` v3.40
+    // 已实测后者（同一 200 帧冲刺 request 次数 **18 → 134**，节流器满频放行，已回退），
+    // 结论是「只在队列收敛时补一次」—— 本行实现的就是那句。
+    // ⚠️ 同样判 `castShadow`（与另三个请求源同一不变式：关阴影时零请求）。
+    this.scheduler.onSettled(() => { if (this.sunLight.castShadow) this.shadowScheduler.request(); });
 
     // ---- M5：实体运行时装配 ----
     // EntityManager 是动态实体 state 的唯一权威；column 索引/generation 全是派生缓存（红线 1）。
@@ -2534,13 +2557,48 @@ export class Game {
   }
 
   /**
-   * 光源跟随玩家（mc-lite Game.js:556-558 口径）：光源放在「玩家位置 + 太阳方向 × 60」，
-   * target 指向玩家 → 阴影相机（±30）始终覆盖玩家周围可见几何。
+   * 光源跟随玩家：光源放在「玩家位置 + 太阳方向 × `SUN_LIGHT_OFFSET`」，
+   * target 指向玩家 → 阴影相机（±96）始终覆盖玩家周围可见几何。
    * ⚠️ 太阳方向从 `dayNight.params.sunDirection` 取（唯一权威，日夜风格/循环切换自动跟随；
-   * 红线 1：不得在此写字面量方向）。偏移 60 = mc-lite Game.js:558 原值。
+   * 红线 1：不得在此写字面量方向）。
+   *
+   * ## `SUN_LIGHT_OFFSET` 的取值（v3.90：60 → 140）
+   *
+   * **原值 60 是 mc-lite Game.js:558 的原值**（本仓 v1.70 之前逐字照搬）。它同时决定两件事：
+   * ① 枪 PBR 高光的方向光位置（只吃方向，不吃距离）；② **阴影相机的光平面位置**
+   * —— 投影体只要比光平面更靠近太阳，就落在 `near`（0.1）之外，**整个不写深度**
+   * ⇒ 那一片的影子**整块缺失**（不是变淡）。
+   *
+   * **实测（2026-12-11，用户报障「恶地高台的阴影中间有破损」，seed 6409090 /
+   * `214.4,30.7,-540.5` / 面朝北）**：站在恶地西缘坡上、巨物在太阳那一侧（+X）时，
+   * 恶地朝太阳一侧延伸到 x≈348，而光平面在 x≈292 ⇒ 那一整半被近平面裁掉。
+   * 判据 = CPU 真值 DDA 对照 GPU `uShadowStrength` 1↔0 同帧 A/B：
+   *
+   * | 臂 | 唯一变量 | recall | `casterNearRecvIn` | 影区暗度比 | 刷新帧耗时 |
+   * |---|---|---|---|---|---|
+   * | base | offset 60 | 0.964 | **601** | 0.699 | 0.3ms |
+   * | offset140 | offset **140** | **0.981** | **0** | 0.699 | 0.4ms |
+   * | offset140far380 | 再把 far 300→380 | 0.981 | 0 | 0.699 | 0.3ms |
+   * | nearNeg80 | near 0.1→−80 | 0.981 | 0 | 0.699 | 0.3ms |
+   *
+   * `shadowRatio` 四臂**逐位相同 0.699** ⇒ 不引入 VSM light-bleeding 回归。
+   * ⚠️ **但 far 必须同步 300 → 400**（实测）：接收点深度 = `offset − (接收点 − target)·sunDir`，
+   * offset 加 80 ⇒ 背太阳一侧的接收点深度同加 80（最坏机位 `maxRecvDepth` 251 → 331），
+   * far=300 会被撞穿（`recvBeyondFar` **385** 个取样点）；far=400 后归零，且影区/开阔区亮度比
+   * 与基线**逐位相同 0.7998**（权威与完整扫描见 `shade-params.js` 的 `SHADOW_CAMERA_FAR`）。
+   *
+   * ⚠️ 选 offset 而不是「near 改负值」：后者实测逐位等效，但依赖 three 的正交相机接受负 near
+   * （r185.1 实测可以），那是 vendor 行为不是本仓可控的常量。
+   *
+   * ## ⚠️ 已知残余：140 仍不是「任意巨物都够」
+   *
+   * offset 只能把光平面往太阳侧推固定的距离。占地比 `140 × sunDir.x` 更远的结构
+   * （恶地占地直径 164，本机位下刚好够）仍会被近平面裁掉。同类缺陷的通用解是
+   * 「按当前视距内朝太阳方向最远的投影体动态定 offset」，代价是每帧扫世界 + 现有
+   * 「移动超 5 格才重定位」的节流失效 —— 本轮不做，见 roadmap v3.90 的残余条目。
    *
    * v1.47 纹素对齐（texel snapping，有意偏离 mc-lite —— 它无连续日夜循环且无此机制）：
-   * 阴影相机 ±30 / 贴图 256² → 每纹素 ≈ 0.234 格；相机连续跟随玩家时世界相对纹素网格
+   * 阴影相机 ±96 / 贴图 1024² → 每纹素 ≈ 0.188 格；相机连续跟随玩家时世界相对纹素网格
    * 错位分数纹素 → 影子边缘随移动抖动（用户实玩可察觉）。把相机中心吸附到纹素边界后
    * 网格只按整纹素步进 → 影子稳定。texelSize 从实际配置读（红线 1：不写字面量）。
    * ⚠️ **载荷性**：偏移必须**同时**加到 position 与 target —— 两者之差平行于相机 Z 轴，
@@ -2555,7 +2613,8 @@ export class Game {
     const cam = this.sunLight.shadow.camera;
     const texelSize = (cam.right - cam.left) / this.sunLight.shadow.mapSize.width;
     const off = texelSnapOffset([p.x, p.y, p.z], dir, texelSize);
-    this.sunLight.position.set(p.x + off[0] + dir[0] * 60, p.y + off[1] + dir[1] * 60, p.z + off[2] + dir[2] * 60);
+    const D = SUN_LIGHT_OFFSET;
+    this.sunLight.position.set(p.x + off[0] + dir[0] * D, p.y + off[1] + dir[1] * D, p.z + off[2] + dir[2] * D);
     this.sunLight.target.position.set(p.x + off[0], p.y + off[1], p.z + off[2]);
   }
 

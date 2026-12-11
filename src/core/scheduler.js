@@ -100,9 +100,48 @@ export class Scheduler {
     this._willRemoveListeners = [];
     /** 最近一次卸载失败的可诊断信息（`stats()` 只读暴露，不参与调度分支） */
     this._lastUnloadError = null;
+    /**
+     * 上一帧 `update()` 末尾的「队列是否有活」快照（`onSettled` 的边沿判据）。
+     * 初始 false = 空闲：启动第一帧若本就没活，**不**触发回调（边沿要求先忙后闲）。
+     */
+    this._wasBusy = false;
+    /** 队列收敛（忙 → 闲）监听器（Game 接阴影补刷；见 `onSettled`） */
+    this._settledListeners = [];
   }
 
   onColumnReady(cb) { this._columnReadyCallbacks.push(cb); }
+
+  /**
+   * 订阅「全部队列从忙到闲」的**边沿**（每帧 `update()` 末尾判一次，只触发一次）。
+   *
+   * ## 为什么是边沿而不是电平
+   *
+   * 它的消费者是「几何流式加载完成后补渲一次阴影贴图」。若按电平订阅（每帧只要有 section
+   * 发布就通知），奔跑期 streaming 几乎每帧都在发布 ⇒ 节流器满频放行 ——
+   * `docs/pitfalls.md` v3.40 已实测该形态：同一 200 帧冲刺的 request 次数 **18 → 134（7.4×）**，
+   * 当时回退并留下结论「要覆盖新几何发布，得先把它降频（如只在队列收敛时补一次）」。
+   * 边沿正是那句结论：持续 streaming 期间恒 busy、**不**触发；真正收敛时只补一次。
+   *
+   * ## 为什么零分配
+   *
+   * 只读 `Map.size` / `Array.length`，**不调 `stats()`**（它每帧返回一个新对象）。
+   *
+   * ## ⚠️ 它不是「世界已完整」的证明
+   *
+   * 判据只看本类自己的七个队列。布局任务（`structureIndex`）在途时 GEN 被门控住，此时七个
+   * 队列可能全空而世界还没长出来 ⇒ 会**提前**触发一次（多一次刷新，不是漏刷）。
+   * 漏刷才是缺陷：真正的收敛一定伴随一次「忙 → 闲」。
+   *
+   * @param {() => void} cb 同步回调（不得抛错；不得返回异步工作）
+   * @returns {() => void} unsubscribe
+   */
+  onSettled(cb) {
+    this._settledListeners.push(cb);
+    return () => {
+      const i = this._settledListeners.indexOf(cb);
+      if (i >= 0) this._settledListeners.splice(i, 1);
+    };
+  }
 
   /**
    * 订阅「column 请求卸载」（M5 规格 §2）。
@@ -224,6 +263,21 @@ export class Scheduler {
         this.perf.mark('light-inflight', this._inflightLight.size);
       }
     }
+
+    // 5. 队列收敛边沿（忙 → 闲）：只读 size/length，零分配；语义与约束见 `onSettled`。
+    // ⚠️ **必须放在 `update()` 的最末尾**（全部四段都跑完之后）—— 提前判会把「本帧刚清空、
+    // 下段又入队」误判成收敛。
+    const busy = this._inflightGen.size > 0
+      || this._inflightMesh.size > 0
+      || this._meshQueue.length > 0
+      || this._pendingMesh.size > 0
+      || this._uploadQueue.length > 0
+      || this._lightQueue.size > 0
+      || this._inflightLight.size > 0;
+    if (this._wasBusy && !busy) {
+      for (const cb of this._settledListeners) cb();
+    }
+    this._wasBusy = busy;
   }
 
   /** GEN 结果接管：版本/存在性校验 → 零拷贝包装 → edits 已在 Worker 叠加 → ready */

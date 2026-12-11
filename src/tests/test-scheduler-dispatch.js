@@ -174,3 +174,109 @@ test('打点：dispatch-ms 只在有派发的帧出现（无条件 push 会让 p
   scheduler.update(0, 0); // 队列非空 → 有派发
   assertTrue(marks.some(([n]) => n === 'dispatch-ms'), '有派发的帧必须打点');
 });
+
+// ════════════════════════════════════════════════════════════════════
+// onSettled：队列收敛**边沿**（2026-12-11，阴影破碎修复的接线）
+// ════════════════════════════════════════════════════════════════════
+//
+// 消费者是「几何流式加载完成后补渲一次阴影贴图」（`game.js` 挂 `shadowScheduler.request()`）。
+// 根因：原有三个请求源（编辑 / 移动超 5 格 / 太阳方向）都不覆盖「新几何加载完成」
+// ⇒ 玩家飞过去后阴影贴图永久停在「世界还是空的」那一刻（实测 recall 0.233 vs 0.918）。
+//
+// ☠️ **必须是边沿而不是电平**：`docs/pitfalls.md` v3.40 已实测「每次 section 发布就 request」
+// 会让 200 帧冲刺的 request 次数 18 → 134（7.4×，节流器满频放行，已回退）。
+// 下面四条用例钉住边沿语义本身。
+
+/** 假池的可控版本：GEN/MESH 回包由测试手动 resolve */
+function makeControllableScheduler(extra = {}) {
+  const reg = makeRegistry();
+  const world = new WorldData(reg);
+  const { pool, calls } = makePool();
+  const scheduler = new Scheduler({ world, pool, registry: reg, seed: 1, viewDistance: 8,
+    renderWorld: { uploadSection() {}, removeColumn() {} }, ...extra });
+  return { reg, world, pool, calls, scheduler };
+}
+
+test('onSettled：空闲态启动不触发（边沿要求先忙后闲）', () => {
+  const { scheduler } = makeControllableScheduler();
+  let fired = 0;
+  scheduler.onSettled(() => { fired++; });
+  scheduler.update(0, 0);   // 全部队列空
+  scheduler.update(0, 0);
+  assertEqual(fired, 0, `从未忙过 ⇒ 不得触发（否则启动即白刷一次）：实际 ${fired}`);
+});
+
+test('onSettled：忙 → 闲的那一帧触发一次，持续空闲不再触发', () => {
+  const { scheduler } = makeControllableScheduler();
+  let fired = 0;
+  scheduler.onSettled(() => { fired++; });
+  // 制造「忙」：直接往队列塞一项（update 末尾才判边沿，本帧它会被派发走 ⇒ 下一帧才闲）
+  scheduler._inflightMesh.set('0,2,0', { callId: 1 });
+  scheduler.update(0, 0);                 // busy = true
+  assertEqual(fired, 0, '仍在忙 ⇒ 不得触发');
+  scheduler._inflightMesh.clear();
+  scheduler.update(0, 0);                 // busy = false ⇒ 边沿
+  assertEqual(fired, 1, `忙→闲须触发恰好一次：实际 ${fired}`);
+  scheduler.update(0, 0);
+  scheduler.update(0, 0);
+  assertEqual(fired, 1, `持续空闲不得重复触发：实际 ${fired}`);
+});
+
+test('onSettled：持续忙（streaming 期间）恒不触发 —— 防 v3.40 的满频回退', () => {
+  const { scheduler } = makeControllableScheduler();
+  let fired = 0;
+  scheduler.onSettled(() => { fired++; });
+  // 每一帧都保证至少有一个队列非空（模拟奔跑期 streaming 每帧都在发布）
+  for (let i = 0; i < 60; i++) {
+    scheduler._inflightMesh.set(`0,${i % 8},0`, { callId: i });
+    scheduler.update(0, 0);
+  }
+  assertEqual(fired, 0,
+    `持续 busy 期间一次都不得触发（v3.40 实测电平订阅会让 request 次数涨 7.4×）：实际 ${fired}`);
+});
+
+test('onSettled：七个队列任一非空都算忙（缺一个就会在流式中途误判收敛）', () => {
+  // ☠️ **夹具必须让每一项活到帧末**：`update()` 自己会消费其中两个队列 ——
+  //   · `_meshQueue` 被 3c 派发走（shift）⇒ 塞超过 `meshDispatchPerFrame` 才剩得下；
+  //   · `_uploadQueue` 被 3d 抽干（shift）⇒ 把上传预算置 0 才剩得下。
+  //   首版两个都只塞一项 ⇒ 帧末已空 ⇒ 边沿正确触发 ⇒ 断言假红（**夹具错，不是实现错**）。
+  //   另：`_pendingMesh` 会被 3b 重查，半径内邻居未就绪才留在原地（空世界的 '0,2,0'）。
+  const cases = [
+    ['_inflightGen', (s) => s._inflightGen.set('99,99', { callId: 1 })],
+    ['_inflightMesh', (s) => s._inflightMesh.set('99,99,99', { callId: 1 })],
+    ['_meshQueue', (s) => {
+      s._sendMeshTask = () => {};
+      for (let i = 0; i < 200; i++) s._meshQueue.push({ cx: 99, sy: i % 8, cz: 99 });
+    }],
+    ['_pendingMesh', (s) => s._pendingMesh.add('0,2,0')],
+    ['_uploadQueue', (s) => {
+      s.budget.meshUploadBudgetMs = 0;
+      s._uploadQueue.push({ cx: 99, sy: 0, cz: 99, channels: null, version: -1 });
+    }],
+    ['_lightQueue', (s) => s._lightQueue.add('99,99')],
+    ['_inflightLight', (s) => s._inflightLight.set('99,99', { callId: 1 })],
+  ];
+  for (const [key, fill] of cases) {
+    const { scheduler } = makeControllableScheduler();
+    let fired = 0;
+    scheduler.onSettled(() => { fired++; });
+    scheduler._wasBusy = true;                 // 预置「上一帧忙」
+    fill(scheduler);
+    scheduler.update(0, 0);
+    assertEqual(fired, 0, `${key} 非空时不得判收敛（实际触发 ${fired} 次）`);
+  }
+});
+
+test('onSettled：unsubscribe 后不再回调', () => {
+  const { scheduler } = makeControllableScheduler();
+  let fired = 0;
+  const off = scheduler.onSettled(() => { fired++; });
+  scheduler._wasBusy = true;
+  scheduler.update(0, 0);
+  assertEqual(fired, 1, '前置：订阅态下须触发');
+  off();
+  scheduler._wasBusy = true;
+  scheduler.update(0, 0);
+  assertEqual(fired, 1, `退订后不得再触发：实际 ${fired}`);
+});
+

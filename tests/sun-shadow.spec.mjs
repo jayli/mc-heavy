@@ -147,11 +147,13 @@ test('接线：shadowMap 开关 + sunLight 阴影相机 + 三通道 cast/receive
   await page.goto(URL);
   await page.waitForFunction(() => window.__MC_GAME__?.worldReady === true, null, { timeout: 90_000 });
 
-  const s = await page.evaluate(() => {
+  const s = await page.evaluate(async () => {
     const g = window.__MC_GAME__;
     const rw = g.renderWorld;
     const sl = g.sunLight;
     if (!sl) return { hasSunLight: false };
+    // 远平面从权威常量读（红线 1：不写字面量；v3.90 起是 shade-params.js 的 SHADOW_CAMERA_FAR）
+    const { SHADOW_CAMERA_FAR } = await import('/src/render/shade-params.js');
     const u = rw.materials.dayNight.uShadowStrength;
     return {
       hasSunLight: true,
@@ -166,6 +168,7 @@ test('接线：shadowMap 开关 + sunLight 阴影相机 + 三通道 cast/receive
       },
       radius: sl.shadow.radius,
       blurSamples: sl.shadow.blurSamples,
+      expectedFar: SHADOW_CAMERA_FAR,
       targetInScene: sl.target.parent === g.scene,
       opaqueCast: rw.meshes.opaque.castShadow,
       cutoutCast: rw.meshes.cutout.castShadow,
@@ -186,7 +189,8 @@ test('接线：shadowMap 开关 + sunLight 阴影相机 + 三通道 cast/receive
   expect(s.type, 'shadowMap.type 须为 VSMShadowMap（DR-4b）').toBe(VSM_SHADOW_MAP);
   expect(s.castShadow).toBe(true);
   expect(s.mapSize).toEqual([1024, 1024]);
-  expect(s.cam).toEqual({ left: -96, right: 96, top: 96, bottom: -96, near: 0.1, far: 300 });
+  // far 从权威常量读（v3.90：300 → 400，因为它与 SUN_LIGHT_OFFSET 耦合，见 shade-params.js）
+  expect(s.cam).toEqual({ left: -96, right: 96, top: 96, bottom: -96, near: 0.1, far: s.expectedFar });
   // VSM 口径（DR-4b）：不吃 bias/normalBias（mc-lite 的 0.00008 / 0.048 不移植），
   // 软化参数是 radius + blurSamples。**radius = 2.6 是 mc-lite 原值**（Engine.js:182）：
   // 分支原用 4 是「阴影乘在最终颜色上（影区纯黑）」时代的补偿值，改成「只衰减 skylight
@@ -358,13 +362,15 @@ test('光源跟随玩家：teleport +6 格后 sunLight/target 跟到新位置', 
   await waitWorldSettled(page);
 
   // 初始状态：出生点距原点必 >5 格 → 第一帧即已自动定位到玩家处
-  const before = await page.evaluate(() => {
+  const before = await page.evaluate(async () => {
     const g = window.__MC_GAME__;
+    // 光源距离从权威常量读（红线 1：不写字面量；v3.90 起是 shade-params.js 的 SUN_LIGHT_OFFSET）
+    const { SUN_LIGHT_OFFSET } = await import('/src/render/shade-params.js');
     const p = g.player.physics.pos;
     const dir = g.dayNight.params.sunDirection;
     const cam = g.sunLight.shadow.camera;
     return {
-      px: p.x, py: p.y, pz: p.z, dir,
+      px: p.x, py: p.y, pz: p.z, dir, offset: SUN_LIGHT_OFFSET,
       // 纹素尺寸从实际配置读（红线 1：不写字面量）—— v1.47 纹素对齐后 target 与玩家
       // 最多差半纹素对角，故容差由它推导而非硬编码
       texelSize: (cam.right - cam.left) / g.sunLight.shadow.mapSize.width,
@@ -390,17 +396,19 @@ test('光源跟随玩家：teleport +6 格后 sunLight/target 跟到新位置', 
     const d = [before.light[0] - before.target[0], before.light[1] - before.target[1], before.light[2] - before.target[2]];
     const len = Math.hypot(...d);
     const nd = d.map((v) => v / len);
-    expect(Math.abs(len - 60), `position−target 长度须仍为 60（mc-lite 偏移原值）：${len.toFixed(4)}`).toBeLessThan(1e-6);
+    expect(Math.abs(len - before.offset),
+      `position−target 长度须等于 SUN_LIGHT_OFFSET（v3.90 起为 140，mc-lite 原值 60）：${len.toFixed(4)} vs ${before.offset}`)
+      .toBeLessThan(1e-6);
     for (let i = 0; i < 3; i++) {
       expect(Math.abs(nd[i] - before.dir[i]),
         `光照方向须严格等于太阳方向（纹素对齐不得扰动 → 枪 PBR 高光不漂移）：分量${i} 实测 ${nd[i].toFixed(6)} vs 期望 ${before.dir[i].toFixed(6)}`)
         .toBeLessThan(1e-9);
     }
   }
-  expect(close(before.light[0], before.px + before.dir[0] * 60, snapTol) &&
-         close(before.light[1], before.py + before.dir[1] * 60, snapTol) &&
-         close(before.light[2], before.pz + before.dir[2] * 60, snapTol),
-    `光源须在「玩家 + 太阳方向×60」附近（同纹素对齐容差）：light=${JSON.stringify(before.light)}`)
+  expect(close(before.light[0], before.px + before.dir[0] * before.offset, snapTol) &&
+         close(before.light[1], before.py + before.dir[1] * before.offset, snapTol) &&
+         close(before.light[2], before.pz + before.dir[2] * before.offset, snapTol),
+    `光源须在「玩家 + 太阳方向×SUN_LIGHT_OFFSET」附近（同纹素对齐容差）：light=${JSON.stringify(before.light)}`)
     .toBe(true);
 
   // teleport +6 格（>5 格阈值必触发）；pushModal 冻结玩家物理，位置不会被帧循环挪走
@@ -424,10 +432,10 @@ test('光源跟随玩家：teleport +6 格后 sunLight/target 跟到新位置', 
          close(after.target[2], moved.z, snapTol),
     `teleport +6 格后 target 须跟到新位置（容差 = 半纹素对角 ${snapTol.toFixed(3)}）：target=${JSON.stringify(after.target)} player=(${moved.x.toFixed(1)},${moved.y.toFixed(1)},${moved.z.toFixed(1)})`)
     .toBe(true);
-  expect(close(after.light[0], moved.x + before.dir[0] * 60, snapTol) &&
-         close(after.light[1], moved.y + before.dir[1] * 60, snapTol) &&
-         close(after.light[2], moved.z + before.dir[2] * 60, snapTol),
-    `teleport 后光源须保持「玩家 + 太阳方向×60」（同纹素对齐容差）：light=${JSON.stringify(after.light)}`)
+  expect(close(after.light[0], moved.x + before.dir[0] * before.offset, snapTol) &&
+         close(after.light[1], moved.y + before.dir[1] * before.offset, snapTol) &&
+         close(after.light[2], moved.z + before.dir[2] * before.offset, snapTol),
+    `teleport 后光源须保持「玩家 + 太阳方向×SUN_LIGHT_OFFSET」（同纹素对齐容差）：light=${JSON.stringify(after.light)}`)
     .toBe(true);
   // teleport 后方向不变式仍须成立（重定位路径不得因移动而改方向）
   {
@@ -1397,3 +1405,379 @@ test('反射 pass 不得抢走主阴影贴图刷新权（走动时影子跳变�
 
   await page.evaluate(() => window.__MC_GAME__.popModal('tier4-reflect-shadow'));
 });
+
+/**
+ * 用例 13（Tier 4，2026-12-11）：**世界流式加载收敛后阴影贴图须补刷一次**（阴影破碎回归门）。
+ *
+ * ## 被测缺陷（用户 2026-12-11 报障）
+ *
+ * 在空中俯瞰沙漠恶地高台时影子残破成碎片（seed 6409090 / `251.9, 43.9, -558.9` / 面朝西俯视）。
+ * 用户自诊断为「阴影作用范围有限」。**实测证明主因不是范围，是阴影贴图陈旧**：
+ *
+ * `ShadowScheduler` 原有三个请求源（玩家编辑 / 移动超 5 格 / 太阳方向过 0.5° 门控）
+ * **都不覆盖「新几何加载完成」** ⇒ 玩家飞过去时第一帧触发一次重定位 + 刷新，那一刻世界
+ * 还是空的；之后地形流式长出来，阴影贴图**永久停在那个半空状态** ⇒ 透射出来的只有
+ * 「刷新那一刻已存在的方块」的影子。
+ *
+ * ## 判据（CPU 真值对照 GPU 实测的 recall）
+ *
+ * - **CPU 真值**：屏幕取样像素 → 沿视线走体素 DDA（`raycastVoxel`，红线 6 的唯一那条）
+ *   命中面 → 命中点朝太阳方向再走一条 DDA（只算投影体：opaque/cutout ∧ `shadowCastTable`）
+ *   ⇒ 「本该在影里」。命中点 = 方块中心**沿法线推出 0.51**（☠️ 写成 `- n*0.5` 会把点算进
+ *   方块内部 ⇒ DDA 第一格就撞自己 ⇒ 全部恒判影内；首版实测 gtShadow 97% = 判据失效的信号）。
+ * - **GPU 实测**：同一取样像素在 `uShadowStrength` 1 vs 0 下的亮度差 > 4（唯一变量是 shadowFactor）。
+ * - **recall** = 两者一致 / CPU 判影内总数。
+ *
+ * ## 实测数据（2026-12-11，1200×700，STEP=3）
+ *
+ * | 臂 | 做法 | recall | precision |
+ * |---|---|---|---|
+ * | stale | 世界稳定后不碰（**用户看到的现状**） | **0.233** | 0.981 |
+ * | fresh | 世界稳定后强制重渲一次 | **0.918** | ~0.95 |
+ * | fresh192 | 覆盖 ±96→±192 再强制重渲 | 0.842 | 0.933 |
+ *
+ * **范围不是主因的三条反证**（实测）：
+ *   ① 该机位应有阴影的取样点只有 **0.1%** 落在阴影相机 ±96 方盒外；
+ *   ② 覆盖翻倍到 ±192 后 recall **反而降**（纹素 0.188 → 0.375 格，VSM 半影吃掉细影）；
+ *   ③ `sections` 读数：加载中途 1050 → 稳定 1371，**新长出的 321 个 section 全程无人触发刷新**。
+ *
+ * ## 阈值
+ *
+ * `recall >= 0.85`：stale 实测 0.233（下界余量 3.6×）、fresh 上限 0.918（上界余量 8%）。
+ * ⚠️ 上界余量故意留得不大：0.918 **不是** 1.0 —— 剩余缺口是口径差不是缺陷
+ * （实心投影体 recall 0.953 / 镂空投影体 0.889：CPU 按整格判、GPU 按 alphaTest 逐片元镂空）。
+ * 把阈值定到 0.93 就会恒红，而那个红与被测缺陷无关。
+ *
+ * ## ☠️ 夹具的三个坑（本用例实测踩到）
+ *
+ * ① **必须隐藏第一人称视图模型**（手臂 / 武器 / 镐）：它们 `receiveShadow=false`，
+ *    却会盖住右下角取样像素 ⇒ 那些像素 GPU 恒不暗 ⇒ 被误记成「CPU 判影内但 GPU 缺」。
+ * ② **必须隐藏全部 HUD 覆盖物**（perf HUD 是半透明黑底，会造假暗区 —— 同 setupShadowPlatform 的教训）。
+ * ③ **机位走「玩家物理位置 + yaw/pitch」让主帧循环自己跑**（同 `desert-mesa.spec`）：
+ *    手写 `camera.position` 会被 `player.update` 每帧全量覆盖；且 `physics.flying = true` 必需
+ *    （否则物理把 y 拉回地面）。
+ *
+ * ## 为什么不用「注入缺陷」做负向
+ *
+ * 负向验证在开发期做过（注掉 `onSettled` 接线 ⇒ recall 掉回 0.23）。本用例的判据本身
+ * 对「接线在不在位」有判别力（0.233 vs 0.918），无需常驻一个注入臂。
+ */
+test('Tier 4 流式加载收敛后阴影须补刷：俯瞰恶地高台的影子完整（阴影破碎回归门）', async ({ page }) => {
+  test.setTimeout(600_000);
+  await page.setViewportSize({ width: 1200, height: 700 });
+  // style=normal（用户截图的默认风格，太阳方向 (0.776,0.536,0.332)）；weather=clear 钉死天气
+  // （雨丝/湿地面会污染亮度取样 —— 同 minecart-render.spec 口径）；stats=0 关 perf HUD
+  await page.goto('/?vd=8&seed=6409090&stats=0&style=normal&weather=clear');
+  await page.waitForFunction(() => window.__MC_GAME__?.worldReady === true, null, { timeout: 150_000 });
+
+  // ---- 机位：用户报障点，面朝西（yaw=π/2 ⇒ 前向 (sin(-yaw), -cos(yaw)) = (-1, 0)）俯视 ----
+  await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    g._teleportTo(251.9, 43.9, -558.9);
+    g.player.physics.flying = true;
+    g.player.yaw = Math.PI / 2;
+    g.player.pitch = -0.6;
+    for (const el of document.querySelectorAll('#hud-root > *, #crosshair, #settings-btn')) {
+      el.style.display = 'none';
+    }
+    // 夹具坑 ①：视图模型不接收阴影，却会盖住取样像素
+    g.scene.traverse((o) => { if (o.name === 'view-arm' || o.name === 'view-pickaxe') o.visible = false; });
+    if (g.viewWeapon?.node) g.viewWeapon.node.visible = false;
+  });
+
+  // ---- 等世界稳定（照 waitWorldSettled 口径：sections 连续两次不变 + 队列全归零）----
+  // ⚠️ **本用例全程不碰 `shadow.needsUpdate`** —— 被测对象就是「自然收敛后有没有人补刷」。
+  await page.waitForFunction(() => {
+    const g = window.__MC_GAME__;
+    const s = g.scheduler.stats();
+    const sections = g.renderStats().sections;
+    const prev = window.__MC_STABLE_PREV__;
+    window.__MC_STABLE_PREV__ = sections;
+    return prev === sections && s.genInflight === 0 && s.meshInflight === 0 && s.meshQueued === 0 &&
+      s.pendingMesh === 0 && s.lightInflight === 0 && s.lightQueued === 0 && s.uploadQueue === 0;
+  }, null, { timeout: 300_000, polling: 500 });
+  // 收敛边沿触发后，节流器还要等 ≤200ms 窗口 + 阴影 pass 跑一帧
+  await page.waitForTimeout(1500);
+
+  const state = await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    const p = g.player.physics.pos;
+    return {
+      player: [p.x, p.y, p.z].map((v) => +v.toFixed(2)),
+      sections: g.renderStats().sections,
+      castShadow: g.sunLight.castShadow,
+      // 补刷只发生在 onSettled 边沿那一帧；稳定后 pending 已被消费
+      pending: g.shadowScheduler._pending,
+    };
+  });
+  console.log('SUN-SHADOW STREAMING-SETTLE state:', JSON.stringify(state));
+
+  // ---- CPU 真值 ----
+  const gt = await page.evaluate(async (STEP) => {
+    const g = window.__MC_GAME__;
+    const { raycastVoxel } = await import('/src/player/raycast.js');
+    const V3 = g.camera.position.constructor;
+    const cam = g.camera;
+    const W = window.innerWidth, H = window.innerHeight;
+    const sun = g.dayNight.params.sunDirection;
+    const reg = g.registry;
+    const waterId = reg.idOf('water');
+    const anyBlock = (id) => id !== 0 && id !== waterId;                      // 视线判据（与玩家射线同口径）
+    const caster = (id) => id !== 0 && reg.shadowCastTable[id] === 1 && reg.cullTable[id] <= 1;
+    const receives = (id) => id !== 0 && reg.cullTable[id] <= 1;              // transparent 通道不接收阴影
+    const samples = [];
+    let hitN = 0;
+    for (let py = STEP >> 1; py < H; py += STEP) {
+      for (let px = STEP >> 1; px < W; px += STEP) {
+        const ndc = new V3((px / W) * 2 - 1, -((py / H) * 2 - 1), 0.5).unproject(cam);
+        const dir = ndc.sub(cam.position).normalize();
+        const r = raycastVoxel(g.world, [cam.position.x, cam.position.y, cam.position.z],
+          [dir.x, dir.y, dir.z], 220, anyBlock);
+        if (!r.hit) continue;
+        const id = g.world.getBlockId(r.blockPos[0], r.blockPos[1], r.blockPos[2]);
+        if (!receives(id)) continue;
+        hitN++;
+        const n = r.normal;
+        // 背光面：直射项恒 0，阴影乘什么都一样 ⇒ 不计入（否则 recall 分母被无意义稀释）
+        if (n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2] <= 0.001) continue;
+        // ☠️ 符号必须 `+ n*0.5`（推出该面之外），写成 `- n*0.5` 会算进方块内部
+        const hx = r.blockPos[0] + 0.5 + n[0] * 0.51;
+        const hy = r.blockPos[1] + 0.5 + n[1] * 0.51;
+        const hz = r.blockPos[2] + 0.5 + n[2] * 0.51;
+        const s = raycastVoxel(g.world, [hx, hy, hz], [sun[0], sun[1], sun[2]], 220, caster);
+        if (!s.hit) continue;
+        samples.push({ px, py });
+      }
+    }
+    return { samples, hitN };
+  }, 3);
+
+  // ---- GPU 实测：同帧 A/B，唯一变量 uShadowStrength ----
+  await page.evaluate(() => { window.__MC_GAME__.renderWorld.materials.dayNight.uShadowStrength.value = 1; });
+  await page.waitForTimeout(700);
+  const on = PNG.sync.read(await page.screenshot());
+  await page.evaluate(() => { window.__MC_GAME__.renderWorld.materials.dayNight.uShadowStrength.value = 0; });
+  await page.waitForTimeout(700);
+  const off = PNG.sync.read(await page.screenshot());
+  await page.evaluate(() => { window.__MC_GAME__.renderWorld.materials.dayNight.uShadowStrength.value = 1; });
+
+  let both = 0;
+  const deltas = [];
+  for (const s of gt.samples) {
+    const o = (s.py * on.width + s.px) * 4;
+    const d = (off.data[o] + off.data[o + 1] + off.data[o + 2]) / 3 - (on.data[o] + on.data[o + 1] + on.data[o + 2]) / 3;
+    deltas.push(d);
+    if (d > 4) both++;
+  }
+  deltas.sort((a, b) => a - b);
+  const recall = gt.samples.length ? both / gt.samples.length : null;
+  const q = (p) => (deltas.length ? +deltas[Math.floor(deltas.length * p)].toFixed(1) : null);
+  console.log('SUN-SHADOW STREAMING-SETTLE:', JSON.stringify({
+    hitN: gt.hitN, gtShadow: gt.samples.length, gpuShadow: both,
+    recall: recall === null ? null : +recall.toFixed(3),
+    deltaP10: q(0.1), deltaP50: q(0.5), deltaP90: q(0.9),
+  }));
+
+  // sanity ①：取样必须真的落在受影面上（否则 recall 恒真/恒假，判据无判别力）
+  expect(gt.samples.length,
+    `须有足够多「CPU 判影内」的取样点（否则 recall 判据无判别力）：实测 ${gt.samples.length}`)
+    .toBeGreaterThan(5000);
+  // sanity ②：阴影必须开着（关了则 GPU 侧恒不暗，recall 恒 0 —— 但那时这条会先红）
+  expect(state.castShadow, '阴影须处于开启态').toBe(true);
+  // sanity ③：取样点须真的被世界覆盖（hitN 与 gt 同一量级，比例不能太悬殊）
+  expect(gt.samples.length / gt.hitN,
+    `影内取样点占比须合理（>10%）：${gt.samples.length}/${gt.hitN}`)
+    .toBeGreaterThan(0.1);
+
+  // 主判据：recall ≥ 0.85（stale 实测 0.233 / fresh 上限 0.918，两侧都有余量）
+  expect(recall,
+    `流式加载收敛后阴影须完整（stale 态实测 recall 0.233，fresh 上限 0.918）：实测 ${recall === null ? 'null' : recall.toFixed(3)}`
+      + `（CPU 影内 ${gt.samples.length} / GPU 影内 ${both}）`)
+    .toBeGreaterThanOrEqual(0.85);
+});
+
+/**
+ * 用例 14（Tier 4，2026-12-11）：**投影体不得被阴影相机近平面裁掉**（恶地破洞回归门）。
+ *
+ * ## 被测缺陷（用户 2026-12-11 第二轮报障）
+ *
+ * seed 6409090 / `214.4, 30.7, -540.5` / 面朝北：站在恶地西缘坡上、巨物在太阳那一侧（+X）。
+ * 恶地朝太阳一侧延伸到 x≈348，而 `SUN_LIGHT_OFFSET = 60` 时的光平面在 x≈292
+ * ⇒ **那一整半被 `near`（0.1）裁掉、不写深度** ⇒ 影子中间出现成片破洞。
+ *
+ * ⚠️ **上一轮（用例 13）修的是「贴图陈旧」，不是这个** —— 本机位下自然态 recall 0.957
+ * 与强制重渲 0.957 相同，证明陈旧已修好；破洞是**几何**问题。
+ *
+ * ## 判据：`casterNearRecvIn` 必须为 0
+ *
+ * CPU 真值 DDA（屏幕像素 → 命中面 → 朝太阳再走一条 DDA）对照 GPU `uShadowStrength`
+ * 1↔0 同帧 A/B。「CPU 判影内但 GPU 不暗」的取样点按光空间坐标分类，
+ * **`casterNearRecvIn`** = 投影体在近平面外 ∧ 接收点在视锥内 —— 这才是真正的破洞
+ * （两者都在视锥外的不算，那是 ±96 覆盖外）。
+ *
+ * | 臂 | 唯一变量 | recall | `casterNearRecvIn` |
+ * |---|---|---|---|
+ * | base | offset 60 | 0.964 | **601** |
+ * | offset140 | offset **140** | 0.981 | **0** |
+ * | nearNeg80 | near 0.1→−80 | 0.981 | 0 |
+ *
+ * ## 阈值与余量
+ *
+ * ☠️ **主判据必须写成绝对计数，不能写成比例**：分母（`gtShadow` ≈ 45518）会把缺陷态的
+ * 601 稀释成 **1.3%**，而 2% 的比例阈值会被它**通过**（恒真）。改用绝对计数
+ * `casterNearRecvIn ≤ 20`（实测 0，缺陷态 601 ⇒ 两侧余量都 >30×）。
+ * 另两条同口径：`recvBeyondFar ≤ 20`（缺陷态 385）、`casterOutBoxRecvIn ≤ 20`（现状 0）。
+ *
+ * ## 夹具坑（与用例 13 同）
+ *
+ * ① 隐藏第一人称视图模型（`receiveShadow=false` 却盖住取样像素）；
+ * ② 隐藏全部 HUD（perf HUD 半透明黑底造假暗区）；
+ * ③ 机位走「玩家物理位置 + yaw/pitch」让主帧循环自己跑（手写 `camera.position` 会被覆盖）；
+ * ④ **本用例强制重渲一次** —— 测的是几何（光平面位置），不是陈旧。
+ */
+test('Tier 4 投影体不得被近平面裁掉：恶地高台朝太阳一侧的影子完整（破洞回归门）', async ({ page }) => {
+  test.setTimeout(600_000);
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await page.goto('/?vd=8&seed=6409090&stats=0&style=normal&weather=clear');
+  await page.waitForFunction(() => window.__MC_GAME__?.worldReady === true, null, { timeout: 150_000 });
+
+  // ---- 机位：用户报障点，面朝北（yaw=0 ⇒ 前向 (0,-1)）深俯视 ----
+  await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    g._teleportTo(214.4, 30.7, -540.5);
+    g.player.physics.flying = true;
+    g.player.yaw = 0;
+    g.player.pitch = -0.8;
+    for (const el of document.querySelectorAll('#hud-root > *, #crosshair, #settings-btn')) {
+      el.style.display = 'none';
+    }
+    g.scene.traverse((o) => { if (o.name === 'view-arm' || o.name === 'view-pickaxe') o.visible = false; });
+    if (g.viewWeapon?.node) g.viewWeapon.node.visible = false;
+  });
+
+  await page.waitForFunction(() => {
+    const g = window.__MC_GAME__;
+    const s = g.scheduler.stats();
+    const sections = g.renderStats().sections;
+    const prev = window.__MC_STABLE_PREV__;
+    window.__MC_STABLE_PREV__ = sections;
+    return prev === sections && s.genInflight === 0 && s.meshInflight === 0 && s.meshQueued === 0 &&
+      s.pendingMesh === 0 && s.lightInflight === 0 && s.lightQueued === 0 && s.uploadQueue === 0;
+  }, null, { timeout: 300_000, polling: 500 });
+  await page.waitForTimeout(1500);
+  // 夹具坑 ④：测的是几何（光平面位置），不是陈旧 ⇒ 强制重渲一次
+  await page.evaluate(() => { window.__MC_GAME__.sunLight.shadow.needsUpdate = true; });
+  await page.waitForTimeout(800);
+
+  const gt = await page.evaluate(async (STEP) => {
+    const g = window.__MC_GAME__;
+    const { raycastVoxel } = await import('/src/player/raycast.js');
+    const { SUN_LIGHT_OFFSET } = await import('/src/render/shade-params.js');
+    const V3 = g.camera.position.constructor;
+    const cam = g.camera;
+    const W = window.innerWidth, H = window.innerHeight;
+    const sun = g.dayNight.params.sunDirection;
+    const reg = g.registry;
+    const waterId = reg.idOf('water');
+    const anyBlock = (id) => id !== 0 && id !== waterId;
+    const caster = (id) => id !== 0 && reg.shadowCastTable[id] === 1 && reg.cullTable[id] <= 1;
+    const receives = (id) => id !== 0 && reg.cullTable[id] <= 1;
+    const sl = g.sunLight, sc = sl.shadow.camera;
+    const target = sl.target.position;
+    const Z = sun;
+    const X = new V3(0, 1, 0).cross(new V3(Z[0], Z[1], Z[2])).normalize();
+    const Y = new V3(Z[0], Z[1], Z[2]).cross(X);
+    const U = Math.abs(sc.right), V = Math.abs(sc.top);
+    const samples = [];
+    for (let py = STEP >> 1; py < H; py += STEP) {
+      for (let px = STEP >> 1; px < W; px += STEP) {
+        const ndc = new V3((px / W) * 2 - 1, -((py / H) * 2 - 1), 0.5).unproject(cam);
+        const dir = ndc.sub(cam.position).normalize();
+        const r = raycastVoxel(g.world, [cam.position.x, cam.position.y, cam.position.z],
+          [dir.x, dir.y, dir.z], 260, anyBlock);
+        if (!r.hit) continue;
+        const id = g.world.getBlockId(r.blockPos[0], r.blockPos[1], r.blockPos[2]);
+        if (!receives(id)) continue;
+        const n = r.normal;
+        if (n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2] <= 0.001) continue;
+        const hx = r.blockPos[0] + 0.5 + n[0] * 0.51;
+        const hy = r.blockPos[1] + 0.5 + n[1] * 0.51;
+        const hz = r.blockPos[2] + 0.5 + n[2] * 0.51;
+        const s = raycastVoxel(g.world, [hx, hy, hz], [sun[0], sun[1], sun[2]], 260, caster);
+        if (!s.hit) continue;
+        const rx = hx - target.x, ry = hy - target.y, rz = hz - target.z;
+        const cx = s.blockPos[0] + 0.5 - target.x, cy = s.blockPos[1] + 0.5 - target.y, cz = s.blockPos[2] + 0.5 - target.z;
+        samples.push({
+          px, py,
+          ru: Math.abs(rx * X.x + ry * X.y + rz * X.z), rv: Math.abs(rx * Y.x + ry * Y.y + rz * Y.z),
+          rdepth: SUN_LIGHT_OFFSET - (rx * Z[0] + ry * Z[1] + rz * Z[2]),
+          cu: Math.abs(cx * X.x + cy * X.y + cz * X.z), cv: Math.abs(cx * Y.x + cy * Y.y + cz * Y.z),
+          cdepth: SUN_LIGHT_OFFSET - (cx * Z[0] + cy * Z[1] + cz * Z[2]),
+        });
+      }
+    }
+    return {
+      samples, U, V, near: sc.near, far: sc.far, offset: SUN_LIGHT_OFFSET,
+      actualLen: Math.hypot(sl.position.x - target.x, sl.position.y - target.y, sl.position.z - target.z),
+    };
+  }, 3);
+
+  await page.evaluate(() => { window.__MC_GAME__.renderWorld.materials.dayNight.uShadowStrength.value = 1; });
+  await page.waitForTimeout(700);
+  const on = PNG.sync.read(await page.screenshot());
+  await page.evaluate(() => { window.__MC_GAME__.renderWorld.materials.dayNight.uShadowStrength.value = 0; });
+  await page.waitForTimeout(700);
+  const off = PNG.sync.read(await page.screenshot());
+  await page.evaluate(() => { window.__MC_GAME__.renderWorld.materials.dayNight.uShadowStrength.value = 1; });
+
+  const cls = {
+    casterNearRecvIn: 0,      // **主判据**：投影体在近平面外 ∧ 接收点在视锥内 ⇒ 真破洞
+    casterOutBoxRecvIn: 0,    // 投影体在 ±96 方盒外 ∧ 接收点在视锥内
+    recvOutBox: 0,            // 接收点在 ±96 方盒外（覆盖范围，与本用例无关）
+    recvBeyondFar: 0,         // 接收点被远平面切掉（v3.90 的 far 耦合，见下）
+    recvBeforeNear: 0,
+    inBoxAll: 0,              // 全在视锥内却仍缺 ⇒ VSM 半影 / 镂空口径差
+  };
+  let hit = 0;
+  for (const s of gt.samples) {
+    const o = (s.py * on.width + s.px) * 4;
+    const d = (off.data[o] + off.data[o + 1] + off.data[o + 2]) / 3 - (on.data[o] + on.data[o + 1] + on.data[o + 2]) / 3;
+    if (d > 4) { hit++; continue; }
+    const recvInBox = s.ru <= gt.U && s.rv <= gt.V;
+    const recvInDepth = s.rdepth >= gt.near && s.rdepth <= gt.far;
+    if (s.cdepth < gt.near) cls[recvInBox && recvInDepth ? 'casterNearRecvIn' : 'recvOutBox']++;
+    else if (s.cu > gt.U || s.cv > gt.V) cls[recvInBox && recvInDepth ? 'casterOutBoxRecvIn' : 'recvOutBox']++;
+    else if (!recvInBox) cls.recvOutBox++;
+    else if (s.rdepth > gt.far) cls.recvBeyondFar++;
+    else if (s.rdepth < gt.near) cls.recvBeforeNear++;
+    else cls.inBoxAll++;
+  }
+  const n = gt.samples.length || 1;
+  console.log('SUN-SHADOW NEAR-PLANE:', JSON.stringify({
+    offset: gt.offset, actualLen: +gt.actualLen.toFixed(3), near: gt.near, far: gt.far,
+    gtShadow: gt.samples.length, gpuShadow: hit, recall: +(hit / n).toFixed(3), miss: n - hit, cls,
+  }));
+
+  // sanity ①：取样必须真的落在受影面上（否则主判据恒真）
+  expect(gt.samples.length,
+    `须有足够多「CPU 判影内」的取样点（否则主判据恒真）：实测 ${gt.samples.length}`)
+    .toBeGreaterThan(5000);
+  // sanity ②：光平面真的在 SUN_LIGHT_OFFSET 上（否则本用例测的是别的 offset）
+  expect(Math.abs(gt.actualLen - gt.offset),
+    `光源距离须等于 SUN_LIGHT_OFFSET（${gt.offset}）：实测 ${gt.actualLen.toFixed(3)}`)
+    .toBeLessThan(1e-3);
+
+  // 主判据 ①（绝对计数，☠️ 不能写成比例 —— 分母 45518 会把缺陷态的 601 稀释成 1.3%）
+  expect(cls.casterNearRecvIn,
+    `投影体不得被近平面裁掉（缺陷态 offset=60 实测 601，本轮 0）：实测 ${cls.casterNearRecvIn}`)
+    .toBeLessThanOrEqual(20);
+  // 主判据 ②：远平面不得切掉接收点（offset 变大后 far 必须同步，缺陷态 385）
+  expect(cls.recvBeyondFar,
+    `接收点不得被远平面切掉（offset 140 / far 300 实测 385；far 必须同步到 ${gt.far}）：实测 ${cls.recvBeyondFar}`)
+    .toBeLessThanOrEqual(20);
+  // 主判据 ③：投影体不得被 ±96 方盒裁掉（现状 0；防御未来有人缩覆盖）
+  expect(cls.casterOutBoxRecvIn,
+    `投影体不得被 ±96 方盒裁掉：实测 ${cls.casterOutBoxRecvIn}`)
+    .toBeLessThanOrEqual(20);
+});
+
