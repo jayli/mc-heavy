@@ -6,7 +6,7 @@
 //
 // ① **拖滑块真的改到 uniform**：单测用的是 stub 句柄，写成什么方法都能过；
 //    真实页面里 `uShadowFloor` 是 `uniform()` 实例，接线漏了只有真浏览器能抓。
-// ② **15 行两列在 448px 内不溢出**：布局契约只有真浏览器能算（既有三处面板高度冻结断言）。
+// ② **16 行两列在 448px 内不溢出**：布局契约只有真浏览器能算（既有三处面板高度冻结断言）。
 // ③ **剪贴板两条路径**：`navigator.clipboard` 在无头/非安全上下文会抛，回落路径必须真的能用；
 //    两条都失败时必须给失败 toast（静默失败 = 玩家看到「点了没反应」）。
 // ④ **切风格后面板同步**：滑块显示上一档的值而实际生效本档值，是典型静默漂移。
@@ -15,12 +15,13 @@
 //
 // - 拖滑块用 `input.value = ... + dispatchEvent(new Event('input'))`：Playwright 的
 //   `fill()` 不支持 range，`click()` 只能点到某个位置算出的值（不可控）。
-// - **零回归锚点**：打开面板不动任何滑块时，15 个滑块值必须逐项等于 `lightTuningValues`，
+// - **零回归锚点**：打开面板不动任何滑块时，16 个滑块值必须逐项等于 `lightTuningValues`，
 //   且 `uShadowFloor` 仍是 normal 档的 0.14。
 // - **shadowFloor 拖到上界**：断言 `1 − floor > 0`（`materials.js` 的 shadowKill 分母），
 //   这是「整屏 NaN」的唯一结构性防线。
 // - 剪贴板记录器必须在 **goto 之前** 用 `addInitScript` 注入（既有教训：page.route 同理）。
 import { test, expect } from 'playwright/test';
+import { PNG } from 'pngjs';
 
 const READY = () => window.__MC_GAME__?.worldReady === true;
 
@@ -31,6 +32,7 @@ async function loadDefs(page) {
     return m.LIGHT_TUNING_PARAMS.map((d) => ({
       key: d.key, label: d.label, varName: d.varName,
       min: d.min, max: d.max, step: d.step, col: d.col, agxOnly: d.agxOnly === true,
+      decimals: d.decimals ?? 3,
       domKey: d.key.replace(/[[\]]/g, '-'),
     }));
   });
@@ -74,11 +76,12 @@ const STATE = () => {
     exposure: g.renderer.toneMappingExposure,
     hour: g.dayNight.hour,
     style: g.dayNight._styleOverride,
+    mapSize: [g.sunLight.shadow.mapSize.width, g.sunLight.shadow.mapSize.height],
     values: g.lightTuningValues,
   };
 };
 
-test('光影微调②：15 个滑块两列 8/7、无滚动条、初值等于当前风格值', async ({ page }) => {
+test('光影微调②：16 个滑块两列 9/7、无滚动条、初值等于当前风格值', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/?vd=2&seed=12345&style=normal');
   await page.waitForFunction(READY, null, { timeout: 90_000 });
@@ -105,8 +108,8 @@ test('光影微调②：15 个滑块两列 8/7、无滚动条、初值等于当�
         .closest('.mc-tuning-scroll'),
     };
   });
-  expect(layout.count, '15 个滑块').toBe(15);
-  expect(layout.left, '左列 8 行').toBe(8);
+  expect(layout.count, '16 个滑块').toBe(16);
+  expect(layout.left, '左列 9 行').toBe(9);
   expect(layout.right, '右列 7 行').toBe(7);
   expect(layout.scroll[0], '调参页不得出现纵向滚动条')
     .toBeLessThanOrEqual(layout.scroll[1] + 1);
@@ -114,7 +117,8 @@ test('光影微调②：15 个滑块两列 8/7、无滚动条、初值等于当�
     .toBeLessThanOrEqual(layout.inner[1] + 1);
   expect(layout.footerOutsideScroll, '复制/复位按钮必须在滚动区之外').toBe(true);
   for (const t of layout.texts) {
-    expect(t, '每行读数必须是三位小数').toMatch(/^-?\d+\.\d{3}$/);
+    // 整数项（shadowMapSize）不带小数位，其余一律三位
+    expect(t, '每行读数必须是三位小数或整数').toMatch(/^-?\d+(\.\d{3})?$/);
   }
 
   // 零回归锚点：不动滑块时，滑块值逐项等于生效值，且 uniform 仍是 normal 档原值。
@@ -132,6 +136,7 @@ test('光影微调②：15 个滑块两列 8/7、无滚动条、初值等于当�
   }
   expect(st.shadowFloor, '未调整时 normal 档地板仍是 0.399').toBeCloseTo(0.399, 6);
   expect(st.exposure, '未调整时曝光仍是 1.63').toBeCloseTo(1.63, 6);
+  expect(st.mapSize, '未调整时阴影贴图仍是 1024²').toEqual([1024, 1024]);
 });
 
 test('光影微调③：拖滑块真改 uniform，拖到上界分母仍为正', async ({ page }) => {
@@ -235,6 +240,96 @@ test('光影微调⑤：非法输入不写 NaN；恢复默认回到风格缺省'
   }
 });
 
+test('光影微调⑨：阴影分辨率拖动真改 shadow.mapSize，且切风格/恢复默认都不抹掉', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/?vd=2&seed=12345&style=normal');
+  await page.waitForFunction(READY, null, { timeout: 90_000 });
+  await openPanel(page);
+  await openTuning(page);
+
+  const before = await page.evaluate(STATE);
+  expect(before.mapSize, '起点须是缺省 1024²').toEqual([1024, 1024]);
+
+  // ① 拖动真改 mapSize（接线断言；像素级生效由 sun-shadow.spec 的专项用例拓）
+  await slide(page, 'shadowMapSize', 2048);
+  let st = await page.evaluate(STATE);
+  expect(st.mapSize, '拖到 2048 后 mapSize 必须真的变（宽高同值）').toEqual([2048, 2048]);
+  expect(st.values.shadowMapSize, 'tuningValues 同步').toBe(2048);
+  expect(await page.locator('#lt-val-shadowMapSize').textContent(),
+    '整数项读数不带小数位').toBe('2048');
+
+  // ② 拖到上界：仍是整数且落在 step 网格上
+  await slide(page, 'shadowMapSize', 4096);
+  st = await page.evaluate(STATE);
+  expect(st.mapSize, '上界 4096').toEqual([4096, 4096]);
+
+  // ③ 切风格：全局项不得跟着变（它是引擎资源，不是风格参数）
+  await page.locator('#settings-tab-settings').click();
+  await page.locator('#settings-panel-main .mc-item', { hasText: '环境风格' })
+    .locator('button', { hasText: '正午' }).click();
+  st = await page.evaluate(STATE);
+  expect(st.style).toBe('noon');
+  expect(st.mapSize, '切风格不得改阴影分辨率').toEqual([4096, 4096]);
+  await page.locator('#settings-tab-tuning').click();
+  expect(Number(await page.locator('#lt-shadowMapSize').inputValue()),
+    '切档后滑块仍显示 4096').toBe(4096);
+
+  // ④ 恢复默认：只清 per-style 桶，全局项保留
+  // ⚠️ **前提**：③ 步已切到正午档，故 per-style 项复位后是全局 0.38（不是 normal 档的 0.399）
+  await slide(page, 'shadowFloor', 0.3);
+  let mid = await page.evaluate(STATE);
+  expect(mid.shadowFloor, '前提：拖动已生效（0.3）').toBeCloseTo(0.3, 6);
+  await page.locator('#lt-reset').click();
+  st = await page.evaluate(STATE);
+  expect(st.shadowFloor, 'per-style 项照常复位（正午档回落全局 0.38）').toBeCloseTo(0.38, 6);
+  expect(st.mapSize, '恢复默认不得抹掉阴影分辨率').toEqual([4096, 4096]);
+
+  // ⑤ 非法值不写
+  const bad = await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    return {
+      nan: g.setLightTuning('shadowMapSize', NaN),
+      str: g.setLightTuning('shadowMapSize', '2048'),
+      after: g.sunLight.shadow.mapSize.width,
+    };
+  });
+  expect(bad.nan, 'NaN 拒绝').toBeNull();
+  expect(bad.str, '字符串拒绝').toBeNull();
+  expect(bad.after, '非法输入后 mapSize 保持上一次的值').toBe(4096);
+});
+
+test('光影微调⑩：拖阴影分辨率不冻结日夜推进（全局项与风格解耦）', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/?vd=2&seed=12345');   // 不带 style = 自动日夜循环
+  await page.waitForFunction(READY, null, { timeout: 90_000 });
+  await openPanel(page);
+  await openTuning(page);
+
+  // ☠️ 先量「不动滑块时同窗口会走多少」作对照（否则「hour 变了」可能恒真）
+  const a0 = await page.evaluate(() => window.__MC_GAME__.dayNight.hour);
+  await page.waitForTimeout(600);
+  const a1 = await page.evaluate(() => window.__MC_GAME__.dayNight.hour);
+  expect(a1, '前提：未调参时 600ms 内日夜必须真的在走').toBeGreaterThan(a0);
+
+  // 拖全局项 → 日夜**必须继续**（与 per-style 项相反）
+  await slide(page, 'shadowMapSize', 2048);
+  await page.waitForTimeout(100);
+  const h1 = await page.evaluate(() => window.__MC_GAME__.dayNight.hour);
+  await page.waitForTimeout(600);
+  const after = await page.evaluate(STATE);
+  expect(after.style, '仍是自动循环').toBeNull();
+  expect(after.hour, `拖全局项不得冻结日夜：${h1} → ${after.hour}`).toBeGreaterThan(h1);
+  expect(after.mapSize, '同时 mapSize 真的变了').toEqual([2048, 2048]);
+
+  // 对照：拖 per-style 项确实冻结（证明上一条不是恒真）
+  await slide(page, 'skyDim', 0.5);
+  await page.waitForTimeout(100);
+  const h2 = await page.evaluate(() => window.__MC_GAME__.dayNight.hour);
+  await page.waitForTimeout(600);
+  const frozen = await page.evaluate(STATE);
+  expect(frozen.hour, '对照：per-style 项冻结日夜').toBe(h2);
+});
+
 test('光影微调⑥：自动循环下拖动冻结日夜，恢复默认解冻', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/?vd=2&seed=12345');   // 不带 style = 自动日夜循环
@@ -288,12 +383,13 @@ test('光影微调⑦：复制参数文本格式正确；剪贴板失败时给�
 
   const text = await page.evaluate(() => window.__CLIP__[0]);
   const lines = text.split('\n');
-  expect(lines.length, '首行风格 + 15 项').toBe(16);
+  expect(lines.length, '首行风格 + 16 项').toBe(17);
   expect(lines[0]).toBe('风格，visualStyle: normal');
   expect(lines, '须含用户举例的那一行').toContain('强光，sunIntensity: 1.282');
   for (const line of lines.slice(1)) {
-    expect(line, '每行格式「参数名，变量名:值」').toMatch(/^.+，[A-Za-z][\w[\]]*: -?\d+\.\d{3}$/);
+    expect(line, '每行格式「参数名，变量名:值」').toMatch(/^.+，[A-Za-z][\w[\]]*: -?\d+(\.\d{3})?$/);
   }
+  expect(lines, '整数项不带小数位').toContain('阴影分辨率，shadowMapSize: 1024');
   await expect(page.locator('#mc-toast')).toContainText('已复制');
 
   // 两条路径都失败 ⇒ 必须给失败 toast，不得静默
@@ -351,4 +447,191 @@ test('光影微调⑧：对比度/饱和度只在普通档可调，且真的改�
     return m.ASHLAR_PUNCH_UNIFORMS.uPunchGamma.value;
   });
   expect(back, '切走后 punch 回落常量 1.28（零回归）').toBeCloseTo(1.28, 6);
+});
+/**
+ * 用例 ⑪（Tier 4 像素）：**运行时改阴影分辨率真的改变影子**（不只是 JS 字段变了）。
+ *
+ * ## 为什么必须像素实测
+ *
+ * `shadow.mapSize` 是个 JS 字段。改它之后贴图真的按新尺寸重建、VSM 模糊真的按新纹素
+ * 采样 —— 这条链在 three r185.1 的节点路径上没有任何断言能证明（读源码也不能：
+ * `renderShadow` 每帧 `shadowMap.setSize(mapSize)`，但 `depthTexture` 不在 `textures`
+ * 数组里、靠后端「尺寸不匹配时重建」⇒ 只能实测）。
+ *
+ * ## 判据（实测，2026-12-11，seed 12345 / vd=2 / noon / 640×480，3 格石柱俯视平台）
+ *
+ * 影区/开阔区亮度比（同屏对照，不碰任何 uniform）：
+ *
+ * | mapSize | 纹素（格） | 实测比值 | 读法 |
+ * |---|---|---|---|
+ * | 1024²（缺省） | 0.1875 | **0.567** | 有影（v3.39 的 0.544 同量级） |
+ * | 2048² | 0.0938 | **0.548** | 有影且**更实**（半影窄一半） |
+ * | 512² | 0.375 | **0.985** | **无影** —— 半影 2.6×0.375 ≈ 0.98 格比 3 格柱影还宽 |
+ * | 回到 1024² | 0.1875 | **0.561** | 可逆（不残留） |
+ *
+ * 阈值：1024/2048 须 < 0.72（有影）；512 须 > 0.90（无影，**这条是负向对照** ——
+ * 它证明「分辨率真的进了着色器」，而不是「改了字段但贴图没变所以读数不变」）。
+ * 2048 与 1024 的差（0.548 vs 0.567）只有 0.019 ⇒ **不断言两者谁更暗**
+ * （贴图噪声 + VSM 半影形状足以盖过这个量级），只断言两者都有影。
+ *
+ * ## RT 重建的独立证据
+ *
+ * 同时读 three 内部 `vsmShadowMapHorizontal.width` / `shadowMap.depthTexture.image`：
+ * 三档分别是 1024 / 2048 / 512，且**主 node 之外的另外两个 node（反射替身）保持 1024**
+ * —— 替身的贴图按设计长期陈旧（v3.41 的刷新权隔离），不改它的尺寸是预期行为。
+ *
+ * ## 零 GPU 错误
+ *
+ * 整段过程中不得出现 `GPUValidationError`（depthTexture 重建是这条路径唯一的结构性风险）。
+ */
+test('光影微调⑪：拖阴影分辨率真的改变影子（像素 + RT 重建 + 零 GPU 错误）', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errs = [];
+  page.on('console', (m) => {
+    const t = m.text();
+    if (m.type() === 'error' || /GPUValidationError|validation error/i.test(t)) errs.push(t.slice(0, 300));
+  });
+  page.on('pageerror', (e) => errs.push('PAGEERROR ' + String(e).slice(0, 300)));
+
+  await page.setViewportSize({ width: 640, height: 480 });
+  await page.goto('/?vd=2&seed=12345&style=noon&weather=clear');
+  await page.waitForFunction(READY, null, { timeout: 90_000 });
+
+  // 搭俯视平台（照 tests/sun-shadow.spec.mjs 的 setupShadowPlatform 手法：清上空 → 全 stone
+  // 平台 → 3 格石柱 → 手动摆光源（平台在玩家头顶约 58 格，光源跟随覆盖不到）→ 冻结玩家 → 藏 HUD）
+  const P = 80;
+  const { ox, oz } = await page.evaluate((P) => {
+    const g = window.__MC_GAME__;
+    const ox = Math.floor(g.player.physics.pos.x), oz = Math.floor(g.player.physics.pos.z);
+    const stone = g.registry.idOf('stone');
+    for (let y = P + 1; y <= 95; y++) {
+      for (let dx = -14; dx <= 14; dx++) for (let dz = -14; dz <= 14; dz++) {
+        const x = ox + dx, z = oz + dz;
+        if (g.world.getBlockId(x, y, z) !== 0) g.editor.setBlock({ x, y, z, id: 0 });
+      }
+    }
+    for (let dx = -14; dx <= 14; dx++) for (let dz = -14; dz <= 14; dz++) {
+      g.editor.setBlock({ x: ox + dx, y: P, z: oz + dz, id: stone });
+    }
+    for (let dy = 1; dy <= 3; dy++) g.editor.setBlock({ x: ox, y: P + dy, z: oz, id: stone });
+    const dir = g.dayNight.params.sunDirection;
+    g.sunLight.position.set(ox + 0.5 + dir[0] * 60, P + dir[1] * 60, oz + 0.5 + dir[2] * 60);
+    g.sunLight.target.position.set(ox + 0.5, P, oz + 0.5);
+    g.sunLight.target.updateMatrixWorld();
+    g.pushModal('tier4-mapsize');
+    for (const el of document.querySelectorAll('#hud-root > *, #crosshair, #settings-btn')) {
+      el.style.display = 'none';
+    }
+    g.camera.up.set(0, 1, 0);
+    g.camera.position.set(ox + 3, P + 22, oz + 0.5);
+    g.camera.lookAt(ox + 0.5, P + 1, oz + 0.5);
+    g.camera.updateMatrixWorld();
+    g.camera.updateProjectionMatrix();
+    return { ox, oz };
+  }, P);
+
+  // 等清场 + 立柱的 remesh 收敛（sections 两次采样不变 + 全队列归零）
+  await page.waitForFunction(() => {
+    const g = window.__MC_GAME__;
+    const s = g.scheduler.stats();
+    const sections = g.renderStats().sections;
+    const prev = window.__MC_STABLE_PREV__;
+    window.__MC_STABLE_PREV__ = sections;
+    return prev === sections &&
+      s.genInflight === 0 && s.meshInflight === 0 && s.meshQueued === 0 &&
+      s.pendingMesh === 0 && s.lightInflight === 0 && s.lightQueued === 0 && s.uploadQueue === 0;
+  }, null, { timeout: 90_000, polling: 500 });
+  await page.waitForTimeout(1500);
+
+  // 区 A = 柱 -Z 侧影区；区 B = 柱 +Z 侧开阔区（同平台同材质）
+  const sampleWorld = { A: [ox + 0.5, P + 1.02, oz - 1], B: [ox + 0.5, P + 1.02, oz + 3] };
+
+  /** 走玩家真实入口改分辨率 + 等渲染 + 同屏量 A/B + 读 RT 真实尺寸 */
+  const measure = async (size) => {
+    await page.evaluate((s) => { window.__MC_GAME__.setLightTuning('shadowMapSize', s); }, size);
+    await page.waitForTimeout(1200);
+    const px = await page.evaluate((pts) => {
+      const g = window.__MC_GAME__;
+      const out = {};
+      for (const [k, p] of Object.entries(pts)) {
+        const v = new g.camera.position.constructor(p[0], p[1], p[2]);
+        v.project(g.camera);
+        out[k] = { x: Math.round((v.x * 0.5 + 0.5) * window.innerWidth), y: Math.round((-v.y * 0.5 + 0.5) * window.innerHeight) };
+      }
+      return out;
+    }, sampleWorld);
+    const png = PNG.sync.read(await page.screenshot());
+    const region = (c) => {
+      let s = 0, n = 0;
+      for (let y = c.y - 5; y <= c.y + 5; y++) for (let x = c.x - 5; x <= c.x + 5; x++) {
+        const o = (y * png.width + x) * 4;
+        s += (png.data[o] + png.data[o + 1] + png.data[o + 2]) / 3; n++;
+      }
+      return s / n;
+    };
+    const A = region(px.A), B = region(px.B);
+    const rt = await page.evaluate(() => {
+      const g = window.__MC_GAME__;
+      const r = g.renderer;
+      const found = [];
+      const seen = new Set();
+      for (const st of (r._nodes.nodeBuilderCache?.values?.() || [])) {
+        for (const n of (st.updateBeforeNodes || [])) {
+          if (n.isShadowNode && n.vsmShadowMapHorizontal && !seen.has(n)) { seen.add(n); found.push(n); }
+        }
+      }
+      return {
+        mapSize: g.sunLight.shadow.mapSize.width,
+        sizes: found.map((n) => n.vsmShadowMapHorizontal.width),
+        depthSizes: found.map((n) => n.shadowMap?.depthTexture?.image?.width),
+      };
+    });
+    return { A, B, ratioAB: A / B, rt };
+  };
+
+  const s1024 = await measure(1024);
+  const s2048 = await measure(2048);
+  const s512 = await measure(512);
+  const sBack = await measure(1024);
+  console.log('LIGHT-TUNING MAPSIZE:', JSON.stringify({
+    r1024: +s1024.ratioAB.toFixed(3), r2048: +s2048.ratioAB.toFixed(3),
+    r512: +s512.ratioAB.toFixed(3), rBack: +sBack.ratioAB.toFixed(3),
+    rtSizes: { 1024: s1024.rt.sizes, 2048: s2048.rt.sizes, 512: s512.rt.sizes },
+    depthSizes: { 1024: s1024.rt.depthSizes, 2048: s2048.rt.depthSizes, 512: s512.rt.depthSizes },
+    errs,
+  }));
+
+  // ① RT 真的按新尺寸重建（depthTexture 也在内 —— 它不在 textures 数组里，靠后端重建）
+  expect(s2048.rt.sizes, '2048 档的 VSM RT 须重建到 2048').toContain(2048);
+  expect(s2048.rt.depthSizes, '2048 档的 depthTexture 须重建到 2048').toContain(2048);
+  expect(s512.rt.sizes, '512 档的 VSM RT 须重建到 512').toContain(512);
+  expect(s512.rt.depthSizes, '512 档的 depthTexture 须重建到 512').toContain(512);
+
+  // ② sanity：各档两区都须正常照亮（否则测的是黑屏，比值断言恒真）
+  for (const [name, s] of [['1024', s1024], ['2048', s2048], ['512', s512]]) {
+    expect(s.A, `${name}: 影区须正常照亮：${s.A.toFixed(1)}`).toBeGreaterThan(40);
+    expect(s.B, `${name}: 开阔区须正常照亮：${s.B.toFixed(1)}`).toBeGreaterThan(40);
+  }
+
+  // ③ 1024 / 2048 都有影（实测 0.567 / 0.548，阈值 0.72 留 21% 余量）
+  expect(s1024.ratioAB, `1024² 缺省档须有影：${s1024.ratioAB.toFixed(3)}`).toBeLessThan(0.72);
+  expect(s2048.ratioAB, `2048² 档须有影：${s2048.ratioAB.toFixed(3)}`).toBeLessThan(0.72);
+  // ③b 影区不得归零（同 sun-shadow.spec 的①b：只有上界时「影区纯黑」也能全绿）
+  expect(s1024.ratioAB, `1024² 影区不得归零（地板生效）：${s1024.ratioAB.toFixed(3)}`).toBeGreaterThan(0.40);
+  expect(s2048.ratioAB, `2048² 影区不得归零（地板生效）：${s2048.ratioAB.toFixed(3)}`).toBeGreaterThan(0.40);
+
+  // ④ **负向对照**：512² 的半影（2.6 纹素 × 0.375 格 ≈ 0.98 格）比 3 格柱影还宽 ⇒ 影子被糊掉。
+  //    实测 0.985。这条证明「分辨率真的进了着色器」—— 若只改了 JS 字段而贴图没变，
+  //    512 档的读数会与 1024 档相同（都 < 0.72），本断言就会 FAIL。
+  expect(s512.ratioAB, `512² 档须测不到影子（半影比柱影宽）：${s512.ratioAB.toFixed(3)}`).toBeGreaterThan(0.90);
+
+  // ⑤ 可逆：改回 1024 读数回到缺省档量级（不残留旧贴图）
+  expect(sBack.ratioAB, `改回 1024² 须恢复有影：${sBack.ratioAB.toFixed(3)}`).toBeLessThan(0.72);
+  expect(Math.abs(sBack.ratioAB - s1024.ratioAB),
+    `改回 1024² 须回到缺省档读数（实测差 ${(sBack.ratioAB - s1024.ratioAB).toFixed(3)}）`).toBeLessThan(0.05);
+
+  // ⑥ 零 GPU 错误（depthTexture 重建是这条路径唯一的结构性风险）
+  expect(errs, `改分辨率全程不得出现 GPU 错误：${JSON.stringify(errs.slice(0, 5))}`).toEqual([]);
+
+  await page.evaluate(() => window.__MC_GAME__.popModal('tier4-mapsize'));
 });

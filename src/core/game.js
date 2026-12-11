@@ -26,6 +26,8 @@ import { DayNight, SUN_LIGHT_BASE_HEX, SUN_LIGHT_BASE_RGB, nightBlendOf } from '
 // v3.51：「光影微调」Tab 的复制文本格式（单一权威，与面板滑块表同一模块）。
 import { formatTuningText } from '../render/light-tuning-config.js';
 import { ShadowScheduler, SUN_DIR_GATE_DEG, sunDirectionChanged, texelSnapOffset } from '../render/shadow-manager.js';
+// 阴影贴图边长的权威常量（「光影微调」Tab 的 shadowMapSize 滑块与本处装配共用，红线 1）。
+import { SHADOW_MAP_SIZE } from '../render/shade-params.js';
 import { RainEffect } from '../render/rain.js';
 import { WeatherState, RAIN } from '../render/weather.js';
 import { WeaponModelLoader } from '../render/weapon-model-loader.js';
@@ -500,7 +502,7 @@ export class Game {
     // 随手抬高 far**：VSM 的深度用 RGBA 半浮点存矩，near 0.1 不变、far 变大 ⇒ 深度分布被
     // 压缩 ⇒ **light-bleeding 漏光会变重**（VSM 的已知固有伪影，spec DR-4b 代价②）。要改
     // far 必须用「影区/开阔区亮度比」实测，不能只靠三角估算。
-    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     sunLight.shadow.camera.left = -96;
     sunLight.shadow.camera.right = 96;
     sunLight.shadow.camera.top = 96;
@@ -674,6 +676,26 @@ export class Game {
         this._updateSunPosition();
         this._updateCelestial(); // 日轮/月轮跟看太阳方向（与光源同一节奏，不每帧）
         if (this.sunLight.castShadow) this.shadowScheduler.request();
+      },
+      // 全局项 `shadowMapSize` 的唯一写出口（DayNight 调它；本类不依赖 three 写不了 mapSize）。
+      // ⚠️ **回调由 DayNight 构造末尾立即触发一次**（启动即缺省 1024），而 `this.player`
+      // 在 start() 后半段才创建 ⇒ 必须判空（与 onSunDirection 同一理由）。
+      // ⚠️ **三步缺一不可**（只改 mapSize 的静默失效形态：贴图尺寸变了但矩阵与纹素网格
+      // 还是旧的 ⇒ 影子整片错位/消失，而所有「mapSize 读数对不对」的断言全绿）：
+      //   ① `mapSize.set` —— three 的 `renderShadow` 每帧 `shadowMap.setSize(mapSize)`，
+      //      VSM 的两张模糊 RT 同理；depthTexture 由后端尺寸不匹配时重建（已读源码确认）。
+      //   ② **重算纹素吸附** —— `_updateSunPosition()` 从 `(right−left)/mapSize` 读纹素尺寸，
+      //      mapSize 变了纹素网格就变了，不重算则光源停在旧网格上（偏移仍合法但不再对齐，
+      //      表现为「改完分辨率后走动时影子边缘又开始抖」）。
+      //   ③ **请求刷新** —— `autoUpdate=false`，不置 needsUpdate 则贴图永远停在旧尺寸
+      //      （与 setShadowsEnabled(true) 必须置 needsUpdate 同一理由）。
+      onShadowMapSize: (size) => {
+        this.sunLight.shadow.mapSize.set(size, size);
+        if (!this.player) return;
+        this._updateSunPosition();
+        this._lastShadowPos = { x: this.player.physics.pos.x, y: this.player.physics.pos.y, z: this.player.physics.pos.z };
+        // 尺寸变了必须重渲：直接置位而不是走节流（玩家在拖滑块，等 200ms 会看到旧尺寸的影子）。
+        if (this.sunLight.castShadow) this.sunLight.shadow.needsUpdate = true;
       },
     });
 

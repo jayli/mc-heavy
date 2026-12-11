@@ -21,7 +21,7 @@ import { SHADOW_FLOOR, SUN_INTENSITY, HEMI_GROUND } from './shade-params.js';
 import { cloudSunFloorFor, cloudSunFloorRGBFor, cloudHemiFloorFor } from './cloud-shade.js';
 // v3.51：「光影微调」Tab 的参数表与纯函数（three-free，不 import 任何东西之外的渲染层）。
 // ⚠️ 本模块只做「读值 / 施加 override / 钳制」，真正的写入收口点仍是下面的 `_apply`。
-import { readTuningValues, applyTuningOverride, clampTuningValue } from './light-tuning-config.js';
+import { readTuningValues, applyTuningOverride, clampTuningValue, isGlobalTuningKey, GLOBAL_TUNING_DEFAULTS } from './light-tuning-config.js';
 
 export const VISUAL_STYLE_KEYS = { MORNING: 'morning', NOON: 'noon', DUSK: 'dusk', NIGHT: 'night', NORMAL: 'normal' };
 
@@ -530,8 +530,13 @@ export class DayNight {
    * @param {string|null} [opts.visualStyle] 启动时的视觉风格（`VISUAL_STYLE_KEYS` 的值，或 null
    *   = 自动日夜循环）。**构造即生效**：首帧就 apply 这个风格，而不是先 apply 正午再等外部补
    *   `setStyle()`。见构造器末尾的注释（用户 2026-10-31 反馈）。
+   * @param {(size: number) => void} [opts.onShadowMapSize] 阴影贴图边长变化回调（全局项
+   *   `shadowMapSize` 的唯一写出口）。本类不依赖 three，无法写 `light.shadow.mapSize`
+   *   ⇒ 由装配层传回调（与 `onSunDirection` / `punchUniforms` 同一容错口径）。
+   *   ⚠️ **仅在值真的变化时回调** —— 拖动过程中重复值不白付一次贴图重建。
+   *   缺省 null（单测 / fixture）→ 跳过。
    */
-  constructor({ scene, fog, voxelUniforms, skyUniforms = null, baseFogNear, baseFogFar, cycleSeconds = 1200, startHour = 12, renderer = null, sunLight = null, onSunDirection = null, visualStyle = null, punchUniforms = null }) {
+  constructor({ scene, fog, voxelUniforms, skyUniforms = null, baseFogNear, baseFogFar, cycleSeconds = 1200, startHour = 12, renderer = null, sunLight = null, onSunDirection = null, visualStyle = null, punchUniforms = null, onShadowMapSize = null }) {
     this.scene = scene;
     this.fog = fog;
     this.voxelUniforms = voxelUniforms;
@@ -559,6 +564,21 @@ export class DayNight {
      * 自动循环（`_styleOverride === null`）用键 `'auto'`。
      */
     this._tuning = new Map();
+    /**
+     * 全局项的当前值（`shadowMapSize` 等）。
+     *
+     * ⚠️ **为什么不进 `_tuning` 的 per-style 桶**：阴影贴图是引擎资源（显存里的 RT），
+     * 不是「当前风格该长什么样」的参数。放进 per-style 桶会出现两个错：
+     * ① 切风格时分辨率跟着变（玩家调好的清晰度被风格切换改掉）；
+     * ② 自动档下它会像其他项一样冻结日夜循环（拖分辨率把天钉住不动）。
+     *
+     * ⚠️ 初始值来自 `GLOBAL_TUNING_DEFAULTS`（权威常量），不写字面量。
+     */
+    this._globals = { ...GLOBAL_TUNING_DEFAULTS };
+    /** 全局项回调（装配层提供；缺省 null → 跳过写入） */
+    this.onShadowMapSize = onShadowMapSize;
+    /** 上次已回调过的贴图边长（避免拖动时同值重复触发贴图重建） */
+    this._appliedShadowMapSize = null;
     /**
      * v3.51：自动循环下是否已因调参而冻结日夜推进。
      *
@@ -594,6 +614,25 @@ export class DayNight {
     } else {
       this._apply(paramsAtHour(this.hour));
     }
+    // 全局项（阴影贴图边长）在两条分支之外单写一次：它不属于 params，
+    // 而回调要拿 `this.sunLight` / `this.player`（装配层建得比这里晚）—— 见 `_applyGlobals`。
+    this._applyGlobals();
+  }
+
+  /**
+   * 把全局项写出去（当前只 `shadowMapSize`）。
+   *
+   * ⚠️ **回调里不能判 `this.sunLight`**：DayNight 构造时 `sunLight` 参数可能已传进来
+   * （game.js 传了），但**装配层的写入逻辑（比如 `_updateSunPosition` 的纹素重吸附）
+   * 依赖 `this.player`**，而 player 在 `start()` 后半段才创建 ⇒ 回调自己判空。
+   * 本方法只负责「值真的变了才回调」。
+   */
+  _applyGlobals() {
+    const size = this._globals.shadowMapSize;
+    if (typeof size !== 'number' || !Number.isFinite(size)) return;
+    if (size === this._appliedShadowMapSize) return;
+    this._appliedShadowMapSize = size;
+    if (this.onShadowMapSize) this.onShadowMapSize(size);
   }
 
   /** 固定风格（M3 设置面板用）；null 恢复日夜循环 */
@@ -645,6 +684,12 @@ export class DayNight {
   setTuning(key, value) {
     const v = clampTuningValue(key, value);
     if (v === null) return null;
+    // 全局项：存 `_globals`、**不冻结日夜**、不走 params（见 `_globals` 的注释）
+    if (isGlobalTuningKey(key)) {
+      this._globals[key] = v;
+      this._applyGlobals();
+      return v;
+    }
     const bucket = this._styleOverride ?? 'auto';
     const cur = this._tuning.get(bucket) || {};
     this._tuning.set(bucket, { ...cur, [key]: v });
@@ -657,6 +702,9 @@ export class DayNight {
   /**
    * v3.51：把当前风格的调参清空，回到风格表缺省（面板「恢复默认」按钮）。
    * 自动档同时**解冻**日夜推进 —— 否则点了恢复默认天还是不动。
+   *
+   * ⚠️ **全局项一并不复位**（用户 2026-12-11：分辨率是引擎资源，与风格无关）——
+   * 点了「恢复默认」不该把玩家调好的阴影分辨率一起抹掉。
    */
   resetTuning() {
     this._tuning.delete(this._styleOverride ?? 'auto');
@@ -664,8 +712,8 @@ export class DayNight {
     this._apply(this.params);
   }
 
-  /** v3.51：当前 15 项生效值（面板建滑块与复制文本都读它） */
-  get tuningValues() { return readTuningValues(this.params); }
+  /** 当前全部项生效值（面板建滑块与复制文本都读它；全局项从 `_globals` 读） */
+  get tuningValues() { return readTuningValues(this.params, this._globals); }
 
   /** v3.51：当前风格键（null = 自动循环）。复制文本的首行与 punch 置灰判据都靠它。 */
   get tuningStyleKey() { return this._styleOverride; }

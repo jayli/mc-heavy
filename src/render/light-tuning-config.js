@@ -18,11 +18,11 @@
 // 本模块只做「读当前值 / 施加 override / 钳制 / 格式化」四件纯事，**不碰任何 uniform**。
 // 真正的写入收口点是 `DayNight._apply`（日夜循环每帧调它，绕过它写的值下一帧就被覆写
 // —— `shadowEnabled` 那段注释记着这个已实测的静默失效）。
-import { SHADOW_FLOOR, SUN_INTENSITY, HEMI_GROUND } from './shade-params.js';
+import { SHADOW_FLOOR, SUN_INTENSITY, HEMI_GROUND, SHADOW_MAP_SIZE } from './shade-params.js';
 import { ASHLAR_PUNCH_GAMMA, ASHLAR_PUNCH_SAT } from './ashlar-tonemap-config.js';
 
 /**
- * 15 项参数定义。**顺序 = 左列 8 项后右列 7 项**（面板按 col 过滤后保持表内相对顺序）。
+ * 16 项参数定义。**顺序 = 左列 9 项后右列 7 项**（面板按 col 过滤后保持表内相对顺序）。
  *
  * 范围取值理由（都是「覆盖现有全部风格值 + 留调整余量」，不是凭空取整）：
  *   · `shadowFloor` 上界 **0.9 而非 1**：`materials.js` 的 shadowKill 拿
@@ -34,9 +34,12 @@ import { ASHLAR_PUNCH_GAMMA, ASHLAR_PUNCH_SAT } from './ashlar-tonemap-config.js
  *     改阴影浓度，这是既有耦合，hint 里写明。
  *   · `waterTint` 三通道必须相等（既有全局断言：只调亮度不改色相）⇒ 一个键写三分量。
  *   · punch 两项只在 AgX 曲线（「普通」档）下有效 ⇒ `agxOnly` 标记，其余四档置灰。
+ *   · `shadowMapSize` 是**全局**项（`global: true`）：阴影贴图是引擎资源而不是风格参数，
+ *     切风格不该换分辨率 ⇒ 它不进 `params`、不参与 per-style 分桶、**拖它不冻结日夜循环**。
  *
  * @typedef {{key: string, label: string, varName: string, min: number, max: number,
- *   step: number, col: 'left'|'right', hint: string, agxOnly?: boolean}} TuningDef
+ *   step: number, col: 'left'|'right', hint: string, agxOnly?: boolean,
+ *   global?: boolean, decimals?: number}} TuningDef
  */
 export const LIGHT_TUNING_PARAMS = Object.freeze([
   // ---- 左列（8 行）：直射与影区 ----
@@ -80,6 +83,12 @@ export const LIGHT_TUNING_PARAMS = Object.freeze([
     min: 0, max: 2, step: 0.001, col: 'left',
     hint: '环境光色温的绿分量。1 = 不改色相',
   }),
+  Object.freeze({
+    key: 'shadowMapSize', label: '阴影分辨率', varName: 'shadowMapSize',
+    min: 512, max: 4096, step: 256, col: 'left', global: true, decimals: 0,
+    hint: '太阳阴影贴图的边长（全局，切风格不变）。⚠️ 只改半影软硬，不改影区明暗（那由「弱光」管）。'
+      + '调低会把影子糊掉（512 在当前覆盖下实测测不到影子），调高更锐利但吃显存（4096 约 335MB）',
+  }),
   // ---- 右列（7 行）：环境与色调 ----
   Object.freeze({
     key: 'ambientColor[2]', label: '环境色 蓝', varName: 'ambientColor[2]',
@@ -121,11 +130,29 @@ export const LIGHT_TUNING_PARAMS = Object.freeze([
 /** 全部 key（由表派生，不写第二份清单） */
 export const LIGHT_TUNING_KEYS = Object.freeze(LIGHT_TUNING_PARAMS.map((d) => d.key));
 
+/**
+ * 全局项的缺省值（**单一权威**，红线 1）。
+ *
+ * ⚠️ 不得写成 `min`/`max` 推导 —— 缺省是 v3.39 实测标定的 1024（纹素 0.188 格），
+ * 区间只是「可拖范围」。改缺省必须同步 `game.js` 的装配（它读同一个常量）。
+ */
+export const GLOBAL_TUNING_DEFAULTS = Object.freeze({ shadowMapSize: SHADOW_MAP_SIZE });
+
+/** 全局项 key 清单（由表派生）。 */
+export const GLOBAL_TUNING_KEYS = Object.freeze(
+  LIGHT_TUNING_PARAMS.filter((d) => d.global === true).map((d) => d.key),
+);
+
+/** 该 key 是否全局项（不参与 per-style 分桶、不进 params、不冻结日夜）。 */
+export function isGlobalTuningKey(key) {
+  return GLOBAL_TUNING_KEYS.includes(key);
+}
+
 /** key → 定义（内部索引用；表是数组以保持顺序，Map 只为 O(1) 查） */
 const BY_KEY = new Map(LIGHT_TUNING_PARAMS.map((d) => [d.key, d]));
 
 /**
- * 从 `DayNight.get params` 形状读 15 个当前值。
+ * 从 `DayNight.get params` 形状读当前值。
  *
  * ⚠️ **缺字段必须回落 import 来的全局常量，不写字面量**（红线 1）：
  * 其余四档不写 `shadowFloor` / `hemiGround` / `sunIntensity` 三个 per-style 字段，
@@ -138,11 +165,17 @@ const BY_KEY = new Map(LIGHT_TUNING_PARAMS.map((d) => [d.key, d]));
  * 故缺省常量只服务其余四档与自动循环。**全局常量仍 1.28 / 1.17 不动** ——
  * 它们同时被离线天空烘焙消费，改常量会连带判贴图过期（要重烘六面）。
  *
+ * ⚠️ **全局项不在 `params` 里**（它们不是风格参数）⇒ 只能从第二个入参 `globals` 读，
+ * 缺省回落 `GLOBAL_TUNING_DEFAULTS`。写进 `params` 会让它们被 per-style 分桶污染
+ * （切风格时分辨率跟着变，且冻结日夜循环）。
+ *
  * @param {object} params VISUAL_STYLES[key] 或 paramsAtHour(h) 的结果
+ * @param {Record<string, number>} [globals] 全局项的当前 override（缺省 {} = 全回落）
  * @returns {Record<string, number>}
  */
-export function readTuningValues(params) {
+export function readTuningValues(params, globals = null) {
   const p = params || {};
+  const g = globals || {};
   const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
   const sun = p.sunColor || [1, 1, 1];
   const amb = p.ambientColor || [1, 1, 1];
@@ -163,6 +196,8 @@ export function readTuningValues(params) {
     waterTint: num(water[0], 1),
     punchGamma: num(p.punchGamma, ASHLAR_PUNCH_GAMMA),
     punchSat: num(p.punchSat, ASHLAR_PUNCH_SAT),
+    // 全局项：params 里没有，只认 globals（缺省回落权威常量）
+    shadowMapSize: num(g.shadowMapSize, GLOBAL_TUNING_DEFAULTS.shadowMapSize),
   };
 }
 
@@ -187,6 +222,9 @@ export function applyTuningOverride(params, overrides) {
   if (!overrides) return p;
   for (const [key, v] of Object.entries(overrides)) {
     if (!BY_KEY.has(key) || typeof v !== 'number' || !Number.isFinite(v)) continue;
+    // ⚠️ **全局项不得写进 params**（它是引擎资源不是风格参数）—— 写进去会被 per-style 分桶
+    // 当成风格值（切风格时分辨率跟着变、且冻结日夜循环）。它由 `setGlobalTuning` 单独存。
+    if (isGlobalTuningKey(key)) continue;
     switch (key) {
       case 'sunColor[0]': p.sunColor[0] = v; break;
       case 'sunColor[1]': p.sunColor[1] = v; break;
@@ -216,25 +254,33 @@ export function clampTuningValue(key, v) {
   const d = BY_KEY.get(key);
   if (!d) return null;
   if (typeof v !== 'number' || !Number.isFinite(v)) return null;
-  return Math.min(d.max, Math.max(d.min, v));
+  const clamped = Math.min(d.max, Math.max(d.min, v));
+  // ⚠️ **整数项（`decimals: 0`）必须吸到 step 网格**：贴图边长给非整数 / 非 step 倍数
+  // 会让 `texelSnapOffset` 的纹素网格与实际贴图脱钩（吸附到「假纹素」上）。
+  // 面板拖动时 HTML range 已吸过 step，这里防的是程序化调用（URL / 测试 / 控制台）。
+  // 网格锚在 `min` 上（与 HTML range 的取值语义一致：`min + n×step`）。
+  if (d.decimals === 0) return d.min + Math.round((clamped - d.min) / d.step) * d.step;
+  return clamped;
 }
 
 /**
  * 组「复制参数」文本（用户 2026-11-27 指定格式：每行 `参数名，变量名:参数值`）。
  *
- * 首行附风格键 —— 否则贴回来的 15 个数字不知道属于哪一档。
+ * 首行附风格键 —— 否则贴回来的数字不知道属于哪一档。
  * 数值统一 `toFixed(3)`（最小 step 是 0.001）：格式一致才好逐行比对。
+ * ⚠️ 例外：整数项（`decimals: 0`，当前只 `shadowMapSize`）不打小数位 ——
+ * `1024.000` 读起来像测量值，且与「读数」面板显示不一致。
  *
  * @param {Record<string, number>} values readTuningValues 的结果
  * @param {string|null} styleKey 当前风格键；null = 自动日夜循环 → 写 'auto'
- * @returns {string} 16 行，\n 连接，末尾不带换行
+ * @returns {string} 首行 + 全部参数行，\n 连接，末尾不带换行
  */
 export function formatTuningText(values, styleKey) {
   const lines = [`风格，visualStyle: ${styleKey || 'auto'}`];
   for (const d of LIGHT_TUNING_PARAMS) {
     const v = values?.[d.key];
     const n = typeof v === 'number' && Number.isFinite(v) ? v : 0;
-    lines.push(`${d.label}，${d.varName}: ${n.toFixed(3)}`);
+    lines.push(`${d.label}，${d.varName}: ${n.toFixed(d.decimals ?? 3)}`);
   }
   return lines.join('\n');
 }

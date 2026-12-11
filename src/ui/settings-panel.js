@@ -711,9 +711,9 @@ export class SettingsPanel {
     right.appendChild(this._rowPlayground());        // M9：创造台（右列，纵向余量更大）
     right.appendChild(this._rowWorld());             // 新世界 + 删除缓存共用一行
 
-    // 第二个 Tab（v3.51：「光影微调」）—— 15 个滑块，两列 8/7。
+    // 第二个 Tab（v3.51：「光影微调」）—— 16 个滑块，两列 9/7。
     // ⚠️ 页内可视高只有 448px（.mc-content 写死 560 − Tab 栏 54 − 底栏 58），
-    // 单列 15 行放不下 ⇒ 必须两列（沿用面板既有 .mc-columns 手法）。
+    // 单列 16 行放不下 ⇒ 必须两列（沿用面板既有 .mc-columns 手法）。
     panels.appendChild(this._panelLightTuning());
 
     // 第三个 Tab（「关于游戏」）：纯文案 + 一张手写提示词图。图片 `src` 延迟到
@@ -941,6 +941,8 @@ export class SettingsPanel {
     const val = document.createElement('span');
     val.className = 'mc-tuning-val';
     val.id = `lt-val-${domKey}`;
+    // 整数项（如 shadowMapSize）不打小数位 —— `1024.000` 读起来像测量值。
+    const fmt = (n) => n.toFixed(def.decimals ?? 3);
     input.addEventListener('input', () => {
       const actual = this.game.setLightTuning(def.key, Number(input.value));
       if (actual === null) {
@@ -948,7 +950,7 @@ export class SettingsPanel {
         this._syncTuning();
         return;
       }
-      val.textContent = actual.toFixed(3);
+      val.textContent = fmt(actual);
       if (Number(input.value) !== actual) input.value = String(actual);
     });
     row.append(label, input, val);
@@ -958,7 +960,7 @@ export class SettingsPanel {
   }
 
   /**
-   * v3.51：把 15 个滑块与读数同步到**当前生效值**，并按风格置灰 punch 两项。
+   * v3.51：把全部滑块与读数同步到**当前生效值**，并按风格置灰 punch 两项。
    *
    * 调用点：进本页时、切风格后、复位后、非法输入后。
    * ⚠️ **置灰判据读真实 toneMapping id**，不靠风格名字符串：将来另加一个用 AgX 的档
@@ -978,7 +980,7 @@ export class SettingsPanel {
         input.disabled = off;
         input.parentElement.classList.toggle('mc-tuning-off', off);
       }
-      if (val) val.textContent = Number(v).toFixed(3);
+      if (val) val.textContent = Number(v).toFixed(def.decimals ?? 3);
     }
   }
 

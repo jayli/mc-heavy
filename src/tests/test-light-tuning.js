@@ -13,14 +13,16 @@
 // ⚠️ 判据选型：③ 不能只断言「返回值对」—— 必须同时断言**入参未被改**且数组是新副本。
 //    ⑥ 不能只测越界钳制 —— NaN/Infinity/字符串/未知 key 四类都要真返回 null。
 import { test } from './runner.js';
-import { assertEqual, assertTrue, assertNull } from './assert.js';
+import { assertEqual, assertTrue, assertNull, assertFalse } from './assert.js';
 import {
-  LIGHT_TUNING_PARAMS, LIGHT_TUNING_KEYS,
+  LIGHT_TUNING_PARAMS, LIGHT_TUNING_KEYS, GLOBAL_TUNING_KEYS, GLOBAL_TUNING_DEFAULTS,
+  isGlobalTuningKey,
   readTuningValues, applyTuningOverride, clampTuningValue, formatTuningText,
 } from '../render/light-tuning-config.js';
 import { VISUAL_STYLES, paramsAtHour, DayNight } from '../render/daynight.js';
 import { SHADOW_FLOOR, SUN_INTENSITY } from '../render/sun-shade.js';
 import { HEMI_GROUND } from '../render/hemi-shade.js';
+import { SHADOW_MAP_SIZE } from '../render/shade-params.js';
 import { ASHLAR_PUNCH_GAMMA, ASHLAR_PUNCH_SAT } from '../render/ashlar-tonemap-config.js';
 
 /** 表里按 key 取一项（断言用，找不到即硬失败 —— 不静默跳过） */
@@ -32,11 +34,11 @@ function defOf(key) {
 
 // ==================== ① 参数表契约 ====================
 
-test('光影微调：参数表恰 15 项、key 唯一、左右列 8/7', () => {
-  assertEqual(LIGHT_TUNING_PARAMS.length, 15, '参数表须 15 项');
-  assertEqual(new Set(LIGHT_TUNING_KEYS).size, 15, 'key 不得重复');
-  assertEqual(LIGHT_TUNING_KEYS.length, 15, 'KEYS 由表派生，长度一致');
-  assertEqual(LIGHT_TUNING_PARAMS.filter((d) => d.col === 'left').length, 8, '左列 8 行');
+test('光影微调：参数表恰 16 项、key 唯一、左右列 9/7', () => {
+  assertEqual(LIGHT_TUNING_PARAMS.length, 16, '参数表须 16 项');
+  assertEqual(new Set(LIGHT_TUNING_KEYS).size, 16, 'key 不得重复');
+  assertEqual(LIGHT_TUNING_KEYS.length, 16, 'KEYS 由表派生，长度一致');
+  assertEqual(LIGHT_TUNING_PARAMS.filter((d) => d.col === 'left').length, 9, '左列 9 行');
   assertEqual(LIGHT_TUNING_PARAMS.filter((d) => d.col === 'right').length, 7, '右列 7 行');
 });
 
@@ -68,6 +70,61 @@ test('光影微调：shadowFloor 上界 ≤0.9（shadowKill 分母 1−floor 不
 test('光影微调：agxOnly 标记只落在 punch 两项', () => {
   const keys = LIGHT_TUNING_PARAMS.filter((d) => d.agxOnly).map((d) => d.key);
   assertEqual(keys.join(','), 'punchGamma,punchSat', '只有对比度/饱和度是 AgX 专属');
+});
+
+// ==================== ①b 全局项（shadowMapSize）契约 ====================
+//
+// 钉的是**架构边界**：阴影贴图是引擎资源（显存 RT），不是「当前风格该长什么样」的参数。
+// 三条错法各自静默失效：① 写进 params → 切风格时分辨率跟着变；
+// ② 进 per-style 桶 → 同上；③ 冻结日夜 → 拖分辨率把天钉住不动。
+
+test('光影微调：全局项恰为 shadowMapSize，且默认值等于权威常量', () => {
+  assertEqual(GLOBAL_TUNING_KEYS.join(','), 'shadowMapSize', '全局项清单');
+  assertTrue(isGlobalTuningKey('shadowMapSize'), '须认得');
+  assertFalse(isGlobalTuningKey('shadowFloor'), 'per-style 项不得被当成全局');
+  assertEqual(GLOBAL_TUNING_DEFAULTS.shadowMapSize, SHADOW_MAP_SIZE,
+    '缺省须回落 shade-params.js 的权威常量（不写字面量）');
+  assertEqual(SHADOW_MAP_SIZE, 1024, 'v3.39 实测标定值（纹素 0.188 格）');
+});
+
+test('光影微调：shadowMapSize 区间与 step 合法，且缺省落在区间内', () => {
+  const d = defOf('shadowMapSize');
+  assertEqual(d.decimals, 0, '贴图边长是整数（读数不打小数）');
+  assertEqual(d.global, true, '须标为全局项');
+  assertTrue(d.min >= 256, `下界不得低于 256（再低影子必糊）：${d.min}`);
+  assertTrue(d.max <= 8192, `上界不得高于 8192（显存）：${d.max}`);
+  assertEqual((d.max - d.min) % d.step, 0, '区间须是 step 的整数倍（否则上界吸不到网格）');
+  assertTrue(SHADOW_MAP_SIZE >= d.min && SHADOW_MAP_SIZE <= d.max, '缺省须落在区间内');
+  assertEqual((SHADOW_MAP_SIZE - d.min) % d.step, 0, '缺省须落在 step 网格上');
+});
+
+test('光影微调：readTuningValues 的全局项只认 globals，不读 params', () => {
+  // params 里即使有同名字段也不得被读（防「以为传了就能改」）
+  const v1 = readTuningValues({ ...VISUAL_STYLES.normal, shadowMapSize: 2048 });
+  assertEqual(v1.shadowMapSize, SHADOW_MAP_SIZE, 'params 里的同名值不得被消费');
+  const v2 = readTuningValues(VISUAL_STYLES.normal, { shadowMapSize: 2048 });
+  assertEqual(v2.shadowMapSize, 2048, 'globals 才生效');
+  const v3 = readTuningValues(VISUAL_STYLES.normal, { shadowMapSize: NaN });
+  assertEqual(v3.shadowMapSize, SHADOW_MAP_SIZE, '非有限值回落权威常量');
+});
+
+test('光影微调：applyTuningOverride 拒绝把全局项写进 params', () => {
+  const src = VISUAL_STYLES.normal;
+  const out = applyTuningOverride(src, { shadowMapSize: 2048, shadowFloor: 0.3 });
+  assertEqual(out.shadowMapSize, undefined, '全局项不得进 params（否则被 per-style 分桶污染）');
+  assertEqual(out.shadowFloor, 0.3, 'per-style 项照常写入');
+});
+
+test('光影微调：clampTuningValue 把 shadowMapSize 吸到 step 网格', () => {
+  const d = defOf('shadowMapSize');
+  assertEqual(clampTuningValue('shadowMapSize', 1000), d.min + Math.round((1000 - d.min) / d.step) * d.step,
+    '1000 须吸到最近的 step 网格点');
+  assertEqual(clampTuningValue('shadowMapSize', 99999), d.max, '超上界钳到 max');
+  assertEqual(clampTuningValue('shadowMapSize', 1), d.min, '低于下界钳到 min');
+  const v = clampTuningValue('shadowMapSize', 1500);
+  assertEqual((v - d.min) % d.step, 0, `返回值须在 step 网格上：${v}`);
+  // 非整数 step 网格是唯一合法来源：纹素 = 覆盖/mapSize，mapSize 非整数会让吸附网格脱钩
+  assertEqual(Number.isInteger(v), true, '必须是整数');
 });
 
 // ==================== ② 读值与回落 ====================
@@ -173,13 +230,15 @@ test('光影微调：formatTuningText 行数与逐行格式（用户指定的格
   const vals = readTuningValues(VISUAL_STYLES.normal);
   const text = formatTuningText(vals, 'normal');
   const lines = text.split('\n');
-  assertEqual(lines.length, 16, '首行风格 + 15 项参数');
+  assertEqual(lines.length, 17, '首行风格 + 16 项参数');
   assertEqual(lines[0], '风格，visualStyle: normal', '首行是风格键');
   assertTrue(lines.includes('强光，sunIntensity: 1.282'), '须含用户举例的那一行');
   for (const line of lines.slice(1)) {
-    assertTrue(/^.+，[A-Za-z][\w[\]]*: -?\d+\.\d{3}$/.test(line),
+    // 整数项（shadowMapSize）不打小数位，其余一律三位
+    assertTrue(/^.+，[A-Za-z][\w[\]]*: -?\d+(\.\d{3})?$/.test(line),
       `行格式不符「参数名，变量名:值」：${line}`);
   }
+  assertTrue(lines.includes('阴影分辨率，shadowMapSize: 1024'), '整数项须不带小数位');
   assertEqual(text.endsWith('\n'), false, '末尾不带换行');
 });
 
@@ -188,7 +247,7 @@ test('光影微调：formatTuningText 自动循环时首行写 auto', () => {
   assertEqual(text.split('\n')[0], '风格，visualStyle: auto', 'null 风格键写 auto');
 });
 
-test('光影微调：formatTuningText 覆盖全部 15 个变量名（漏项 = 复制不全）', () => {
+test('光影微调：formatTuningText 覆盖全部变量名（漏项 = 复制不全）', () => {
   const text = formatTuningText(readTuningValues(VISUAL_STYLES.normal), 'normal');
   for (const d of LIGHT_TUNING_PARAMS) {
     assertTrue(text.includes(`，${d.varName}: `), `复制文本漏了 ${d.varName}`);
@@ -348,4 +407,73 @@ test('光影微调：切回其余四档 punch 回落常量', () => {
   assertEqual(punchUniforms.uPunchGamma.value, ASHLAR_PUNCH_GAMMA, '正午回落常量（零回归）');
   dayNight.setStyle('normal');
   assertEqual(punchUniforms.uPunchGamma.value, 1.6, '切回普通仍是调过的值');
+});
+
+// ==================== ⑧ 全局项（shadowMapSize）的 DayNight 集成 ====================
+
+test('光影微调：构造即回调一次 shadowMapSize（缺省 1024）', () => {
+  const seen = [];
+  makeDayNight({ visualStyle: 'normal', onShadowMapSize: (s) => seen.push(s) });
+  assertEqual(seen.length, 1, '构造末尾须回调一次（启动即写 mapSize）');
+  assertEqual(seen[0], SHADOW_MAP_SIZE, '缺省须是权威常量');
+});
+
+test('光影微调：setTuning(shadowMapSize) 回调且不被风格/复位影响', () => {
+  const seen = [];
+  const { dayNight } = makeDayNight({ visualStyle: 'normal', onShadowMapSize: (s) => seen.push(s) });
+  assertEqual(dayNight.setTuning('shadowMapSize', 2048), 2048, '返回生效值');
+  assertEqual(seen[seen.length - 1], 2048, '回调拿到新值');
+  assertEqual(dayNight.tuningValues.shadowMapSize, 2048, 'tuningValues 读回新值');
+  const nAfterSet = seen.length;
+  // 切风格：全局项不得跟着变（它是引擎资源，不是风格参数）
+  dayNight.setStyle('noon');
+  assertEqual(dayNight.tuningValues.shadowMapSize, 2048, '切风格不得改全局项');
+  assertEqual(seen.length, nAfterSet, '切风格不得再回调（值未变）');
+  dayNight.setStyle('normal');
+  assertEqual(dayNight.tuningValues.shadowMapSize, 2048, '切回仍是 2048');
+  assertEqual(seen.length, nAfterSet, '切回也不得再回调');
+  // 复位：只清 per-style 桶，全局项保留
+  dayNight.setTuning('shadowFloor', 0.3);
+  dayNight.resetTuning();
+  assertEqual(dayNight.tuningValues.shadowMapSize, 2048, '恢复默认不得抹掉全局项');
+  assertEqual(dayNight.tuningValues.shadowFloor, 0.399, 'per-style 项照常复位');
+});
+
+test('光影微调：shadowMapSize 不冻结日夜推进（全局项与风格解耦）', () => {
+  const { dayNight } = makeDayNight();   // 自动循环
+  const h0 = dayNight.hour;
+  dayNight.setTuning('shadowMapSize', 2048);
+  dayNight.update(10);
+  assertTrue(dayNight.hour > h0, `拖全局项不得冻结日夜：${h0} → ${dayNight.hour}`);
+  // 对照：per-style 项确实会冻结（否则上面那条恒真）
+  dayNight.setTuning('skyDim', 0.5);
+  const h1 = dayNight.hour;
+  dayNight.update(10);
+  assertEqual(dayNight.hour, h1, '对照：per-style 项冻结日夜');
+});
+
+test('光影微调：同值不重复回调（拖动中不白付贴图重建）', () => {
+  const seen = [];
+  const { dayNight } = makeDayNight({ visualStyle: 'normal', onShadowMapSize: (s) => seen.push(s) });
+  const n0 = seen.length;
+  dayNight.setTuning('shadowMapSize', 2048);
+  dayNight.setTuning('shadowMapSize', 2048);
+  dayNight.setTuning('shadowMapSize', 2048);
+  assertEqual(seen.length - n0, 1, '同值三次只回调一次');
+});
+
+test('光影微调：非法 shadowMapSize 不写也不回调', () => {
+  const seen = [];
+  const { dayNight } = makeDayNight({ visualStyle: 'normal', onShadowMapSize: (s) => seen.push(s) });
+  const n0 = seen.length;
+  assertNull(dayNight.setTuning('shadowMapSize', NaN), 'NaN 拒绝');
+  assertNull(dayNight.setTuning('shadowMapSize', '2048'), '字符串拒绝');
+  assertEqual(seen.length, n0, '非法值不得触发回调');
+  assertEqual(dayNight.tuningValues.shadowMapSize, SHADOW_MAP_SIZE, '保持缺省');
+});
+
+test('光影微调：回调缺失时不抛错（fixture / 尚未装配）', () => {
+  const { dayNight } = makeDayNight({ visualStyle: 'normal' });   // 不传 onShadowMapSize
+  assertEqual(dayNight.setTuning('shadowMapSize', 2048), 2048, '仍返回生效值');
+  assertEqual(dayNight.tuningValues.shadowMapSize, 2048, '值存得住（只是没回调可调）');
 });
