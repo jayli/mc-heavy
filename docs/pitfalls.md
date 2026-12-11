@@ -639,6 +639,8 @@ sanity 只留「与缺陷无关的观测前提」（反射跑了 / 替身存在 
   而 `tests/m3-fullscene.spec.mjs` 的门是 **200 MiB** ⇒ **加一个 float 属性直接超门 19.7 MiB**。
   正解：塞进 `packed` 的空闲位（Uint32，现用 bit0–14 ⇒ bit15–18 装 4 bit / 16 类），
   **零字节增量**，且 mesher 是 Worker/主线程共用同一份 ⇒ 两条路径自动一致。
+  ⚠️ **v3.89（2026-12-11）容量 ×3 后这条结论不变**：24B = 581.50 MiB / 28B = 659.04 MiB /
+  门 600 MiB ⇒ **加属性仍破门**（24B→28B 是 ×1.167，而门只抬 ×3，增量仍超过门的余量）。
 - ⚠️ 分类是**逐 quad 常量** ⇒ 顶点阶段查 `uniformArray(...).element(cls)` 得 vec4，
   经一个 varying 传片元（常量插值逐位精确，片元零查表）。
   `uniformArray` 走 uniform buffer，**不会退化成逐顶点属性**。

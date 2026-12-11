@@ -896,8 +896,10 @@ const CLOUD_SOFT_BIT = 1 << 19;
 // 查 `WET_CLASS_PARAMS` 得逐 quad 常量 vec4，经一个 varying 传片元。
 //
 // ⚠️ **为什么走 packed 位而不是新顶点属性**（实测硬约束）：三通道静态 gpuVertexBytes
-// 24B/顶点 = 193.83 MiB，加一个 float 属性 ⇒ 28B/顶点 = 219.68 MiB，
-// 超 `tests/m3-fullscene.spec.mjs` 的 200 MiB 门 19.7 MiB。塞进空闲位是零字节增量。
+// 24B/顶点 = 193.83 MiB（v3.89 容量 ×3 后 **581.50 MiB**），加一个 float 属性
+// ⇒ 28B/顶点 = 219.68 MiB（×3 后 **659.04 MiB**），仍超 `tests/m3-fullscene.spec.mjs`
+// 的 200 MiB 门（×3 后 **600 MiB** 门）—— 容量 ×3 不改变「加属性就破门」这条结论。
+// 塞进空闲位是零字节增量。
 // ⚠️ bit15–18 不得挤占 bit0–14（light/AO/face/emissive/noShadowCast）——
 // 挤进去会让阴影投射语义翻转（云开始投影），由 test-wet-surface.js 的位段隔离用例钉住。
 const WET_CLASS_SHIFT = 15;

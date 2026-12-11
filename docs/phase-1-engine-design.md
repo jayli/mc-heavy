@@ -3853,6 +3853,30 @@ IndexedDB（沿用 mc-lite DB 名/版本约定）
   放宽到 200 MiB。**扩容是黏性的离散 ×1.5 跳增**（`_ensureCapacity`），验收一律读 reserved 相对**初始**容量，
   不读当前 `maxVertexCount`。
 
+> **v3.89 修订（2026-12-11，纯性能）**：三通道容量 **×3** —— `CAPACITY` 的 `active` 三项 ×3
+> （opaque 1800→5400 / cutout 550→1650 / transparent 240→720），`avgVerts` 一字未动（保持 ×1.25 预留口径）。
+> 静态分配 193.83 → **581.50 MiB**，预算门 200 → **600 MiB**（cutout 一次 ×1.5 扩容到 675.92 MiB，**仍破门**
+> ⇒ 门禁对意外扩容的判别力保住了）。
+>
+> **动机**：`optimize()` 是**纯 CPU 侧的 JS 数组搬运**（`three.core.js:26833` 逐索引加偏移 + `copyWithin`），
+> 实测单次 **20~47 ms**（v3.83 x86 trace：最慢 8 帧里占 6 席）。触发条件是 `unusedVertexCount < reservedV`，
+> 而 `_nextVertexStart` **只前进不回缩**（`deleteGeometry` 只标 inactive，`three.core.js:26271`）
+> ⇒ section 重建 / column 流转的 delete+add 循环累积空洞直至撞墙。抬尾部空间把触发概率压到接近零。
+>
+> **⚠️ 治的是频率，不是单次成本**：`optimize()` 的成本 ∝ **已上传数据量**，与容量无关 —— 万一触发仍是 20~47 ms。
+> 根因（空洞累积速率）由 `reservedV` 倍率决定，另立项，本轮不动。
+>
+> **⚠️ ×3 是 `_ensureCapacity` 的 ×1.5 兜底仍跑得动的上限**：opaque position 缓冲 146.8 MiB，
+> 兜底扩容后 220.2 MiB < WebGPU `maxBufferSize` 默认 256 MiB。**×4 起兜底一触发就撞上限、
+> `createBuffer` 抛错、渲染挂掉**（three 的 `requiredLimits` 默认 `{}`，不会自己抬）。
+>
+> **峰值占比**：opaque 82.1% → 27.4% / cutout 38.3% → 12.8% / transparent 10.6% → 3.5%。
+> **CPU 侧副本同额**（`game.js` `memoryStats` 注释）⇒ 实占约 1163 MiB。
+>
+> **⚠️ 功能代码零改动**：植被密度（飞地低地树 1.5%）/ 巨树数量 / 任何生成参数都没动 —— 本轮只改容量。
+> 飞地 1.5% 的「容量代偿」历史依据在新容量下已不成立，但**密度保持不变**（改回原版属上层玩法/观感改动，
+> 须先实测 4 seed 峰值并由用户裁定，不在本性能轮范围内）。
+
 ---
 
 ## 5. 目录结构

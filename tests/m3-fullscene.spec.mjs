@@ -88,14 +88,19 @@ test('M3-1：全量场景稳态帧率 + 队列不积压 + 内存预算', async (
   expect(perf.fps).toBeGreaterThan(process.env.CI ? 20 : 90);
   expect(perf.frameMs.p95).toBeLessThan(process.env.CI ? 50 : 16.7);
 
-  // 内存预算（§4.10）：体素 CPU ~37MB、GPU 顶点缓冲 ~100MB 级（1.5× 余量红线）
+  // 内存预算（§4.10）：体素 CPU ~37MB、GPU 顶点缓冲（容量 ×3 后 ~580MB 级）
   // ⚠️ 巨树景观（用户裁决 2026-10-23，接受 opaque ×1.5）：CAPACITY.opaque 2.85M→4.275M，
   //    三通道静态 gpuVertexBytes 148.06MiB → 188.83MiB（= (4.275M+2.2M+0.125M)×30B，实测 198,000,000B）。
   //    上限 150→200MiB = 188.83MiB + ~11MiB 的扩容兜底余量（一次 transparent 扩容 ≈ +1.8MiB）。
+  // ⚠️ **v3.89 容量 ×3（纯性能，2026-12-11）**：三通道 active ×3（opaque 4.275M→12.825M /
+  //    cutout 2.2M→6.6M / transparent 0.3M→0.9M），静态 193.83 → **581.50 MiB**。
+  //    上限 200→**600 MiB**：仍高于静态 18.5 MiB，且 cutout 一次 ×1.5 扩容会到 675.92 MiB
+  //    ⇒ **仍破门**（门禁对「意外扩容」的判别力保住了）。
+  //    **功能代码零改动**：植被密度 / 巨树数量 / 任何生成参数都没动。
   const mem = await page.evaluate(() => window.__MC_GAME__.memoryStats());
   console.log('M3-1 MEM:', JSON.stringify(mem));
   expect(mem.voxelBytes).toBeLessThan(45 * 1024 * 1024);   // 289×128KB≈37MB + 滞回带余量
-  expect(mem.gpuVertexBytes).toBeLessThan(200 * 1024 * 1024); // 巨树景观后 188.83MiB 静态 + 扩容兜底余量
+  expect(mem.gpuVertexBytes).toBeLessThan(600 * 1024 * 1024); // v3.89 容量 ×3 后 581.50MiB 静态 + 扩容兜底余量
   if (!process.env.CI) {
     // jsHeapSizeLimit 仅 Chromium 暴露；CI 上 SwiftShader 内存形态不同，只在本机参考
     expect(mem.jsHeapUsedBytes ?? 0).toBeLessThan(1024 * 1024 * 1024);

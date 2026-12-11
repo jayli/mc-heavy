@@ -201,7 +201,7 @@ const hemiSoft = mix(hemiFactor, max(hemiFactor, uCloudHemiFloor), cloudT);
 //   · 「普通」档：floor 0.399 / intensity 1.282（配合 hemiGround 0.12）—— v3.53 用户实调值
 //   · 其余四档与自动循环：写入全局常量 ⇒ **公式逐位回到现状**（零回归锚点）
 // ⚠️ 初值 = 全局常量（权威在 shade-params.js，经 sun-shade.js re-export，此处不写字面量）。
-// ⚠️ **uniform 走 uniform buffer，不占顶点属性** ⇒ gpuVertexBytes 零增量（200MiB 门不受影响）。
+// ⚠️ **uniform 走 uniform buffer，不占顶点属性** ⇒ gpuVertexBytes 零增量（600MiB 门不受影响）。
 const uShadowFloor = uniform(SHADOW_FLOOR);
 const uSunIntensity = uniform(SUN_INTENSITY);
 
@@ -302,7 +302,7 @@ export function createVoxelMaterials(atlasTexture, sunLight = null, reflectTextu
   // ⚠️ **灰阶是载荷性的**：标量等比缩放整个 vec3 ⇒ 保色相（用户要「更白」不是「换色」）。
   // ⚠️ **乘在 max(sky×hemi×sunTerm, block) 之外**：只乘 sky 项会让火把照亮的云面不参与对比。
   // ⚠️ **面类别复用已有的 `faceNormalNode`**（packed bit10-12）—— 新增 float 属性会撞
-  //    200MiB 的 gpuVertexBytes 门（实测 193.83 → 219.68）。
+  //    600MiB 的 gpuVertexBytes 门（实测 193.83 → 219.68；v3.89 容量 ×3 后 581.50 → 659.04）。
   // ⚠️ **1.38 是实测安全上界**（1.42 时 dusk +Z 面线性 1.0133 > 1 ⇒ ACES 钳平三通道、
   //    色相消失，而所有亮度判据仍绿）—— 权威与扫描表在 cloud-shade.js。
   // ⚠️ **mix 而非 if**：非云方块 cloudBit=0 ⇒ t 恒 0 ⇒ gain 恒 1 ⇒ **结构性零回归**。
@@ -344,7 +344,8 @@ export function createVoxelMaterials(atlasTexture, sunLight = null, reflectTextu
      * 对任何朝向任何高度的面都几何正确（上游那套只对镜面那一层成立）。
      * ⚠️ 湿分支需要面法线 ⇒ 用已有的 `faceNormalNode`（packed bit10-12），
      * 材质类走 packed bit15-18，**两项都不新增顶点属性**
-     * （加一个 float 属性会让 gpuVertexBytes 从 193.83 涨到 219.68 MiB，超 200 MiB 门）。
+     * （加一个 float 属性会让 gpuVertexBytes 从 193.83 涨到 219.68 MiB，超 200 MiB 门；
+     *  v3.89 容量 ×3 后 581.50 → 659.04 MiB，仍超 600 MiB 门）。
      */
     const finalRgb = wet
       ? createWetSurfaceNode({
@@ -374,7 +375,8 @@ export function createVoxelMaterials(atlasTexture, sunLight = null, reflectTextu
      * 实测内置扫描：0 → 0.558 / 0.048（mc-lite 原值）→ 0.641 / 0.5 → 0.865 ——
      * 数值「有效」靠的是把采样点往上抬 0.5 格（地面阴影整体平移），不是法线偏移。
      * ⚠️ **方向用已有的 `faceNormalNode`**（packed bit10-12）⇒ **不新增顶点属性**
-     * （加一个 float 属性会撞 200MiB 的 gpuVertexBytes 门：193.83 → 219.68）。
+     * （加一个 float 属性会撞 200MiB 的 gpuVertexBytes 门：193.83 → 219.68；
+     *  v3.89 容量 ×3 后 581.50 → 659.04，仍撞 600MiB 门）。
      * ⚠️ **只挂接收阴影的通道**（opaque / cutout）：transparent 不参与阴影（cast+receive 双 false）。
      * ⚠️ **已知风险**：挂它会关掉 three 的 highPrecision 分支（`three.webgpu.js:45144` 的条件含它）
      * ⇒ 阴影坐标 64-bit → 32-bit，须由像素判据兜。

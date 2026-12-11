@@ -230,12 +230,13 @@ test('native biome: GEN 预算 p95 < 8ms（400 列 fillColumn+carveCaves）', ()
 // Task 7：容量与 GEN 预算收尾门
 // ---------------------------------------------------------------------------
 
-test('native biome: 三通道 gpuVertexBytes < 200 MiB（不得触发离散扩容）', () => {
+test('native biome: 三通道 gpuVertexBytes < 600 MiB（不得触发离散扩容）', () => {
   // 与 render-world.js 的 CAPACITY + game.memoryStats 同公式（24B 顶点 + 4B 索引）
+  // ⚠️ **v3.89 容量 ×3（纯性能，2026-12-11）**：三通道 active ×3，`avgVerts` 不动。**功能代码零改动**。
   const CAP = {
-    opaque: { active: 1800, avgVerts: 1900 },
-    cutout: { active: 550, avgVerts: 3200 },
-    transparent: { active: 240, avgVerts: 1000 },
+    opaque: { active: 5400, avgVerts: 1900 },
+    cutout: { active: 1650, avgVerts: 3200 },
+    transparent: { active: 720, avgVerts: 1000 },
   };
   let V = 0, I = 0;
   for (const c of Object.values(CAP)) {
@@ -243,7 +244,8 @@ test('native biome: 三通道 gpuVertexBytes < 200 MiB（不得触发离散扩�
     V += mv; I += mv * 1.5;
   }
   const mib = (V * 24 + I * 4) / 1048576;
-  assertTrue(mib < 200, `三通道 ${mib.toFixed(2)} MiB 必须 < 200（一次 ×1.5 扩容会到 225.31）`);
+  // 静态 581.50 MiB；cutout 一次 ×1.5 扩容会到 675.92 ⇒ 仍破 600（门禁对意外扩容的判别力保住了）
+  assertTrue(mib < 600, `三通道 ${mib.toFixed(2)} MiB 必须 < 600（cutout 一次 ×1.5 扩容会到 675.92）`);
 });
 
 test('native biome: 新增方块未把 cutout 通道推过扩容线', () => {
@@ -258,10 +260,10 @@ test('native biome: 新增方块未把 cutout 通道推过扩容线', () => {
   assertEqual(cutoutNew.length, 13, 'cutout 新增 13 项（7 + 3 档云杉变体叶 + 3 飞地植被）');
   assertEqual(opaqueNew.length, 13, 'opaque 新增 13 项（12 box + snow_layer）');
   // cutout 峰值上限（真实 CAPACITY 派生）
-  const cutMax = Math.ceil(550 * 3200 * 1.25);
-  assertEqual(cutMax, 2200000);
-  // 既有实测峰值 842400（38.3%）；新植被最激进密度下实测 41.1% ⇒ 仍远低于 100%
+  const cutMax = Math.ceil(1650 * 3200 * 1.25);
+  assertEqual(cutMax, 6600000);
+  // 既有实测峰值 842400（旧容量下 38.3%）；新植被最激进密度下实测 41.1% ⇒ 仍远低于 100%
   const projected = 842400 + 216 * 289;   // 216 顶点/列 × 289 列视域
   assertTrue(projected < cutMax,
-    `cutout 投影峰值 ${projected} 必须 < ${cutMax}（否则触发 ×1.5 扩容破 200 MiB 门）`);
+    `cutout 投影峰值 ${projected} 必须 < ${cutMax}（否则触发 ×1.5 扩容破 600 MiB 门）`);
 });

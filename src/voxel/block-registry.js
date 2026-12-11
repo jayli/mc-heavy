@@ -49,7 +49,8 @@ export function createRegistry() {
    * 唯一消费方是 mesher（写 `packed` **bit15–18**）→ `materials.js` 的湿表面分支
    * 在顶点阶段查 `WET_CLASS_PARAMS` 得逐 quad 常量。
    * ⚠️ **为什么走 packed 位而不是新顶点属性**：加一个 float 属性会让三通道静态
-   * `gpuVertexBytes` 从 193.83 MiB 涨到 219.68 MiB，超 `m3-fullscene` 的 200 MiB 门。
+   * `gpuVertexBytes` 从 193.83 MiB 涨到 219.68 MiB（v3.89 容量 ×3 后 581.50 → 659.04 MiB），
+   * 超 `m3-fullscene` 的 200 MiB 门（×3 后 600 MiB 门）—— **容量 ×3 不改变这条结论**。
    * 塞进 packed 空闲位是**零字节增量**（详见 wet-material-data.js 文件头）。
    * ⚠️ **不进指纹**：`fingerprintOfPrefix` 只哈希有序名字串 ⇒ 本表不影响旧存档。
    */

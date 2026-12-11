@@ -24,12 +24,16 @@ import { test, expect } from 'playwright/test';
  * （289 列）实测透明顶点峰值 **29.6 万**，旧上限 12.5 万会触发 1 档扩容仍不够。
  * 三通道静态 193.62 MiB（(4.275M+2.20M+0.30M)×30B，仍 < `m3-fullscene` 的 200 MiB 门）。
  *
+ * ⚠️ **v3.89 容量 ×3（纯性能，2026-12-11）**：`CAPACITY` 三通道 active ×3
+ * （opaque 1800→5400 / cutout 550→1650 / transparent 240→720，`avgVerts` 不动），
+ * `INIT` 同步 ×3。**功能代码零改动**。
+ *
  * ⚠️ **这个常量与 `src/render/render-world.js` 的 `CAPACITY` 是一对，必须同步**：
  * v2.11 改了 `CAPACITY.transparent.active` 100→240 却漏改这里 → 本 spec 从那天起**恒红**
  * （2026-11-03 发现：干净 HEAD 同样失败，与本轮改动无关）。`check` 不跑这个 spec，
  * 所以它静默躺了六天。**改 `CAPACITY` 的任何一项都必须同步这里。**
  */
-const INIT = { opaque: 1800 * 1900 * 1.25, cutout: 550 * 3200 * 1.25, transparent: 240 * 1000 * 1.25 };
+const INIT = { opaque: 5400 * 1900 * 1.25, cutout: 1650 * 3200 * 1.25, transparent: 720 * 1000 * 1.25 };
 
 /**
  * 总顶点基线（2026-10-23 第二轮：全部 14 个树叶族均为 opaqueTable=1 之后的实测值）。
@@ -86,16 +90,23 @@ const HEAD_BASE = {
     //   ⇒ transparent **收紧 49.0 → 20.5**：堡垒压制了 region(-2,-1) 的 `plainLand`（平地地标，
     //     自带水体/玻璃 = 该视域 transparent 的主要来源），换成 opaque 的堡垒结构体。
     //     这是 DR-6 压制的预期结果（Tier 1「压制：占地内地标被压掉」已钉住），不是回退。
-    '(18,27)': { total: 2_930_915, transparent: 38.3 },
-    '(-20,10)': { total: 3_445_740, transparent: 100.3 },
-    '(30,10)': { total: 2_977_480, transparent: 11.2 },
-    '(-25,-5)': { total: 3_203_080, transparent: 20.5 },
-    '(10,40)': { total: 2_871_955, transparent: 85.8 },
+    //
+    // ⚠️ **v3.89 容量 ×3（纯性能，2026-12-11）：下面所有 `transparent` / `cutout` 百分比 ÷3** ——
+    //   `snapshot()` / `peak` 算的是 `reservedV ÷ INIT × 100`，`INIT` 已 ×3 ⇒ 分母 ×3 ⇒ 数值 ÷3。
+    //   **绝对顶点 `total` 一字未动**（它是与通道归属无关的几何量护栏，不随容量变）。
+    //   本轮**功能代码零改动**：巨树数量 / 植被密度 / 任何生成参数都没动，只是容量变大。
+    //   → `(18,27)` 38.3→12.8 / `(-20,10)` 100.3→33.4 / `(30,10)` 11.2→3.7 / `(-25,-5)` 20.5→6.8 / `(10,40)` 85.8→28.6
+    '(18,27)': { total: 2_930_915, transparent: 12.8 },
+    '(-20,10)': { total: 3_445_740, transparent: 33.4 },
+    '(30,10)': { total: 2_977_480, transparent: 3.7 },
+    '(-25,-5)': { total: 3_203_080, transparent: 6.8 },
+    '(10,40)': { total: 2_871_955, transparent: 28.6 },
   },
   sprints: {
-    '森林(-20,10)→西': { cutout: 129.3, transparent: 128.7 },
-    '森林(-20,10)→南': { cutout: 145.4, transparent: 140.8 },
-    '海岸(10,40)→东': { cutout: 57.1, transparent: 114.3 },
+    // ⚠️ v3.89 ÷3：cutout 129.3→43.1 / 145.4→48.5 / 57.1→19.0；transparent 128.7→42.9 / 140.8→46.9 / 114.3→38.1
+    '森林(-20,10)→西': { cutout: 43.1, transparent: 42.9 },
+    '森林(-20,10)→南': { cutout: 48.5, transparent: 46.9 },
+    '海岸(10,40)→东': { cutout: 19.0, transparent: 38.1 },
   },
 };
 /**
@@ -110,7 +121,14 @@ const HEAD_BASE = {
  * → 合计 **36,845**，下界取 ~2/3 = 20,000。
  */
 const GIANT_TOTAL_FLOOR = 20000;
-const OPAQUE_MAX = 90;
+/**
+ * opaque 占用上限（占初始容量的百分比）。
+ * ⚠️ **v3.89 容量 ×3（2026-12-11）：90 → 30** —— `pct.opaque` 的分母 `INIT.opaque` 已 ×3，
+ * 不跟着 ÷3 会让这条断言恒真（「容量快满」的保护被关掉）。实测峰值 82.1% → 27.4%。
+ * **功能代码零改动**：巨树数量与植被密度均未变。
+ */
+const OPAQUE_MAX = 30;
+/** 绝对百分点容差（跨通道比较用，v3.89 未动） */
 const TOL = 1.0;
 /** 总顶点容差（比例）：实测 A/B 逐位相同，1% 容差足以吸收采样噪声又远小于任何真实回归 */
 const TOL_PCT = 0.01;

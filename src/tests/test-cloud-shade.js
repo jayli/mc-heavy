@@ -588,7 +588,7 @@ test('materials: 面类别 gain 由 cloudBit × uCloudFaceContrast 门控，且�
 test('materials: 面类别由 faceNormalNode.y 判（不新增顶点属性），三个 gain 常量从 cloud-shade import', async () => {
   const code = await codeOf('../render/materials.js');
   assertTrue(/const cloudFaceK = select\(faceNormalNode\.y\.greaterThan\(0\.5\)/.test(code),
-    '面类别必须复用已有的 faceNormalNode.y（新增 float 属性会撞 200MiB gpuVertexBytes 门）');
+    '面类别必须复用已有的 faceNormalNode.y（新增 float 属性会撞 600MiB gpuVertexBytes 门；v3.89 容量 ×3 前为 200MiB）');
   assertTrue(/CLOUD_SIDE_FACE_GAIN/.test(code) && /CLOUD_TOP_FACE_GAIN/.test(code)
     && /CLOUD_BOTTOM_FACE_GAIN/.test(code), '三个 gain 常量必须 import，不得写字面量（红线 1）');
   assertTrue(!/vec3\(\s*CLOUD_SIDE_FACE_GAIN/.test(code),

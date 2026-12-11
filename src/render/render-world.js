@@ -33,9 +33,24 @@ const CHANNELS = ['opaque', 'cutout', 'transparent'];
 // 实测 5 个固定视域 cutout 峰值 **35.1% → 回退后 38.3%**（绝对顶点 842,400「 2,200,000），
 // 零扩容、留 61% 余量。故无需 2.40M。三通道静态回到 (4.275M+2.20M+0.125M)×30B = 188.83 MiB。
 // ⚠️ 该回退的前提是「全部树叶 opaqueTable=1」；若有方块退回 0，须先重测峰值再决定。
+  // ⚠️ **v3.89 三通道容量 ×3（纯性能，2026-12-11）**：opaque 1800→5400 / cutout 550→1650 /
+  //   transparent 240→720，`avgVerts` 一字未动（保持 ×1.25 预留口径）。
+  //   动机：`_ensureCapacity` 的 `optimize()` 是**纯 CPU 侧的 JS 数组搬运**（three.core.js:26833
+  //   逐索引加偏移 + copyWithin），实测单次 20~47ms（v3.83 x86 trace：最慢 8 帧里占 6 席）。
+  //   它的触发条件是 `unusedVertexCount < reservedV`，而 `_nextVertexStart` **只前进不回缩**
+  //   （`deleteGeometry` 只标 inactive，three.core.js:26271）⇒ section 重建 / column 流转的
+  //   delete+add 循环累积空洞直至撞墙。抬尾部空间把触发概率压到接近零。
+  //   ⚠️ **治的是频率，不是单次成本**：`optimize()` 的成本 ∝ 已上传数据量，与容量无关。
+  //   根因（空洞累积速率）由 `reservedV` 倍率决定，另立项，本轮不动。
+  //   峰值占比：opaque 82.1% → 27.4% / cutout 38.3% → 12.8% / transparent 10.6% → 3.5%。
+  //   ⚠️ **×3 是 `_ensureCapacity` 的 ×1.5 兜底仍跑得动的上限**：opaque position 缓冲 146.8 MiB，
+  //   兜底扩容后 220.2 MiB < WebGPU `maxBufferSize` 默认 256 MiB。**×4 起兜底一触发就撞上限，
+  //   `createBuffer` 抛错、渲染挂掉**（three 的 `requiredLimits` 默认 `{}`，不会自己抬）。
+  //   内存：三通道静态 (12.825M + 6.60M + 0.90M) × 30B = **581.50 MiB** < `m3-fullscene` 的 600 MiB 门。
+  //   CPU 侧副本同额（`game.js` memoryStats 注释）⇒ 实占约 1163 MiB，48 GB 机器的 2.4%。
 const CAPACITY = {
-  opaque:      { active: 1800, avgVerts: 1900 },  // 巨树景观 1200→1800（用户裁决：opaque ×1.5，2.85M→4.275M）
-  cutout:      { active: 550, avgVerts: 3200 },  // 全部树叶 opaqueTable=1 后回退 600→550（峰值 38.3%，零扩容）
+  opaque:      { active: 5400, avgVerts: 1900 },  // 巨树景观 1200→1800（用户裁决：opaque ×1.5）→ v3.89 ×3 = 5400（12.825M）
+  cutout:      { active: 1650, avgVerts: 3200 },  // 全部树叶 opaqueTable=1 后回退 600→550 → v3.89 ×3 = 1650（6.60M）
   // 浅水高台（2026-11-01）：100 → 240（maxVerts 125,000 → 300,000）。
   // 浅水只有一层体素水 → 真实 `buildSectionMesh` 在 9×9 chunk 全湖上实测
   // **每 column 1,024 个透明顶点**（湖底沙面互相剔除，只发湖岸一圈竖面），
@@ -44,8 +59,9 @@ const CAPACITY = {
   // 而湖直径 260 格 —— 玩家站在湖心时**整个视域仍然全在湖里**，每 column 的透明顶点不变。
   // ⚠️ **初版按「每格 4 顶点 × 18 万格 = 72.4 万」估过，错了 2.4 倍** ——
   // 那条估算漏了 mesher 的面剔除。改这个数前必须重跑真实 mesher 实测，不要手算。
-  // 内存：三通道静态 (4.275M + 2.20M + 300K) × 30B = **193.62 MiB** < `m3-fullscene` 的 200 MiB 门。
-  transparent: { active: 240, avgVerts: 1000 },
+  // 内存：v3.89 前三通道静态 (4.275M + 2.20M + 300K) × 30B = 193.62 MiB < 200 MiB 门；
+  //   v3.89 起 (12.825M + 6.60M + 0.90M) × 30B = **581.50 MiB** < 600 MiB 门。
+  transparent: { active: 720, avgVerts: 1000 },   // v2.11 100→240（30 万顶点）→ v3.89 ×3 = 720（90 万顶点）
 };
 
 function slotKey(cx, sy, cz, channel) { return `${cx},${sy},${cz},${channel}`; }

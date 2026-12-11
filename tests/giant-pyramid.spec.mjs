@@ -19,14 +19,15 @@
 import { test, expect } from 'playwright/test';
 
 const SEED = 12345;
-/** 初始容量（render-world.js CAPACITY：opaque 1800×1900×1.25 / cutout 550×3200×1.25 / transparent 240×1000×1.25）
- * ⚠️ 「容量 == 标定值」断言必须在**开局**做：扩容是黏性的，`2.85M × 1.5` 恰好等于 `4.275M`
+/** 初始容量（render-world.js CAPACITY：opaque 5400×1900×1.25 / cutout 1650×3200×1.25 / transparent 720×1000×1.25）
+ * ⚠️ 「容量 == 标定值」断言必须在**开局**做：扩容是黏性的，旧值下 `2.85M × 1.5` 恰好等于 `4.275M`
  * （既有教训：改回容量后末尾断言照样通过），所以开局先钉住初始值。
  * ⚠️⚠️ **本常量是 `CAPACITY` 的第二个副本**（另一个在 `giant-tree-budget.spec.mjs`），必须与
  * `src/render/render-world.js` 同步。v2.11 把 `transparent.active` 100 → 240 时两处都漏改
  * → 两个 spec 从 2026-11-01 起恒红（2026-11-03 才发现；干净 HEAD 同样失败）。
- * **改 `CAPACITY` 前先 `grep 'transparent: 1' tests/*.spec.mjs`。** */
-const INIT = { opaque: 1800 * 1900 * 1.25, cutout: 550 * 3200 * 1.25, transparent: 240 * 1000 * 1.25 };
+ * **改 `CAPACITY` 前先 `grep 'transparent: 1' tests/*.spec.mjs`。**
+ * ⚠️ **v3.89 容量 ×3（纯性能，2026-12-11）**：三通道 active ×3，`avgVerts` 不动。**功能代码零改动**。 */
+const INIT = { opaque: 5400 * 1900 * 1.25, cutout: 1650 * 3200 * 1.25, transparent: 720 * 1000 * 1.25 };
 
 /** 队列收敛（唯一权威口径，与 giant-tree-budget.spec.mjs 同一份） */
 const queueConverged = () => {
@@ -309,10 +310,13 @@ test('金字塔：顶点预算（开局容量未改 + 三通道零扩容）', as
   expect(r.caps.cutout, 'cutout 通道不得扩容').toBe(INIT.cutout);
   expect(r.caps.transparent, 'transparent 通道不得扩容').toBe(INIT.transparent);
 
-  // 辅助信号：金字塔占地内 occupied 不得超过阈值的比例（实测 opaque 2.89% / cutout 3.48%）
+  // 辅助信号：金字塔占地内 occupied 不得超过阈值的比例（实测 opaque 2.89% / cutout 3.48%，旧容量）
   // 门取 15%：远高于实测，但仍能抓住「金字塔变成几倍体量」这种真回归（贴线会 flaky）。
-  expect(r.inFootprint.opaque / INIT.opaque, 'opaque 占地占用').toBeLessThan(0.15);
-  expect(r.inFootprint.cutout / INIT.cutout, 'cutout 占地占用').toBeLessThan(0.15);
+  // ⚠️ **v3.89 容量 ×3（纯性能，2026-12-11）：分母 `INIT` 已 ×3 ⇒ 阈值 ÷3（0.15 → 0.05）** ——
+  //   不跟着 ÷3 会让这条断言恒真。实测 2.89% → 0.96% / 3.48% → 1.16%。
+  //   **功能代码零改动**：金字塔体量与任何生成参数都没动，只是容量变大。
+  expect(r.inFootprint.opaque / INIT.opaque, 'opaque 占地占用').toBeLessThan(0.05);
+  expect(r.inFootprint.cutout / INIT.cutout, 'cutout 占地占用').toBeLessThan(0.05);
   // sanity：确实有东西被统计（防「slotMap 空了 → 占比 0 → 恒过」）
   expect(r.total.opaque, '全视域必须有 opaque 顶点（否则统计口径失效）').toBeGreaterThan(100_000);
 });
