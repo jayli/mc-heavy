@@ -52,7 +52,7 @@ export function noteEndCityData(data) {
 
 /**
  * 某列的地表高度权威（墩 / 瞬移 / 单测共用）。
- * 本结构不做地形整形（只补沙墩），故恒等于 naturalHeightOf。
+ * 瞬移点在裙边带（END_CITY_SKIRT_BAND）之外，未被台阶抬升，故恒等于 naturalHeightOf。
  */
 export function endCitySurfaceYAt(wx, wz, seed) {
   return nativeHeightOf(wx, wz, seed);

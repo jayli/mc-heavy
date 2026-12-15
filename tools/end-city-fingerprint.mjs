@@ -27,6 +27,29 @@ export const END_CITY_SOURCE_DIR = path.join(ROOT, 'assets', 'end-city', 'src');
 /** 上游原件文件名（入库原件） */
 export const END_CITY_SOURCE_FILE = 'end_city.schem';
 
+/**
+ * 用户修复叠加层（入库，与 .schem 同地位；同中世纪船 `user-fix-o0.json` 先例）。
+ *
+ * 2026-12-16 用户进度包 `mc-heavy-progress-6409090-2026-12-15T17-58-29.json`
+ * （seed 6409090）在末城基础上建了**塔楼顶层 ↔ 浮空船之间的通道**（75 格：
+ * 紫珀平台 + 白色陶土台阶，宽 3 格），要求「把这个通道也放到地形原始数据里」。
+ * 坐标空间 = 烘焙产物 end_city.json 的归一化本地坐标（y 最低层 = 1）。
+ */
+export const END_CITY_USER_FIX_FILE = 'user-fix.json';
+export const END_CITY_USER_FIX_PATH = path.join(END_CITY_SOURCE_DIR, END_CITY_USER_FIX_FILE);
+
+/** 读取用户修复叠加层（缺失/形状错直接 throw，不静默烘出无通道的末城） */
+export function readEndCityUserFix() {
+  if (!fs.existsSync(END_CITY_USER_FIX_PATH)) {
+    throw new Error(`[末地城] 用户修复叠加层缺失：${path.relative(ROOT, END_CITY_USER_FIX_PATH)}（入库，缺失 = 烘出无通道的末城）`);
+  }
+  const data = JSON.parse(fs.readFileSync(END_CITY_USER_FIX_PATH, 'utf8'));
+  if (!Array.isArray(data.set) || !Array.isArray(data.remove)) {
+    throw new Error('[末地城] 用户修复叠加层形状错（需 set / remove 两个数组）');
+  }
+  return { set: data.set, remove: data.remove };
+}
+
 /** 烘焙产物 */
 export const END_CITY_JSON = path.join(ROOT, 'assets', 'structures', 'end_city.json');
 export const END_CITY_META = path.join(ROOT, 'assets', 'structures', 'end_city.meta.json');
@@ -153,18 +176,22 @@ export const END_CITY_METRICS = Object.freeze({
     containerSize: Object.freeze([153, 105, 109]),
     /** 内容 bbox 尺寸（丢弃龙头后真实占地） */
     width: 134, height: 91, depth: 87,
-    /** 非空气格 69,956 − 丢弃龙头 1 = 69,955 */
-    contentCells: 69955,
+    /** 非空气格 69,956 − 丢弃龙头 1 + 用户通道叠加层 75 = 70,030 */
+    contentCells: 70030,
     columns: 8610,
     /** 有支撑/需托底判断的主岛列数（colMinNy ≤ FLOOR_ROW） */
     mainColumns: 8037,
-    paletteSize: 14,
+    paletteSize: 15,
     airCells: 0,
+    /** 用户修复叠加层（`user-fix.json`）：75 格通道（紫珀 42 + 白色陶土 33），无删除 */
+    userFixSetCells: 75,
+    userFixRemoveCells: 0,
     targetCounts: Object.freeze({
       end_stone: 52512,
-      purpur_block: 6601,
+      purpur_block: 6643,
       end_stone_bricks: 5741,
       purpur_pillar: 1792,
+      white_terracotta: 33,
       purple_stained_glass_pane: 1282,
       purpur_step_updown: 1142,
       purpur_slab: 409,
@@ -211,6 +238,9 @@ export const END_CITY_METRICS = Object.freeze({
 /**
  * 输入指纹：原件 sha256 + 参数 sha256。
  *
+ * 用户修复叠加层（`user-fix.json`）**内容**也进参数指纹（与中世纪船同口径）——
+ * 漏了的话只换叠加层文件不会变指纹 ⇒ 门禁全绿而产物是旧造型（无通道）。
+ *
  * ⚠️ 已知盲区：只改烘焙算法而不动参数时指纹不变 ⇒ 靠产物契约测试兜住。
  */
 export function endCityInputFingerprint() {
@@ -219,6 +249,7 @@ export function endCityInputFingerprint() {
     throw new Error(`[末地城] 烘焙输入缺失：${path.relative(ROOT, src)}（入库原件缺失 = 仓库损坏）`);
   }
   const sourceSha256 = createHash('sha256').update(fs.readFileSync(src)).digest('hex');
+  const overlay = readEndCityUserFix();
   const paramsSha256 = createHash('sha256')
     .update(JSON.stringify({
       END_CITY_SOURCE_FILE,
@@ -237,6 +268,7 @@ export function endCityInputFingerprint() {
       END_CITY_METRICS,
       FACING_TO_ORIENT,
       CORNER_GUARD_LADDER_FACING_TO_META,
+      userFix: overlay,
     }))
     .digest('hex');
   return {

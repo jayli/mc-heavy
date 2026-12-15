@@ -201,6 +201,23 @@ test('末地城: 光栅化 + 石墩托底（含浮空船不补柱）', async () 
   }
   assertTrue(sandCount > 0, '平台与自然地表之间必须由 sand 石墩补齐');
 
+  // 用户通道叠加层（2026-12-16）：在真实光栅化路径里逐格落到本地坐标
+  const pny = (ny) => a.floorY + ny - END_CITY_FLOOR_ROW;
+  const towerEndWx = a.wx + 36, towerEndWz = a.wz + 3;
+  const tcx = Math.floor(towerEndWx / 16), tcz = Math.floor(towerEndWz / 16);
+  const tcol = new ChunkColumn(tcx, tcz);
+  rasterizeStructure('endCity', a.wx, a.floorY - (END_CITY_FLOOR_ROW - 1), a.wz,
+    makeColumnSetter(tcol, reg), tcol, reg, SEED, false);
+  assertEqual(tcol.blocks[blockIndex(towerEndWx - tcx * 16, pny(56), towerEndWz - tcz * 16)],
+    reg.idOf('purpur_block'), '通道塔楼端（本地 36,56,3）必须是紫珀块');
+  const shipEndWx = a.wx + 53, shipEndWz = a.wz + 4;
+  const scx2 = Math.floor(shipEndWx / 16), scz2 = Math.floor(shipEndWz / 16);
+  const scol2 = new ChunkColumn(scx2, scz2);
+  rasterizeStructure('endCity', a.wx, a.floorY - (END_CITY_FLOOR_ROW - 1), a.wz,
+    makeColumnSetter(scol2, reg), scol2, reg, SEED, false);
+  assertEqual(scol2.blocks[blockIndex(shipEndWx - scx2 * 16, pny(62), shipEndWz - scz2 * 16)],
+    reg.idOf('white_terracotta'), '通道船端（本地 53,62,4）必须是白色陶土');
+
   // 浮空船列（minNy > FLOOR_ROW）：在空列上补墩必须一格不写
   let shipCol = null;
   for (const [ck, lo] of geo.colMinNy) {

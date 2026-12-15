@@ -14,12 +14,13 @@ import {
   END_CITY_FLOOR_ROW, END_CITY_HEIGHT,
 } from '../gen/structures/end-city-data.js';
 
-const CELLS = 69955;
+const CELLS = 70030;
 const COLUMNS = 8610;
 const MAIN_COLUMNS = 8037;
-const PALETTE_SIZE = 14;
+const PALETTE_SIZE = 15;
 const TARGET_COUNTS = {
-  end_stone: 52512, purpur_block: 6601, end_stone_bricks: 5741, purpur_pillar: 1792,
+  end_stone: 52512, purpur_block: 6643, end_stone_bricks: 5741, purpur_pillar: 1792,
+  white_terracotta: 33,
   purple_stained_glass_pane: 1282, purpur_step_updown: 1142, purpur_slab: 409,
   native_ladder: 215, end_rod: 151, chorus_plant: 48, chorus_flower: 24,
   magenta_wool: 16, magenta_stained_glass: 12, purpur_step: 10,
@@ -38,7 +39,7 @@ test('末地城产物: STRUCTURE_FILES 已注册且变体名一致', () => {
   assertEqual(END_CITY_HALF_Z, 43);
 });
 
-test('末地城产物: 69955 格 / 8610 列 / palette 14 种 / 逐目标格数逐项相符', async () => {
+test('末地城产物: 70030 格 / 8610 列 / palette 15 种 / 逐目标格数逐项相符', async () => {
   const data = await loadStructure('endCity');
   assertEqual(data.floorRow, END_CITY_FLOOR_ROW, 'floorRow 三处一致');
   assertEqual(data.blocks.length, CELLS, '格数（龙头 1 格已丢弃）');
@@ -115,6 +116,42 @@ test('末地城产物: ☠️ 梯子 215 格全部 facing=west → meta 0', asyn
     if (b.type === 'native_ladder') hist[b.direction] = (hist[b.direction] || 0) + 1;
   }
   assertDeepEqual(hist, LADDER_META_COUNTS);
+});
+
+test('末地城产物: 用户通道叠加层（塔楼顶层 ↔ 浮空船，75 格）已并入原始数据', async () => {
+  const data = await loadStructure('endCity');
+  const byKey = new Map(data.blocks.map((b) => [`${b.x},${b.y},${b.z}`, b]));
+  // 来源：用户进度包 seed 6409090（2026-12-16）在末城基础上建的通道：
+  // 紫珀平台 11×3（y=56, lx 36..46）+ 白色陶土台阶至 y=62, lx 53 接船甲板。
+  let n = 0, purpur = 0, terracotta = 0;
+  for (let y = 56; y <= 62; y++) {
+    for (let z = 2; z <= 4; z++) {
+      for (let x = 36; x <= 53; x++) {
+        const b = byKey.get(`${x},${y},${z}`);
+        if (!b) continue;
+        if (b.type === 'purpur_block') purpur++;
+        else if (b.type === 'white_terracotta') terracotta++;
+        else continue;
+        n++;
+      }
+    }
+  }
+  assertEqual(n, 75, '通道格数（42 紫珀 + 33 白色陶土）');
+  assertEqual(purpur, 42, '通道紫珀格数');
+  assertEqual(terracotta, 33, '通道白色陶土格数');
+  // 两端衔接：塔楼端 (35,56,3) 紫珀、船端 (54,62,3) 末地石
+  assertEqual(byKey.get('35,56,3')?.type, 'purpur_block', '塔楼端衔接格');
+  assertEqual(byKey.get('36,56,3')?.type, 'purpur_block', '通道塔楼端第一格');
+  assertEqual(byKey.get('53,62,3')?.type, 'white_terracotta', '通道船端最后一格');
+  assertEqual(byKey.get('54,62,3')?.type, 'end_stone_bricks', '船端甲板衔接格');
+  // 三格宽桥面逐列连续（不得有空洞）
+  for (let z = 2; z <= 4; z++) {
+    for (let x = 36; x <= 53; x++) {
+      let has = false;
+      for (let y = 56; y <= 62; y++) if (byKey.has(`${x},${y},${z}`)) { has = true; break; }
+      assertTrue(has, `通道列 (${x},${z}) 必须有方块`);
+    }
+  }
 });
 
 test('末地城产物: palette 全部已注册 + 新方块已进 registry', async () => {

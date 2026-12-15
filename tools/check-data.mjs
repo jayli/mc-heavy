@@ -5816,6 +5816,27 @@ async function checkEndCity() {
   // ① 输入与产物存在性
   const src = path.join(fp.END_CITY_SOURCE_DIR, fp.END_CITY_SOURCE_FILE);
   if (!fs.existsSync(src)) { fail(`烘焙输入缺失：${path.relative(ROOT, src)}`); return; }
+  // 用户修复叠加层也是烘焙输入（与 .schem 同地位）—— 缺了它烘出的就是无通道的末城
+  if (!fs.existsSync(fp.END_CITY_USER_FIX_PATH)) {
+    fail(`用户修复叠加层缺失 ${path.relative(ROOT, fp.END_CITY_USER_FIX_PATH)}（入库，缺失 = 烘出无通道的末城）`);
+    return;
+  }
+  {
+    const ov = fp.readEndCityUserFix();
+    const MM = fp.END_CITY_METRICS.endCity;
+    if (ov.set.length !== MM.userFixSetCells) {
+      fail(`叠加层 set ${ov.set.length} 条 ≠ END_CITY_METRICS.userFixSetCells ${MM.userFixSetCells}`);
+    }
+    if (ov.remove.length !== MM.userFixRemoveCells) {
+      fail(`叠加层 remove ${ov.remove.length} 条 ≠ END_CITY_METRICS.userFixRemoveCells ${MM.userFixRemoveCells}`);
+    }
+    // 叠加层不得含 air（删格走 remove）—— 含 air 会让「写入一格空气」静默变成 no-op
+    const airOps = ov.set.filter((op) => op[3] === 'air');
+    if (airOps.length) fail(`叠加层 set 里含 ${airOps.length} 条 air（删格必须走 remove，否则静默失效）`);
+    // 叠加层目标方块必须全部已注册（否则 makeColumnSetter 静默跳过 → 通道出现洞）
+    const unreg = [...new Set(ov.set.map((op) => op[3]))].filter((n) => REGISTRY.idOf(n) === undefined);
+    if (unreg.length) fail(`叠加层含未注册方块 ${unreg.join(', ')}（makeColumnSetter 静默跳过 → 通道出现洞）`);
+  }
   if (!fs.existsSync(fp.END_CITY_JSON) || !fs.existsSync(fp.END_CITY_META)) {
     fail('缺 assets/structures/end_city.json 或 .meta.json（跑 npm run endcity）'); return;
   }
@@ -5977,7 +5998,8 @@ async function checkEndCity() {
       + ` / floorRow ${json.floorRow}（三处一致）/ 本地 x∈[${mnx},${mxx}]`
       + ` / 玻璃板 ${byType.get(fp.END_CITY_PANE_BLOCK)} 格分 ${maskHist.size} 种连接形态`
       + ` / 台阶 ${byType.get(fp.END_CITY_STAIR_TARGETS.bottom)} 正置 + ${byType.get(fp.END_CITY_STAIR_TARGETS.top)} 倒置`
-      + ` / 梯子 ${byType.get('native_ladder')} 格（全 meta 0）/ 10 新方块已注册 / 8 张贴图指纹与冻结均值一致`);
+      + ` / 梯子 ${byType.get('native_ladder')} 格（全 meta 0）/ 用户通道叠加层 ${byType.get('white_terracotta') || 0} 格白陶土+${M.userFixSetCells} 格已施加`
+      + ` / 10 新方块已注册 / 8 张贴图指纹与冻结均值一致`);
   }
 }
 

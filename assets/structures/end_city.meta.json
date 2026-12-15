@@ -6,9 +6,9 @@
     105,
     109
   ],
-  "contentCells": 69955,
+  "contentCells": 70030,
   "columns": 8610,
-  "paletteSize": 14,
+  "paletteSize": 15,
   "droppedCells": 1,
   "floorRow": 14,
   "height": 91,
@@ -21,7 +21,7 @@
   "targetCounts": {
     "end_stone": 52512,
     "purpur_pillar": 1792,
-    "purpur_block": 6601,
+    "purpur_block": 6643,
     "end_stone_bricks": 5741,
     "native_ladder": 215,
     "chorus_plant": 48,
@@ -31,6 +31,7 @@
     "purple_stained_glass_pane": 1282,
     "purpur_step_updown": 1142,
     "purpur_slab": 409,
+    "white_terracotta": 33,
     "magenta_stained_glass": 12,
     "magenta_wool": 16
   },
@@ -83,10 +84,16 @@
     "67": 2,
     "68": 10
   },
+  "userFix": {
+    "set": 75,
+    "added": 75,
+    "removed": 0,
+    "source": "assets/end-city/src/user-fix.json"
+  },
   "fingerprints": {
-    "input": "0892ed6ead84:20b154462d74",
+    "input": "0892ed6ead84:464d05f67f3a",
     "sourceSha256": "0892ed6ead84393b3722afbcbcdd13540ecbc461a84761296781fb338a0467ec",
-    "paramsSha256": "20b154462d742f0b1790d817a9cbe82013c295e3fc53f6df87af7867cd72fd33",
+    "paramsSha256": "464d05f67f3ad936f1baf5f9b46dfb217f2a151fb5cabb2c4cc903c9f296a235",
     "origin": "用户提供：末地城.schem（Sponge Schematic v3 / MC 1.20.1）"
   }
 }

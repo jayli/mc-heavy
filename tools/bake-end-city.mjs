@@ -25,7 +25,7 @@ import {
   END_CITY_FLOOR_ROW, END_CITY_HEIGHT, END_CITY_BLOCK_MAP,
   END_CITY_STAIR_TARGETS, END_CITY_SLAB_TARGET, END_CITY_SLAB_DOUBLE_TARGET,
   END_CITY_PANE_BLOCK, END_CITY_DROP, END_CITY_METRICS,
-  paneMaskOf, stairMetaOf, ladderMetaOf, endCityInputFingerprint,
+  paneMaskOf, stairMetaOf, ladderMetaOf, endCityInputFingerprint, readEndCityUserFix,
 } from './end-city-fingerprint.mjs';
 
 const CENSUS = process.argv.includes('--census');
@@ -134,10 +134,56 @@ function build() {
   if (!cells.length) throw new Error('[末地城] 解析后内容为 0 格');
 
   // y 归一化：最低内容层 = 1（与既有结构 JSON 同口径）
-  for (const c of cells) c.y = c.y - minY + 1;
+  let normalized = cells.map((c) => ({ ...c, y: c.y - minY + 1 }));
   const height = maxY - minY + 1;
   // 实际 bbox 与冻结指标对账（写产物前就抓错位）
   const M = END_CITY_METRICS.endCity;
+
+  // ---- 用户修复叠加层（`user-fix.json`，2026-12-16 通道）：施加在 schem 单元格归一化之后 ----
+  //
+  // 2026-12-16 用户进度包（seed 6409090）在末城基础上建了塔楼顶层 ↔ 浮空船之间的通道，
+  // 要求「把这个通道也放到地形原始数据里」。同中世纪船 `user-fix-o0.json` 先例：
+  // 叠加层是烘焙输入的一部分，进指纹（见 endCityInputFingerprint）。
+  const overlay = readEndCityUserFix();
+  const cellIndex = new Map();
+  normalized.forEach((c, i) => cellIndex.set(`${c.x},${c.y},${c.z}`, i));
+  let overlaySet = 0, overlayAdded = 0;
+  for (const [x, y, z, block, meta] of overlay.set) {
+    const key = `${x},${y},${z}`;
+    const hit = cellIndex.get(key);
+    if (hit === undefined) {
+      normalized.push({ x, y, z, block, meta });
+      cellIndex.set(key, normalized.length - 1);
+      overlayAdded++;
+    } else {
+      normalized[hit].block = block;
+      normalized[hit].meta = meta;
+    }
+    overlaySet++;
+  }
+  let overlayRemoved = 0;
+  for (const [x, y, z] of overlay.remove) {
+    const key = `${x},${y},${z}`;
+    const hit = cellIndex.get(key);
+    // ⚠️ 删除目标必须存在（同船口径）：找不到 = 坐标空间算错或叠加层与素材不同步。
+    if (hit === undefined) {
+      throw new Error(`[末地城] 用户修复叠加层要删除 (${x},${y},${z})，但 schem 里没有这一格 —— 坐标空间不同步`);
+    }
+    cellIndex.delete(key);
+    normalized[hit] = null;
+    overlayRemoved++;
+  }
+  normalized = normalized.filter(Boolean);
+  // 恢复确定性顺序（与 schem 遍历序一致：y → z → x，叠加层新增格不会漂到末尾）
+  normalized.sort((a, b) => a.y - b.y || a.z - b.z || a.x - b.x);
+  cells.length = 0;
+  cells.push(...normalized);
+  if (overlaySet !== M.userFixSetCells) {
+    throw new Error(`[末地城] 叠加层 set ${overlaySet} 条 ≠ END_CITY_METRICS.userFixSetCells ${M.userFixSetCells}`);
+  }
+  if (overlayRemoved !== M.userFixRemoveCells) {
+    throw new Error(`[末地城] 叠加层 remove ${overlayRemoved} 条 ≠ END_CITY_METRICS.userFixRemoveCells ${M.userFixRemoveCells}`);
+  }
   const gotW = maxX - minX + 1, gotD = maxZ - minZ + 1;
   const problems = [];
   if (gotW !== M.width || gotD !== M.depth || height !== M.height) {
@@ -210,6 +256,7 @@ function build() {
   console.log('  玻璃板掩码:', JSON.stringify(gotMasks));
   console.log('  正置台阶:', JSON.stringify(gotStair), ' 倒置台阶:', JSON.stringify(gotStairUp),
     ' 梯子:', JSON.stringify(gotLadder));
+  console.log(`  用户修复叠加层：写入 ${overlaySet} 格（其中新增 ${overlayAdded}）/ 删除 ${overlayRemoved} 格`);
   if (problems.length) {
     throw new Error(`[末地城] 产物与冻结指标不一致：\n - ${problems.join('\n - ')}`);
   }
@@ -247,6 +294,10 @@ function build() {
     stairUpdownOrientCounts: gotStairUp,
     ladderMetaCounts: gotLadder,
     colMinNyHist: gotColMinHist,
+    userFix: {
+      set: overlaySet, added: overlayAdded, removed: overlayRemoved,
+      source: 'assets/end-city/src/user-fix.json',
+    },
     fingerprints: fp,
   };
   fs.mkdirSync(path.dirname(END_CITY_JSON), { recursive: true });
