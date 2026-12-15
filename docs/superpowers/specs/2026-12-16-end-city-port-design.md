@@ -117,6 +117,24 @@
 - 用户进度包里另有 3 格玻璃板拆除（`(-37,42,5/6)`、`(-40,42,8)`）与 10 格沙地挖空（裙边/自然地形），
   不属于通道，未并入结构数据。
 
+### 5.3 云让路按实体格逐层（用户 2026-12-16 修复缺口）
+
+用户报告：seed 3970626，坐标 `(154, 2, −1116)` 面朝北抬头看到末城上方天空一块矩形大缺口
+（「巨型云被末地切割出一个巨大的缺口」）。
+
+- **根因**：阶段 2.5 的 `skipAt` 用整个 134×87 占地矩形 `inEndCityFootprint` 同时删
+y=55 单云层与 y=35 云簇。云层只 1 格厚，而末城在该两层上的实体只有塔身/船体少数列
+（实测 seed 3970626：y=55 层占地内噪声云 3198 格，仅 **51** 格真与实体重合；
+y=35 层 3198 中仅 120 格），整块矩形剔除就把天空挖出 134×87 的矩形洞。
+- **修法**：`end-city-terrain.js` 新增 `endCityLayerCols(data, ny)`（按层列集合缓存）
+与 `endCityBlocksAt(wx, wz, wy, anchors, data)`（**云让路唯一判据**：
+`ny = wy − floorY + FLOOR_ROW`，只剔同层有末地城实体的格）。
+`sky-structures.js` 的 `skipAt(wx, wz, wy)` 加第三参 `wy`（`writeSingleCloudLayer` 传
+`SINGLE_CLOUD_Y`、`writeCloudClusters` 传 `CLOUD_CLUSTER_Y`，向后兼容旧两参回调）。
+`apply.js` 阶段 2.5 改为 `inMesaFootprint ‖ endCityBlocksAt`（`ecData` 缺失时保守退回占地）。
+- 实测修复后 seed 3970626 占地内 y=55 云 **0 → 3147 格**（3198 − 51）。
+- 单测 `test-end-city-gen.js` 新增 1 例：噪声空列保留 / 实体格让路 / 全占地 3147 格 / 云簇传 y。
+
 ## 6. 瞬移与 UI
 
 - `endCityTeleportPoint(seed)`：占地南缘外 `END_CITY_TELEPORT_GAP = 22` 格（= 裙边带 20 + 2）、

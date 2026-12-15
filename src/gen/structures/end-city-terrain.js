@@ -16,7 +16,7 @@ import { getBiome } from '../noise.js';
 import { blobNoise } from './tarn-terrain.js';
 import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constants.js';
 import {
-  END_CITY_FLOOR_ROW, END_CITY_LOCAL_MIN_X, END_CITY_LOCAL_MAX_X,
+  END_CITY_FLOOR_ROW, END_CITY_HEIGHT, END_CITY_LOCAL_MIN_X, END_CITY_LOCAL_MAX_X,
   END_CITY_LOCAL_MIN_Z, END_CITY_LOCAL_MAX_Z, END_CITY_VEG_BAND,
   END_CITY_SKIRT_BAND,
 } from './end-city-data.js';
@@ -301,7 +301,10 @@ export function inEndCityTerraform(wx, wz, anchors) {
 }
 
 /**
- * 点是否落在占地矩形内（唯一权威：云让路 / 测试边界用）。
+ * 点是否落在占地矩形内（唯一权威：测试边界等）。
+ * ☠️ **不得用于云让路**：云是 1 格厚的层（y=35 / 55），按整个 134×87 矩形剔除
+ * 会把大片天空的云挖出矩形缺口（用户 2026-12-16 报告 seed 3970626）。
+ * 云让路用 `endCityBlocksAt`（只剔实体所在格）。
  */
 export function inEndCityFootprint(wx, wz, anchors) {
   if (!anchors) return false;
@@ -310,6 +313,58 @@ export function inEndCityFootprint(wx, wz, anchors) {
     const dx = wx - a.wx, dz = wz - a.wz;
     if (dx >= END_CITY_LOCAL_MIN_X && dx <= END_CITY_LOCAL_MAX_X
         && dz >= END_CITY_LOCAL_MIN_Z && dz <= END_CITY_LOCAL_MAX_Z) return true;
+  }
+  return false;
+}
+
+// ---- 云让路（按实体格逐层判断，2026-12-16 修缺口）----
+//
+// 云层只有 y=35（云簇）与 y=55（单云）两层、各 1 格厚。旧口径用整个占地矩形
+// （`inEndCityFootprint`）剔除，把 134×87 的云全挖掉——实测 seed 3970626：
+// y=55 层占地内噪声云 3198 格，其中只有 51 格真与末地城实体重合（y=35 层 120 格）。
+// ⇒ 只跳过「该云层高度上该格有末地城实体方块」的列，其余云自然保留。
+
+/** 按 (data, ny) 缓存的层列集合（`"x,z"` 局部坐标） */
+const EC_LAYER_COLS_CACHE = new WeakMap();
+
+/**
+ * 某归一化 y 层（产物坐标）有实心方块的列集合。缓存一次，供云让路逐格查询。
+ * @param {{blocks:Array<{x:number,y:number,z:number}>}} data
+ * @param {number} ny 归一化 y（1..END_CITY_HEIGHT）
+ * @returns {Set<string>} `"x,z"`
+ */
+export function endCityLayerCols(data, ny) {
+  let byNy = EC_LAYER_COLS_CACHE.get(data);
+  if (!byNy) { byNy = new Map(); EC_LAYER_COLS_CACHE.set(data, byNy); }
+  let set = byNy.get(ny);
+  if (set) return set;
+  set = new Set();
+  if (data && data.blocks) {
+    for (const b of data.blocks) {
+      if (b.y === ny) set.add(`${b.x},${b.z}`);
+    }
+  }
+  byNy.set(ny, set);
+  return set;
+}
+
+/**
+ * 世界坐标格 (wx, wz, wy) 是否被末地城实体方块占据（**云让路唯一判据**）。
+ *
+ * 只认「同层实体」：`ny = wy − anchor.floorY + END_CITY_FLOOR_ROW`，
+ * 该 (x,z) 在 ny 层有方块才返回 true。广场上空（y=35/55 无实体）的云保留。
+ * `data` 缺失时保守退回整块占地（由调用方处理）。
+ */
+export function endCityBlocksAt(wx, wz, wy, anchors, data) {
+  if (!anchors || !data || !data.blocks) return false;
+  for (const a of anchors) {
+    if (!a) continue;
+    const dx = wx - a.wx, dz = wz - a.wz;
+    if (dx < END_CITY_LOCAL_MIN_X || dx > END_CITY_LOCAL_MAX_X
+        || dz < END_CITY_LOCAL_MIN_Z || dz > END_CITY_LOCAL_MAX_Z) continue;
+    const ny = wy - a.floorY + END_CITY_FLOOR_ROW;
+    if (ny < 1 || ny > END_CITY_HEIGHT) continue;
+    if (endCityLayerCols(data, ny).has(`${dx},${dz}`)) return true;
   }
   return false;
 }

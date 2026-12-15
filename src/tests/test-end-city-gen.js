@@ -16,12 +16,15 @@ import {
 import {
   endCityGeometry, endCityPlatformCols, endCitySkirtField, clearEndCitySkirtCache,
   fillEndCityPiers, fillEndCitySkirt, inEndCityFootprint, inEndCityTerraform,
-  inEndCityVegZone,
+  inEndCityVegZone, endCityBlocksAt, endCityLayerCols,
 } from '../gen/structures/end-city-terrain.js';
+import {
+  writeSingleCloudLayer, writeCloudClusters, SINGLE_CLOUD_Y, CLOUD_CLUSTER_Y,
+} from '../gen/structures/sky-structures.js';
 import { computeHedgeMazeAnchor } from '../gen/structures/hedge-maze.js';
 import { computeDesertMesaAnchor, MESA_REACH } from '../gen/structures/desert-mesa.js';
 import { getCityBoundsForSeed } from '../gen/structures/city-layout.js';
-import { getBiome } from '../gen/noise.js';
+import { getBiome, noise } from '../gen/noise.js';
 import { generateHeight } from '../gen/terrain.js';
 import { nativeHeightOf } from '../gen/native-biome.js';
 import { SEA_Y, blockIndex, WORLD_MAX_Y } from '../voxel/constants.js';
@@ -391,4 +394,82 @@ test('末地城台阶: 瞬移落点在裙边带之外（不被台阶埋住）', 
   assertTrue(!f.isRaised(p.x - a.wx, p.z - a.wz), '☠️ 瞬移落点不得落在被台阶抬升的格上');
   assertTrue(!inEndCityTerraform(p.x, p.z, [a]), '瞬移落点在地形整形区之外');
   assertEqual(p.y, nativeHeightOf(p.x, p.z, SEED) + 1);
+});
+
+// ==================== 云让路（按实体格逐层，2026-12-16 修缺口）====================
+
+test('末地城云让路: ☠️ 只剔实体所在格，不再把整块占地云挖出矩形缺口（seed 3970626）', async () => {
+  const seed = 3970626; // 用户报告：坐标 (154, 2, −1116) 面朝北看到末城上方天空大缺口
+  clearEndCityCache();
+  const a = computeEndCityAnchor(seed);
+  assertTrue(!!a, 'seed 3970626 必须有末地城');
+  const data = await loadStructure('endCity');
+  const reg = makeRegistry();
+
+  // 层列缓存同一引用（派生数据不重复建）
+  const lc1 = endCityLayerCols(data, 59);
+  const lc2 = endCityLayerCols(data, 59);
+  assertTrue(lc1 === lc2, '层列集合按 (data, ny) 缓存');
+  assertTrue(lc1.size > 0, 'y=55（ny=59）层必须有末地城实体列');
+
+  // 找两格：y=55 有噪声云但无实体（应保留）/ y=55 有噪声云且有实体（应让路）
+  let emptyCloud = null, solidCloud = null;
+  for (let lz = END_CITY_LOCAL_MIN_Z; lz <= END_CITY_LOCAL_MAX_Z && (!emptyCloud || !solidCloud); lz++) {
+    for (let lx = END_CITY_LOCAL_MIN_X; lx <= END_CITY_LOCAL_MAX_X; lx++) {
+      const wx = a.wx + lx, wz = a.wz + lz;
+      if (!(noise(wx, wz, seed, 0.03) > 1.2)) continue;
+      const solid = endCityBlocksAt(wx, wz, 55, [a], data);
+      if (solid && !solidCloud) solidCloud = { wx, wz };
+      if (!solid && !emptyCloud) emptyCloud = { wx, wz };
+      if (emptyCloud && solidCloud) break;
+    }
+  }
+  assertTrue(!!emptyCloud && !!solidCloud, '必须同时存在噪声云空列与实体列（否则无判别力）');
+  assertTrue(endCityBlocksAt(solidCloud.wx, solidCloud.wz, 55, [a], data), 'y=55 实体格返回 true');
+  assertTrue(!endCityBlocksAt(emptyCloud.wx, emptyCloud.wz, 55, [a], data), 'y=55 无实体格返回 false');
+
+  // 空地噪声列：新口径写 cloud（修复前整矩形口径会挖掉）
+  const cx = Math.floor(emptyCloud.wx / 16), cz = Math.floor(emptyCloud.wz / 16);
+  const lx = emptyCloud.wx - cx * 16, lz = emptyCloud.wz - cz * 16;
+  const colNew = new ChunkColumn(cx, cz);
+  writeSingleCloudLayer(colNew, seed, reg, (x, z, y) => endCityBlocksAt(x, z, y, [a], data));
+  assertEqual(colNew.blocks[blockIndex(lx, SINGLE_CLOUD_Y, lz)], reg.idOf('cloud'),
+    '空地噪声云必须保留（按实体格让路）');
+  const colOld = new ChunkColumn(cx, cz);
+  writeSingleCloudLayer(colOld, seed, reg, (x, z) => inEndCityFootprint(x, z, [a]));
+  assertEqual(colOld.blocks[blockIndex(lx, SINGLE_CLOUD_Y, lz)], 0,
+    '旧整矩形口径会挖掉这格（对照）');
+
+  // 实体列：新口径不写云（不得覆盖末地城方块）
+  const scx = Math.floor(solidCloud.wx / 16), scz = Math.floor(solidCloud.wz / 16);
+  const scol = new ChunkColumn(scx, scz);
+  writeSingleCloudLayer(scol, seed, reg, (x, z, y) => endCityBlocksAt(x, z, y, [a], data));
+  assertEqual(scol.blocks[blockIndex(solidCloud.wx - scx * 16, SINGLE_CLOUD_Y, solidCloud.wz - scz * 16)], 0,
+    '☠️ 与末地城实体重合的云格必须跳过（否则云覆盖建筑）');
+
+  // 全占地统计：y=55 噪声云 3198 − 实体 51 = 3147 格保留（修复前 0）
+  let clouds = 0;
+  const cx0 = Math.floor((a.wx + END_CITY_LOCAL_MIN_X) / 16), cx1 = Math.floor((a.wx + END_CITY_LOCAL_MAX_X) / 16);
+  const cz0 = Math.floor((a.wz + END_CITY_LOCAL_MIN_Z) / 16), cz1 = Math.floor((a.wz + END_CITY_LOCAL_MAX_Z) / 16);
+  for (let ccx = cx0; ccx <= cx1; ccx++) {
+    for (let ccz = cz0; ccz <= cz1; ccz++) {
+      const col = new ChunkColumn(ccx, ccz);
+      writeSingleCloudLayer(col, seed, reg, (x, z, y) => endCityBlocksAt(x, z, y, [a], data));
+      for (let k = 0; k < 256; k++) {
+        const qlx = k % 16, qlz = (k - qlx) / 16;
+        const wx = ccx * 16 + qlx, wz = ccz * 16 + qlz;
+        if (wx < a.wx + END_CITY_LOCAL_MIN_X || wx > a.wx + END_CITY_LOCAL_MAX_X) continue;
+        if (wz < a.wz + END_CITY_LOCAL_MIN_Z || wz > a.wz + END_CITY_LOCAL_MAX_Z) continue;
+        if (col.blocks[blockIndex(qlx, SINGLE_CLOUD_Y, qlz)]) clouds++;
+      }
+    }
+  }
+  assertEqual(clouds, 3147, '修复后占地内 y=55 云 3147 格（3198 噪声云 − 51 实体格；修复前 0）');
+
+  // 云簇（y=35）也必须把高度传给 skipAt
+  const seenY = new Set();
+  const sky = [{ skyIslands: new Int32Array(0), cloudClusters: Int32Array.from([0, 0, emptyCloud.wx, emptyCloud.wz, 30]) }];
+  const ccol = new ChunkColumn(cx, cz);
+  writeCloudClusters(ccol, sky, seed, reg, (x, z, y) => { seenY.add(y); return false; });
+  assertTrue(seenY.has(CLOUD_CLUSTER_Y), 'writeCloudClusters 必须把云层高度（y=35）传给 skipAt');
 });

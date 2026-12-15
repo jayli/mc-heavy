@@ -105,8 +105,10 @@ export function computeSkyCandidates(regionX, regionZ, seed) {
  * Y=55 噪声单云层（mc-lite TerrainGen.shouldGenerateCloud：noise(x,z,0.03) > 1.2）。
  * 无条件写目标格，岛后写覆盖。
  *
- * @param {(wx:number, wz:number)=>boolean} [skipAt] 可选门控：返回 true 的列**不写云**
+ * @param {(wx:number, wz:number, wy:number)=>boolean} [skipAt] 可选门控：返回 true 的格**不写云**
  *   （沙漠恶地高山让路 —— 山优先、云让路；用户 2026-12-06 裁定）。
+ *   第三参 `wy` = 当前云层高度（SINGLE_CLOUD_Y / CLOUD_CLUSTER_Y）—— 末地城等
+ *   「只占一层」的结构需要按高度判定（2026-12-16）。
  *   缺省 `undefined` 时行为逐位不变。
  */
 export function writeSingleCloudLayer(column, seed, registry, skipAt) {
@@ -114,7 +116,7 @@ export function writeSingleCloudLayer(column, seed, registry, skipAt) {
   for (let lx = 0; lx < 16; lx++) {
     for (let lz = 0; lz < 16; lz++) {
       const wx = column.cx * 16 + lx, wz = column.cz * 16 + lz;
-      if (skipAt && skipAt(wx, wz)) continue;
+      if (skipAt && skipAt(wx, wz, SINGLE_CLOUD_Y)) continue;
       if (noise(wx, wz, seed, 0.03) > 1.2) setBlock(wx, SINGLE_CLOUD_Y, wz, 'cloud');
     }
   }
@@ -164,7 +166,7 @@ export function computeClusterCells(startX, startZ, size, seed) {
  * 跨 column 逐格一致（无运行期补刷）。
  *
  * @param {Array<{skyIslands: Int32Array, cloudClusters: Int32Array}>} skyCandidates
- * @param {(wx:number, wz:number)=>boolean} [skipAt] 可选门控（见 `writeSingleCloudLayer`）
+ * @param {(wx:number, wz:number, wy:number)=>boolean} [skipAt] 可选门控（见 `writeSingleCloudLayer`）
  */
 export function writeCloudClusters(column, skyCandidates, seed, registry, skipAt) {
   const setBlock = makeColumnSetter(column, registry);
@@ -177,7 +179,7 @@ export function writeCloudClusters(column, skyCandidates, seed, registry, skipAt
       if (startX + size < minX || startX - size > maxX ||
           startZ + size < minZ || startZ - size > maxZ) continue;
       for (const [x, z] of computeClusterCells(startX, startZ, size, seed)) {
-        if (skipAt && skipAt(x, z)) continue;
+        if (skipAt && skipAt(x, z, CLOUD_CLUSTER_Y)) continue;
         setBlock(x, CLOUD_CLUSTER_Y, z, 'cloud');
       }
     }
@@ -270,8 +272,8 @@ export function writeSkyTrees(column, skyCandidates, seed, registry) {
  * column 空中结构注入（固定层序：云层先、空岛次之、天空树最后）。
  * @param {import('../../voxel/chunk-column.js').ChunkColumn} column
  * @param {Array<{skyIslands: Int32Array, cloudClusters: Int32Array}>} skyCandidates
- * @param {(wx:number, wz:number)=>boolean} [skipAt] 可选门控：返回 true 的列**不写云**
- *   （沙漠恶地高山让路）。⚠️ **只作用于云，不作用于空岛/天空树** ——
+ * @param {(wx:number, wz:number, wy:number)=>boolean} [skipAt] 可选门控：返回 true 的格**不写云**
+ *   （沙漠恶地高山 / 末地城让路）。⚠️ **只作用于云，不作用于空岛/天空树** ——
  *   空岛已在 layout 层压制（`suppressSkyIslands`），这里不再叠第二份判据。
  */
 export function applySkyStructures(column, skyCandidates, seed, registry, skipAt) {

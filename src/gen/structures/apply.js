@@ -78,7 +78,7 @@ import {
 } from './end-city-data.js';
 import {
   noteEndCityData, fillEndCityPiers, fillEndCitySkirt, inEndCityFootprint, inEndCityTerraform,
-  inEndCityVegZone,
+  inEndCityVegZone, endCityBlocksAt,
 } from './end-city-terrain.js';
 import {
   computeMesaTopTrees, MESA_TOP_TREE_LOG, MESA_TOP_TREE_LEAF, MESA_TOP_TREE_TYPE,
@@ -1669,9 +1669,15 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   const skyCandidates = layouts.map((l) => l.sky).filter(Boolean);
   if (skyCandidates.length > 0) {
     const mesaAnchors = layouts.map((l) => l.desertMesa);
-    // 末地城（2026-12-16）：高 91 格，云层 y=35/55 会穿过建筑 ⇒ 占地内云让路。
+    // 末地城（2026-12-16）：高 91 格，云层 y=35/55 会穿过建筑 ⇒ 云让路。
+    // ☠️ **必须按实体格逐层判（`endCityBlocksAt`），不能用整个 134×87 占地矩形**：
+    //   云只有 1 格厚，按矩形剔除会把广场上空大片云挖出矩形缺口（seed 3970626 实测：
+    //   y=55 层占地内噪声云 3198 格，仅 51 格真与实体重合）。
+    //   `ecData` 缺失时保守退回整个占地（正常路径 stage 2.99 已加载）。
     const skipAt = (mesaAnchors.some(Boolean) || ecAnchors.some(Boolean))
-      ? (wx, wz) => inMesaFootprint(wx, wz, mesaAnchors) || inEndCityFootprint(wx, wz, ecAnchors)
+      ? (wx, wz, wy) => inMesaFootprint(wx, wz, mesaAnchors)
+        || (ecData ? endCityBlocksAt(wx, wz, wy, ecAnchors, ecData)
+          : inEndCityFootprint(wx, wz, ecAnchors))
       : undefined;
     applySkyStructures(column, skyCandidates, seed, registry, skipAt);
   }
