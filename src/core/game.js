@@ -59,6 +59,7 @@ import { STORM_AUDIO } from '../render/storm-rain-config.js';
 import { WET_STRENGTH_MAX } from '../render/wet-surface-config.js';
 import { ExplosionRenderer } from '../render/explosion-renderer.js';
 import { BlockHitFxRenderer, IGNIS_DEATH_BURST } from '../render/block-hit-fx.js';
+import { BlockCrackOverlay, loadBlockCrackTextures } from '../render/block-crack.js';
 import { FlameSigilRenderer, loadFlameSigilTexture, sigilSpawnPoints } from '../render/flame-sigil.js';
 import { SpikeFxRenderer, spikeSpawnPoints } from '../render/spike-fx.js';
 // v3.26：环境特效（森林落叶 / 草地萤火虫）—— 两个独立 GPU 实例池，各 1 draw call。
@@ -425,6 +426,12 @@ export class Game {
     // 同上容错口径：加载失败不阻断启动 —— 法阵只是观感，缺了仍有碎石反馈。
     this._flameSigilTexture = await loadFlameSigilTexture().catch((e) => {
       console.warn('[game] 焰魔法阵贴图加载失败，本轮不装配法阵层：', e);
+      return null;
+    });
+    // 2026-12-11：徒手三连挥的两档裂痕叠加（原版 destroy_stage 透明裂痕图）。
+    // 同上容错口径：加载失败不阻断启动 —— 裂痕只是观感，三连挥挖掘照常。
+    this._blockCrackTextures = await loadBlockCrackTextures().catch((e) => {
+      console.warn('[game] 方块裂痕贴图加载失败，本轮不装配裂痕叠加：', e);
       return null;
     });
     const atlasMeta = await (await fetch(resourceUrl('assets/atlas.json'))).json();
@@ -1339,6 +1346,11 @@ export class Game {
       // 方块名来自 registry —— 「块 id → 名字」的唯一权威（红线 1）
       blockNameOf: (id) => this.registry.nameOf(id),
     });
+    // 2026-12-11：徒手三连挥裂痕叠加（两档，空闲 visible=false → 0 draw call）。
+    // 贴图缺失时跳过装配（置 null）—— 注入的回调一律 `?.` 调用，不阻断玩法。
+    this.blockCrackOverlay = this._blockCrackTextures
+      ? new BlockCrackOverlay({ scene: this.scene, textures: this._blockCrackTextures })
+      : null;
 
     // v3.04：焰魔举盾砸击的地面火焰法阵（原版 Flame_Strike_Entity 的视觉层）。
     // ⚠️ 贴图缺失时**跳过装配**（置 null）—— 下游一律 `?.` 调用，
@@ -1538,6 +1550,11 @@ export class Game {
         blockDigFx: {
           spawnDigBurst: (pos, color, nowMs) => this.blockHitFx.spawnDigBurst(pos, color, nowMs),
           colorResolver: blockColorResolver,
+        },
+        // 2026-12-11：徒手三连挥的裂痕叠加（两档，Game 装配、Player 推进）
+        blockCrackFx: {
+          show: (cell, stage) => this.blockCrackOverlay?.show(cell, stage),
+          clear: () => this.blockCrackOverlay?.clear(),
         },
         // v3.30 KV-9：视图模型与特效池（同上，player/ 不 import render/）
         carbineView: this.carbineView,
@@ -2717,6 +2734,8 @@ export class Game {
     // v3.26：落叶与萤火虫同理（各一个 mesh）—— 反射 pass 的成本主杠杆是 draw call 数。
     if (this.leafFx) hidden.push(...this.leafFx.meshes);
     if (this.fireflyFx) hidden.push(...this.fireflyFx.meshes);
+    // 2026-12-11：挖块裂痕叠加同理（透明叠加在镜像相机下观感未标定，且省 draw call）
+    if (this.blockCrackOverlay?.mesh) hidden.push(this.blockCrackOverlay.mesh);
     // v3.30：KV-9 的五个特效池同理（反射 pass 的成本主杠杆是 draw call 数）。
     // ⚠️ 视图模型也要隐：它挂在 camera 下，不隐的话水里会出现一条巨大的枪。
     if (this.carbineFx) hidden.push(...this.carbineFx.meshes);
@@ -6396,6 +6415,7 @@ export class Game {
     this.fireworkRenderer?.dispose();
     this.fireworks?.dispose();
     this.blockHitFx?.dispose();
+    this.blockCrackOverlay?.dispose();
     // v3.30 KV-9：视图模型与五个特效池
     this.carbineView?.dispose();
     this.carbineFx?.dispose();
@@ -6414,6 +6434,11 @@ export class Game {
     // v3.04：法阵贴图由 **Game 加载并持有**（渲染器只消费，不像 ignis/fireball 那样
     // 自己造纹理后 `_ownsTexture` 释放）⇒ 谁创建谁释放，不释会在换世界时泄漏。
     this._flameSigilTexture?.dispose();
+    // 裂痕贴图同样由 Game 加载并持有（渲染器只消费）⇒ 谁创建谁释放
+    if (this._blockCrackTextures) {
+      this._blockCrackTextures.light?.dispose();
+      this._blockCrackTextures.heavy?.dispose();
+    }
     this.entities?.dispose();
     this.pool.dispose();
     this.renderer.dispose();

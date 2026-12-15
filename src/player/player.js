@@ -18,7 +18,7 @@ import { PLAYER_MAX_HEALTH } from './health.js';
 import { WeaponController } from './weapons/weapon-controller.js';
 import { WEAPON_IDS, WEAPONS } from './weapons/weapon-catalog.js';
 // 手臂三连挥状态机（2026-12-09 用户裁定：删方块须按住连挥三次）。three-free，零 IO。
-import { createArmDig, armDigStart, armDigAdvance, armDigReset } from './weapons/arm-dig.js';
+import { createArmDig, armDigStart, armDigAdvance, armDigReset, armDigCrackStage } from './weapons/arm-dig.js';
 import { NEST_ALIAS_BLOCK } from '../entities/zombie-nests/nest-config.js';
 import { TURRET_ALIAS_BLOCK, defaultTurretRotation } from '../entities/turrets/turret-config.js';
 import { MINECART_ITEM, MINECART_TYPE, MINECART, isTrackBlock } from '../entities/minecarts/minecart-config.js';
@@ -234,6 +234,13 @@ export class Player {
      * @type {{spawnDigBurst: Function, colorResolver: Function|null}|null}
      */
     this.blockDigFx = weaponRuntime?.blockDigFx ?? null;
+    /**
+     * 徒手三连挥裂痕叠加（2026-12-11，Game 注入）。形状 = `{ show(cell, stage), clear() }`。
+     * `stage`: 1 = 轻裂痕（第 1 挥完），2 = 重裂痕（第 2 挥完）；`clear` = 松手 / 切武器 /
+     * 模态 / 第 3 挥完成。缺省 null ⇒ fixture 单独构造时不显示裂痕、不报错。
+     * @type {{show: Function, clear: Function}|null}
+     */
+    this.blockCrackFx = weaponRuntime?.blockCrackFx ?? null;
     /**
      * v3.30 KV-9 卡宾枪的视图模型与特效池（Game 注入；缺省 null ⇒ 只玩法不出视觉）。
      * ⚠️ 与 `viewWeapon` **互斥**：同一时刻只能有一个第一人称武器节点挂在相机上，
@@ -1242,6 +1249,8 @@ export class Player {
    */
   _armDigBegin(mods) {
     this._armTap = null;
+    // 每次按下先清旧裂痕（下一次 `_armDigUpdate(0)` 会按新档位决定显示与否）
+    this.blockCrackFx?.clear();
     // 扫描一次（唯一权威的优先级链），按「命中哪一类」决定本次按下的形态。
     const hit = this._scanInteractTarget();
     // ① 延迟判定（原 ctrl 动作）：矿车 / 烟花方块
@@ -1289,6 +1298,8 @@ export class Player {
       if (this.pickaxeView) this.pickaxeView.swing();
     }
     if (r.completed) {
+      // 第 3 挥挥完 ⇒ 方块删除，裂痕同时清除
+      this.blockCrackFx?.clear();
       // 按满三挥：命中延迟判定的对象 ⇒ 走「按住」那一半（拾取矿车 / 拆除烟花方块）；
       // 否则照旧走 `digBlock()`（它用**当前**的 `this.target` —— 0.6s 内准心可能已移开）。
       const tap = this._armTap;
@@ -1296,7 +1307,32 @@ export class Player {
       if (tap) this._armHoldInteract(tap);
       else this.digBlock(this._armDigMods, { swing: false });
       this._armDigMods = {};
+      return;
     }
+    this._syncArmDigCrack();
+  }
+
+  /**
+   * 把三连挥进度同步到目标方块的裂痕叠加（每帧调，幂等）。
+   *
+   * ☠️ 以下情形一律清裂痕（不显示）：未满 1 挥、没有目标、目标是空气 / 不可破坏方块、
+   * 以及**延迟判定目标**（`_armTap` 非 null —— 挥矿车是拾取不是挖块，不能把裂痕
+   * 打在矿车后面那块石头上）。
+   */
+  _syncArmDigCrack() {
+    if (!this.blockCrackFx) return;
+    const stage = armDigCrackStage(this._armDig);
+    const cell = this.target?.blockPos;
+    if (stage <= 0 || this._armTap || !cell) {
+      this.blockCrackFx.clear();
+      return;
+    }
+    const id = this.world.getBlockId(cell[0], cell[1], cell[2]);
+    if (!id || this.registry.isIndestructible(id)) {
+      this.blockCrackFx.clear();
+      return;
+    }
+    this.blockCrackFx.show(cell, stage);
   }
 
   /**
@@ -1311,6 +1347,8 @@ export class Player {
   _armDigReset() {
     armDigReset(this._armDig);
     this._armDigMods = {};
+    // ☠️ 裂痕叠加是纯视觉状态：清零时一并隐藏（模态 / 切武器 / dispose）
+    this.blockCrackFx?.clear();
     // ☠️ **待定的单击互动也必须清**：否则「按住 → 开面板 → 关面板 → 松手」会把互动
     // 打在早已移开的对象上（与 holding 残留同一根因）。
     this._armTap = null;
@@ -1337,6 +1375,8 @@ export class Player {
     armDigReset(this._armDig);
     this._armDigMods = {};
     this._armTap = null;
+    // 松手即隐藏裂痕（未满三挥的进度清零）
+    this.blockCrackFx?.clear();
     // ☠️ **单击互动在松手这一帧触发**（用户 2026-12-10 裁定：ctrl+单击迁到徒手单击）——
     // 按满三挥的那一帧 `_armDigUpdate` 已把 `_armTap` 清成 null ⇒ 不会既互动又拾取。
     if (tap) this._armTapInteract(tap, mods);

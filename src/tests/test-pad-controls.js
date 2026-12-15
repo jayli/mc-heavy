@@ -300,6 +300,106 @@ test('Player.primaryDown：手臂按住三连挥 ⇒ 真的挖掉（与鼠标左
   player.dispose();
 });
 
+// --- 2026-12-11：徒手三连挥裂痕叠加接线（两档 + 松手/删块清除） ---
+
+/** 记录裂痕叠加最后状态的假渲染器：`last = null` 或 `{cell, stage}` */
+function fakeCrackFx() {
+  return {
+    last: null,
+    shows: 0,
+    clears: 0,
+    show(cell, stage) { this.last = { cell: [...cell], stage }; this.shows++; },
+    clear() { this.last = null; this.clears++; },
+  };
+}
+
+test('Player 裂痕：第 1 挥完出轻裂痕、第 2 挥完出重裂痕、第 3 挥完清除并删块', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  const hit = aimFrom(f, [0, -0.35, 1]);
+  assertNotNull(hit, '前提：射线须命中');
+  const cell = [...hit.blockPos];
+  const crack = fakeCrackFx();
+  player.blockCrackFx = crack;
+  player.primaryDown({});
+  assertEqual(crack.last, null, '刚按下（0 挥完成）无裂痕');
+  // 6 帧 = 0.1s = 第 1 挥挥完
+  for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);
+  assertNotNull(crack.last, '第 1 挥完后必须有裂痕');
+  assertEqual(crack.last.stage, 1, '第 1 挥完 = 轻裂痕');
+  assertEqual(crack.last.cell.join(','), cell.join(','), '裂痕贴在准心命中格');
+  // 再 15 帧 = 0.35s = 第 2 挥挥完
+  for (let i = 0; i < 15; i++) player._armDigUpdate(1 / 60);
+  assertEqual(crack.last?.stage, 2, '第 2 挥完 = 重裂痕');
+  assertTrue(world.getBlockId(cell[0], cell[1], cell[2]) !== 0, '此时方块还在');
+  // 继续到第 3 挥完成（42 帧 = 0.7s > 0.6s）
+  for (let i = 0; i < 21; i++) player._armDigUpdate(1 / 60);
+  assertEqual(world.getBlockId(cell[0], cell[1], cell[2]), 0, '第 3 挥完方块已删');
+  assertEqual(crack.last, null, '删块后裂痕必须清除');
+  player.dispose();
+});
+
+test('Player 裂痕：半途松手立即清除（单击 / 较早松手不留残余）', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  aimFrom(f, [0, -0.35, 1]);
+  const crack = fakeCrackFx();
+  player.blockCrackFx = crack;
+  player.primaryDown({});
+  for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);
+  assertEqual(crack.last?.stage, 1, '前提：已出轻裂痕');
+  player.primaryUp();
+  assertEqual(crack.last, null, '松手必须立即清裂痕');
+  assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '未满三挥不删块');
+  player.dispose();
+});
+
+test('Player 裂痕：模态 / 切武器清零入口（_armDigReset）同样清裂痕', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  aimFrom(f, [0, -0.35, 1]);
+  const crack = fakeCrackFx();
+  player.blockCrackFx = crack;
+  player.primaryDown({});
+  for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);
+  assertNotNull(crack.last, '前提：已出裂痕');
+  player._armDigReset();
+  assertEqual(crack.last, null, '清零入口必须隐藏裂痕');
+  player.dispose();
+});
+
+test('Player 裂痕：不可破坏方块（基岩）不出裂痕', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('bedrock'));
+  aimFrom(f, [0, -0.35, 1]);
+  const crack = fakeCrackFx();
+  player.blockCrackFx = crack;
+  player.primaryDown({});
+  for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);
+  assertEqual(crack.last, null, '基岩不可破坏，不得显示裂痕');
+  player.primaryUp();
+  player.dispose();
+});
+
+test('Player 裂痕：延迟判定目标（矿车）不出裂痕（拾取不是挖块）', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  player.minecarts = fakeMinecarts();
+  aimFrom(f, [0, -0.35, 1]);
+  const crack = fakeCrackFx();
+  player.blockCrackFx = crack;
+  player.primaryDown({});
+  for (let i = 0; i < 21; i++) player._armDigUpdate(1 / 60);
+  assertEqual(crack.last, null, '挥矿车期间不得把裂痕打在后面的方块上');
+  player.primaryUp();
+  player.dispose();
+});
+
 test('Player.primaryDown：手臂按住不连删（删完第一格后视线落到第二格，继续按住不得删它）', () => {
   // ☠️ **实测标定**（AGENTS.md「断言前先在真实数据上跑一次」）：`aimFrom(f, [0,-0.35,1])`
   // 的 fwd = (0, -0.3304, 0.9439)，命中 `blockPos = [8, -23, 11]`（dist 2.649）——

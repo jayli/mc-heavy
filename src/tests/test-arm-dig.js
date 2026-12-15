@@ -9,7 +9,7 @@ import { test } from './runner.js';
 import { assertEqual, assertTrue, assertFalse } from './assert.js';
 import {
   ARM_DIG_SWINGS, ARM_DIG_SWING_SECONDS, ARM_DIG_GAP_SECONDS, ARM_DIG_CYCLE_SECONDS,
-  createArmDig, armDigStart, armDigAdvance, armDigReset,
+  createArmDig, armDigStart, armDigAdvance, armDigReset, armDigCrackStage,
 } from '../player/weapons/arm-dig.js';
 import { ARM_SWING_DURATION } from '../render/view-arm-data.js';
 
@@ -142,4 +142,24 @@ test('arm-dig: completed 帧必须 swingStarted=false —— 整轮恰好 3 次�
   assertEqual(starts, 3, '整轮恰好起 3 次挥动');
   assertFalse(completedFrameStarted, 'completed 帧不得再起挥动（否则整轮出现第 4 次）');
   assertEqual(s.swingsStarted, ARM_DIG_SWINGS, '状态里的起挥计数必须封顶在 3');
+});
+
+// ---------- 2026-12-11：裂痕档位（用户裁定只两档） ----------
+
+test('arm-dig: 裂痕档位按「已挥完次数」派生 —— 0 / 1 轻 / 2 重，起挥未挥完不出裂痕', () => {
+  const s = createArmDig();
+  assertEqual(armDigCrackStage(s), 0, '初始无裂痕');
+  armDigStart(s);
+  assertEqual(armDigCrackStage(s), 0, 'start 后（第 1 挥刚起、尚未挥完）无裂痕');
+  // 第 1 挥挥完（0.1s，60fps 下 6 帧）→ 轻裂痕
+  for (let i = 0; i < 6; i++) armDigAdvance(s, DT);
+  assertEqual(s.swingsDone, 1, '前提：第 1 挥已挥完');
+  assertEqual(armDigCrackStage(s), 1, '第 1 挥完 → 轻裂痕');
+  // 第 2 挥挥完（t=0.35s，再 15 帧）→ 重裂痕
+  for (let i = 0; i < 15; i++) armDigAdvance(s, DT);
+  assertEqual(s.swingsDone, 2, '前提：第 2 挥已挥完');
+  assertEqual(armDigCrackStage(s), 2, '第 2 挥完 → 重裂痕');
+  // 第 3 挥期间仍是重裂痕（2 是显示的最大档），completed 后由调用方清裂痕
+  for (let i = 0; i < 10; i++) armDigAdvance(s, DT);
+  assertEqual(armDigCrackStage(s), 2, '第 3 挥期间保持重裂痕');
 });

@@ -106,3 +106,16 @@ export function armDigReset(s) {
   s.swingsDone = 0;
   s.elapsed = 0;
 }
+
+/**
+ * 裂痕档位（用户 2026-12-11 裁定：只两档，打一下轻、打两下重）。
+ * 由**已挥完次数**派生（不是起挥数）：第 1 挥没挥完不该出现裂痕。
+ * 第 3 挥挥完那帧 `completed` 走删除路径并清裂痕，故 2 是显示的最大档。
+ * @param {{swingsDone: number}} s
+ * @returns {0|1|2} 0 = 无裂痕，1 = 轻（destroy_stage_4），2 = 重（destroy_stage_8）
+ */
+export function armDigCrackStage(s) {
+  if (s.swingsDone >= 2) return 2;
+  if (s.swingsDone >= 1) return 1;
+  return 0;
+}
