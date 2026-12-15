@@ -646,6 +646,19 @@ test-tiers 只追加归档行。**禁整文件重写、禁 `git add -A`、禁 st
 `7 次 writeBuffer / 7056 B`（容量 84 时的口径，≈ 84 B/只）⇒ 容量 168 即 **≈14112 B / 帧**，
 仍小于雨池 `RAIN.PARTICLE_COUNT` **267** 的同口径量级 —— **这是估算，未实测**）。
 
+### 7.0d 落叶跟随语义修正（2026-12-15）
+
+原实现：玩家水平移动 > 8 格（或竖直 > 6 格）触发**整池 220 片分批迁移**，玩家奔跑时所有落叶几乎同时消失并重抽到新位置，读作「整体刷新」。
+
+用户要求：身边的落叶生成后固定在世界上，不再随奔跑刷新；只让边缘叶片补充，直到自然落地淡出才回收。
+
+**新语义（仅落叶，萤火虫不变）**：
+- 落叶生成后 `aOrigin` 世界固定；`_resetLeaf` 只在首次播种、自然落地淡出回收、边缘补叶三处调用，删除 `_startRefresh` / `_processRefresh` / `_moveLeaf`。
+- 边缘补叶（`_edgeStream`）：只回收水平距离 > `radius + edgeMargin`（18 + 2 = 20 格）的叶片，补到移动方向前方扇区（±`edgeSpawnHalfAngle` = ±72°、半径 `[edgeSpawnMinRadius, radius]` = [8, 18] 面积均匀）；每帧 ≤ `edgeRecycleBatchSize`（32）片，地面暂不可用时按 `seedRetryInterval` 退避；单帧位移 > `radius` 视为传送，退回圆内均匀播种。
+- 新增 `LEAF_FX.{edgeMargin, edgeSpawnHalfAngle, edgeSpawnMinRadius, edgeRecycleBatchSize}` 与纯函数 `leafEdgeSeedAt`；移除落叶旧全局跟随常量 `refreshDistance / refreshVertical / refreshInterval / biomeInterval / refreshBatchSize`（萤火虫仍保留自己表内同名字段）。
+
+**验证**：`test-ambient-fx.js` 56/56 绿（新增边缘补叶扇区/半径分布、奔跑 1 秒内范围叶原点逐位不动、出界叶补到前方且 `stayed > recycled`）；`npm run check` exit 0；平直地面 4.3 格/秒稳态模拟近景约 199/220 片、出界 0。未改 TSL / 常量观感（容量、半径、速度、出生带、落地淡出均未动），因此未重跑 Tier 4 像素。
+
 ### 7.1 设计期已完成的实测（本文引用的数字全部出自这里）
 
 | 探针 | 结论 |

@@ -16,7 +16,7 @@ import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import {
   LEAF_FX, FIREFLY_FX, LEAF_AUTUMN_WEIGHTS,
-  leafSeedAt, fireflySeedAt, pickAutumnLeaf,
+  leafSeedAt, leafEdgeSeedAt, fireflySeedAt, pickAutumnLeaf,
   leafLandSeconds, leafMotionAt, fireflyMotionAt, fireflyNightAt, ambientParticleCount,
 } from '../render/ambient-fx-config.js';
 import { CINDER_FX } from '../render/cinder-fall-config.js';
@@ -128,6 +128,30 @@ test('ambient: 落叶出生在圆内面积均匀 + 高度带内 + minY 贴地', 
   // 面积均匀 ⇒ 内半圆占 25%（角度均匀会挤在圆心 ⇒ 约 50%）
   const share = inner / 2000;
   assertTrue(share > 0.20 && share < 0.30, `内半圆占比 ${share}`);
+});
+
+test('ambient: 边缘补叶只落在移动方向前方扇区 + [edgeSpawnMinRadius, radius]', () => {
+  assertTrue(LEAF_FX.edgeSpawnMinRadius < LEAF_FX.radius, '补叶带须非空');
+  assertTrue(LEAF_FX.edgeMargin >= LEAF_FX.swayAmp[1], '边缘带须盖住摆荡幅度');
+  const rand = makeRand(23);
+  const c = { x: 12, y: 0, z: -7 };
+  for (let i = 0; i < 1000; i++) {
+    const s = leafEdgeSeedAt(c, 8, 1, 0, rand);
+    const dx = s.x - c.x; const dz = s.z - c.z;
+    const r = Math.hypot(dx, dz);
+    assertTrue(r >= LEAF_FX.edgeSpawnMinRadius - 1e-9 && r <= LEAF_FX.radius + 1e-9, `半径 ${r}`);
+    assertTrue(dx > 0 && Math.atan2(Math.abs(dz), dx) <= LEAF_FX.edgeSpawnHalfAngle + 1e-9,
+      '须落在移动方向前方扇区内');
+    assertTrue(s.y >= 8 + LEAF_FX.birthMin - 1e-9 && s.y <= 8 + LEAF_FX.birthMax + 1e-9, `y=${s.y}`);
+  }
+  // 方向为零（传送/静止）时退回圆内均匀：四象限都要有样本
+  const quad = [0, 0, 0, 0];
+  for (let i = 0; i < 400; i++) {
+    const s = leafEdgeSeedAt(c, 8, 0, 0, rand);
+    const q = (s.x >= c.x ? 0 : 2) + (s.z >= c.z ? 0 : 1);
+    quad[q]++;
+  }
+  assertTrue(quad.every((n) => n > 20), `零方向应退回圆内均匀，实测 ${quad}`);
 });
 
 test('ambient: 萤火虫出生在贴地高度带内，三轴频率互不相同', () => {
@@ -352,21 +376,46 @@ test('leaf 池: 落地后 aAlpha 递减到 0 并重新出生（不堆积、不�
   r.dispose();
 });
 
-test('leaf 池: 玩家移动超阈值触发分批迁移，每帧不超过批大小', () => {
-  const r = makeLeaf({ capacity: 64 });
-  r.update({ x: -400, y: 9, z: -400 }, 0.016);
+test('leaf 池: 奔跑时身边叶片原地不动、只有出界边缘叶补到前方（不再整池刷新）', () => {
+  const cap = 96;
+  const r = makeLeaf({ capacity: cap });
+  const p = { x: -400, y: 9, z: -400 };
+  r.update(p, 0.016);
   const o = r.mesh.geometry.getAttribute(LEAF_ATTR.origin);
-  const x0 = o.getX(0);
-  // 移动 20 格（> refreshDistance 8）；仍在森林内
-  const far = { x: -380, y: 9, z: -400 };
-  r.update(far, 0.05);   // 跨过 30Hz 与 5Hz 两个节流窗口
-  const st = r.debugState();
-  assertTrue(st.isRefreshing, '须进入迁移态');
-  assertTrue(st.refreshCursor <= LEAF_FX.refreshBatchSize, `单帧迁移 ${st.refreshCursor} 片`);
-  // 推进若干帧后全部迁移完，中心跟着玩家
-  for (let i = 0; i < 10; i++) r.update(far, 0.05);
-  assertEqual(r.debugState().isRefreshing, false);
-  assertTrue(Math.abs(o.getX(0) - x0) > 1, '第 0 片的 x 须真的迁移了');
+  const life = r.mesh.geometry.getAttribute(LEAF_ATTR.life);
+  const x0 = new Float32Array(cap); const z0 = new Float32Array(cap);
+  const born0 = new Float32Array(cap);
+  for (let i = 0; i < cap; i++) {
+    x0[i] = o.getX(i); z0[i] = o.getZ(i); born0[i] = life.getX(i);
+  }
+  // 以 4.3 格/秒向前跑 1 秒（< 最快落地时间 3 / 1.8 = 1.667s ⇒ 本窗口内不会自然回收）
+  const dt = 1 / 60;
+  const speed = 4.3;
+  for (let k = 0; k < 60; k++) {
+    p.x += speed * dt;
+    r.update(p, dt);
+  }
+  const limit = LEAF_FX.radius + LEAF_FX.edgeMargin;
+  let stayed = 0; let recycled = 0;
+  for (let i = 0; i < cap; i++) {
+    const dx = o.getX(i) - p.x; const dz = o.getZ(i) - p.z;
+    const dist = Math.hypot(dx, dz);
+    if (life.getX(i) === born0[i]) {
+      stayed++;
+      assertEqual(o.getX(i), x0[i], `第 ${i} 片在范围内却被移动了`);
+      assertEqual(o.getZ(i), z0[i], `第 ${i} 片在范围内却被移动了`);
+      assertTrue(dist <= limit + 1e-3, `留存的第 ${i} 片离玩家 ${dist} 超过边缘阈值 ${limit}`);
+    } else {
+      recycled++;
+      assertTrue(dist >= LEAF_FX.edgeSpawnMinRadius - 1e-4
+        && dist <= LEAF_FX.radius + 1e-4, `第 ${i} 片边缘补叶半径 ${dist}`);
+      assertTrue(dx > 0, `第 ${i} 片边缘补叶须在移动方向前方（dx=${dx}）`);
+    }
+  }
+  assertTrue(stayed > 0, '范围内的叶片必须原封不动');
+  assertTrue(recycled > 0, '出界的边缘叶必须被补到前方（否则前路会变稀）');
+  assertEqual(r.debugState().edgeRecycled, recycled, '边缘回收计数须与实际补叶数一致');
+  assertTrue(stayed > recycled, '绝不是整池刷新');
   r.dispose();
 });
 

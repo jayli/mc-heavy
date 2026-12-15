@@ -9,8 +9,10 @@
 //
 // ## 为什么两张表合一个文件，而 material / renderer 分开
 //
-// 两张表都是「环境特效观感量」，共享 `renderOrder` 与「跟随语义」常量（半径 / 节流 / 批大小）
-// ⇒ 合一份避免漂移。而两个 pass 的 TSL 结构完全不同（正常混合的翻转薄片 vs additive 的呼吸
+// 两张表都是「环境特效观感量」，共享 `renderOrder` 与「半径 / 节流 / 批大小」这类
+// 跟随语义字段名（语义已分叉：萤火虫仍是玩家移动 > 8 格时整池分批迁移；落叶
+// 改为世界固定 + 只对出界的边缘叶补到前方扇区）。合一份避免 `renderOrder` 漂移。
+// 而两个 pass 的 TSL 结构完全不同（正常混合的翻转薄片 vs additive 的呼吸
 // 光点），合一个文件会变成 `if (kind)` 巨型分支 —— 与 `spike-fx-material` 的双 pass 不同，
 // 那两个共用同一套粒子结构，本轮不共用。
 //
@@ -101,17 +103,19 @@ export const LEAF_FX = Object.freeze({
    */
   sideShade: 0.845,
 
-  // ---- 跟随语义（与萤火虫共用口径）----
-  /** 玩家水平移动超过它就启动分批迁移（格） */
-  refreshDistance: 8,
-  /** 玩家竖直移动超过它就启动迁移（格）—— 上树 / 跳崖 */
-  refreshVertical: 6,
-  /** 距离检查节流（秒）= 30Hz，同 rain */
-  refreshInterval: 1 / 30,
-  /** biome 门控节流（秒）= 5Hz。`getBiome` 实测 0.028 µs/次 ⇒ 成本可忽略 */
-  biomeInterval: 1 / 5,
-  /** 每帧最多迁移几片（削峰，同 rain 的 64 手法）。必须 >0 且 < 容量 */
-  refreshBatchSize: 32,
+  // ---- 跟随语义（2026-12-15：世界固定 + 边缘补叶，不再整池刷新）----
+  /**
+   * 边缘回收带（格）：只有水平离玩家超过 `radius + edgeMargin` 的叶片才被回收、
+   * 补到移动方向的前方扇区；玩家身边的叶片生成后原地不动，直到自然落地淡出。
+   * ⚠️ 必须盖住摆荡幅度上限（`swayAmp` 上界），否则贴着半径出生的叶子会被反复判出界。
+   */
+  edgeMargin: 2,
+  /** 边缘补叶的前方扇区：相对移动方向的半张角（rad，±72°） */
+  edgeSpawnHalfAngle: Math.PI * 0.4,
+  /** 边缘补叶的最小半径（格）—— 不得贴脸重生（否则仍读作「身边刷新」） */
+  edgeSpawnMinRadius: 8,
+  /** 每帧最多边缘回收几片（削峰；传送时整池重播 ≤ 7 帧） */
+  edgeRecycleBatchSize: 32,
   /**
    * 播种失败后的重试间隔（秒）。
    *
@@ -248,6 +252,24 @@ function rangeOf([lo, hi], rand) {
   return lo + rand() * (hi - lo);
 }
 
+/** 出生数据公共字段（x/z 已由调用方采好，其余抽签顺序对两条路径一致） */
+function leafSeedFields(x, z, groundY, rand, cfg) {
+  return {
+    x,
+    y: groundY + cfg.birthMin + rand() * (cfg.birthMax - cfg.birthMin),
+    z,
+    minY: groundY + cfg.floorOffset,
+    fallSpeed: rangeOf(cfg.fallSpeed, rand),
+    swayAmp: rangeOf(cfg.swayAmp, rand),
+    swayFreq: rangeOf(cfg.swayFreq, rand),
+    swayPhase: rand() * Math.PI * 2,
+    spinX: rangeOf(cfg.spin, rand),
+    spinY: rangeOf(cfg.spin, rand),
+    spinZ: rangeOf(cfg.spin, rand),
+    size: rangeOf(cfg.size, rand),
+  };
+}
+
 /**
  * 一片落叶的出生数据（**纯函数，rand 注入 ⇒ 可复现**）。
  *
@@ -266,20 +288,37 @@ function rangeOf([lo, hi], rand) {
 export function leafSeedAt(center, groundY, rand, cfg = LEAF_FX) {
   const ang = rand() * Math.PI * 2;
   const r = cfg.radius * Math.sqrt(rand());
-  return {
-    x: center.x + Math.cos(ang) * r,
-    y: groundY + cfg.birthMin + rand() * (cfg.birthMax - cfg.birthMin),
-    z: center.z + Math.sin(ang) * r,
-    minY: groundY + cfg.floorOffset,
-    fallSpeed: rangeOf(cfg.fallSpeed, rand),
-    swayAmp: rangeOf(cfg.swayAmp, rand),
-    swayFreq: rangeOf(cfg.swayFreq, rand),
-    swayPhase: rand() * Math.PI * 2,
-    spinX: rangeOf(cfg.spin, rand),
-    spinY: rangeOf(cfg.spin, rand),
-    spinZ: rangeOf(cfg.spin, rand),
-    size: rangeOf(cfg.size, rand),
-  };
+  return leafSeedFields(
+    center.x + Math.cos(ang) * r,
+    center.z + Math.sin(ang) * r,
+    groundY, rand, cfg,
+  );
+}
+
+/**
+ * 边缘补叶的出生数据：落在**移动方向前方扇区**（±`edgeSpawnHalfAngle`）且半径
+ * 在 `[edgeSpawnMinRadius, radius]` 内（面积均匀），避免边缘补叶出现在玩家身边。
+ * 方向为零/非法时退回 `leafSeedAt` 的圆内均匀分布（传送时整池重播用）。
+ *
+ * @param {{x:number, y:number, z:number}} center 玩家位置（只用 x/z）
+ * @param {number} groundY 该列地面顶面 y
+ * @param {number} dirX @param {number} dirZ 移动方向（不必归一化）
+ * @param {() => number} rand [0,1) 均匀随机
+ * @param {object} [cfg]
+ */
+export function leafEdgeSeedAt(center, groundY, dirX, dirZ, rand, cfg = LEAF_FX) {
+  const len = Math.hypot(dirX, dirZ);
+  if (!(len > 1e-6)) return leafSeedAt(center, groundY, rand, cfg);
+  const fx = dirX / len; const fz = dirZ / len;
+  const ang = (rand() * 2 - 1) * cfg.edgeSpawnHalfAngle;
+  const ca = Math.cos(ang); const sa = Math.sin(ang);
+  const r = Math.sqrt(cfg.edgeSpawnMinRadius * cfg.edgeSpawnMinRadius
+    + (cfg.radius * cfg.radius - cfg.edgeSpawnMinRadius * cfg.edgeSpawnMinRadius) * rand());
+  return leafSeedFields(
+    center.x + (fx * ca - fz * sa) * r,
+    center.z + (fx * sa + fz * ca) * r,
+    groundY, rand, cfg,
+  );
 }
 
 /**

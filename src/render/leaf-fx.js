@@ -2,13 +2,15 @@
 //
 // 设计：docs/superpowers/specs/2026-11-20-forest-leaves-and-fireflies-design.md §4.1/§4.3
 //
-// 骨架照 `render/rain.js`（围绕玩家的粒子场）：5Hz biome 门控 + 30Hz 距离检查 +
-// 分批迁移削峰 + `isSolid` 地面截停 + `frustumCulled=false`。
+// 骨架照 `render/rain.js`（围绕玩家的粒子场）：biome 门控 + `isSolid` 地面截停 +
+// `frustumCulled=false`。
+// 2026-12-15：不再按玩家移动整池批次迁移 —— 落叶生成后**世界固定**，只由自然落地
+// 淡出后回收；玩家移动时仅把水平出界（> radius + edgeMargin）的边缘叶片补到前方扇区。
 // 池结构照 `render/spike-fx-material.js`（`THREE.Mesh` + `InstancedBufferGeometry`）。
 //
 // ## 三条载荷性口径
 //
-//   ① **非目标 biome 零成本**：`visible=false` 且**直接 return** —— 不查体素、不迁移、
+//   ① **非目标 biome 零成本**：`visible=false` 且**直接 return** —— 不查体素、不补叶、
 //      不推进粒子。判据必须落在「有没有查体素」上，不是只看 visible。
 //   ② **`uTime` 在 return 之前累计**：关闭态也推进 ⇒ 回到森林时 `age` 不跳变
 //      （停掉它会让全池叶子在同一相位重生，读作「一起闪一下」）。
@@ -23,7 +25,7 @@ import * as THREE from 'three';
 import { getBiome } from '../gen/noise.js';
 import { WORLD_MIN_Y } from '../voxel/constants.js';
 import {
-  LEAF_FX, leafSeedAt, pickAutumnLeaf, leafLandSeconds,
+  LEAF_FX, leafSeedAt, leafEdgeSeedAt, pickAutumnLeaf, leafLandSeconds,
 } from './ambient-fx-config.js';
 import { LEAF_ATTR, createLeafGeometry, createLeafMaterial } from './leaf-fx-material.js';
 import { waterSurfaceYAt, isWaterLike } from './water-surface.js';
@@ -89,18 +91,20 @@ export class LeafFxRenderer {
     this._biome = null;
     /** v3.30g：玩家自己是否在水下（出生带整段在水下 ⇒ 不播不画） */
     this._underwater = false;
-    this._refreshAcc = 0;
-    this._cursor = 0;
-    this._isRefreshing = false;
+    /** 2026-12-15：边缘补叶的失败退避（秒）—— 地面暂时扫不到时不得每帧全池重试 */
+    this._edgeRetryAt = -1e3;
+    /** 已发生的边缘回收片数（诊断/单测用） */
+    this._edgeRecycled = 0;
+    this._dirtyStatic = false;
     /** 已真的播种成功的片数（地面未加载时可能少于容量 ⇒ 按 seedRetryInterval 重试差额） */
     this._seededCount = 0;
     /** 上次播种尝试的时刻（秒）—— 节流用，见 config 的 seedRetryInterval */
     this._seedTryAt = -1e3;
     this._center = { x: playerPos.x, y: playerPos.y, z: playerPos.z };
+    /** 上一帧玩家位置（用于求移动方向；边缘补叶朝前方） */
     this._lastPos = { x: playerPos.x, y: playerPos.y, z: playerPos.z };
-    this._target = { x: playerPos.x, y: playerPos.y, z: playerPos.z };
 
-    // 逐实例秋色（构造时抽一次；迁移只改位置不改色）。
+    // 逐实例秋色（构造时抽一次；边缘回收沿用该片颜色，只重抽位置/运动参数）。
     // ⚠️ 这里省下的只是 CPU 侧的 setXYZ 与取色，**不省上传**：aColor 仍每帧全缓冲上传，
     // 原因见 leaf-fx-material.js 的 setUsage 处（WebGPU 后端对 DynamicDrawUsage 无条件上传）。
     this._fillColors();
@@ -151,8 +155,7 @@ export class LeafFxRenderer {
       visible: this.mesh.visible,
       count: this.activeCount,
       seeded: this._seededCount,
-      refreshCursor: this._cursor,
-      isRefreshing: this._isRefreshing,
+      edgeRecycled: this._edgeRecycled,
       time: this._time,
     };
   }
@@ -242,7 +245,7 @@ export class LeafFxRenderer {
   }
 
   /**
-   * 每帧：推进时间 → biome 门控 → 分批迁移 → 落地回收。
+   * 每帧：推进时间 → biome 门控 → 边缘补叶 → 落地回收。
    * @param {{x:number,y:number,z:number}} playerPos
    * @param {number} dt 秒
    */
@@ -255,14 +258,26 @@ export class LeafFxRenderer {
     this._time += dt;
     this.uniforms.uTime.value = this._time;
 
+    // 本帧移动方向（边缘补叶朝前方）—— 单帧位移超过 field 半径 ⇒ 视为传送，不做方向偏置
+    const mvx = playerPos.x - this._lastPos.x;
+    const mvz = playerPos.z - this._lastPos.z;
+    const mvSq = mvx * mvx + mvz * mvz;
+    let dirX = 0; let dirZ = 0;
+    if (mvSq > 1e-8 && mvSq <= LEAF_FX.radius * LEAF_FX.radius) {
+      const inv = 1 / Math.sqrt(mvSq);
+      dirX = mvx * inv; dirZ = mvz * inv;
+    }
+    this._lastPos.x = playerPos.x;
+    this._lastPos.y = playerPos.y;
+    this._lastPos.z = playerPos.z;
+
     // ⚠️⚠️ **biome 每帧算，不加节流窗口**（实施期实测裁定，见 ledger Ruling）：
     // `getBiome` 实测 0.028 µs/次（20 万次 5.6ms）⇒ 每帧成本可忽略；而加 5Hz 窗口会让
     // 「跨 biome 边界后最多 200ms 内特效不切换」——「走回森林那一帧就该有叶子」是观感要求。
-    // `biomeInterval` 保留给下面那次「要不要启动迁移」的检查（与 refreshInterval 同档）。
     this._biome = getBiome(Math.floor(playerPos.x), Math.floor(playerPos.z), this.seed);
     const want = this._biome === 'FOREST' && this._enabled;
     if (!want) {
-      // 零成本：不查体素、不迁移、不推进粒子
+      // 零成本：不查体素、不补叶、不推进粒子
       this.mesh.visible = false;
       return;
     }
@@ -289,28 +304,12 @@ export class LeafFxRenderer {
       && this._time - this._seedTryAt >= LEAF_FX.seedRetryInterval) {
       this._seedTryAt = this._time;
       this._seedAll();
-      if (this._seededCount > 0) {
-        this._lastPos.x = playerPos.x;
-        this._lastPos.y = playerPos.y;
-        this._lastPos.z = playerPos.z;
-      }
     }
 
-    this._processRefresh();
+    // 只补出界的边缘叶（朝前方扇区）；范围内的叶子原地保持到自然落地
+    this._edgeStream(playerPos, dirX, dirZ);
     this._recycle();
     this.mesh.visible = true;
-
-    this._refreshAcc += dt;
-    if (this._refreshAcc < LEAF_FX.refreshInterval) return;
-    this._refreshAcc = 0;
-    const ref = this._isRefreshing ? this._target : this._lastPos;
-    const dx = playerPos.x - ref.x;
-    const dy = playerPos.y - ref.y;
-    const dz = playerPos.z - ref.z;
-    if (dx * dx + dz * dz > LEAF_FX.refreshDistance * LEAF_FX.refreshDistance
-      || Math.abs(dy) > LEAF_FX.refreshVertical) {
-      this._startRefresh(playerPos);
-    }
   }
 
   /**
@@ -324,12 +323,18 @@ export class LeafFxRenderer {
    * 第二次扫描（出生 x/z 处）仍从出生高度往下：山坡/屋顶上那一列的真实地表可能更高，
    * 但**不得高于玩家头顶 + birthMax**（否则又回到树冠陷阱）⇒ 取两者的较小值。
    *
+   * @param {number} [dirX] @param {number} [dirZ] 移动方向（非零 ⇒ 前方扇区补叶；0 ⇒ 圆内均匀）
+   * @param {number} [probeArg] 已算好的玩家脚下地面（边缘批量补叶复用，省重复扫描）
    * @returns {boolean} 是否真的写入（地面扫不到 ⇒ 跳过该片，不回落玩家 y）
    */
-  _resetLeaf(i, center) {
-    const probe = this._resolveGroundY(center.x, center.z, center.y);
+  _resetLeaf(i, center, dirX = 0, dirZ = 0, probeArg = undefined) {
+    const probe = probeArg === undefined
+      ? this._resolveGroundY(center.x, center.z, center.y)
+      : probeArg;
     if (probe === null) return false;
-    const s = leafSeedAt(center, probe, this._rand);
+    const s = (dirX !== 0 || dirZ !== 0)
+      ? leafEdgeSeedAt(center, probe, dirX, dirZ, this._rand)
+      : leafSeedAt(center, probe, this._rand);
     const ground = this._resolveGroundY(s.x, s.z, Math.min(s.y, center.y));
     if (ground === null) return false;
     // 地面变了 ⇒ 重算高度带与 minY（x/z 与动力学保留，避免二次抽签消耗 rand）
@@ -351,30 +356,45 @@ export class LeafFxRenderer {
   }
 
   /**
-   * 迁移一片：**只改 origin/params（地面），不改 sway/spin/size/color**。
-   * 相位与速度保留 ⇒ 迁移中的叶子不会「集体重置成同一相位」（这是本写法的主要理由）。
-   * ⚠️ 不改那几项**不减少上传字节**（它们照样每帧全刷，见 material 的 setUsage 处）。
+   * 边缘补叶：只回收水平离玩家超过 `radius + edgeMargin` 的叶片，把空位补到
+   * **移动方向前方扇区**（`[edgeSpawnMinRadius, radius]`，见 `leafEdgeSeedAt`）。
+   *
+   * ⚠️ 绝不整池重播：范围内的叶片（aOrigin）原地不动，只由 `_recycle` 在自然落地后回收。
+   * 每帧最多 `edgeRecycleBatchSize` 片削峰；一次失败（地面暂未加载）后退避
+   * `seedRetryInterval`，避免空世界每帧全池重扫（同 `_seedAll` 的热路径保护）。
    */
-  _moveLeaf(i, center) {
+  _edgeStream(center, dirX, dirZ) {
+    if (this._time < this._edgeRetryAt) return;
+    const limit = LEAF_FX.radius + LEAF_FX.edgeMargin;
+    const limitSq = limit * limit;
     const o = this._geometry.getAttribute(LEAF_ATTR.origin);
-    const p = this._geometry.getAttribute(LEAF_ATTR.params);
     const life = this._geometry.getAttribute(LEAF_ATTR.life);
-    // 保留原出生带内的相对高度（叶片当前所处的高度差不因迁移而突变）
-    const above = Math.min(LEAF_FX.birthMax,
-      Math.max(LEAF_FX.birthMin, o.getY(i) - (p.getX(i) - LEAF_FX.floorOffset)));
-    const probe = this._resolveGroundY(center.x, center.z, center.y);
-    if (probe === null) return false;
-    const ang = this._rand() * Math.PI * 2;
-    const r = LEAF_FX.radius * Math.sqrt(this._rand());
-    const x = center.x + Math.cos(ang) * r;
-    const z = center.z + Math.sin(ang) * r;
-    const ground = this._resolveGroundY(x, z, Math.min(probe + above, center.y));
-    if (ground === null) return false;
-    o.setXYZ(i, x, ground + above, z);
-    p.setXY(i, ground + LEAF_FX.floorOffset, p.getY(i));
-    life.setXY(i, this._time, 1);
-    this._dirtyStatic = true;
-    return true;
+    this._dirtyStatic = false;
+    let probe;
+    let reset = 0; let failed = false;
+    for (let i = 0; i < this.capacity && reset < LEAF_FX.edgeRecycleBatchSize; i++) {
+      if (life.getX(i) < -100) continue;   // 尚未播种
+      const dx = o.getX(i) - center.x;
+      const dz = o.getZ(i) - center.z;
+      if (dx * dx + dz * dz <= limitSq) continue;
+      // 仅在真的发现出界叶时才查地面（无出界时每帧零 isSolid 调用）
+      if (probe === undefined) {
+        probe = this._resolveGroundY(center.x, center.z, center.y);
+        if (probe === null) {
+          this._edgeRetryAt = this._time + LEAF_FX.seedRetryInterval;
+          return;
+        }
+      }
+      if (this._resetLeaf(i, center, dirX, dirZ, probe)) {
+        reset++;
+        this._edgeRecycled++;
+      } else {
+        failed = true;
+        break;   // 地面暂未加载：本帧停手，下一个节流窗口再试
+      }
+    }
+    this._flushStatic();
+    if (failed) this._edgeRetryAt = this._time + LEAF_FX.seedRetryInterval;
   }
 
   /**
@@ -393,33 +413,6 @@ export class LeafFxRenderer {
       if (this._resetLeaf(i, this._center)) this._seededCount++;
     }
     this._flushStatic();
-  }
-
-  /** 启动分批迁移（照 rain：目标变化大时从头刷，避免旧目标尾部残留） */
-  _startRefresh(playerPos) {
-    if (!this._isRefreshing) {
-      this._isRefreshing = true;
-      this._cursor = 0;
-    }
-    this._target.x = playerPos.x;
-    this._target.y = playerPos.y;
-    this._target.z = playerPos.z;
-  }
-
-  /** 每帧处理一批（削峰）。批大小恒 >0 且 < 容量（常量表单测钉） */
-  _processRefresh() {
-    if (!this._isRefreshing) return;
-    this._dirtyStatic = false;
-    const end = Math.min(this._cursor + LEAF_FX.refreshBatchSize, this.capacity);
-    for (let i = this._cursor; i < end; i++) this._moveLeaf(i, this._target);
-    this._cursor = end;
-    this._flushStatic();
-    if (this._cursor >= this.capacity) {
-      this._isRefreshing = false;
-      this._lastPos.x = this._target.x;
-      this._lastPos.y = this._target.y;
-      this._lastPos.z = this._target.z;
-    }
   }
 
   /**
