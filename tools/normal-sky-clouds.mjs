@@ -128,9 +128,11 @@ export function makeCloudShader(opts) {
 
   // ------------------------------------------------------------------ 云密度（上游 cloudWeather + cloudDensity 逐字）
 
-  /** 上游 `cloudWeather()` 逐字。`uCloudOffset` = 0（静态天空取原点）。 */
+  /** 上游 `cloudWeather()` 逐字。`uCloudOffset` = 0（静态天空取原点）。
+   * v3.94：`weatherOffset`（可选，缺省 [0,0]）把云图布局错开，逐位等于不偏移。 */
+  const wo = params.weatherOffset ?? [0, 0];
   function cloudWeather(x, z) {
-    const qx = x / 4300.0, qz = z / 4300.0;
+    const qx = x / 4300.0 + wo[0], qz = z / 4300.0 + wo[1];
     const n = sampleWeatherB(qx, qz) * 0.7
             + sampleWeatherB(qx * 2.31 + 0.37, qz * 2.31 + 0.37) * 0.3;
     const n2 = (n - 0.5) * 1.9 + 0.5;

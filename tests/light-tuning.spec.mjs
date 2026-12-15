@@ -6,7 +6,7 @@
 //
 // ① **拖滑块真的改到 uniform**：单测用的是 stub 句柄，写成什么方法都能过；
 //    真实页面里 `uShadowFloor` 是 `uniform()` 实例，接线漏了只有真浏览器能抓。
-// ② **16 行两列在 448px 内不溢出**：布局契约只有真浏览器能算（既有三处面板高度冻结断言）。
+// ② **18 行两列在 448px 内不溢出**：布局契约只有真浏览器能算（既有三处面板高度冻结断言）。
 // ③ **剪贴板两条路径**：`navigator.clipboard` 在无头/非安全上下文会抛，回落路径必须真的能用；
 //    两条都失败时必须给失败 toast（静默失败 = 玩家看到「点了没反应」）。
 // ④ **切风格后面板同步**：滑块显示上一档的值而实际生效本档值，是典型静默漂移。
@@ -15,8 +15,8 @@
 //
 // - 拖滑块用 `input.value = ... + dispatchEvent(new Event('input'))`：Playwright 的
 //   `fill()` 不支持 range，`click()` 只能点到某个位置算出的值（不可控）。
-// - **零回归锚点**：打开面板不动任何滑块时，16 个滑块值必须逐项等于 `lightTuningValues`，
-//   且 `uShadowFloor` 仍是 normal 档的 0.14。
+// - **零回归锚点**：打开面板不动任何滑块时，18 个滑块值必须逐项等于 `lightTuningValues`，
+//   且 `uShadowFloor` 仍是 normal 档的 0.399。
 // - **shadowFloor 拖到上界**：断言 `1 − floor > 0`（`materials.js` 的 shadowKill 分母），
 //   这是「整屏 NaN」的唯一结构性防线。
 // - 剪贴板记录器必须在 **goto 之前** 用 `addInitScript` 注入（既有教训：page.route 同理）。
@@ -79,6 +79,8 @@ const STATE = () => {
     sunIntensity: u.uSunIntensity.value,
     hemiGround: u.uHemiGround.value,
     skyDim: u.uSkyDim.value,
+    skySat: g.sky?.uSkySat?.value ?? null,
+    skyBright: g.sky?.uSkyBright?.value ?? null,
     sunColorR: u.uSunColor.value.x,
     waterTint: [g.ocean.uWaterTint.value.x, g.ocean.uWaterTint.value.y, g.ocean.uWaterTint.value.z],
     toneMapping: g.renderer.toneMapping,
@@ -90,7 +92,7 @@ const STATE = () => {
   };
 };
 
-test('光影微调②：16 个滑块两列 9/7、无滚动条、初值等于当前风格值', async ({ page }) => {
+test('光影微调②：18 个滑块两列 9/9、无滚动条、初值等于当前风格值', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/?vd=2&seed=12345&style=normal');
   await page.waitForFunction(READY, null, { timeout: 90_000 });
@@ -117,9 +119,9 @@ test('光影微调②：16 个滑块两列 9/7、无滚动条、初值等于当�
         .closest('.mc-tuning-scroll'),
     };
   });
-  expect(layout.count, '16 个滑块').toBe(16);
+  expect(layout.count, '18 个滑块').toBe(18);
   expect(layout.left, '左列 9 行').toBe(9);
-  expect(layout.right, '右列 7 行').toBe(7);
+  expect(layout.right, '右列 9 行').toBe(9);
   expect(layout.scroll[0], '调参页不得出现纵向滚动条')
     .toBeLessThanOrEqual(layout.scroll[1] + 1);
   expect(layout.inner[0], '滑块区自身也不得溢出（两列必须真的放得下）')
@@ -183,6 +185,13 @@ test('光影微调③：拖滑块真改 uniform，拖到上界分母仍为正', 
   await slide(page, 'toneMappingExposure', 3.1);
   st = await page.evaluate(STATE);
   expect(st.exposure, '曝光真的写到 renderer').toBeCloseTo(3.1, 6);
+
+  // v3.94：天空盒饱和度/亮度写进 sky.js 的 uniform
+  await slide(page, 'skySat', 0.4);
+  await slide(page, 'skyBright', 1.5);
+  st = await page.evaluate(STATE);
+  expect(st.skySat, '天空饱和度真的写进 sky.js 的 uniform').toBeCloseTo(0.4, 6);
+  expect(st.skyBright, '天空亮度真的写进 sky.js 的 uniform').toBeCloseTo(1.5, 6);
 });
 
 test('光影微调④：切风格互不污染，切回来还记得；面板滑块跟着同步', async ({ page }) => {
@@ -394,7 +403,7 @@ test('光影微调⑦：复制参数文本格式正确；剪贴板失败时给�
 
   const text = await page.evaluate(() => window.__CLIP__[0]);
   const lines = text.split('\n');
-  expect(lines.length, '首行风格 + 16 项').toBe(17);
+  expect(lines.length, '首行风格 + 18 项').toBe(19);
   expect(lines[0]).toBe('风格，visualStyle: normal');
   expect(lines, '须含用户举例的那一行').toContain('强光，sunIntensity: 1.282');
   for (const line of lines.slice(1)) {
@@ -655,4 +664,137 @@ test('光影微调⑪：拖阴影分辨率真的改变影子（像素 + RT 重�
   expect(errs, `改分辨率全程不得出现 GPU 错误：${JSON.stringify(errs.slice(0, 5))}`).toEqual([]);
 
   await page.evaluate(() => window.__MC_GAME__.popModal('tier4-mapsize'));
+});
+
+/** 屏幕相对区域的平均亮度与平均饱和度 */
+function skyStat(png, fx0, fy0, fx1, fy1) {
+  const x0 = Math.round(png.width * fx0), x1 = Math.round(png.width * fx1);
+  const y0 = Math.round(png.height * fy0), y1 = Math.round(png.height * fy1);
+  let lum = 0, sat = 0, n = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const o = (y * png.width + x) * 4;
+      const r = png.data[o], g = png.data[o + 1], b = png.data[o + 2];
+      lum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      sat += mx > 0 ? (mx - mn) / mx : 0;
+      n++;
+    }
+  }
+  return { lum: lum / n, sat: sat / n };
+}
+
+/** 两图同窗口的平均绝对差与变化像素占比 */
+function diffRegion(a, b, fx0, fy0, fx1, fy1) {
+  const x0 = Math.round(a.width * fx0), x1 = Math.round(a.width * fx1);
+  const y0 = Math.round(a.height * fy0), y1 = Math.round(a.height * fy1);
+  let sum = 0, changed = 0, n = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const o = (y * a.width + x) * 4;
+      const d = Math.abs(a.data[o] - b.data[o])
+        + Math.abs(a.data[o + 1] - b.data[o + 1])
+        + Math.abs(a.data[o + 2] - b.data[o + 2]);
+      sum += d / 3;
+      if (d > 12) changed++;
+      n++;
+    }
+  }
+  return { mean: sum / n, changedPct: (changed / n) * 100 };
+}
+
+/**
+ * 用例 ⑫（Tier 4 像素）：**天空饱和度 / 天空亮度只改天空盒，不碰世界**。
+ *
+ * 为何必须像素实测：两个 uniform 是 sky.js TSL 节点里的新分支 —— 只验 JS 侧
+ * `uSkySat.value` 变了（用例③）拓不到「它真的进了着色器且只影响天空」。
+ *
+ * 判据：
+ *   ① 朝上看天空：skySat=0 → 天空区饱和度塌到 <0.05（灰度）；
+ *   ② skyBright=0.4 → 天空区亮度明显变暗（<0.85 × 基准），且改回 1 回到基准；
+ *   ③ 朝下看地面：改 skySat/skyBright → 中心区域像素逐位不变（世界不吃这两个 uniform）。
+ */
+test('光影微调⑫：天空饱和度/亮度真的改天空盒、不碰世界', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errs = [];
+  page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 300)); });
+  page.on('pageerror', (e) => errs.push('PAGEERROR ' + String(e).slice(0, 300)));
+
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.goto('/?vd=2&seed=12345&style=normal&weather=clear&ambient=0');
+  await page.waitForFunction(READY, null, { timeout: 90_000 });
+  await page.waitForTimeout(1500);
+
+  // 隐 HUD + 冻结玩家 + 摆相机（照 normal-style.spec 的 lookSky 手法：用 pushModal 冻物理）
+  await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    g.pushModal('tier4-skytune');
+    for (const el of document.querySelectorAll('#hud-root > *, #crosshair, #settings-btn')) {
+      el.style.display = 'none';
+    }
+  });
+  const aim = async (up) => {
+    await page.evaluate((up) => {
+      const g = window.__MC_GAME__;
+      const p = g.player.physics.pos;
+      const eye = p.y + 1.6;
+      g.camera.position.set(p.x, eye, p.z);
+      if (up) g.camera.lookAt(p.x + 0.2, eye + 40, p.z - 0.2);
+      else g.camera.lookAt(p.x + 0.01, eye - 40, p.z - 0.01);
+      g.camera.updateMatrixWorld();
+      g.camera.updateProjectionMatrix();
+      document.body.offsetHeight; // 同一个 tick 内不等待，下一帧由下面的 wait 接住
+    }, up);
+    await page.waitForTimeout(700);
+  };
+  const tune = async (params) => {
+    await page.evaluate((ps) => {
+      for (const [k, v] of Object.entries(ps)) window.__MC_GAME__.setLightTuning(k, v);
+    }, params);
+    await page.waitForTimeout(500);
+  };
+  const shot = async () => PNG.sync.read(await page.screenshot());
+
+  // ---- ① 朝上看天空 ----
+  await aim(true);
+  const skyBase = await shot();
+  const baseStat = skyStat(skyBase, 0.25, 0.05, 0.75, 0.35);
+  expect(baseStat.sat, `基准天空须有颜色（不是黑屏/灰屏）：sat=${baseStat.sat.toFixed(3)}`).toBeGreaterThan(0.1);
+  expect(baseStat.lum, `基准天空须正常照亮：lum=${baseStat.lum.toFixed(1)}`).toBeGreaterThan(60);
+
+  await tune({ skySat: 0 });
+  const gray = await shot();
+  const grayStat = skyStat(gray, 0.25, 0.05, 0.75, 0.35);
+  expect(grayStat.sat, `skySat=0 须把天空压成灰度：sat=${grayStat.sat.toFixed(3)}`).toBeLessThan(0.05);
+
+  await tune({ skySat: 1, skyBright: 0.4 });
+  const dim = await shot();
+  const dimStat = skyStat(dim, 0.25, 0.05, 0.75, 0.35);
+  expect(dimStat.lum, `skyBright=0.4 须让天空明显变暗：base=${baseStat.lum.toFixed(1)} dim=${dimStat.lum.toFixed(1)}`)
+    .toBeLessThan(baseStat.lum * 0.85);
+
+  await tune({ skySat: 1, skyBright: 1 });
+  const back = await shot();
+  const backStat = skyStat(back, 0.25, 0.05, 0.75, 0.35);
+  expect(Math.abs(backStat.lum - baseStat.lum), `改回 1/1 须回到基准亮度：${backStat.lum.toFixed(1)} vs ${baseStat.lum.toFixed(1)}`)
+    .toBeLessThan(baseStat.lum * 0.03);
+  expect(Math.abs(backStat.sat - baseStat.sat), `改回 1/1 须回到基准饱和度：${backStat.sat.toFixed(3)} vs ${baseStat.sat.toFixed(3)}`)
+    .toBeLessThan(0.02);
+
+  // ---- ② 朝下看地面：只改天空参数 ⇒ 世界像素逐位不变 ----
+  await aim(false);
+  const groundBase = await shot();
+  await tune({ skySat: 0, skyBright: 0.35 });
+  const groundAfter = await shot();
+  const d = diffRegion(groundBase, groundAfter, 0.25, 0.25, 0.75, 0.75);
+  expect(d.mean, `天空参数不得影响世界像素：平均差 ${d.mean.toFixed(3)}，变化 ${d.changedPct.toFixed(2)}%`)
+    .toBeLessThan(1.0);
+  expect(d.changedPct, `天空参数不得影响世界像素（变化像素占比 ${d.changedPct.toFixed(2)}%）`).toBeLessThan(1);
+
+  expect(errs, `全程不得出现浏览器/GPU 错误：${JSON.stringify(errs.slice(0, 5))}`).toEqual([]);
+  await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    g.resetLightTuning();
+    g.popModal('tier4-skytune');
+  });
 });

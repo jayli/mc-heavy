@@ -43,4 +43,10 @@ export const SKY_SETS = Object.freeze({
   dusk: `${SKY_DIR}/dusk`,
   rainy: `${SKY_DIR}/rainy`,
   normal: `${SKY_DIR}/normal`,
+  /**
+   * v3.94：「正午」专用天空（参考 Miplands 的深蓝高饱和天空 + 较多体积云）。
+   * 离线烘焙（`tools/bake-noon-sky.mjs`），带 ACES 预补偿 ⇒ 运行时只走一次 ACES。
+   * 与 `normal` 同款：手动「正午」与自动循环午间段生效（`uNoonBlend`）。
+   */
+  noon: `${SKY_DIR}/noon`,
 });

@@ -22,16 +22,19 @@ import { SHADOW_FLOOR, SUN_INTENSITY, HEMI_GROUND, SHADOW_MAP_SIZE } from './sha
 import { ASHLAR_PUNCH_GAMMA, ASHLAR_PUNCH_SAT } from './ashlar-tonemap-config.js';
 
 /**
- * 16 项参数定义。**顺序 = 左列 9 项后右列 7 项**（面板按 col 过滤后保持表内相对顺序）。
+ * 18 项参数定义。**顺序 = 左列 9 项后右列 9 项**（面板按 col 过滤后保持表内相对顺序）。
  *
  * 范围取值理由（都是「覆盖现有全部风格值 + 留调整余量」，不是凭空取整）：
  *   · `shadowFloor` 上界 **0.9 而非 1**：`materials.js` 的 shadowKill 拿
  *     `1 − uShadowFloor` 当归一化分母，取 1 会除零 ⇒ 整屏 NaN。
  *   · `sunIntensity` / 色温三通道上界 2：现有最大值是 normal 的 `sunIntensity = 1.282`（v3.53），
  *     留约 1.65 倍余量；下界 0 = 该项关闭（语义合法，sunTerm 退化到纯环境）。
- *   · `skyDim` 上界 1.5：现有最大 1.0（morning 0.8 / night 0.25）。
+ *   · `skyDim` 上界 1.5：现有最大 1.2（normal，v3.57）。
  *     ⚠️ 它**同时驱动 uShadowStrength**（`_apply` 把阴影浓度写成 skyDim）⇒ 调它会连带
  *     改阴影浓度，这是既有耦合，hint 里写明。
+ *   · `skySat` / `skyBright`（v3.94）：只改**天空盒本身**的饱和度与亮度，不碰世界；
+ *     与 `skyDim`（体素天光 + 阴影浓度）是两个独立自由度。默认均为 1（中性，零回归）。
+ *     区间 0~2.5：下限 0 合法（灰度天空 / 全黑天空），上限 2.5 给高光滚降留余量。
  *   · `waterTint` 三通道必须相等（既有全局断言：只调亮度不改色相）⇒ 一个键写三分量。
  *   · punch 两项只在 AgX 曲线（「普通」档）下有效 ⇒ `agxOnly` 标记，其余四档置灰。
  *   · `shadowMapSize` 是**全局**项（`global: true`）：阴影贴图是引擎资源而不是风格参数，
@@ -101,9 +104,19 @@ export const LIGHT_TUNING_PARAMS = Object.freeze([
     hint: '色调映射前的整体亮度。调高会把暗部提起来',
   }),
   Object.freeze({
-    key: 'skyDim', label: '天空亮度', varName: 'skyDim',
+    key: 'skyDim', label: '天光亮度', varName: 'skyDim',
     min: 0, max: 1.5, step: 0.01, col: 'right',
-    hint: '天光亮度。⚠️ 它同时控制阴影浓度：调低会让影子一起变浅',
+    hint: '体素世界的天光亮度。⚠️ 它同时控制阴影浓度：调低会让影子一起变浅（不碰天空盒贴图）',
+  }),
+  Object.freeze({
+    key: 'skyBright', label: '天空亮度', varName: 'skyBright',
+    min: 0, max: 2.5, step: 0.01, col: 'right',
+    hint: '只改天空盒本身的亮度（不碰世界）。1 = 不改；调低让天空更深',
+  }),
+  Object.freeze({
+    key: 'skySat', label: '天空饱和度', varName: 'skySat',
+    min: 0, max: 2.5, step: 0.01, col: 'right',
+    hint: '只改天空盒本身的饱和度（不碰世界）。0 = 灰度天空，1 = 不改',
   }),
   Object.freeze({
     key: 'blockBoost', label: '火把增强', varName: 'blockBoost',
@@ -193,6 +206,8 @@ export function readTuningValues(params, globals = null) {
     'ambientColor[2]': num(amb[2], 1),
     toneMappingExposure: num(p.toneMappingExposure, 1),
     skyDim: num(p.skyDim, 1),
+    skyBright: num(p.skyBright, 1),
+    skySat: num(p.skySat, 1),
     blockBoost: num(p.blockBoost, 1),
     waterTint: num(water[0], 1),
     punchGamma: num(p.punchGamma, ASHLAR_PUNCH_GAMMA),

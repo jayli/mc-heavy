@@ -34,12 +34,12 @@ function defOf(key) {
 
 // ==================== ① 参数表契约 ====================
 
-test('光影微调：参数表恰 16 项、key 唯一、左右列 9/7', () => {
-  assertEqual(LIGHT_TUNING_PARAMS.length, 16, '参数表须 16 项');
-  assertEqual(new Set(LIGHT_TUNING_KEYS).size, 16, 'key 不得重复');
-  assertEqual(LIGHT_TUNING_KEYS.length, 16, 'KEYS 由表派生，长度一致');
+test('光影微调：参数表恰 18 项、key 唯一、左右列 9/9', () => {
+  assertEqual(LIGHT_TUNING_PARAMS.length, 18, '参数表须 18 项');
+  assertEqual(new Set(LIGHT_TUNING_KEYS).size, 18, 'key 不得重复');
+  assertEqual(LIGHT_TUNING_KEYS.length, 18, 'KEYS 由表派生，长度一致');
   assertEqual(LIGHT_TUNING_PARAMS.filter((d) => d.col === 'left').length, 9, '左列 9 行');
-  assertEqual(LIGHT_TUNING_PARAMS.filter((d) => d.col === 'right').length, 7, '右列 7 行');
+  assertEqual(LIGHT_TUNING_PARAMS.filter((d) => d.col === 'right').length, 9, '右列 9 行（v3.94 新增天空饱和度/天空亮度）');
 });
 
 test('光影微调：每项区间合法，且全部五档 + 自动循环的缺省值都落在区间内', () => {
@@ -230,7 +230,7 @@ test('光影微调：formatTuningText 行数与逐行格式（用户指定的格
   const vals = readTuningValues(VISUAL_STYLES.normal);
   const text = formatTuningText(vals, 'normal');
   const lines = text.split('\n');
-  assertEqual(lines.length, 17, '首行风格 + 16 项参数');
+  assertEqual(lines.length, 19, '首行风格 + 18 项参数');
   assertEqual(lines[0], '风格，visualStyle: normal', '首行是风格键');
   assertTrue(lines.includes('强光，sunIntensity: 1.282'), '须含用户举例的那一行');
   for (const line of lines.slice(1)) {
@@ -274,14 +274,15 @@ function makeDayNight(opts = {}) {
     uSunColor: vec3(),
     uAmbientColor: vec3(),
   };
+  const skyUniforms = { uWaterTint: vec3(), uSkySat: { value: 0 }, uSkyBright: { value: 0 } };
   const dayNight = new DayNight({
     scene: {},
     fog: { fogColor: { value: { set() {} } }, fogNear: { value: 0 }, fogFar: { value: 0 } },
     voxelUniforms,
-    skyUniforms: { uWaterTint: vec3() },
+    skyUniforms,
     ...opts,
   });
-  return { dayNight, voxelUniforms };
+  return { dayNight, voxelUniforms, skyUniforms };
 }
 
 test('光影微调：setTuning 写 override 并立即生效', () => {
@@ -407,6 +408,45 @@ test('光影微调：切回其余四档 punch 回落常量', () => {
   assertEqual(punchUniforms.uPunchGamma.value, ASHLAR_PUNCH_GAMMA, '正午回落常量（零回归）');
   dayNight.setStyle('normal');
   assertEqual(punchUniforms.uPunchGamma.value, 1.6, '切回普通仍是调过的值');
+});
+
+// ==================== ⑦b 天空饱和度 / 天空亮度（v3.94） ====================
+//
+// 两个只改天空盒的滑块（不碰世界）。守三件事：
+//   ① 未调参时回落 1（中性零回归）—— 构造首帧就得把 stub 初值 0 写成 1；
+//   ② setTuning 真的写到天空 uniform（不是只存 params）；
+//   ③ per-style 隔离：切风格回落 1，切回记得，reset 回 1。
+
+test('光影微调：天空饱和度/亮度默认中性 1，setTuning 写到天空 uniform', () => {
+  const { dayNight, skyUniforms } = makeDayNight({ visualStyle: 'normal' });
+  assertEqual(skyUniforms.uSkySat.value, 1, '构造首帧 skySat 回落 1');
+  assertEqual(skyUniforms.uSkyBright.value, 1, '构造首帧 skyBright 回落 1');
+  assertEqual(readTuningValues(VISUAL_STYLES.normal).skySat, 1, 'normal 缺省 skySat=1');
+  assertEqual(readTuningValues(VISUAL_STYLES.noon).skyBright, 1, 'noon 缺省 skyBright=1');
+
+  assertEqual(dayNight.setTuning('skySat', 0.35), 0.35, '返回生效值');
+  assertEqual(skyUniforms.uSkySat.value, 0.35, 'uniform 被写');
+  assertEqual(dayNight.tuningValues.skySat, 0.35, 'tuningValues 读回新值');
+
+  assertEqual(dayNight.setTuning('skyBright', 1.6), 1.6, '返回生效值');
+  assertEqual(skyUniforms.uSkyBright.value, 1.6, 'uniform 被写');
+
+  dayNight.setStyle('noon');
+  assertEqual(skyUniforms.uSkySat.value, 1, '切风格回落中性 1（不被 normal 的 override 污染）');
+  assertEqual(skyUniforms.uSkyBright.value, 1, '同理');
+  dayNight.setStyle('normal');
+  assertEqual(skyUniforms.uSkySat.value, 0.35, '切回 normal 仍是调过的值');
+  assertEqual(skyUniforms.uSkyBright.value, 1.6, '同理');
+
+  dayNight.resetTuning();
+  assertEqual(skyUniforms.uSkySat.value, 1, 'reset 回中性 1');
+  assertEqual(skyUniforms.uSkyBright.value, 1, 'reset 回中性 1');
+});
+
+test('光影微调：天空 uniform 句柄缺失时不抛错（?skybox=0 / fixture）', () => {
+  const { dayNight } = makeDayNight({ visualStyle: 'normal', skyUniforms: { uWaterTint: { value: { set() {} } } } });
+  assertEqual(dayNight.setTuning('skySat', 0.5), 0.5, '仍返回生效值');
+  assertEqual(dayNight.tuningValues.skySat, 0.5, 'params 里有值（只是没句柄可写）');
 });
 
 // ==================== ⑧ 全局项（shadowMapSize）的 DayNight 集成 ====================

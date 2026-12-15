@@ -374,11 +374,13 @@ test('normal：_apply 把 toneMapping 写给 renderer，切回其余档恢复 AC
 
 // ==================== ⑧ 天空盒清单与混合层 ====================
 
-test('normal：天空盒清单登记第 5 套 normal', async () => {
+test('normal：天空盒清单登记 normal（第 5 套）与 noon（v3.94 第 6 套）', async () => {
   const { SKY_SETS } = await import('../render/sky-config.js');
   assertEqual(typeof SKY_SETS.normal, 'string', 'SKY_SETS 须有 normal');
   assertTrue(SKY_SETS.normal.endsWith('/normal'), `路径须指向 normal 目录：${SKY_SETS.normal}`);
-  assertEqual(Object.keys(SKY_SETS).length, 5, '共五套立方图');
+  assertEqual(typeof SKY_SETS.noon, 'string', 'SKY_SETS 须有 noon（v3.94）');
+  assertTrue(SKY_SETS.noon.endsWith('/noon'), `路径须指向 noon 目录：${SKY_SETS.noon}`);
+  assertEqual(Object.keys(SKY_SETS).length, 6, '共六套立方图（day/night/dusk/rainy/normal/noon）');
 });
 
 test('normal：params 的 normalBlend 经 get params 返回（不改权威原值）', () => {

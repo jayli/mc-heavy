@@ -157,3 +157,145 @@ test('天空盒关闭（?skybox=0）：退回纯色天空，观测口径与 v1.5
 
   await page.evaluate(() => window.__MC_GAME__.popModal('tier4-sky'));
 });
+
+/** 天空区分桶统计（v3.94 正午专用天空判据用）：只统计蓝天像素，避免云/实体稀释饱和度 */
+function skyColorStats(png) {
+  const x0 = Math.round(png.width * 0.15), x1 = Math.round(png.width * 0.85);
+  const y0 = Math.round(png.height * 0.10), y1 = Math.round(png.height * 0.55);
+  let sr = 0, sg = 0, sb = 0, satsum = 0, n = 0, bright = 0, total = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const o = (y * png.width + x) * 4;
+      const r = png.data[o], g = png.data[o + 1], b = png.data[o + 2];
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      total++;
+      if (lum > 175) bright++;   // 云（白亮像素）
+      // 只统计蓝天像素（与参考图分桶同口径）：蓝明显高于红/绿
+      if (!(b > r + 6 && b >= g)) continue;
+      sr += r; sg += g; sb += b;
+      satsum += mx > 0 ? (mx - mn) / mx : 0;
+      n++;
+    }
+  }
+  return {
+    r: n ? sr / n : 0, g: n ? sg / n : 0, b: n ? sb / n : 0,
+    sat: n ? satsum / n : 0,
+    brightPct: (bright / total) * 100,
+  };
+}
+
+/**
+ * 正午专用天空（v3.94）：离线烘焙的「深蓝高饱和 + 较多体积云」立方图。
+ *
+ * 判据（都是单变量可辨）：
+ *   ① 混合因子：正午档 uNoonBlend=1、其余层为 0；切到「早晨」回落 0；
+ *   ② 配色真的变了：天空区 B−R 明显为正且平均饱和度 > 0.3（旧的 day 贴图 ≈ 0.15 偏灰白）；
+ *   ③ 云更多：高亮像素（云）占比 > 4%（旧 day 贴图 ~0.5%）；
+ *   ④ 接缝无缝（12 条共享边 RMS ≤ 面内噪声底 × 2，同 normal 口径）。
+ */
+test('正午专用天空（v3.94）：uNoonBlend=1、深蓝高饱和、有云、无缝', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto('/?vd=2&seed=12345&weather=clear&ambient=0&style=noon');
+  await page.waitForFunction(() => window.__MC_GAME__?.worldReady === true, null, { timeout: 90_000 });
+  await lookUpAtSky(page);
+  const png = PNG.sync.read(await page.screenshot());
+  const cs = skyColorStats(png);
+  const state = await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    return {
+      noonBlend: g.sky.uNoonBlend.value,
+      normalBlend: g.sky.uNormalBlend.value,
+      duskBlend: g.sky.uDuskBlend.value,
+      nightBlend: g.sky.uNightBlend.value,
+    };
+  });
+
+  await page.evaluate(() => window.__MC_GAME__.setVisualStyle('morning'));
+  await page.waitForTimeout(800);
+  const after = await page.evaluate(() => ({
+    noonBlend: window.__MC_GAME__.sky.uNoonBlend.value,
+  }));
+
+  console.log('NOON-SKY:', JSON.stringify({
+    color: { r: +cs.r.toFixed(1), g: +cs.g.toFixed(1), b: +cs.b.toFixed(1), sat: +cs.sat.toFixed(3), brightPct: +cs.brightPct.toFixed(1) },
+    state, after,
+  }));
+
+  expect(state.noonBlend, '正午档 uNoonBlend 须为 1（新天空接上）').toBeCloseTo(1, 6);
+  expect(state.normalBlend, '正午档不得叠普通天空').toBe(0);
+  expect(state.duskBlend, '正午档不得叠黄昏天空').toBe(0);
+  expect(state.nightBlend, '正午档不得叠星空').toBe(0);
+  expect(after.noonBlend, '切到早晨后 uNoonBlend 须回落 0').toBe(0);
+
+  expect(cs.b - cs.r, `正午天空须是深蓝（B−R 须 > 25）：实测 B−R=${(cs.b - cs.r).toFixed(1)}`)
+    .toBeGreaterThan(25);
+  expect(cs.sat, `正午天空蓝天像素饱和度须较高（参考图 0.44）：实测 ${cs.sat.toFixed(3)}`).toBeGreaterThan(0.35);
+  expect(cs.brightPct, `正午天空须有云（高亮像素 > 4%）：实测 ${cs.brightPct.toFixed(1)}%`).toBeGreaterThan(4);
+
+  // 接缝：12 条共享边 RMS ≤ 面内噪声底 × 2（同 normal-style 接缝口径，宽松版）
+  // 直接读取立方图面像素（最外层），复刻测试内既有接缝口径会在下方单独注释说明。
+  const seam = await page.evaluate(() => {
+    const g = window.__MC_GAME__;
+    const c = g.sky.noonCube;
+    const img = c.image;
+    const size = c.image[0].width;
+    const faces = [];
+    for (let i = 0; i < 6; i++) {
+      const cv = document.createElement('canvas');
+      cv.width = size; cv.height = size;
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img[i], 0, 0);
+      faces.push(ctx.getImageData(0, 0, size, size).data);
+    }
+    const px = (d, x, y) => {
+      const o = (y * size + x) * 4;
+      return [d[o], d[o + 1], d[o + 2]];
+    };
+    // OpenGL 立方图共享边（与 normal-style.spec 的 SEAM_PAIRS 同口径）
+    const PAIRS = [
+      [0, 'right', 5, 'left', false], [0, 'left', 4, 'right', false],
+      [1, 'right', 4, 'left', false], [1, 'left', 5, 'right', false],
+      [2, 'bottom', 4, 'top', false], [2, 'top', 5, 'top', true],
+      [2, 'left', 1, 'top', false], [2, 'right', 0, 'top', true],
+      [3, 'top', 4, 'bottom', false], [3, 'bottom', 5, 'bottom', true],
+      [3, 'left', 1, 'bottom', true], [3, 'right', 0, 'bottom', false],
+    ];
+    const edge = (fa, side, i) => {
+      switch (side) {
+        case 'left': return px(faces[fa], 0, i);
+        case 'right': return px(faces[fa], size - 1, i);
+        case 'top': return px(faces[fa], i, 0);
+        default: return px(faces[fa], i, size - 1);
+      }
+    };
+    let sumSq = 0, cnt = 0;
+    for (const [fa, sa, fb, sb, flip] of PAIRS) {
+      for (let i = 0; i < size; i++) {
+        const j = flip ? size - 1 - i : i;
+        const a = edge(fa, sa, i), b = edge(fb, sb, j);
+        for (let c = 0; c < 3; c++) { sumSq += (a[c] - b[c]) ** 2; cnt++; }
+      }
+    }
+    const seamRms = Math.sqrt(sumSq / cnt);
+    // 面内噪声底：取每面步长 8 的相邻像素差
+    let innerSq = 0, innerCnt = 0;
+    for (let f = 0; f < 6; f++) {
+      for (let y = 0; y < size - 8; y += 8) {
+        for (let x = 0; x < size - 8; x += 8) {
+          const a = px(faces[f], x, y), b = px(faces[f], x + 8, y);
+          for (let c = 0; c < 3; c++) { innerSq += (a[c] - b[c]) ** 2; innerCnt++; }
+      }
+      }
+    }
+    const innerRms = Math.sqrt(innerSq / innerCnt);
+    return { seamRms, innerRms, size };
+  });
+  console.log('NOON-SKY-SEAM:', JSON.stringify({
+    seam: +seam.seamRms.toFixed(3), inner: +seam.innerRms.toFixed(3), size: seam.size,
+  }));
+  expect(seam.seamRms, `正午天空立方图接缝须接近面内噪声底：seam=${seam.seamRms.toFixed(2)} inner=${seam.innerRms.toFixed(2)}`)
+    .toBeLessThan(Math.max(2.5, seam.innerRms * 2.2));
+
+  await page.evaluate(() => window.__MC_GAME__.popModal('tier4-sky'));
+});

@@ -14,7 +14,7 @@
 //   并用 `context.getUV = () => backgroundRotation.mul(normalWorldGeometry)` 提供采样方向。
 //   故此处 `cubeTexture(tex)` **不传 uvNode** —— 让 three 的上下文注入正确方向。
 import * as THREE from 'three';
-import { cubeTexture, mix, uniform } from 'three/tsl';
+import { cubeTexture, mix, uniform, dot, vec3, vec4 } from 'three/tsl';
 import { SKY_FACE_FILES, SKY_SETS } from './sky-config.js';
 import { resourceUrl } from '../core/resource-url.js';
 
@@ -112,11 +112,12 @@ function makeSunSprite() {
  * }>}
  */
 export async function setupSky(scene) {
-  const [dayCube, nightCube, duskCube, normalCube] = await Promise.all([
+  const [dayCube, nightCube, duskCube, normalCube, noonCube] = await Promise.all([
     loadCube(SKY_SETS.day),
     loadCube(SKY_SETS.night),
     loadCube(SKY_SETS.dusk),
     loadCube(SKY_SETS.normal),
+    loadCube(SKY_SETS.noon),
   ]);
 
   // 夜间程度 0..1（由 DayNight 从既有 skyDim 派生后写入，见 daynight.js 的 nightBlendOf）。
@@ -125,6 +126,23 @@ export async function setupSky(scene) {
   const uDuskBlend = uniform(0);
   // 「普通」程度 0..1（v3.44）：只有手动选「普通」时是 1，自动循环与其余四档恒 0。
   const uNormalBlend = uniform(0);
+  // 「正午」专用天空程度 0..1（v3.94）：手动「正午」与自动循环午间段为 1，其余为 0。
+  const uNoonBlend = uniform(0);
+  /**
+   * v3.94 天空盒饱和度 / 天空盒亮度（「光影微调」Tab 可拖）。
+   *
+   * 为什么需要：`uSkyDim` 只压体素天光与阴影浓度，不碰天空贴图；调低还会派生
+   * nightBlend 混进星空。唯一能压暗天空盒的旧旋钮是 `toneMappingExposure`，
+   * 但它会连带把世界一起压暗。这两个 uniform 只作用在天空盒输出（包括雾色
+   * 融入天空时采到的天色），不碰世界着色。
+   * ⚠️ 初值（1, 1）= 中性：mix(gray, rgb, 1) 逐位等于 rgb、乘 1 逐位不变
+   * ⇒ 其余四档 / 未调参时零回归。
+   * ⚠️ 雾色采样在 `materials.js` 的 `setupFog` 里消费**同一对实例**，
+   * 否则天空调色后「雾是旧天色、天是新天色」会撕裂（与 uNightBlend 同口径）。
+   */
+  const uSkySat = uniform(1);
+  const uSkyBright = uniform(1);
+  const SKY_LUMA = vec3(0.2126, 0.7152, 0.0722);
   // ⚠️ **不传 uvNode**：three 会把 `backgroundRotation.mul(normalWorldGeometry)` 从上下文注入
   // （three.webgpu.js:48924-48928 → CubeTextureNode.setupUV 走 builder.context.getUV）。
   // 自己传方向会绕开它的 x 轴取反约定 → 天空左右镜像（肉眼很难察觉，须靠像素判据抓）。
@@ -136,7 +154,15 @@ export async function setupSky(scene) {
   // 第四层（v3.44）：「普通」天空叠在**最上层**。
   // ⚠️ **嵌套顺序是载荷性的**：`uNormalBlend = 0` 时外层 mix 取左端
   // ⇒ 逐位回到 v1.71 的三层表达式（其余四档与自动循环零回归）。
-  scene.backgroundNode = mix(duskMix, cubeTexture(normalCube), uNormalBlend);
+  const normalMix = mix(duskMix, cubeTexture(normalCube), uNormalBlend);
+  // v3.94：第五层「正午」专用天空（最上层）。`uNoonBlend = 0` 时取左端 ⇒ 逐位零回归。
+  const skyMix = mix(normalMix, cubeTexture(noonCube), uNoonBlend);
+  // v3.94：天空盒饱和度 / 亮度只改天空本身（不碰世界）。
+  // ⚠️ 用 `skyMix.rgb` 而不是直接乘 vec4 —— alpha 统一写 1（立方图 alpha 恒为 1）。
+  const skyRgb = skyMix.rgb;
+  const skyGray = dot(skyRgb, SKY_LUMA);
+  const skyGraded = mix(vec3(skyGray), skyRgb, uSkySat).mul(uSkyBright);
+  scene.backgroundNode = vec4(skyGraded, 1);
   // 双设：`getBackgroundNode()` 优先读 backgroundNode（:55681），但保留 background = null
   // 让 DayNight 的 `scene.background.set(...)` 纯色路径自动跳过（它判 `background && .set`）。
   scene.background = null;
@@ -152,10 +178,14 @@ export async function setupSky(scene) {
     uNightBlend,
     uDuskBlend,
     uNormalBlend,
+    uNoonBlend,
+    uSkySat,
+    uSkyBright,
     dayCube,
     nightCube,
     duskCube,
     normalCube,
+    noonCube,
     sunSprite,
     moonSprite,
     dispose() {
@@ -170,6 +200,7 @@ export async function setupSky(scene) {
       nightCube.dispose();
       duskCube.dispose();
       normalCube.dispose();
+      noonCube.dispose();
     },
   };
 }

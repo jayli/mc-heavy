@@ -500,8 +500,16 @@ export function setupFog(scene, viewDistance, sky = null) {
     // 白天/夜空/黄昏贴图 ⇒ 远处方块染成蓝白色，与背后的普通天空完全对不上
     // （而那正是难色功能存在的意义）。`uNormalBlend = 0` 时取左端 ⇒ 逐位零回归。
     const normalSample = cubeTexture(sky.normalCube, skyDir);
-    const skyColor = mix(duskMix, normalSample.rgb, sky.uNormalBlend);
-    colorNode = mix(fogColor, skyColor, uFogColorMix);
+    const normalMix = mix(duskMix, normalSample.rgb, sky.uNormalBlend);
+    // v3.94：第五层「正午」专用天空（与 backgroundNode 同嵌套顺序、共用同一个 uNoonBlend）。
+    const noonSample = cubeTexture(sky.noonCube, skyDir);
+    const skyColor = mix(normalMix, noonSample.rgb, sky.uNoonBlend);
+    // v3.94：雾色采到的天色吃与天空盒**同一对**饱和度/亮度 uniform（天空调色后
+    // 雾色必须同步，否则远处方块淡入的是旧天色，与背后天空撕裂）。
+    // 中性值（1, 1）⇒ mix(gray, rgb, 1) = rgb、乘 1 逐位不变 ⇒ 零回归。
+    const skyGray = dot(skyColor, vec3(0.2126, 0.7152, 0.0722));
+    const skyGraded = mix(vec3(skyGray), skyColor, sky.uSkySat).mul(sky.uSkyBright);
+    colorNode = mix(fogColor, skyGraded, uFogColorMix);
   }
 
   scene.fogNode = fog(colorNode, rangeFogFactor(fogNear, fogFar));

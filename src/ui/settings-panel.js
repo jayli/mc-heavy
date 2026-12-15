@@ -711,7 +711,7 @@ export class SettingsPanel {
     right.appendChild(this._rowPlayground());        // M9：创造台（右列，纵向余量更大）
     right.appendChild(this._rowWorld());             // 新世界 + 删除缓存共用一行
 
-    // 第二个 Tab（v3.51：「光影微调」）—— 16 个滑块，两列 9/7。
+    // 第二个 Tab（v3.51：「光影微调」）—— 18 个滑块，两列 9/9（v3.94 新增天空饱和度/天空亮度）。
     // ⚠️ 页内可视高只有 448px（.mc-content 写死 560 − Tab 栏 54 − 底栏 58），
     // 单列 16 行放不下 ⇒ 必须两列（沿用面板既有 .mc-columns 手法）。
     panels.appendChild(this._panelLightTuning());

@@ -1,5 +1,7 @@
 import { test, expect } from 'playwright/test';
 import { PNG } from 'pngjs';
+// v3.95：正午天空重烘后地平线色 = horizonHazeColor（"最终屏幕 8bit sRGB"）—— 唯一权威在指纹模块。
+import { NOON_SKY_PARAMS } from '../tools/noon-sky-fingerprint.mjs';
 
 /**
  * Tier 4：雾色融入天空（v1.59）—— 像素级验收。
@@ -9,7 +11,11 @@ import { PNG } from 'pngjs';
  *
  * 判据（**三条都是双侧的**，单侧断言会被「全黑」或「无变化」蒙过）：
  *   ① 开关打开后，**远景方块区**的颜色必须向「天空盒地平线色」移动
- *      —— 白天 R 通道显著上升（0x87ceeb 的 R=134 远低于天空地平线的 R≈188~207）；
+ *      （v3.95 重标：旧断言是「R 通道上升」—— 那是旧 day 贴图的地平线偏灰白（R≈207）相对
+ *      固定雾色 0x87ceeb 的前提。正午换成新烘的深蓝天空后，地平线雾色 = `horizonHazeColor`
+ *      (146,174,200，见 `tools/noon-sky-fingerprint.mjs`)，比固定雾色屏幕色(168,208,219)
+ *      更蓝更暗 ⇒ 方向变成「轻微变暗变蓝」。改钉方向无关的不变式：**到地平线色的距离必须缩短**
+ *      且确实发生可测变化（最大通道差 > 2）；
  *   ② **天空区必须逐位不变** —— 雾不能污染天空（天空是背景，不是被雾覆盖的几何）；
  *   ③ **近景（雾带以内）必须逐位不变** —— 雾从 fogNear 才开始，近处不该受影响。
  *
@@ -192,11 +198,16 @@ test('雾色融入天空：远景向地平线天色移动，天空与近景逐�
   const onPng = await shot(page);
   const on = bands(onPng);
 
-  // ① 远景向地平线天色移动：白天 0x87ceeb 的 R=134 明显低于天空地平线 R≈188~207
-  //    → 融入天空后 R 必须上升。这是**主判据**，方向单一、不含歧义。
-  const farDelta = on.far[0] - b.far[0];
-  expect(farDelta, `雾带 R 通道必须上升（雾色从偏蓝的 0x87ceeb 转向地平线灰白），实测 ΔR=${farDelta.toFixed(1)}`)
+  // ① 远景向当前天空地平线色靠近（方向无关的距离判据，见头注释 v3.95 重标说明）。
+  //    day 贴图 → `horizonHazeColor` 是唯一权威；不写字面量。
+  const HORIZON = NOON_SKY_PARAMS.horizonHazeColor;
+  const distTo = (c) => Math.hypot(c[0] - HORIZON[0], c[1] - HORIZON[1], c[2] - HORIZON[2]);
+  const distOff = distTo(b.far), distOn = distTo(on.far);
+  const farDeltaMax = Math.max(...[0, 1, 2].map((i) => Math.abs(on.far[i] - b.far[i])));
+  expect(farDeltaMax, `雾色开关必须产生可测变化（最大通道差 > 2）：实测 ${farDeltaMax.toFixed(1)}`)
     .toBeGreaterThan(2);
+  expect(distOn, `开启雾色后远景须更靠近天空地平线色 ${HORIZON.join(',')}：dist ${distOff.toFixed(1)} → ${distOn.toFixed(1)}`)
+    .toBeLessThan(distOff - 1);
 
   // ② 天空逐位不变（雾不作用于背景天空）
   for (let i = 0; i < 3; i++) {
@@ -225,7 +236,8 @@ test('雾色融入天空：远景向地平线天色移动，天空与近景逐�
 
   // 记录实测值便于人工核对（断言失败时能从日志看出是哪个方向错了）
   console.log('FOG-COLOR: ' + JSON.stringify({
-    noise, farOff: b.far.map((v) => +v.toFixed(1)), farOn: on.far.map((v) => +v.toFixed(1)), farDelta: +farDelta.toFixed(1),
+    noise, farOff: b.far.map((v) => +v.toFixed(1)), farOn: on.far.map((v) => +v.toFixed(1)),
+    distOff: +distOff.toFixed(1), distOn: +distOn.toFixed(1), farDeltaMax: +farDeltaMax.toFixed(1),
     skyOff: b.sky.map((v) => +v.toFixed(1)), skyOn: on.sky.map((v) => +v.toFixed(1)),
     nearOff: b.near.map((v) => +v.toFixed(1)), nearOn: on.near.map((v) => +v.toFixed(1)),
     maxTop: +maxTop.toFixed(2), maxBottom: +maxBottom.toFixed(2), maxAll: +maxAll.toFixed(2),
@@ -237,15 +249,20 @@ test('雾色融入天空：远景向地平线天色移动，天空与近景逐�
  *
  * ⚠️ **这条用例是为负向验证盲区而存在的**：把 `materials.js` 里的
  * `select(dir.y > 0, dir.y, eps)` 换成裸 `dir.y`（即不钳制）后，平视机位（pitch≈0）
- * **仍然会通过**——实测 ΔR 从 5.0 只降到 3.5，依然大于阈值 2。原因是平视时 dir.y 本就接近 0，
- * 钳与不钳几乎无差。只有**俯视**时二者才分得开：不钳制会采样到天底那半张图（实测白天
- * negy 均值 [97,125,186]，比地平线 [207,216,232] 暗得多）→ **R 会下降**而不是上升。
- * 所以这条用例的判据与平视用例相同（ΔR > 2），但机位不同，且它是唯一能抓到该回归的用例。
+ * **仍然会通过**——原因是平视时 dir.y 本就接近 0，钳与不钳几乎无差。只有**俯视**时二者
+ * 才分得开：不钳制会采样到天底那半张图。
+ *
+ * ⚠️ **v3.95 改用 `morning` 风格（day 立方图）**：新正午天空（v3.95）按 `normal` 同口径把
+ * **整个下半球写成同一地平线雾色** ⇒ 在 `noon` 上「采样天底」与「钳到地平线」屏幕上
+ * 逐位相同（实测：负向注入去掉钳制后 noon 的 far 读数不变），判据失去判别力。
+ * `morning` 仍走旧 day 立方图：地平线 (182,192,211) vs 天底 (71,101,169) 差异很大
+ * —— 负向注入去掉钳制后 fog-on far 会暗 13~17 级（实测 179→166），钳制时只降 2~4 级。
+ * 故判据 = 「雾色开启后 far 不得明显变暗（最大通道下降 < 8）」。
  */
 async function pinLookDown(page) {
   await page.evaluate(() => {
     const g = window.__MC_GAME__;
-    g.setVisualStyle('noon');
+    g.setVisualStyle('morning');
     g.setShadowsEnabled(false);
     g.player.physics.step = () => {};
     const px = Math.floor(g.player.physics.pos.x), pz = Math.floor(g.player.physics.pos.z);
@@ -278,15 +295,17 @@ test('俯视时雾色仍向地平线天色移动（防「采样到天底」回�
   await page.waitForTimeout(700);
   const on = bands(await shot(page));
 
-  const delta = on.far[0] - off.far[0];
-  // 钳制正确 → R 上升；采样到天底 → R 下降（天底比地平线暗得多）
-  expect(delta, `俯视时雾色也必须变亮（向地平线天色靠，而不是脚下那半张天底图），实测 ΔR=${delta.toFixed(1)}`)
-    .toBeGreaterThan(2);
+  const drops = [0, 1, 2].map((i) => off.far[i] - on.far[i]);
+  const maxDrop = Math.max(...drops.map((v) => Math.abs(v)));
+  // 钳制正确 → 雾色采样地平线（与固定雾色 0x87ceeb 屏幕色接近）→ far 几乎不动（实测降 2~4）；
+  // 采样到天底 → 天底显著暗于地平线 → far 大幅变暗（负向注入实测降 16.6 / 12.7 / 6.9）。
+  expect(maxDrop, `俯视时雾色不得明显变暗（采到天底那半张图会大幅变暗），实测最大通道下降 ${maxDrop.toFixed(1)}`)
+    .toBeLessThan(8);
   for (let i = 0; i < 3; i++) {
     expect(on.sky[i], `俯视时天空通道 ${i} 仍必须逐位不变`).toBe(off.sky[i]);
   }
   console.log('FOG-COLOR-LOOKDOWN: ' + JSON.stringify({
-    off: off.far.map((v) => +v.toFixed(1)), on: on.far.map((v) => +v.toFixed(1)), delta: +delta.toFixed(1),
+    off: off.far.map((v) => +v.toFixed(1)), on: on.far.map((v) => +v.toFixed(1)), maxDrop: +maxDrop.toFixed(1),
   }));
 });
 

@@ -130,6 +130,8 @@ export const VISUAL_STYLES = {
     // 月亮方向（v3.00）：方位 0°（本风格太阳在 +Z 正南）、仰角 35.4241°，不可见
     moonDirection: [0, 0.579624, 0.814884], moonVisible: false, moonSize: 18,
     sunColor: NEUTRAL_COLOR, ambientColor: NEUTRAL_COLOR, duskBlend: 0,
+    // v3.94：正午专用天空（深蓝高饱和 + 较多云，参考 Miplands 风格）
+    noonBlend: 1,
     // 水面亮度：正午是用户裁定的基准态（「正午的水面波纹颜色没问题」）→ 必须中性
     waterTint: NEUTRAL_WATER_TINT,
   },
@@ -423,6 +425,11 @@ function lerpParams(a, b, t) {
     // 「普通」天空盒混合因子（v3.44）：同款容错 —— 旧四档不写该字段，
     // 自动循环的关键帧也不引用 normal ⇒ 插值结果恒 0（不变式，单测钉死）。
     normalBlend: (a.normalBlend || 0) + ((b.normalBlend || 0) - (a.normalBlend || 0)) * t,
+    // 「正午」专用天空混合因子（v3.94）：**只有手动选「正午」风格才用新天空**。
+    // ⚠️ 自动日夜循环的分段关键帧却会引用 noon（[9, noon]/[17, noon]）——
+    // 直接插值会让自动循环白天也换成新天空（用户 2026-12-15 明确要求「只给正午这一个
+    // 环境风格用」）⇒ 这里**恒写 0**，不参与插值。手动 noon 走 `VISUAL_STYLES.noon`（=1）。
+    noonBlend: 0,
     // 显式夜空混合（可选）：只在**两端都显式给了值**时才插值；否则交给 nightBlendOf 派生。
     // 用 undefined 作为「未指定」信号，不写 0（0 是合法显式值，两者语义不同）。
     nightBlend: (typeof a.nightBlend === 'number' && typeof b.nightBlend === 'number')
@@ -450,6 +457,9 @@ function lerpParams(a, b, t) {
     shadowFloor: lerpOptional(a.shadowFloor, b.shadowFloor, t),
     hemiGround: lerpOptional(a.hemiGround, b.hemiGround, t),
     sunIntensity: lerpOptional(a.sunIntensity, b.sunIntensity, t),
+    // v3.94：天空盒饱和度 / 亮度（只改天空盒，不碰世界；缺字段 → undefined 由 _apply 回落 1）
+    skySat: lerpOptional(a.skySat, b.skySat, t),
+    skyBright: lerpOptional(a.skyBright, b.skyBright, t),
     // 色调映射 id 是**开关语义**（不是连续量），不插值 —— 取插值段右端的值，
     // 与 `moonVisible` 同一口径。自动循环两端都缺省 ⇒ 恒 undefined ⇒ 回落 ACES。
     toneMapping: t > 0 ? b.toneMapping : a.toneMapping,
@@ -513,6 +523,7 @@ export class DayNight {
    * @param {{uNightBlend?: {value: number}} | null} [opts.skyUniforms] 天空盒 uniform 句柄
    *   （`setupSky` 提供；`?skybox=0` 或加载失败时为 null —— 本类必须容错）。
    *   v3.44 补：`uNormalBlend`（第四层）与 `uWaterTint` 同一容错口径。
+   *   v3.94 补：`uSkySat` / `uSkyBright`（天空盒饱和度 / 亮度，缺省 1 中性零回归）。
    * @param {number} [opts.baseFogNear] @param {number} [opts.baseFogFar] 视距基准雾距（fogScale 乘算）
    * @param {number} [opts.cycleSeconds] 一天时长（秒），默认 1200
    * @param {number} [opts.startHour] 初始小时，默认 12（正午，与 M1 视觉口径一致）
@@ -766,6 +777,17 @@ export class DayNight {
     // ⇒ 天空**逐位**回到 v1.71 的三层混合（不变式，单测钉死）。
     const uNormalBlend = this.skyUniforms && this.skyUniforms.uNormalBlend;
     if (uNormalBlend) uNormalBlend.value = p.normalBlend || 0;
+    // 「正午」专用天空混合因子（v3.94）：第五层。**仅手动「正午」风格为 1**；
+    // 自动循环恒 0（`lerpParams` 恒写 0）⇒ 自动循环的白天仍用原来的 day 天空盒。
+    const uNoonBlend = this.skyUniforms && this.skyUniforms.uNoonBlend;
+    if (uNoonBlend) uNoonBlend.value = p.noonBlend || 0;
+    // v3.94：天空盒饱和度 / 亮度（「光影微调」Tab）。
+    // ⚠️ 缺字段回落 1（中性）—— 不写字面量常量表，语义上二者就是倍数（1 = 不改）。
+    // ⚠️ 句柄缺失（`?skybox=0` / 单测 stub）时跳过 —— 与 uNormalBlend 同一容错口径。
+    const uSkySat = this.skyUniforms && this.skyUniforms.uSkySat;
+    if (uSkySat) uSkySat.value = typeof p.skySat === 'number' ? p.skySat : 1;
+    const uSkyBright = this.skyUniforms && this.skyUniforms.uSkyBright;
+    if (uSkyBright) uSkyBright.value = typeof p.skyBright === 'number' ? p.skyBright : 1;
     // 色温（v1.71）：直射光 / 环境光两路乘数写给体素材质。
     // 句柄缺失（fixture / 尚未接线）时跳过 —— 与 uShadowStrength / uSunDirection 同一容错口径。
     // ⚠️ **用 `.value.set(x,y,z)` 而不是 `.setRGB()`**：这两个句柄都是 `uniform(new THREE.Vector3())`

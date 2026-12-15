@@ -673,3 +673,36 @@ test('waterTint：v2.2 档位对应实测目标（近处夜间 ≈82 / 傍晚 �
   assertTrue(dusk < 0.84, `dusk 必须低于 v2.1 的 0.84：${dusk}`);
   assertTrue(night < 0.62, `night 必须低于 v2.1 的 0.62：${night}`);
 });
+
+// ==================== 正午专用天空（v3.94） ====================
+
+test('noonBlend：正午档为 1，其余四档缺省 0/undefined，手动切换经 _apply 写出', () => {
+  assertEqual(VISUAL_STYLES.noon.noonBlend, 1, 'noon 档 noonBlend 须为 1');
+  for (const key of ['morning', 'dusk', 'night', 'normal']) {
+    assertEqual(VISUAL_STYLES[key].noonBlend || 0, 0, `${key}.noonBlend 须为 0/缺省`);
+  }
+  const skyUniforms = { uNoonBlend: { value: -1 }, uNormalBlend: { value: -1 } };
+  const { dayNight } = makeDayNightStub({ skyUniforms });
+  dayNight.setStyle('noon');
+  assertEqual(skyUniforms.uNoonBlend.value, 1, 'setStyle(noon) 的 uNoonBlend 须为 1');
+  for (const key of ['morning', 'dusk', 'night', 'normal']) {
+    dayNight.setStyle(key);
+    assertEqual(skyUniforms.uNoonBlend.value, 0, `setStyle(${key}) 的 uNoonBlend 须回到 0`);
+  }
+  // 句柄缺失（fixture / 老调用方）不得抛错
+  makeDayNightStub().dayNight.setStyle('noon');
+});
+
+test('noonBlend：仅手动「正午」风格为 1，自动日夜循环全程为 0', async () => {
+  const { paramsAtHour } = await import('../render/daynight.js');
+  // 用户 2026-12-15：新天空「只给正午这一个环境风格用」——自动循环即使 midday
+  // 关键帧引用 noon，也不得启用新天空（lerpParams 恒写 0）。
+  for (let h = 0; h <= 24; h += 0.5) {
+    assertEqual(paramsAtHour(h).noonBlend || 0, 0, `h=${h} 自动循环 noonBlend 须为 0`);
+  }
+  // 手动正午风格（setStyle）仍为 1（经 VISUAL_STYLES.noon）
+  const skyUniforms = { uNoonBlend: { value: -1 }, uNormalBlend: { value: -1 } };
+  const { dayNight } = makeDayNightStub({ skyUniforms });
+  dayNight.setStyle('noon');
+  assertEqual(skyUniforms.uNoonBlend.value, 1, '手动正午 uNoonBlend 须为 1');
+});

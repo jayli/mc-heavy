@@ -1781,6 +1781,36 @@ async function checkNormalSkyFreshness() {
   infos.push('[普通天空] 烘焙指纹匹配（ASHLAR 大气立方图当前）');
 }
 
+/**
+ * [正午天空] 契约（v3.94）：「正午」专用天空立方图是离线烘焙的（`tools/bake-noon-sky.mjs`），
+ * 指纹必须与当前烘焙参数一致 —— 与 [普通天空] 同一条失效路径：
+ * 改了 `tools/noon-sky-fingerprint.mjs` 却忘跑 `npm run noonsky` → 贴图静默过期。
+ * ⚠️ 主流程是逐个显式调用 —— 漏了那行则门禁永不执行。
+ */
+async function checkNoonSkyFreshness() {
+  const { NOON_SKY_FINGERPRINT_JSON, noonSkyFingerprint } = await import('./noon-sky-fingerprint.mjs');
+  const jsonPath = path.join(ROOT, NOON_SKY_FINGERPRINT_JSON);
+  if (!fs.existsSync(jsonPath)) {
+    failures.push(`[正午天空] 缺指纹文件 ${NOON_SKY_FINGERPRINT_JSON}（跑 npm run noonsky）`);
+    return;
+  }
+  let meta;
+  try {
+    meta = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+  } catch {
+    failures.push(`[正午天空] ${NOON_SKY_FINGERPRINT_JSON} 不是合法 JSON（重跑 npm run noonsky）`);
+    return;
+  }
+  const expected = noonSkyFingerprint();
+  if (meta.fingerprint !== expected) {
+    failures.push(
+      `[正午天空] 贴图已过期：指纹不匹配（烘焙时 "${meta.fingerprint}" vs 当前 "${expected}"）→ 跑 npm run noonsky`,
+    );
+    return;
+  }
+  infos.push('[正午天空] 烘焙指纹匹配（Miplands 风格深蓝 + 体积云立方图当前）');
+}
+
 // ---------------------------------------------------------------- [高台地带] 契约（Cloudland Tarn Zone）
 
 /**
@@ -4709,6 +4739,7 @@ await checkFootstepWater();  // v3.37：水中脚步声烘焙产物契约与指�
 checkSkyboxAssets();         // v1.58：天空盒立方图完整性（⚠️ 漏了本行则门禁永不执行）
 await checkNightSkyFreshness(); // v1.60：夜空烘焙产物指纹（⚠️ 漏了本行则门禁永不执行）
 await checkNormalSkyFreshness(); // v3.44：「普通」天空烘焙指纹（⚠️ 漏了本行则门禁永不执行）
+await checkNoonSkyFreshness();   // v3.94：「正午」专用天空烘焙指纹（⚠️ 同上）
 await checkGiantTrees();     // 巨树景观：方块/烘焙产物/贴图三方契约（⚠️ 漏了本行则门禁永不执行）
 await checkAzaleaTrees();    // 杜鹃树：烘焙产物/方块声明/运行时常量三方契约（⚠️ 漏了本行则门禁永不执行）
 await checkCloudlandTarnZone(); // 高台地带：35 产物/映射表/通道/台顶材质契约（⚠️ 漏了本行则门禁永不执行）

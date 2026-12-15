@@ -645,6 +645,11 @@ export class Game {
           uDuskBlend: this.sky.uDuskBlend,
           // v3.44：第四层「普通」天空（与难色采样共用同一个 uniform 实例）
           uNormalBlend: this.sky.uNormalBlend,
+          // v3.94：第五层「正午」专用天空（雾色采样也共用同一实例）
+          uNoonBlend: this.sky.uNoonBlend,
+          // v3.94：天空盒饱和度 / 亮度（雾色采样共用同一对实例，见 materials.js setupFog）
+          uSkySat: this.sky.uSkySat,
+          uSkyBright: this.sky.uSkyBright,
           uWaterTint: this.ocean.uWaterTint,
         }
         : { uWaterTint: this.ocean.uWaterTint },
