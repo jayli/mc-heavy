@@ -30,6 +30,7 @@ import {
   getSnowLandInfo, getFrozenMountainInfo, getFrozenMountainCenterInRegion,
   getPlainLandInfo, getPlainLandCenterInRegion, isPlainLandValid,
   getIslandInfo, getIslandCenterInRegion, isIslandValid,
+  getPyramidCenterInRegion,
 } from './landmarks.js';
 import { getRegionSeededCenter } from './region-center.js';
 import { LANDMARK_OFFSET, CITY_TRANSITION_SIZE, REGION_SIZE } from './region-config.js';
@@ -45,6 +46,8 @@ import {
 } from './jungle-fortress.js';
 import { computeWildenDenAnchor, WILDEN_DEN_HALF_X, WILDEN_DEN_HALF_Z } from './wilden-den.js';
 import { computeMysticalSiteAnchor, MYSTICAL_SITE_LOCAL_MAX } from './mystical-site.js';
+import { computeGiantPyramidAnchor, PYRAMID_HALF } from './giant-pyramid.js';
+import { LANDMARK_CLEARANCE } from './landmark-circles.js';
 import { hedgeMazeSurfaceYAt } from './hedge-maze-terrain.js';
 import {
   HEDGE_MAZE_HALF_X, HEDGE_MAZE_HALF_Z, HEDGE_MAZE_FLOOR_ROW,
@@ -149,7 +152,7 @@ function flatnessEstimate(wx, wz, seed) {
 }
 
 /**
- * 地基级大结构的 AABB 冲突判定（**九类**：City + 七个既有地标 + 高台地带）。
+ * 地基级大结构的 AABB 冲突判定（**十一类**：City + 七个既有地标 + 巨型金字塔 + 金字塔地标 + 高台地带）。
  *
  * ☠️ **方向是城北**：判据用占地**南缘** `wz + LOCAL_MAX` 对 City **北界** `city.minZ`。
  *   抄成城南/城东会让**每个**候选都被拒 ⇒ 所有 seed 返回 null，
@@ -200,6 +203,20 @@ function fixedBlockerAt(wx, wz, city, shallow, arena, burningArena, citadel, jun
   const rzHi = Math.floor((wz + HEDGE_MAZE_LOCAL_MAX) / REGION_SIZE);
   for (let rx = rxLo; rx <= rxHi; rx++) {
     for (let rz = rzLo; rz <= rzHi; rz++) {
+      // 巨型金字塔（region 级最终锚点）：方↔方 AABB 相交，与 desert-mesa.js 同口径
+      const gp = computeGiantPyramidAnchor(rx, rz, seed);
+      if (gp &&
+          Math.abs(gp.wx - wx) <= PYRAMID_HALF + HEDGE_MAZE_HALF_X &&
+          Math.abs(gp.wz - wz) <= PYRAMID_HALF + HEDGE_MAZE_HALF_Z) {
+        return 'giantPyramid';
+      }
+      // region 级金字塔地标（核心 + 过渡带，LANDMARK_CLEARANCE 唯一权威）
+      const py = getPyramidCenterInRegion(rx, rz, seed);
+      if (py &&
+          Math.abs(py.cx - wx) <= LANDMARK_CLEARANCE.pyramid + HEDGE_MAZE_HALF_X &&
+          Math.abs(py.cz - wz) <= LANDMARK_CLEARANCE.pyramid + HEDGE_MAZE_HALF_Z) {
+        return 'pyramid';
+      }
       if (!isTarnZone(rx, rz, seed)) continue;
       const t = computeTarnZone(rx, rz, seed);
       if (!t) continue;
@@ -312,7 +329,8 @@ export function hedgeMazeBaseY(wx, wz, seed, geo) {
  *   ① 整个 53×53 占地都是 DESERT biome；
  *   ② 占地逐格 `generateHeight > SEA_Y`（干燥）；
  *   ③ 在 **City 北侧**，占地南缘出城北界且净距 **> CITY_TRANSITION_SIZE**（严格）；
- *   ④ 不与高台/浅水高台/围场/大竞技场/废弃堡垒/丛林要塞/妖巢/**神秘祭坛**重叠；
+ *   ④ 不与高台/浅水高台/围场/大竞技场/废弃堡垒/丛林要塞/妖巢/**神秘祭坛**、
+ *      **巨型金字塔**、**金字塔地标**重叠；
  *   ⑤ 经度带 = `cityCx ± SEARCH_HALF_X`；
  *   ⑥ 只数 **≥MIN_PATCH_CELLS 粗筛格**的斑块（排除碎片）；
  *   ⑦ 斑块排序：**最南缘降序**（最靠城）→ `|x − cityCx|` 升序 → x 升序，取前 2 块；

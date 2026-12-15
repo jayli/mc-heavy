@@ -63,6 +63,9 @@ import {
 import {
   computeMysticalSiteAnchor, MYSTICAL_SITE_LOCAL_MAX,
 } from '../gen/structures/mystical-site.js';
+import { computeGiantPyramidAnchor, PYRAMID_HALF } from '../gen/structures/giant-pyramid.js';
+import { getPyramidCenterInRegion } from '../gen/structures/landmarks.js';
+import { LANDMARK_CLEARANCE } from '../gen/structures/landmark-circles.js';
 
 /** spec §4.3 冻结表（8/8 seed 有解）。
  *  ☠️ seed 88888 从 (66,−545) 改为 (290,−553)：原址落在**冰封山**内（1325 格），
@@ -140,6 +143,35 @@ test('hedge-maze 选址: 不与既有 7 个地标重叠（两轴 AND，不是 ma
     if (sh) {
       assertTrue(Math.hypot(sh.wx - a.wx, sh.wz - a.wz) > SHALLOW_TARN_OUTER_RADIUS + HEDGE_MAZE_HALF_X,
         `seed ${seed} 与浅水高台重叠`);
+    }
+  }
+});
+
+test('hedge-maze 选址: ☠️ 不与巨型金字塔 / 金字塔地标重叠（seed 7 / 5 实测重叠）', () => {
+  const seeds = [...FROZEN.map(([seed]) => seed), 5, 7, 19, 20, 22, 24, 25, 27, 34, 44];
+  for (const seed of seeds) {
+    clearHedgeMazeCache();
+    const a = computeHedgeMazeAnchor(seed);
+    assertNotNull(a, `seed ${seed} 必须有解`);
+    const rxLo = Math.floor((a.wx + HEDGE_MAZE_LOCAL_MIN) / REGION_SIZE);
+    const rxHi = Math.floor((a.wx + HEDGE_MAZE_LOCAL_MAX) / REGION_SIZE);
+    const rzLo = Math.floor((a.wz + HEDGE_MAZE_LOCAL_MIN) / REGION_SIZE);
+    const rzHi = Math.floor((a.wz + HEDGE_MAZE_LOCAL_MAX) / REGION_SIZE);
+    for (let rx = rxLo; rx <= rxHi; rx++) {
+      for (let rz = rzLo; rz <= rzHi; rz++) {
+        const gp = computeGiantPyramidAnchor(rx, rz, seed);
+        if (gp) {
+          const overlap = Math.abs(gp.wx - a.wx) <= PYRAMID_HALF + HEDGE_MAZE_HALF_X &&
+                          Math.abs(gp.wz - a.wz) <= PYRAMID_HALF + HEDGE_MAZE_HALF_Z;
+          assertFalse(overlap, `seed ${seed} 与巨型金字塔 (${gp.wx},${gp.wz}) 重叠`);
+        }
+        const py = getPyramidCenterInRegion(rx, rz, seed);
+        if (py) {
+          const overlap = Math.abs(py.cx - a.wx) <= LANDMARK_CLEARANCE.pyramid + HEDGE_MAZE_HALF_X &&
+                          Math.abs(py.cz - a.wz) <= LANDMARK_CLEARANCE.pyramid + HEDGE_MAZE_HALF_Z;
+          assertFalse(overlap, `seed ${seed} 与金字塔地标 (${py.cx},${py.cz}) 重叠`);
+        }
+      }
     }
   }
 });
