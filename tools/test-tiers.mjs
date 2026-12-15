@@ -112,6 +112,7 @@ const ENTITY = [
   'guardian',
   'boss-audio',
   'projectiles',
+  'turret-muzzle-flash',  // 2026-12-15 炮塔枪口火光（接线 + Tier 4 像素）
   'tnt',
   'explosion-sprite',
   'block-hit-fx',
@@ -219,6 +220,8 @@ export const SPEC_TIERS = {
 export const UNIT_NODE_SAFE = [
   'test-ambient-fx.js',
   'test-carbine.js', 'test-carbine-fx.js', 'test-rain-shelter.js', 'test-storm-rain.js',
+  // 炮塔枪口火光（2026-12-15）：池泛化 + Game.fireProjectile 接线 —— 无 DOM ⇒ Node 可跑
+  'test-turret-muzzle-fx.js',
   // 手枪/加特林枪口特效（v3.74）：纯函数 + 真实池（无 DOM）⇒ Node 可跑
   'test-gun-muzzle-fx.js',
   'test-rain-shelter-map.js',

@@ -144,7 +144,7 @@ import { loadDragonAsset } from '../render/dragon-model.js';
 import { projectileDefinition, judgeProjectile } from '../entities/turrets/projectile-system.js';
 import { PlaygroundService } from '../entities/playground/playground-service.js';
 import { ProjectileRenderer } from '../render/projectile-renderer.js';
-import { TURRET } from '../entities/turrets/turret-config.js';
+import { TURRET, TURRET_MUZZLE_FX } from '../entities/turrets/turret-config.js';
 import { MinecartService, minecartDefinition } from '../entities/minecarts/minecart-system.js';
 import { MINECART_TYPE, MINECART } from '../entities/minecarts/minecart-config.js';
 import { MinecartRenderer } from '../render/minecart-renderer.js';
@@ -991,6 +991,11 @@ export class Game {
       sunColor: this.renderWorld.materials.dayNight.uSunColor,
     });
     this.soldierMuzzleFx = new SoldierMuzzleFx({ scene: this.scene });
+    // 2026-12-15：炮塔枪口火光（用户裁定「星芒火光」）—— 复用同一份池/材质，
+    // 容量派生自 TURRET.maxTurrets（连发最短 105ms > 45ms 寿命 ⇒ 每塔同时最多 1 个）。
+    this.turretMuzzleFx = new SoldierMuzzleFx({
+      scene: this.scene, capacity: TURRET.maxTurrets, ...TURRET_MUZZLE_FX,
+    });
     this.soldiers = new SoldierService({
       entities: this.entities, world: this.world,
       onDespawn: () => {},   // slot 由 renderer 差集驱动，不需逐个归还
@@ -2116,6 +2121,7 @@ export class Game {
       // ⚠️ 传 activeEntities()（**含留尸**）而不是只数活的 —— 否则尸体不画。
       if (this.soldierRenderer) this.soldierRenderer.sync(this.soldiers.activeEntities(), nowMs);
       this.soldierMuzzleFx?.update(nowMs);
+      this.turretMuzzleFx?.update(nowMs);
       // 祭坛飞龙（v2.41）：pose 发布（位置/yaw/bank + 动画采样 + 红闪）。无实体时
       // visible=false → draw call 归零。⚠️ 传 `nowMs`（performance.now 基准，红闪判定）。
       if (this.dragonRenderer) this.dragonRenderer.sync(this.dragons.activeEntities(), nowMs);
@@ -2713,6 +2719,9 @@ export class Game {
     // v3.74：手枪/加特林的枪口火光与火星同理 —— 火光挂在 camera 下，
     // 不隐的话水里会出现一团巨大的枪口火。
     if (this.gunMuzzleFx) hidden.push(...this.gunMuzzleFx.meshes);
+    // 2026-12-15：炮塔枪口火光同理（世界特效也要隐 —— 否则反射 pass 多付 draw call，
+    // 且镜像相机下 additive/透明特效的观感未标定）。
+    if (this.turretMuzzleFx) hidden.push(...this.turretMuzzleFx.meshes);
     // v3.30：雨丝与水花同理（additive 粒子在镜像相机下的观感未标定，且省 draw call）
     if (this.stormRain) hidden.push(...this.stormRain.meshes);
     // ⚠️ 套 multi-draw 守卫：反射 pass 走 renderer.render ⇒ 会覆写 BatchedMesh 的
@@ -5587,10 +5596,13 @@ export class Game {
 
   /**
    * 创建一颗弹丸（M5 临时实体，不存档）。id 确定性派生（红线 2：不用 Math.random）。
+   * `nowMs` 是炮塔火光时钟（`performance.now()` 基准）；`onFire` 回调仍传 3 参（走缺省值），
+   * 单测可注入固定时刻。
    * @param {number[]} position @param {number[]} direction @param {string} turretId
+   * @param {number} [nowMs]
    * @returns {boolean} false = 实体池满额
    */
-  fireProjectile(position, direction, turretId) {
+  fireProjectile(position, direction, turretId, nowMs = performance.now()) {
     this._projectileSeq += 1;
     const id = `projectile-${turretId}-${this._projectileSeq}`;
     const spawned = this.entities.spawn({
@@ -5598,6 +5610,10 @@ export class Game {
       state: { position, direction, traveled: 0, source: turretId },
       persistent: false,   // 临时实体：随 column 卸载回收，不进 entities snapshot
     });
+    // 炮塔枪口火光（2026-12-15）：位置 = controller.muzzle().position（与弹丸出生点同源）；
+    // 第 4 参 direction = 炮管世界方向 ⇒ 星芒长轴对齐炮管在屏幕上的投影（向前喷射）。
+    // 与开火音效同级（不受 spawned===null 门控 —— 这是「这一发发生了」的视觉反馈）。
+    this.turretMuzzleFx?.fire(position, nowMs, this.camera.quaternion, direction);
     // 用户 2026-12-15 裁定：炮塔开火音改为士兵射击同款 `carbine_bullet`（音量同档 0.5）
     this.audioManager?.play(SOLDIER_FIRE_SOUND, SOUND_VOLUMES[SOLDIER_FIRE_SOUND] ?? 0.5);
     return spawned !== null;
@@ -6324,6 +6340,7 @@ export class Game {
     this.soldiers?.dispose();
     this.soldierRenderer?.dispose();
     this.soldierMuzzleFx?.dispose();
+    this.turretMuzzleFx?.dispose();
     // 批次二：被动生物与苦力怕（同口径 —— service 回收实体后释放渲染器）。
     // ⚠️ **漏了就是 GPU 缓冲泄漏**：重载世界时旧 InstancedMesh 池不从 scene 移除，
     //   每次重载多 12 个 mesh（6 部件 × 2 类型）。由本轮终审自审抓到。

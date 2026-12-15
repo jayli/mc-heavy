@@ -226,3 +226,34 @@ export const TURRET_PART_DEFS = Object.freeze({
   // [−0.453, 0.416] 正好补上这段过渡。它同样乘 pivot 矩阵（刚性一体）。
   skirt: Object.freeze({ zone: null }),
 });
+
+/**
+ * 炮塔枪口火光（2026-12-15，用户裁定「星芒火光」：分叉选的是星芒材质复用，
+ * 不做火星、不做炮口十字 blade）。
+ *
+ * 池容量派生自 `TURRET.maxTurrets`（20）—— 连发最短间隔 105ms > 火光寿命 45ms
+ * ⇒ 每个炮塔同时最多 1 个火光。
+ *
+ * ⚠️ `depthTest: true` 同手枪/加特林实测口径（2026-12-04）：炮口锥点在炮管**最前端**，
+ * 不开深度测试火光会盖住炮口；`withBlades: false` 对应用户所选的「星芒火光」。
+ * `flashSize` 是观感旋钮：炮管截面约 0.56 格宽（手枪口径的量级是 0.24）。
+ * `renderOrder: 31` 与视图模型火光同档（世界特效 3 之后，保证不被既有透明物遮排）。
+ */
+export const TURRET_MUZZLE_FX = Object.freeze({
+  /** 星芒 quad 宽（格） */
+  flashSize: 0.9,
+  /**
+   * 沿炮管方向的拉长倍数（2026-12-15 用户实玩反馈：「火光有点太小，是不是可以拉长一点，
+   * 就好像枪口向前喷射的火光一样」）。长轴 = `flashSize × stretch` ⇒ 1.92 → 2.16 格。
+   * 实现：星芒 mesh `scale.y = stretch`，并由 `fire()` 把局部 +Y 对齐炮管方向在屏幕上的投影。
+   */
+  stretch: 2.4,
+  /** 星芒中心沿炮管方向前移（格）—— 让焰尾从炮口向前延伸而不是居中对称 */
+  forwardShift: 0.5,
+  /** 被炮管遮挡（炮口在炮管最前端） */
+  depthTest: true,
+  /** transparent 队列序号（同视图模型火光 31） */
+  renderOrder: 31,
+  /** 只要一片星芒，不建沿炮管的两片 blade */
+  withBlades: false,
+});

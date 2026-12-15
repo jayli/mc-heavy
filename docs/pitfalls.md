@@ -3338,3 +3338,53 @@ vanilla 的草/蕨是**灰度图 + 运行时 biome tint**，而 poppy/dandelion 
 徒手按下与 `digBlock()`（镐子 / API 直调）两条路径都要「矿车 > 实体 > 烟花 > TNT」。
 写两份必然漂移（红线 1）⇒ 抽成 `_scanInteractTarget()` 单个扫描入口，两条路径只读它。
 
+
+## 炮塔枪口火光（2026-12-15，全部实测）
+
+- **复用池的泛化参数必须两条测试同时钉**：一条钉「缺省构造逐位不变」（士兵 3 片 / 0.24 /
+  `depthTest:false` / `renderOrder:0`），一条钉「可选参数生效」（炮塔 1 片 / 0.8 /
+  `depthTest:true` / `renderOrder:31`）。只写后一条的形态是「炮塔对了而士兵悄悄回归」——
+  反之只写前一条则泛化根本没生效。负向 N4（`withBlades` 改回 true）两条同时真红
+  （`Expected false, got true` + `Expected 1, got 3`）。
+- ☠️ **炮弹拖尾与火光同点，像素用例必须先藏 `projectileRenderer.mesh`**。炮塔开火同时往
+  `projectileRenderer` 写一条实例化拖尾（弹头就在炮口），不藏的话像素增量里混合了拖尾，
+  火光缺陷（N1 注入：注掉 `turretMuzzleFx.fire`）时「当场点亮」用例会量到拖尾增量而假 PASS。
+  同 gun-muzzle「先藏掉自带同色的宿主」一条。
+- ☠️ **45ms 短命特效的轮询判据用 `bornAt` 而不是 `visible`/`active`**：`SoldierMuzzleFx.update`
+  到期后置 `visible=false` + `active=false`，但 **`bornAt` 保留**（不归 `-1e9`）⇒
+  `_slots.some(s => s.bornAt > -1e8)` 轮询 100ms 一次也不会漏掉 45ms 窗口。用
+  `activeCount() > 0` 轮询则必然超时（轮询间隔 100ms > 寿命 45ms）。
+- **`SoldierMuzzleFx` 没有 `clear()`**（那是 `GunMuzzleFx` 的）—— 别照枪的口径写 `fx.clear()`。
+  清空用 `fx.update(1e12)` 走真实 `update` 路径（到期隐藏 + `uPower=0`），不新增 API。
+- **炮塔星芒没有随机 rotation/scale**（`fire()` 只写 `uSeed` 随机）⇒ 像素用例只需钉
+  `slot.uniforms.uSeed.value = 0.5`，无需像手枪那样钉 `rotation.z` / `scale`。
+  首版实测（1280×720，6 格前方，Tier 4）：包围盒 66×63 / boxArea 4158、`delta` **1046**
+  （占比 0.2516）、`warm` 155、`rowMin/rowMax` = 4/37（0.108）、`mid`(0.4) 709 < 满功率 1046、
+  `absFill` 0.7499；当场点亮（不写任何 uniform）`delta` **1040**；N1 注入后为 **0**。
+- **拉长版（用户实玩反馈：「火光有点太小……像枪口向前喷射的火光一样」）**：
+  `flashSize 0.9 / stretch 2.4 / forwardShift 0.5`。实现：星芒 mesh `scale.y = stretch` +
+  `position.y = forwardShift`（几何仍是正方形）；`fire()` 第 4 参 `direction` = 炮管世界方向，
+  把局部 +Y 对齐它在屏幕平面上的投影（`phi = atan2(−local.x, local.y)` 绕局部 +Z 旋转
+  `Rz(φ)·(0,1,0) = (−sinφ, cosφ, 0)`）—— **quad 仍 billboard 朝相机**（局部 +Z 永远是相机 +Z，
+  没把 quad 扭歪）；炮管正对/背对相机时投影为零 ⇒ 回退相机朝向（无 NaN）。
+  实测：包围盒 179×71 / boxArea 12709、`delta` **3058**、`warm` 373、`rowMax` 99、`mid` 2038、
+  **增量 bbox 99×42（宽高比 2.36）**；当场点亮 `delta` **2945**。
+  ☠️ 宽高比断言 `bbox.w > bbox.h × 1.3`（只量增量足迹的 bbox，不量设计盒）。
+  负向 N5（`stretch` 改 1）：像素 bbox **41×42**（比 0.98）→ 宽高比断言真红（Expected > 54.6，
+  Received 41）；单测常量关系式真红。
+- ☠️ **对齐断言的夹具闩门**：默认视锥下炮管方向恰好与相机 forward 平行（实测 `plen` **1.2e-16**）
+  ⇒ 若写成 `if (plen > 1e-4) expect(...)` 会进回退分支、**跳过断言而恒真**（N6 注入
+  `game.js` 去掉 `direction` 时该用例仍 PASS 抓到的就是这个）。修法：用例内显式给斜向相机
+  四元数（`Euler(0.15, 0.7, 0, 'YXZ')`，实测 `plen` **0.654**）+ 把夹具断言提升为
+  `expect(plen).toBeGreaterThan(0.1)`（不再 `if`）。修后 N6 真红（距离 1.28 > 1e-6）。
+  通用形态：凡「投影 / 点积 / 归一化」类判据，回退分支必须在测试里被锁死（夹具闩门）。
+- **反射 pass hidden 名单算上了 20 个火光 group**：实测 `_reflectHidden.length` **59**
+  且含 `turretMuzzleFx.meshes[0]`（照 `pickaxe.spec` 判据 20 的 500ms 等待触发方式即可，
+  仓库默认 `vd=2` 时相机在水面上且视线水平，`reflectVisible` 为 true）。
+- 负向验证（`edit` 注入 + 读回确认 + `cp` 副本还原，未用 `git checkout`）：
+  N1 注掉 `fireProjectile` 的 `turretMuzzleFx.fire` ⇒ 单测 2 例红 + spec 4 例红（当场点亮 1040→0、
+  其余三例 `bornAt` 轮询超时 / active slot undefined）；N2 `depthTest` 改 false ⇒ 单测 2 例 +
+  spec `depthTest` 断言红；N3 注掉帧循环 `turretMuzzleFx.update` ⇒ 「到期回全隐藏」真红（20s 超时，
+  而「被点亮」仍过 —— 两条判据缺一不可）；N4 `withBlades` 改 true ⇒ 单测 2 例红；
+  N5 `stretch` 改 1 ⇒ 单测常量关系式 + 像素宽高比断言红；N6 去掉 `fire` 的 `direction` 入参
+  ⇒ 单测对齐断言 + spec case2 对齐断言红。

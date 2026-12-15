@@ -322,6 +322,38 @@ test('士兵火光池: dispose 摘除全部并释放', () => {
   assertEqual(scene.children.length, 0);
 });
 
+// ---------- 池的泛化参数（2026-12-15：炮塔复用同一池） ----------
+
+test('士兵火光池: 缺省构造逐位不变（3 片 / 0.24 / depthTest false / renderOrder 0）', () => {
+  const fx = new SoldierMuzzleFx({ scene: new THREE.Scene() });
+  const slot = fx._slots[0];
+  assertEqual(slot.group.children.length, 3, '士兵仍是 star + 两片 blade');
+  assertEqual(slot.geometries.length, 3, '几何数随网格数');
+  assertEqual(slot.material.depthTest, false, 'KV-9/士兵缺省口径不得被炮塔参数改动');
+  assertEqual(slot.group.children[0].renderOrder, 0, '缺省 renderOrder 逐位不变');
+  assertEqual(slot.group.children[0].geometry.parameters.width, 0.24, '缺省星芒仍是 0.24');
+  assertEqual(slot.group.children[0].scale.y, 1, '士兵星芒不拉长');
+  assertEqual(slot.group.children[0].position.y, 0, '士兵星芒不前移');
+});
+
+test('士兵火光池: 可选参数（炮塔泛化）生效', () => {
+  const fx = new SoldierMuzzleFx({
+    scene: new THREE.Scene(), capacity: 20, flashSize: 0.8,
+    depthTest: true, renderOrder: 31, withBlades: false,
+  });
+  assertEqual(fx.capacity, 20);
+  assertEqual(fx._slots.length, 20);
+  const slot = fx._slots[0];
+  assertEqual(slot.group.children.length, 1, 'withBlades:false ⇒ 只有一片星芒');
+  assertEqual(slot.material.depthTest, true, 'depthTest 可选参数须透传给共用工厂');
+  assertEqual(slot.group.children[0].renderOrder, 31);
+  assertEqual(slot.group.children[0].geometry.parameters.width, 0.8);
+  fx.fire([0, 1, 0], 1000);
+  assertEqual(fx.activeCount(), 1);
+  fx.update(1060);
+  assertEqual(fx.activeCount(), 0);
+});
+
 test('火光材质: 提取后 carbine-view 不再自己定义（只有一份实现）', async () => {
   // ⚠️ 判据落在**源码文本**：读 TSL 内部结构无稳定口径。
   // Node 侧可直接读文件；浏览器侧走 fetch（两侧都能跑）。

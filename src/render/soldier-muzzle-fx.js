@@ -3,6 +3,14 @@
 // 材质**复用** `muzzle-flash-material.js`（与 KV-9 同一份，Task 7 提取）——
 // 两侧各写一份会漂移出「士兵的火光是方块而玩家的不是」（v3.30b 修过的缺陷）。
 //
+// 2026-12-15：池泛化为可选参数（flashSize / stretch / forwardShift / depthTest / renderOrder / withBlades）——
+// 炮塔枪口火光复用同一份池实现与材质（炮塔实例 withBlades:false、depthTest:true、
+// capacity = TURRET.maxTurrets）。缺省值逐位保持士兵原口径（3 片 / 0.24 / depthTest false /
+// stretch 1 / forwardShift 0）。
+// 2026-12-15 实玩迭代：炮塔火光沿炮管方向拉长（`stretch`）并向前移（`forwardShift`），
+// `fire()` 第 4 参 `direction` 给定炮管方向时把星芒长轴对齐它在屏幕上的投影
+// （quad 仍 billboard 朝相机：局部 +Z 永远是相机 +Z）。
+//
 // ## 池账（推导，不是拍的）
 //
 // 并发点射 ≤ `SOLDIER_SHOT.maxConcurrentBursts`(2) 名 × 火光寿命 0.045s
@@ -23,41 +31,70 @@ const CAPACITY = 4;
 
 const _m = new THREE.Matrix4();
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
+// 对齐炮管投影用的常驻临时对象（每帧零分配）
+const _dirLocal = new THREE.Vector3();
+const _qInv = new THREE.Quaternion();
+const _qRot = new THREE.Quaternion();
+const _zAxis = new THREE.Vector3(0, 0, 1);
 
 export class SoldierMuzzleFx {
   /**
-   * @param {{scene:THREE.Scene, capacity?:number}} deps
+   * @param {{scene:THREE.Scene, capacity?:number, flashSize?:number, stretch?:number,
+   *          forwardShift?:number, depthTest?:boolean, renderOrder?:number,
+   *          withBlades?:boolean}} deps
+   *   `flashSize` = 星芒 quad 宽（格）；`stretch` = 沿 local +Y 的拉长倍数（缺省 1 = 不拉）；
+   *   `forwardShift` = 星芒沿 local +Y 前移（格，缺省 0）；`depthTest` 透传共用火光材质
+   *   （缺省 false = KV-9/士兵口径）；`renderOrder` 逐 mesh 设置；
+   *   `withBlades` = 是否建沿枪管的两片 blade（士兵 true，炮塔 false）。
    */
-  constructor({ scene, capacity = CAPACITY }) {
+  constructor({
+    scene, capacity = CAPACITY,
+    flashSize = CARBINE_FLASH_QUADS.star[0],
+    stretch = 1,
+    forwardShift = 0,
+    depthTest = false,
+    renderOrder = 0,
+    withBlades = true,
+  }) {
     this.scene = scene;
     this.capacity = capacity;
     /** 每个 slot 一组独立 uniform（共享会让多只士兵的火光同步亮灭） */
     this._slots = [];
     this.meshes = [];
     for (let i = 0; i < capacity; i++) {
-      const { material, uniforms } = createMuzzleFlashMaterial();
+      const { material, uniforms } = createMuzzleFlashMaterial({ depthTest });
       const group = new THREE.Group();
-      // 星芒 + 两片沿枪管的十字 blade（照 KV-9 的三片结构）
-      const star = new THREE.Mesh(
-        new THREE.PlaneGeometry(CARBINE_FLASH_QUADS.star[0], CARBINE_FLASH_QUADS.star[1]), material);
-      const b1 = new THREE.Mesh(
-        new THREE.PlaneGeometry(CARBINE_FLASH_QUADS.blade[0], CARBINE_FLASH_QUADS.blade[1]), material);
-      const b2 = new THREE.Mesh(
-        new THREE.PlaneGeometry(CARBINE_FLASH_QUADS.blade[0], CARBINE_FLASH_QUADS.blade[1]), material);
-      b1.position.z = CARBINE_FLASH_QUADS.bladeOffsetZ;
-      b2.position.z = CARBINE_FLASH_QUADS.bladeOffsetZ;
-      b2.rotation.z = Math.PI / 2;
-      for (const mesh of [star, b1, b2]) {
+      const geometries = [];
+      const meshes = [];
+      // 星芒 + （可选）两片沿枪管的十字 blade（照 KV-9 的三片结构）
+      const star = new THREE.Mesh(new THREE.PlaneGeometry(flashSize, flashSize), material);
+      // 拉长 / 前移只影响星芒（几何仍是正方形；blade 不受影向）
+      star.scale.set(1, stretch, 1);
+      star.position.y = forwardShift;
+      meshes.push(star);
+      geometries.push(star.geometry);
+      if (withBlades) {
+        const b1 = new THREE.Mesh(
+          new THREE.PlaneGeometry(CARBINE_FLASH_QUADS.blade[0], CARBINE_FLASH_QUADS.blade[1]), material);
+        const b2 = new THREE.Mesh(
+          new THREE.PlaneGeometry(CARBINE_FLASH_QUADS.blade[0], CARBINE_FLASH_QUADS.blade[1]), material);
+        b1.position.z = CARBINE_FLASH_QUADS.bladeOffsetZ;
+        b2.position.z = CARBINE_FLASH_QUADS.bladeOffsetZ;
+        b2.rotation.z = Math.PI / 2;
+        meshes.push(b1, b2);
+        geometries.push(b1.geometry, b2.geometry);
+      }
+      for (const mesh of meshes) {
         mesh.frustumCulled = false;
         mesh.castShadow = false;
         mesh.receiveShadow = false;
+        mesh.renderOrder = renderOrder;
         group.add(mesh);
       }
       group.visible = false;
       this.scene.add(group);
       this._slots.push({
-        group, material, uniforms,
-        geometries: [star.geometry, b1.geometry, b2.geometry],
+        group, material, uniforms, geometries,
         bornAt: -1e9, active: false,
       });
       this.meshes.push(group);
@@ -71,8 +108,10 @@ export class SoldierMuzzleFx {
    * @param {number[]} position 枪口世界坐标
    * @param {number} nowMs `performance.now()` 基准
    * @param {THREE.Quaternion} [cameraQuat] 传入则 billboard 朝相机
+   * @param {number[]} [direction] 炮管世界方向（单位向量）—— 传入则把星芒长轴（local +Y）
+   *   对齐它在屏幕平面上的投影（炮管正对/背对相机时投影为零，回退相机朝向）
    */
-  fire(position, nowMs, cameraQuat = null) {
+  fire(position, nowMs, cameraQuat = null, direction = null) {
     if (!Array.isArray(position) || !position.every((n) => Number.isFinite(n))) return;
     const slot = this._slots[this._cursor];
     this._cursor = (this._cursor + 1) % this.capacity;
@@ -80,6 +119,20 @@ export class SoldierMuzzleFx {
     slot.active = true;
     slot.group.position.set(position[0], position[1], position[2]);
     if (cameraQuat) slot.group.quaternion.copy(cameraQuat);
+    if (cameraQuat && direction
+      && Array.isArray(direction) && direction.every((n) => Number.isFinite(n))) {
+      // 把炮管方向转到相机局部系 ⇒ 屏幕平面（XY）上的投影决定 in-plane 旋转角
+      _dirLocal.set(direction[0], direction[1], direction[2]);
+      _qInv.copy(cameraQuat).invert();
+      _dirLocal.applyQuaternion(_qInv);
+      const plen = Math.hypot(_dirLocal.x, _dirLocal.y);
+      if (plen > 1e-4) {
+        // 把 local +Y 转到投影方向：Rz(φ)·(0,1,0) = (−sinφ, cosφ, 0)
+        const phi = Math.atan2(-_dirLocal.x / plen, _dirLocal.y / plen);
+        _qRot.setFromAxisAngle(_zAxis, phi);
+        slot.group.quaternion.multiply(_qRot);
+      }
+    }
     slot.uniforms.uSeed.value = Math.random();
     slot.uniforms.uPower.value = 1;
     slot.group.visible = true;
