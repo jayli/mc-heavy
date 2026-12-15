@@ -3364,9 +3364,9 @@ vanilla 的草/蕨是**灰度图 + 运行时 biome tint**，而 poppy/dandelion 
 - **拉长版（用户实玩反馈：「火光有点太小……像枪口向前喷射的火光一样」）**：
   `flashSize 0.9 / stretch 2.4 / forwardShift 0.5`。实现：星芒 mesh `scale.y = stretch` +
   `position.y = forwardShift`（几何仍是正方形）；`fire()` 第 4 参 `direction` = 炮管世界方向，
-  把局部 +Y 对齐它在屏幕平面上的投影（`phi = atan2(−local.x, local.y)` 绕局部 +Z 旋转
-  `Rz(φ)·(0,1,0) = (−sinφ, cosφ, 0)`）—— **quad 仍 billboard 朝相机**（局部 +Z 永远是相机 +Z，
-  没把 quad 扭歪）；炮管正对/背对相机时投影为零 ⇒ 回退相机朝向（无 NaN）。
+  把局部 +Y 对齐它在屏幕平面上的透视投影切线（公式与 2026-12-16 修复见本节末尾）
+  —— **quad 仍 billboard 朝相机**（局部 +Z 永远是相机 +Z，没把 quad 扭歪）；炮管正对/背对
+  相机时投影为零 ⇒ 回退相机朝向（无 NaN）。
   实测：包围盒 179×71 / boxArea 12709、`delta` **3058**、`warm` 373、`rowMax` 99、`mid` 2038、
   **增量 bbox 99×42（宽高比 2.36）**；当场点亮 `delta` **2945**。
   ☠️ 宽高比断言 `bbox.w > bbox.h × 1.3`（只量增量足迹的 bbox，不量设计盒）。
@@ -3378,6 +3378,16 @@ vanilla 的草/蕨是**灰度图 + 运行时 biome tint**，而 poppy/dandelion 
   四元数（`Euler(0.15, 0.7, 0, 'YXZ')`，实测 `plen` **0.654**）+ 把夹具断言提升为
   `expect(plen).toBeGreaterThan(0.1)`（不再 `if`）。修后 N6 真红（距离 1.28 > 1e-6）。
   通用形态：凡「投影 / 点积 / 归一化」类判据，回退分支必须在测试里被锁死（夹具闩门）。
+- ☠️ **屏幕投影方向必须用透视投影切线，不能只用正射式 `(D.x, D.y)`（2026-12-16 修复）**：
+  设炮口在相机局部系的位置 P（q = −P.z），炮管方向 D；屏幕真实方向 = 3D 直线在投影点的切线
+  `T = (D.x·q + P.x·D.z, D.y·q + P.y·D.z)`。旧式丢了 `P.xy·D.z` 项：炮口偏屏心且炮管有
+  朝向/背向相机分量时误差可达 ~180°（炮塔瞄远处敌人正是这种姿态）；炮管平行视轴时旧式投影为
+  零会回退相机 up，而真实方向是炮口指向屏幕消失点的径向。`fire()` 第 5 参 cameraPosition
+  必传（`Game.fireProjectile` 传 `this.camera.position`）。测试期望须用真实
+  `PerspectiveCamera.project()` 投影两点求屏幕方向，**且 NDC 的 X 乘回 `camera.aspect`**
+  （NDC 已按 1/aspect 缩放，乘回才是相机平面内等比例方向）——不能用与实现同一套正射假设，
+  否则公式写错时断言仍全绿。负向：把 `fire()` 的透视分支关掉（退旧正射式）⇒ 3 例单测红
+  （含「炮管平行视轴 → 径向」回归用例）；`game.js` 不传 `camera.position` ⇒ Game 接线单测红。
 - **反射 pass hidden 名单算上了 20 个火光 group**：实测 `_reflectHidden.length` **59**
   且含 `turretMuzzleFx.meshes[0]`（照 `pickaxe.spec` 判据 20 的 500ms 等待触发方式即可，
   仓库默认 `vd=2` 时相机在水面上且视线水平，`reflectVisible` 为 true）。

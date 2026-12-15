@@ -20,6 +20,26 @@ function makeTurretPool() {
   return { scene, fx };
 }
 
+/**
+ * 独立期望：用真实 `PerspectiveCamera.project()` 投影炮口与炮口+0.5·direction 两点，
+ * 取屏幕平面（NDC XY，y 向上）方向再转回世界。**不抄实现的切线公式** ——
+ * 若测试与实现共用正射投影假设，公式写错时断言仍全绿（本轮 bug 的成因）。
+ */
+function expectedLongAxis(camera, position, direction) {
+  const p = new THREE.Vector3(position[0], position[1], position[2]);
+  const q = p.clone().addScaledVector(
+    new THREE.Vector3(direction[0], direction[1], direction[2]), 0.5);
+  const a = p.clone().project(camera);
+  const b = q.clone().project(camera);
+  // ⚠️ project() 返回 NDC（X 已乘 1/aspect）——换算回相机平面内等比例方向须乘回 aspect
+  const dx = (b.x - a.x) * camera.aspect;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (len <= 1e-9) return new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+  return new THREE.Vector3(dx / len, dy / len, 0)
+    .applyQuaternion(camera.quaternion).normalize();
+}
+
 // ---------- 常量（用户 2026-12-15 裁定） ----------
 
 test('TURRET_MUZZLE_FX: 星芒 / 深度测试 / 无 blade（用户 2026-12-15 裁定）', () => {
@@ -58,30 +78,49 @@ test('炮塔火光池: 星芒沿 local +Y 拉长并前移（scale.y = stretch / 
   assertEqual(star.geometry.parameters.width, TURRET_MUZZLE_FX.flashSize, '几何仍是正方形，拉长靠 scale');
 });
 
-test('炮塔火光池: 星芒长轴对齐炮管方向在屏幕上的投影，且仍朝相机', () => {
+test('炮塔火光池: 星芒长轴对齐炮管方向在屏幕上的透视投影，且仍朝相机', () => {
   const { fx } = makeTurretPool();
-  const cameraQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.1, 0.2, 0, 'YXZ'));
-  const dir = [1, 0, 0];
-  fx.fire([0, 0, 0], 1000, cameraQuat, dir);
+  const camera = new THREE.PerspectiveCamera(73, 16 / 9, 0.1, 300);
+  camera.position.set(3, 5, 7);
+  camera.quaternion.setFromEuler(new THREE.Euler(0.1, 0.2, 0, 'YXZ'));
+  camera.updateMatrixWorld(true);
+  const position = [0, 0, 0];
+  const dir = [0.6, 0, 0.8];
+  fx.fire(position, 1000, camera.quaternion, dir, camera.position);
   const slot = fx._slots[0];
-  const local = new THREE.Vector3(dir[0], dir[1], dir[2])
-    .applyQuaternion(cameraQuat.clone().invert());
-  const plen = Math.hypot(local.x, local.y);
-  assertTrue(plen > 0.1, '夹具：该方向在屏幕平面上的投影须非零');
-  const expectWorld = new THREE.Vector3(local.x / plen, local.y / plen, 0)
-    .applyQuaternion(cameraQuat);
+  const expectWorld = expectedLongAxis(camera, position, dir);
   const yAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(slot.group.quaternion);
   assertTrue(yAxis.distanceTo(expectWorld) < 1e-6,
     `local +Y 须沿炮管在屏幕上的投影（期望 ${expectWorld.toArray()}，实际 ${yAxis.toArray()}）`);
   const zAxis = new THREE.Vector3(0, 0, 1).applyQuaternion(slot.group.quaternion);
-  const camZ = new THREE.Vector3(0, 0, 1).applyQuaternion(cameraQuat);
+  const camZ = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion);
   assertTrue(zAxis.distanceTo(camZ) < 1e-6, 'quad 法线仍须指向相机（billboard 不被转歪）');
+});
+
+test('炮塔火光池: 炮口偏屏幕右侧且炮管平行视轴 → 长轴沿屏幕径向（不回退相机 up）', () => {
+  const { fx } = makeTurretPool();
+  const camera = new THREE.PerspectiveCamera(73, 16 / 9, 0.1, 300);
+  camera.position.set(0, 0, 0);
+  camera.updateMatrixWorld(true);
+  const position = [6, -1, -12];
+  const dir = [0, 0, -1];
+  fx.fire(position, 1000, camera.quaternion, dir, camera.position);
+  const slot = fx._slots[0];
+  const expectWorld = expectedLongAxis(camera, position, dir);
+  // 夹具闩门：该场景的期望方向须是斜向径向，否则与旧实现的「回退相机 up」无法区分
+  assertTrue(Math.abs(expectWorld.x) > 0.5 && Math.abs(expectWorld.y) > 0.1,
+    `夹具：期望长轴须是斜向径向（实际 ${expectWorld.toArray()}）`);
+  const yAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(slot.group.quaternion);
+  assertTrue(yAxis.distanceTo(expectWorld) < 1e-6,
+    `炮管平行视轴时须指向屏幕消失点方向（期望 ${expectWorld.toArray()}，实际 ${yAxis.toArray()}）`);
 });
 
 test('炮塔火光池: 炮管正对相机时投影为零 → 回退相机朝向（无 NaN）', () => {
   const { fx } = makeTurretPool();
-  const cameraQuat = new THREE.Quaternion();   // identity：相机看 −Z
-  fx.fire([0, 0, 0], 1000, cameraQuat, [0, 0, -1]);
+  const camera = new THREE.PerspectiveCamera(73, 16 / 9, 0.1, 300);
+  camera.position.set(0, 0, 0);
+  // identity：相机看 −Z；炮口在视轴上、炮管沿视轴 ⇒ 透视切线投影为零
+  fx.fire([0, 0, -5], 1000, camera.quaternion, [0, 0, -1], camera.position);
   const slot = fx._slots[0];
   const yAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(slot.group.quaternion);
   assertTrue(yAxis.distanceTo(new THREE.Vector3(0, 1, 0)) < 1e-9, '回退到相机 up');
@@ -148,8 +187,10 @@ test('炮塔火光材质: 复用共用火光工厂（不另写 shader）', async
 function makeGameShell() {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(73, 16 / 9, 0.1, 300);
+  camera.position.set(1, 2, 4);
   camera.quaternion.set(0.1, 0.2, 0.3, 0.9);
   camera.quaternion.normalize();
+  camera.updateMatrixWorld(true);
   const fx = new SoldierMuzzleFx({ scene, capacity: TURRET.maxTurrets, ...TURRET_MUZZLE_FX });
   const spawned = [];
   const plays = [];
@@ -176,14 +217,14 @@ test('Game.fireProjectile: 开火同步点亮炮塔枪口火光（位置/时间/
   const camZ = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion);
   const zAxis = new THREE.Vector3(0, 0, 1).applyQuaternion(slot.group.quaternion);
   assertTrue(zAxis.distanceTo(camZ) < 1e-6, 'quad 法线仍须指向相机');
-  const local = new THREE.Vector3(dir[0], dir[1], dir[2])
-    .applyQuaternion(camera.quaternion.clone().invert());
-  const plen = Math.hypot(local.x, local.y);
-  assertTrue(plen > 0.1, '夹具：炮管方向在屏幕平面上的投影须非零');
-  const expectY = new THREE.Vector3(local.x / plen, local.y / plen, 0)
-    .applyQuaternion(camera.quaternion);
+  const a = new THREE.Vector3(pos[0], pos[1], pos[2]).project(camera);
+  const b = new THREE.Vector3(pos[0], pos[1], pos[2])
+    .addScaledVector(new THREE.Vector3(dir[0], dir[1], dir[2]), 0.5).project(camera);
+  assertTrue(Math.hypot((b.x - a.x) * camera.aspect, b.y - a.y) > 1e-4,
+    '夹具：炮管方向在屏幕平面上的投影须非零');
+  const expectY = expectedLongAxis(camera, pos, dir);
   const yAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(slot.group.quaternion);
-  assertTrue(yAxis.distanceTo(expectY) < 1e-6, '局部 +Y 须对齐炮管投影方向（拉长轴）');
+  assertTrue(yAxis.distanceTo(expectY) < 1e-6, '局部 +Y 须对齐炮管在屏幕上的透视投影方向（拉长轴）');
   assertEqual(spawned.length, 1, '弹丸照旧 spawn');
   assertEqual(spawned[0].type, 'projectile');
   assertEqual(spawned[0].state.position, pos, '弹丸出生点与火光同源（同一 position）');

@@ -5649,9 +5649,11 @@ export class Game {
       persistent: false,   // 临时实体：随 column 卸载回收，不进 entities snapshot
     });
     // 炮塔枪口火光（2026-12-15）：位置 = controller.muzzle().position（与弹丸出生点同源）；
-    // 第 4 参 direction = 炮管世界方向 ⇒ 星芒长轴对齐炮管在屏幕上的投影（向前喷射）。
+    // 第 4 参 direction = 炮管世界方向 ⇒ 星芒长轴对齐炮管在屏幕上的投影（向前喷射）；
+    // 第 5 参 camera.position 是透视投影切线所需（不传会退回正射投影，偏屏心时错位）。
     // 与开火音效同级（不受 spawned===null 门控 —— 这是「这一发发生了」的视觉反馈）。
-    this.turretMuzzleFx?.fire(position, nowMs, this.camera.quaternion, direction);
+    this.turretMuzzleFx?.fire(
+      position, nowMs, this.camera.quaternion, direction, this.camera.position);
     // 用户 2026-12-15 裁定：炮塔开火音改为士兵射击同款 `carbine_bullet`（音量同档 0.5）
     this.audioManager?.play(SOLDIER_FIRE_SOUND, SOUND_VOLUMES[SOLDIER_FIRE_SOUND] ?? 0.5);
     return spawned !== null;

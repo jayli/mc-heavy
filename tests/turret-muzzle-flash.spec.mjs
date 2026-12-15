@@ -155,9 +155,17 @@ test('fireProjectile 同步点亮且位置逐位等于炮口（真实页同步 e
     if (!c) return null;
     const m = c.muzzle();
     // ☠️ 夹具闩门：默认相机朝向恰好与炮管平行（投影≈零）⇒ 对齐断言会进回退分支而恒真。
-    // 显式给一个斜向相机四元数（yaw 0.7 / pitch 0.15），保证炮管在屏幕平面上有非零投影。
-    const { Euler } = await import('three');
+    // 显式给一个斜向相机（yaw 0.7 / pitch 0.15），并把相机放到炮口斜后上方：
+    // 炮口须在相机前方（q>0，否则进后景回退分支）且偏离屏幕中心（透视切线与正射式有差异）。
+    const { Euler, Vector3 } = await import('three');
     g.camera.quaternion.setFromEuler(new Euler(0.15, 0.7, 0, 'YXZ'));
+    const fwd = new Vector3(0, 0, -1).applyQuaternion(g.camera.quaternion);
+    const right = new Vector3(1, 0, 0).applyQuaternion(g.camera.quaternion);
+    const up = new Vector3(0, 1, 0).applyQuaternion(g.camera.quaternion);
+    g.camera.position.set(
+      m.position[0] - fwd.x * 8 + right.x * 4 + up.x * 1.5,
+      m.position[1] - fwd.y * 8 + right.y * 4 + up.y * 1.5,
+      m.position[2] - fwd.z * 8 + right.z * 4 + up.z * 1.5);
     g.camera.updateMatrixWorld(true);
     const fx = g.turretMuzzleFx;
     fx.update(1e12);   // 清空历史火光（走真实 update 路径；⚠️ ⚠️ 该池无 clear()）
@@ -167,7 +175,7 @@ test('fireProjectile 同步点亮且位置逐位等于炮口（真实页同步 e
     const active = fx.activeCount();
     const slot = fx._slots.find((s) => s.active);
     const star = slot.group.children[0];
-    // 四元数旋转（avoid 依赖 THREE 的 import：开火后不得再 await）
+    // 四元数旋转（开火后不得再 await）
     const rot = (q, v) => {
       const x = q.x, y = q.y, z = q.z, w = q.w;
       const ix = w * v[0] + y * v[2] - z * v[1];
@@ -181,11 +189,17 @@ test('fireProjectile 同步点亮且位置逐位等于炮口（真实页同步 e
       ];
     };
     const qc = g.camera.quaternion;
-    const qcInv = { x: -qc.x, y: -qc.y, z: -qc.z, w: qc.w };
-    const local = rot(qcInv, m.direction);
-    const plen = Math.hypot(local[0], local[1]);
-    const expectY = plen > 1e-4
-      ? rot(qc, [local[0] / plen, local[1] / plen, 0])
+    // 期望：真实透视投影两点（炮口 / 炮口+0.5·方向）的 NDC 位移方向，再转回世界
+    const a = new Vector3(m.position[0], m.position[1], m.position[2]).project(g.camera);
+    const b = new Vector3(m.position[0], m.position[1], m.position[2])
+      .addScaledVector(new Vector3(m.direction[0], m.direction[1], m.direction[2]), 0.5)
+      .project(g.camera);
+    // ⚠️ project() 返回 NDC（X 已乘 1/aspect）；乘回 aspect 才是相机平面内等比例方向
+    const pdx = (b.x - a.x) * g.camera.aspect;
+    const pdy = b.y - a.y;
+    const projLen = Math.hypot(pdx, pdy);
+    const expectY = projLen > 1e-6
+      ? rot(qc, [pdx / projLen, pdy / projLen, 0])
       : rot(qc, [0, 1, 0]);
     const actualY = rot(slot.group.quaternion, [0, 1, 0]);
     return {
@@ -198,7 +212,7 @@ test('fireProjectile 同步点亮且位置逐位等于炮口（真实页同步 e
       shift: star.position.y,
       cfgStretch: TURRET_MUZZLE_FX.stretch,
       cfgShift: TURRET_MUZZLE_FX.forwardShift,
-      plen,
+      projLen,
       expectY, actualY,
       dx: slot.group.position.x - m.position[0],
       dy: slot.group.position.y - m.position[1],
@@ -206,11 +220,11 @@ test('fireProjectile 同步点亮且位置逐位等于炮口（真实页同步 e
     };
   }, placed.turretId);
   console.log('TURRET FLASH CASE2:', JSON.stringify({
-    stretch: r?.stretch, shift: r?.shift, plen: r?.plen,
+    stretch: r?.stretch, shift: r?.shift, projLen: r?.projLen,
     expectY: r?.expectY, actualY: r?.actualY,
   }));
   expect(r).not.toBe(null);
-  expect(r.plen, '夹具闩门：炮管在屏幕平面上的投影须非零（否则对齐断言零判别力）').toBeGreaterThan(0.1);
+  expect(r.projLen, '夹具闩门：炮管在屏幕平面上的投影须非零（否则对齐断言零判别力）').toBeGreaterThan(0.01);
   expect(r.before).toBe(0);
   expect(r.active).toBe(1);
   expect(r.power).toBe(1);

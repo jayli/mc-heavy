@@ -10,6 +10,9 @@
 // 2026-12-15 实玩迭代：炮塔火光沿炮管方向拉长（`stretch`）并向前移（`forwardShift`），
 // `fire()` 第 4 参 `direction` 给定炮管方向时把星芒长轴对齐它在屏幕上的投影
 // （quad 仍 billboard 朝相机：局部 +Z 永远是相机 +Z）。
+// 2026-12-16 修复方向偏差：屏幕投影方向必须用**透视投影切线**
+// `T = (D.x·q + P.x·D.z, D.y·q + P.y·D.z)`（P=炮口相机局部坐标，q=−P.z），
+// 不能只用 `(D.x, D.y)` —— 炮口偏离屏幕中心且炮管有朝向/背向相机分量时两者可差近 180°。
 //
 // ## 池账（推导，不是拍的）
 //
@@ -33,6 +36,7 @@ const _m = new THREE.Matrix4();
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 // 对齐炮管投影用的常驻临时对象（每帧零分配）
 const _dirLocal = new THREE.Vector3();
+const _posLocal = new THREE.Vector3();
 const _qInv = new THREE.Quaternion();
 const _qRot = new THREE.Quaternion();
 const _zAxis = new THREE.Vector3(0, 0, 1);
@@ -110,8 +114,10 @@ export class SoldierMuzzleFx {
    * @param {THREE.Quaternion} [cameraQuat] 传入则 billboard 朝相机
    * @param {number[]} [direction] 炮管世界方向（单位向量）—— 传入则把星芒长轴（local +Y）
    *   对齐它在屏幕平面上的投影（炮管正对/背对相机时投影为零，回退相机朝向）
+   * @param {{x:number,y:number,z:number}|number[]} [cameraPosition] 相机世界坐标 ——
+   *   传入则按透视投影切线算屏幕方向；不传退回正射投影 `(D.x,D.y)`（兼容旧调用）
    */
-  fire(position, nowMs, cameraQuat = null, direction = null) {
+  fire(position, nowMs, cameraQuat = null, direction = null, cameraPosition = null) {
     if (!Array.isArray(position) || !position.every((n) => Number.isFinite(n))) return;
     const slot = this._slots[this._cursor];
     this._cursor = (this._cursor + 1) % this.capacity;
@@ -121,14 +127,28 @@ export class SoldierMuzzleFx {
     if (cameraQuat) slot.group.quaternion.copy(cameraQuat);
     if (cameraQuat && direction
       && Array.isArray(direction) && direction.every((n) => Number.isFinite(n))) {
-      // 把炮管方向转到相机局部系 ⇒ 屏幕平面（XY）上的投影决定 in-plane 旋转角
-      _dirLocal.set(direction[0], direction[1], direction[2]);
+      // 把炮管方向转到相机局部系（相机看向 −Z）
       _qInv.copy(cameraQuat).invert();
-      _dirLocal.applyQuaternion(_qInv);
-      const plen = Math.hypot(_dirLocal.x, _dirLocal.y);
+      _dirLocal.set(direction[0], direction[1], direction[2]).applyQuaternion(_qInv);
+      let tx = _dirLocal.x;
+      let ty = _dirLocal.y;
+      // 屏幕方向 = 3D 直线在投影点的切线（透视除法）：P=炮口相机局部坐标，q=−P.z
+      // T = (D.x·q + P.x·D.z, D.y·q + P.y·D.z)。只用 D.xy 是正射投影，炮口偏屏心时错位。
+      const cx = Array.isArray(cameraPosition) ? cameraPosition[0] : cameraPosition?.x;
+      const cy = Array.isArray(cameraPosition) ? cameraPosition[1] : cameraPosition?.y;
+      const cz = Array.isArray(cameraPosition) ? cameraPosition[2] : cameraPosition?.z;
+      if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cz)) {
+        _posLocal.set(position[0] - cx, position[1] - cy, position[2] - cz).applyQuaternion(_qInv);
+        const q = -_posLocal.z;
+        if (q > 1e-6) {
+          tx = _dirLocal.x * q + _posLocal.x * _dirLocal.z;
+          ty = _dirLocal.y * q + _posLocal.y * _dirLocal.z;
+        }
+      }
+      const plen = Math.hypot(tx, ty);
       if (plen > 1e-4) {
         // 把 local +Y 转到投影方向：Rz(φ)·(0,1,0) = (−sinφ, cosφ, 0)
-        const phi = Math.atan2(-_dirLocal.x / plen, _dirLocal.y / plen);
+        const phi = Math.atan2(-tx / plen, ty / plen);
         _qRot.setFromAxisAngle(_zAxis, phi);
         slot.group.quaternion.multiply(_qRot);
       }
