@@ -5508,7 +5508,7 @@ export class Game {
       this._turretAiAccum = 0;
       this._runTurretAi();
     }
-    // 每帧朝向插值 + 开火节流（controller.update 自己判冷却）
+    // 每帧朝向插值 + 连发节奏（controller.update 自己判 105ms 轮内间隔 / 1~1.5s 轮间间隔）
     for (const controller of this.turrets.controllers().values()) controller.update(nowMs, dt);
   }
 
@@ -5596,8 +5596,8 @@ export class Game {
       state: { position, direction, traveled: 0, source: turretId },
       persistent: false,   // 临时实体：随 column 卸载回收，不进 entities snapshot
     });
-    // mc-lite `TurretManager.js:148` 的 `playSound('turret_gun_fire', 0.25)`
-    this.audioManager?.play('turret_gun_fire', 0.25);
+    // 用户 2026-12-15 裁定：炮塔开火音改为士兵射击同款 `carbine_bullet`（音量同档 0.5）
+    this.audioManager?.play(SOLDIER_FIRE_SOUND, SOUND_VOLUMES[SOLDIER_FIRE_SOUND] ?? 0.5);
     return spawned !== null;
   }
 

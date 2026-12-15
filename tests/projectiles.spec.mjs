@@ -82,7 +82,8 @@ test('炮塔开火 → 弹丸飞行 → 命中丧尸掉血（三发死）', asyn
   expect(health0).toBe(100);
 
   // ⚠️ **用 waitForFunction 轮询而非固定 sleep**：炮塔索敌 8Hz + 朝向插值 π/2 每秒 +
-  // 冷却 500ms → 从放置到首次命中约 1~2 秒；固定 sleep 在高负载 CI 上 flaky。
+  // 连发节奏（105ms 轮内间隔 / 2~4 连发 / 1~1.5s 轮间）→ 从放置到首次命中约 1~2 秒；
+  // 固定 sleep 在高负载 CI 上 flaky。
   // 这条断言同时钉住三处接线：onFire 回调、帧循环 _updateProjectiles、伤害路径。
   await page.waitForFunction((id) => {
     const g = window.__MC_GAME__;
@@ -93,9 +94,9 @@ test('炮塔开火 → 弹丸飞行 → 命中丧尸掉血（三发死）', asyn
   // 弹丸确实出现过（帧循环判定 + 渲染层 sync 接线生效）
   const sawProjectile = await page.evaluate(() => window.__MC_GAME__.projectilesDebugState().count >= 0);
   expect(sawProjectile).toBe(true);
-  // 发射音效请求计数（mc-lite `TurretManager.js:148` 的 0.25 口径）
+  // 发射音效请求计数（用户 2026-12-15：改用士兵射击音 `carbine_bullet`）
   const firePlays = await page.evaluate(() =>
-    window.__MC_GAME__.audioDebugState().playRequests.turret_gun_fire ?? 0);
+    window.__MC_GAME__.audioDebugState().playRequests.carbine_bullet ?? 0);
   expect(firePlays).toBeGreaterThanOrEqual(1);
 
   // 三发死：等到丧尸被 despawn（health ≤ 0）
@@ -163,13 +164,13 @@ test('炮塔无丧尸时**不发射**；丧尸出现才开始开火、消灭后�
   });
   expect(placed).not.toBe(null);
 
-  // ⚠️ 关键断言：刚放置完（无任何丧尸）→ 炮塔**不得**发射。观察 3 秒（远超一个冷却周期
-  // 500ms + 索敌周期 125ms），发射计数须恒为 0、弹丸数须恒为 0。
+  // ⚠️ 关键断言：刚放置完（无任何丧尸）→ 炮塔**不得**发射。观察 3 秒（远超轮间上限
+  // 1500ms + 索敌周期 125ms），发射计数须恒为 0、弹丸数须恒为 0。
   await page.waitForTimeout(3000);
   const idle = await page.evaluate(() => {
     const g = window.__MC_GAME__;
     return {
-      firePlays: g.audioDebugState().playRequests.turret_gun_fire ?? 0,
+      firePlays: g.audioDebugState().playRequests.carbine_bullet ?? 0,
       projectiles: g.projectilesDebugState().count,
       lastFireAt: g.turrets.controllers().values().next().value?.lastFireAt ?? 0,
       targetId: g.turrets.controllers().values().next().value?.targetId ?? null,
@@ -199,16 +200,16 @@ test('炮塔无丧尸时**不发射**；丧尸出现才开始开火、消灭后�
     return s === null || s.health < 100;
   }, zid, { timeout: 20_000, polling: 200 });
   const afterSpawn = await page.evaluate(() =>
-    window.__MC_GAME__.audioDebugState().playRequests.turret_gun_fire ?? 0);
+    window.__MC_GAME__.audioDebugState().playRequests.carbine_bullet ?? 0);
   expect(afterSpawn, '丧尸出现后须开火').toBeGreaterThanOrEqual(1);
 
   // 丧尸被消灭后 → 炮塔停火（发射计数不再增长）
   await page.waitForFunction((id) => window.__MC_GAME__.zombies.get(id) === null,
     zid, { timeout: 30_000, polling: 200 });
   const atKill = await page.evaluate(() =>
-    window.__MC_GAME__.audioDebugState().playRequests.turret_gun_fire ?? 0);
+    window.__MC_GAME__.audioDebugState().playRequests.carbine_bullet ?? 0);
   await page.waitForTimeout(3000);
   const afterKill = await page.evaluate(() =>
-    window.__MC_GAME__.audioDebugState().playRequests.turret_gun_fire ?? 0);
+    window.__MC_GAME__.audioDebugState().playRequests.carbine_bullet ?? 0);
   expect(afterKill, '丧尸消灭后不得继续开火').toBe(atKill);
 });

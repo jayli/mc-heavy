@@ -19,17 +19,21 @@ export class TurretController {
    *          anchor: {kind: string, id: string, origin: number[],
    *                   critical: {x: number, y: number, z: number, id: number},
    *                   rotation: number, lastFireAt: number},
-   *          onInvalidated?: (id: string) => void}} deps
+   *          onInvalidated?: (id: string) => void,
+   *          onFire?: (position:number[], direction:number[], turretId:string)=>void,
+   *          rng?: () => number}} deps
    *        `onInvalidated` 由 Game 注入 `(id) => turrets.destroy(id)`。注入而非直接持有
    *        service 引用 —— 与本仓库既有惯例一致（`isModal` / `onSpawnZombie` / `damage`
    *        都是注入），且让 controller 可独立单测（不必造完整 service fixture）。
+   *        `rng` 为连发发数/轮间间隔的随机源（缺省 Math.random）；测试注入确定性序列。
    */
-  constructor({ world, zombies, editor, anchor, onInvalidated = null, onFire = null }) {
+  constructor({ world, zombies, editor, anchor, onInvalidated = null, onFire = null, rng = Math.random }) {
     this.world = world;
     this.zombies = zombies;
     this.editor = editor;
     this.anchor = anchor;
     this._onInvalidated = onInvalidated;
+    this._rng = typeof rng === 'function' ? rng : Math.random;
     /**
      * M8 Task 6 发射回调（Game 注入）。controller 不反向依赖 entities/render（依赖方向 §3，
      * 与 `onInvalidated` / `isModal` 同一惯例）；缺省 null → 只写回时钟、不创建弹丸
@@ -40,6 +44,13 @@ export class TurretController {
     this.id = anchor?.id ?? null;
     /** 最近一次开火时刻（ms，performance 基准）。与 anchor.lastFireAt 同源同步 */
     this.lastFireAt = anchor?.lastFireAt ?? 0;
+    /**
+     * 连发状态机：`burstShotsRemaining` = 当前轮尚未发射的发数（0 = 空闲，等待下一轮）；
+     * `nextFireAt` = 下一发最早可发射时刻（空闲时是下一轮起点，连发中是下一发时刻）。
+     * 构造期若已有持久化的 `lastFireAt`（column 重载），按轮间下限等待 —— 不续打旧连发。
+     */
+    this.burstShotsRemaining = 0;
+    this.nextFireAt = this.lastFireAt > 0 ? this.lastFireAt + TURRET.burstGapMinMs : 0;
     /**
      * 当前朝向（弧度）。初值 = 放置时的默认朝向（无目标时回归它）；
      * Task 4 的插值在此累积。**渲染层只读这两个字段**，不得回写（红线 1：朝向是逻辑状态）。
@@ -130,9 +141,14 @@ export class TurretController {
   }
 
   /**
-   * 每帧推进（Task 4 填朝向插值、Task 6 填发射）。本任务只交付骨架与失效早退。
+   * 每帧推进（朝向插值 + 连发节奏 + 发射）。
    * **时间基准必须是 `performance.now()`** —— 不得用 `Date.now()`（两者相差约 17 亿毫秒，
    * 混用会让冷却判定恒真 → 每帧开火）。
+   *
+   * 连发状态机（用户 2026-12-15 裁定）：从空闲开始一轮 → 均匀随机 2~4 发，轮内
+   * 相邻两发隔 `burstShotIntervalMs`（105ms）；末发之后均匀随机等待
+   * `burstGapMinMs`~`burstGapMaxMs`（1000~1500ms）再开始下一轮。
+   *
    * @param {number} nowMs @param {number} dt 秒
    * @returns {boolean} 本帧是否开火（Task 6 消费）
    */
@@ -156,13 +172,32 @@ export class TurretController {
     //    无限开火** —— 无丧尸时 `targetRotation` 回归默认朝向、`targetPitch=0`，而
     //    `currentRotation`/`currentPitch` 的初值恰好就是这两个值 → 角度差为 0、冷却早已
     //    到期 → 刚放置就立刻开火且永不停止（丧尸被消灭后也继续打空气）。
-    if (!this.targetId) return false;
+    //    连发进行中丢失目标 → 取消本轮并按轮间间隔等待，避免目标瞬间消失又出现时
+    //    把半轮连发接着打完。
+    if (!this.targetId) {
+      if (this.burstShotsRemaining > 0) {
+        this.burstShotsRemaining = 0;
+        this.nextFireAt = nowMs + drawBurstGap(this._rng);
+      }
+      return false;
+    }
     // ② 对准（yaw 与 pitch 各 < 阈值）
     if (Math.abs(shortestAngleDiff(this.currentRotation, this.targetRotation))
         > TURRET.fireAngleThreshold) return false;
     if (Math.abs(this.currentPitch - this.targetPitch) > TURRET.fireAngleThreshold) return false;
     // **performance 基准 —— 禁止 Date.now()**（冷却判定混用会恒真 → 每帧开火）
-    if (nowMs - this.lastFireAt < TURRET.fireCooldownMs) return false;
+    if (nowMs < this.nextFireAt) return false;
+    // ③ 连发状态机推进
+    if (this.burstShotsRemaining <= 0) {
+      // 新一轮：均匀抽 2~4 发（本发算第 1 发）
+      this.burstShotsRemaining = drawBurstShots(this._rng) - 1;
+    } else {
+      this.burstShotsRemaining -= 1;
+    }
+    // 本轮还有剩余 → 105ms 后再打；打完了 → 抽 1000~1500ms 轮间间隔
+    this.nextFireAt = this.burstShotsRemaining > 0
+      ? nowMs + TURRET.burstShotIntervalMs
+      : nowMs + drawBurstGap(this._rng);
     // 发射弹丸（Task 6）：炮口位置与方向来自 `muzzle()`（与渲染层炮管朝向同源，红线 1）
     if (this._onFire) {
       const m = this.muzzle();
@@ -192,4 +227,31 @@ export class TurretController {
     this._invalidated = true;
     this.world = null; this.zombies = null; this.editor = null;
   }
+}
+
+/**
+ * 均匀抽一轮连发的发数（[burstMinShots, burstMaxShots] 含端点）。
+ * 对 `rng()` 做 [0,1) 钳制（注入 1.0 时 `Math.floor(1.0*3)===3` 会越界）。
+ * @param {() => number} rng */
+export function drawBurstShots(rng, cfg = TURRET) {
+  const span = cfg.burstMaxShots - cfg.burstMinShots + 1;
+  const r = clamp01(rng);
+  return cfg.burstMinShots + Math.min(span - 1, Math.floor(r * span));
+}
+
+/**
+ * 均匀抽轮间间隔（[burstGapMinMs, burstGapMaxMs] 含端点）。
+ * @param {() => number} rng */
+export function drawBurstGap(rng, cfg = TURRET) {
+  const span = cfg.burstGapMaxMs - cfg.burstGapMinMs + 1;
+  const r = clamp01(rng);
+  return cfg.burstGapMinMs + Math.min(span - 1, Math.floor(r * span));
+}
+
+/** 随机值归一到 [0, 0.999999]（NaN/非数回落 0）。 */
+function clamp01(rng) {
+  const n = Number(rng());
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (n >= 1) return 0.999999;
+  return n;
 }

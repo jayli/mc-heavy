@@ -9,7 +9,7 @@
 // （fake 与真实接线口径不一致会让断言恒真，testing-policy §2.7）。
 import { test } from './runner.js';
 import * as THREE from 'three';
-import { assertEqual, assertTrue, assertNotNull, assertNull, assertFalse } from './assert.js';
+import { assertEqual, assertTrue, assertNotNull, assertNull, assertFalse, assertDeepEqual } from './assert.js';
 import { WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../voxel/constants.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
 import { WorldData } from '../voxel/world-data.js';
@@ -22,9 +22,13 @@ import {
   TURRET_PARTS, TURRET_PART_DEFS, TURRET_TONED_PARTS, TURRET_TONE_COLOR,
 } from '../entities/turrets/turret-config.js';
 import { TurretRenderer } from '../render/turret-renderer.js';
+import { ProjectileRenderer } from '../render/projectile-renderer.js';
+import { TURRET_PROJECTILE_FX } from '../render/projectile-visual-config.js';
 import { resourceUrl } from '../core/resource-url.js';
 import { TurretService } from '../entities/turrets/turret-service.js';
-import { TurretController } from '../entities/turrets/turret-controller.js';
+import {
+  TurretController, drawBurstShots, drawBurstGap,
+} from '../entities/turrets/turret-controller.js';
 import {
   computeTurretUpdates, hasLineOfSight, isProjectileOccluding,
   shortestAngleDiff, normalizeAngle,
@@ -105,8 +109,8 @@ function makeTurretFixture({ maxCx = 15 } = {}) {
   return { turrets, editor, world, registry, blueprint, setBlocksCalls };
 }
 
-/** controller fixture：真实放置一个炮塔，取其 anchor 建 controller */
-function makeTurretControllerFixture() {
+/** controller fixture：真实放置一个炮塔，取其 anchor 建 controller（可注入确定性 rng） */
+function makeTurretControllerFixture({ rng } = {}) {
   const fx = makeTurretFixture({ maxCx: 2 });
   const r = fx.turrets.place({ origin: [4, 0, 4], playerAabb: null, rotation: 0 });
   assertTrue(r.ok, 'fixture 放置须成功');
@@ -114,9 +118,16 @@ function makeTurretControllerFixture() {
   const controller = new TurretController({
     world: fx.world, zombies: { spawn: () => 'z' }, editor: fx.editor, anchor,
     onInvalidated: (id) => fx.turrets.destroy(id),
+    ...(rng ? { rng } : {}),
   });
   fx.turrets.setController(r.id, controller);
   return { ...fx, controller, anchor, id: r.id };
+}
+
+/** 确定性随机源：按序列依次返回值（用完后回落 fallback）。 */
+function seqRng(seq, fallback = 0) {
+  let i = 0;
+  return () => (i < seq.length ? seq[i++] : fallback);
 }
 
 // ---------- 蓝图 ----------
@@ -395,9 +406,9 @@ test('shortestAngleDiff / normalizeAngle：折叠区取值（|θ| > π/2）', ()
   assertTrue(normalizeAngle(2.48) === 2.48);   // 折叠区内的值原样保留
 });
 
-test('controller.update：朝向按限角速度插值，未对准不开火；对准且冷却到期开火', () => {
-  const { controller } = makeTurretControllerFixture();
-  controller.targetId = 'zombie-1';   // ⚠️ 本用例测「瞄准 + 冷却」，须显式模拟「有目标」
+test('controller.update：朝向按限角速度插值，未对准不开火；对准后按 2 连发 + 间隔开火', () => {
+  const { controller } = makeTurretControllerFixture({ rng: seqRng([0, 0, 0, 0]) });
+  controller.targetId = 'zombie-1';   // ⚠️ 本用例测「瞄准 + 开火节奏」，须显式模拟「有目标」
                                       // （无目标门控见「炮塔无目标时不开火」用例）
   controller.targetRotation = Math.PI;   // 目标朝向与当前差 π
   // 第一帧：插值一小步（限角速度 π/2 × dt），yawDiff 仍 > 0.26 → 不开火
@@ -405,25 +416,28 @@ test('controller.update：朝向按限角速度插值，未对准不开火；对
   assertTrue(Math.abs(controller.currentRotation) < Math.PI, '只走了一步（限角速度）');
   // 限角速度定量核对：一帧最多走 rotationSpeed × dt = π/2 × 1/60
   assertTrue(Math.abs(controller.currentRotation) <= TURRET.rotationSpeed / 60 + 1e-9);
-  // 推进到对准 + 冷却到期 → 开火
+  // 推进到对准 → 立刻开始第一轮（rng=0 → 2 连发）
   controller.currentRotation = controller.targetRotation;
   controller.currentPitch = controller.targetPitch;
-  assertEqual(controller.update(1000 + TURRET.fireCooldownMs, 1 / 60), true, '对准 + 冷却到期开火');
-  // 冷却未到 → 不开火
-  assertEqual(controller.update(1000 + TURRET.fireCooldownMs + 1, 1 / 60), false, '冷却未到不开火');
-  // 再过一个冷却周期 → 又能开火（节流不是单次）
-  assertEqual(controller.update(1000 + TURRET.fireCooldownMs * 2 + 2, 1 / 60), true);
+  assertEqual(controller.update(1000, 1 / 60), true, '对准 + 首轮开始即开火');
+  // 连发第 2 发：轮内间隔 105ms（差 1ms 不得开火）
+  assertEqual(controller.update(1000 + TURRET.burstShotIntervalMs - 1, 1 / 60), false, '轮内间隔未到不开火');
+  assertEqual(controller.update(1000 + TURRET.burstShotIntervalMs, 1 / 60), true, '连发第 2 发');
+  // 打完后轮间等待 1000ms（rng=0），差 1ms 不得开火
+  const burstEnd = 1000 + TURRET.burstShotIntervalMs;
+  assertEqual(controller.update(burstEnd + TURRET.burstGapMinMs - 1, 1 / 60), false, '轮间间隔未到不开火');
+  assertEqual(controller.update(burstEnd + TURRET.burstGapMinMs, 1 / 60), true, '轮间间隔到期开始下一轮');
 });
 
 test('controller.update：pitch 未对准时不开火（yaw 对准不够）', () => {
-  const { controller } = makeTurretControllerFixture();
+  const { controller } = makeTurretControllerFixture({ rng: seqRng([0, 0]) });
   controller.targetId = 'zombie-1';   // ⚠️ 同上：须显式模拟「有目标」
   controller.targetRotation = controller.currentRotation;   // yaw 已对准
   controller.targetPitch = TURRET.maxPitchAngle;            // pitch 差 π/4 > 阈值 0.26
   assertEqual(controller.update(5000, 1 / 60), false, 'pitch 未对准不开火');
   // pitch 对准后开火
   controller.currentPitch = controller.targetPitch;
-  assertEqual(controller.update(5000 + TURRET.fireCooldownMs, 1 / 60), true);
+  assertEqual(controller.update(5000, 1 / 60), true);
 });
 
 test('controller.update：失效后不开火', () => {
@@ -687,14 +701,14 @@ test('TurretRenderer：几何规模与产物一致（防产物过期/部件错�
 
 test('炮塔无目标时**不开火**（刚放置 / 丧尸清空后均须静默）', () => {
   const { controller } = makeTurretControllerFixture();
-  // 无索敌写回（targetId 为 null）→ 即便角度完全对准、冷却早已到期，也**不得**开火
+  // 无索敌写回（targetId 为 null）→ 即便角度完全对准、间隔早已到期，也**不得**开火
   controller.currentRotation = controller.targetRotation;   // 角度差 0
   controller.currentPitch = controller.targetPitch;         // pitch 差 0
   assertEqual(controller.targetId, null, '初值无目标');
   assertEqual(controller.update(1000, 1 / 60), false, '刚放置时不得开火');
   // 持续多帧仍不开火（不是只挡第一帧）
   for (let i = 0; i < 120; i++) {
-    assertEqual(controller.update(1000 + i * TURRET.fireCooldownMs, 1 / 60), false,
+    assertEqual(controller.update(1000 + i * TURRET.burstGapMaxMs, 1 / 60), false,
       `第 ${i} 帧仍不得开火（无目标）`);
   }
   // ⚠️ 无目标时连发射回调都不该触发（弹丸不该被创建）
@@ -705,17 +719,94 @@ test('炮塔无目标时**不开火**（刚放置 / 丧尸清空后均须静默�
 });
 
 test('炮塔索敌写回目标后才开火；目标消失即停火', () => {
-  const { controller } = makeTurretControllerFixture();
+  const { controller } = makeTurretControllerFixture({ rng: seqRng([0, 0, 0]) });
   // 索敌写回：有目标（targetId 非 null）+ 朝向对准
   controller.targetId = 'zombie-1';
   controller.targetRotation = controller.currentRotation;
   controller.targetPitch = controller.currentPitch;
-  // 冷却到期 → 开火
-  assertEqual(controller.update(1000, 1 / 60), true, '有目标 + 对准 + 冷却到期 → 开火');
-  // 目标消失（丧尸被消灭 / 走出范围）→ 立刻停火
+  // 首轮开始 → 开火
+  assertEqual(controller.update(1000, 1 / 60), true, '有目标 + 对准 + 首轮开始 → 开火');
+  // 目标消失（丧尸被消灭 / 走出范围）→ 立刻停火（连发中丢失目标也取消本轮）
   controller.targetId = null;
-  assertEqual(controller.update(1000 + TURRET.fireCooldownMs, 1 / 60), false,
+  assertEqual(controller.update(1000 + TURRET.burstShotIntervalMs, 1 / 60), false,
     '目标消失后不得开火');
+  assertEqual(controller.burstShotsRemaining, 0, '丢失目标须取消剩余连发');
+});
+
+// ---------- 连发节奏（用户 2026-12-15） ----------
+
+test('drawBurstShots / drawBurstGap：区间含端点且对 rng 钳制', () => {
+  // 发数 2~4：r=0 → 2；r=0.5 → 3；r 接近 1 → 4；r=1 也要钳在 4（不越界丢 undefined）
+  assertEqual(drawBurstShots(() => 0), TURRET.burstMinShots);
+  assertEqual(drawBurstShots(() => 0.5), 3);
+  assertEqual(drawBurstShots(() => 0.999999), TURRET.burstMaxShots);
+  assertEqual(drawBurstShots(() => 1), TURRET.burstMaxShots);
+  // 轮间 1000~1500：两端可取到，NaN 回落最小值
+  assertEqual(drawBurstGap(() => 0), TURRET.burstGapMinMs);
+  assertEqual(drawBurstGap(() => 0.999999), TURRET.burstGapMaxMs);
+  assertEqual(drawBurstGap(() => 1), TURRET.burstGapMaxMs);
+  assertEqual(drawBurstGap(() => NaN), TURRET.burstGapMinMs);
+});
+
+test('炮塔连发：4 连发（rng 上界）4 发各隔 105ms，然后轮间 1000ms（rng 下界）', () => {
+  const { controller } = makeTurretControllerFixture({ rng: seqRng([0.999999, 0]) });
+  controller.targetId = 'zombie-1';
+  controller.targetRotation = controller.currentRotation;
+  controller.targetPitch = controller.currentPitch;
+  let t = 1000;
+  assertEqual(controller.update(t, 1 / 60), true, '第 1 发');
+  for (let i = 0; i < 3; i++) {
+    assertEqual(controller.update(t + TURRET.burstShotIntervalMs - 1, 1 / 60), false, `第 ${i + 2} 发差 1ms 不得开火`);
+    t += TURRET.burstShotIntervalMs;
+    assertEqual(controller.update(t, 1 / 60), true, `第 ${i + 2} 发`);
+  }
+  // 4 发打完 → 按 rng=0 等 1000ms
+  assertEqual(controller.update(t + TURRET.burstGapMinMs - 1, 1 / 60), false, '轮间差 1ms 不开火');
+  assertEqual(controller.update(t + TURRET.burstGapMinMs, 1 / 60), true, '下一轮开始');
+});
+
+test('炮塔连发：轮间间隔取上界 1500ms（差 1ms 不开火）', () => {
+  const { controller } = makeTurretControllerFixture({ rng: seqRng([0, 0.999999]) });
+  controller.targetId = 'zombie-1';
+  controller.targetRotation = controller.currentRotation;
+  controller.targetPitch = controller.currentPitch;
+  assertEqual(controller.update(1000, 1 / 60), true, '2 连发第 1 发');
+  assertEqual(controller.update(1000 + TURRET.burstShotIntervalMs, 1 / 60), true, '2 连发第 2 发');
+  const nextDue = 1000 + TURRET.burstShotIntervalMs + TURRET.burstGapMaxMs;
+  assertEqual(controller.update(nextDue - 1, 1 / 60), false, '1500ms 差 1ms 不开火');
+  assertEqual(controller.update(nextDue, 1 / 60), true, '1500ms 到期开火');
+});
+
+test('炮塔连发：随机轮换 3,2,4 连发（时间序列与发数逐项钉住）', () => {
+  // rng 序列：发数 0.5→3、间隔 0→1000、发数 0→2、间隔 0.5→1250、
+  // 发数 0.999999→4、间隔 0→1000
+  const { controller } = makeTurretControllerFixture({ rng: seqRng([0.5, 0, 0, 0.5, 0.999999, 0]) });
+  controller.targetId = 'zombie-1';
+  controller.targetRotation = controller.currentRotation;
+  controller.targetPitch = controller.currentPitch;
+  const fired = [];
+  for (let ms = 0; ms <= 3000; ms++) {
+    if (controller.update(ms, 1 / 60)) fired.push(ms);
+  }
+  // 3 连发 @0/105/210 → 等 1000 → 2 连发 @1210/1315 → 等 1250 → 4 连发 @2565/2670/2775/2880
+  assertDeepEqual(fired, [0, 105, 210, 1210, 1315, 2565, 2670, 2775, 2880]);
+});
+
+test('炮塔连发：连发中途丢失目标取消本轮，重新出现后按轮间间隔等待', () => {
+  const { controller } = makeTurretControllerFixture({ rng: seqRng([0, 0, 0, 0]) });
+  controller.targetId = 'zombie-1';
+  controller.targetRotation = controller.currentRotation;
+  controller.targetPitch = controller.currentPitch;
+  assertEqual(controller.update(1000, 1 / 60), true, '2 连发第 1 发');
+  // 1040ms 目标消失（连发中途）→ 取消本轮并按轮间间隔等 1000ms（到 2040）
+  controller.targetId = null;
+  assertEqual(controller.update(1040, 1 / 60), false, '无目标不开火');
+  assertEqual(controller.burstShotsRemaining, 0, '本轮剩余发数清零');
+  // 目标立刻重新出现：不得接着打完旧连发（1045 < 2040）
+  controller.targetId = 'zombie-1';
+  assertEqual(controller.update(1105, 1 / 60), false, '重新出现后仍在轮间等待');
+  assertEqual(controller.update(2039, 1 / 60), false, '差 1ms 不开火');
+  assertEqual(controller.update(2040, 1 / 60), true, '轮间间隔到期开始新一轮');
 });
 
 test('computeTurretUpdates：返回目标标识，无目标时为空', () => {
@@ -820,4 +911,61 @@ test('炮塔索敌: targets 缺省/为空时回归默认朝向（与 zombies: []
   const missing = computeTurretUpdates({ turrets, world, registry });
   assertEqual(missing.updates[0].targetYaw, 1.2);
   assertEqual(missing.updates[0].hasTarget, false);
+});
+
+// ---------- 弹丸曳光外观（用户 2026-12-15 升级） ----------
+
+test('ProjectileRenderer：池容量从 TURRET.projectilePoolSize 派生，零实例不可见', () => {
+  const scene = new THREE.Scene();
+  const r = new ProjectileRenderer({ scene });
+  assertEqual(r.maxActive, TURRET.projectilePoolSize, '缺省容量必须 = TURRET.projectilePoolSize');
+  assertEqual(r.mesh.name, 'projectile:pool');
+  assertFalse(r.mesh.visible, '零弹丸时不得提交渲染（draw call 归零）');
+  assertEqual(r.slotCount(), 0);
+  assertEqual(r.mesh.renderOrder, TURRET_PROJECTILE_FX.renderOrder, '与曳光同 draw order');
+  assertEqual(r.material.blending, THREE.AdditiveBlending, '曳光观感须 additive');
+  assertFalse(r.material.depthWrite, '不得写深度');
+  assertTrue(r.material.transparent === true, '须 transparent');
+  r.dispose();
+  assertFalse(scene.children.includes(r.mesh), 'dispose 后从 scene 摘除');
+});
+
+test('ProjectileRenderer：sync 写入弹头位置/方向/尾长，消失归还 slot', () => {
+  const scene = new THREE.Scene();
+  const r = new ProjectileRenderer({ scene });
+  r.sync([
+    { id: 'p1', type: 'projectile', state: { position: [1, 2, 3], direction: [0, 0, 1] } },
+    { id: 'z1', type: 'zombie', state: { position: [9, 9, 9], direction: [1, 0, 0] } },
+  ]);
+  assertEqual(r.slotCount(), 1, '非 projectile 实体被过滤');
+  assertTrue(r.mesh.visible, '有弹丸须提交渲染');
+  const pos = r.geometry.getAttribute('aPos').array;
+  const dir = r.geometry.getAttribute('aDir').array;
+  assertEqual(pos[0], 1); assertEqual(pos[1], 2); assertEqual(pos[2], 3);
+  assertEqual(pos[3], 1, 'alive = 1');
+  assertEqual(dir[0], 0); assertEqual(dir[1], 0); assertEqual(dir[2], 1);
+  // 属性是 Float32 存储：4.8 读回 4.80000019，须用容差比较（同 UV 断言的 1e-6 口径）
+  assertTrue(Math.abs(dir[3] - TURRET_PROJECTILE_FX.trailLength) <= 1e-5, '尾长从配置派生');
+  // 同一 id 下一帧位置更新 → 复用 slot
+  r.sync([{ id: 'p1', type: 'projectile', state: { position: [4, 5, 6], direction: [1, 0, 0] } }]);
+  assertEqual(r.slotCount(), 1, '同一 id 复用 slot');
+  assertEqual(pos[0], 4); assertEqual(pos[1], 5); assertEqual(pos[2], 6);
+  assertEqual(dir[0], 1); assertEqual(dir[2], 0);
+  // 弹丸消失 → slot 归还 + alive 归零 + visible 回落 false
+  r.sync([]);
+  assertEqual(r.slotCount(), 0, '消失弹丸归还 slot');
+  assertEqual(pos[3], 0, 'slot 归还时 alive 归零');
+  assertFalse(r.mesh.visible, '无弹丸时隐藏');
+  r.dispose();
+});
+
+test('TURRET_PROJECTILE_FX：尾长由弹速推导，颜色与卡宾枪曳光同源', () => {
+  assertEqual(TURRET_PROJECTILE_FX.trailLength,
+    TURRET.projectileSpeed * TURRET_PROJECTILE_FX.trailSeconds, '尾长 = 弹速 × trailSeconds');
+  assertTrue(TURRET_PROJECTILE_FX.trailLength > 1, '尾巴必须明显可见（>1 格）');
+  // 尾长必须小于连发发间距，否则前后两发拖尾首尾相接连成一条线（用户 2026-12-15 反馈）
+  const shotGap = TURRET.projectileSpeed * (TURRET.burstShotIntervalMs / 1000);
+  assertTrue(TURRET_PROJECTILE_FX.trailLength < shotGap, `尾长 ${TURRET_PROJECTILE_FX.trailLength} 须 < 发间距 ${shotGap}`);
+  assertEqual(TURRET_PROJECTILE_FX.color.length, 3);
+  assertTrue(TURRET_PROJECTILE_FX.width > 0 && TURRET_PROJECTILE_FX.widthPerDistance > 0);
 });

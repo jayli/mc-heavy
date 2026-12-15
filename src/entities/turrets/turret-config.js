@@ -19,8 +19,19 @@ export const TURRET = Object.freeze({
   rotationSpeed: Math.PI / 2,
   /** 俯仰速度 π/3 弧度/秒（`PITCH_SPEED`） */
   pitchSpeed: Math.PI / 3,
-  /** 开火冷却 500ms（`FIRE_COOLDOWN`） */
-  fireCooldownMs: 500,
+  /**
+   * 连发节奏（用户 2026-12-15 裁定，取代旧的 500ms 单发冷却 `fireCooldownMs`）。
+   * 每轮随机 2~4 连发（含端点，均匀随机），轮内相邻两发 105ms（与士兵
+   * `SOLDIER_SHOT.shotInterval` 同值），两轮之间随机 1000~1500ms。
+   * 例：啪啪啪，啪啪，啪啪啪啪，啪啪，啪啪啪…
+   */
+  burstMinShots: 2,
+  burstMaxShots: 4,
+  /** 轮内相邻两发间隔（ms，与士兵射击同值 105ms） */
+  burstShotIntervalMs: 105,
+  /** 两轮连发之间的随机间隔（ms，含端点） */
+  burstGapMinMs: 1000,
+  burstGapMaxMs: 1500,
   /** 射击角度阈值 0.26 弧度 ≈ 15°（`FIRE_ANGLE_THRESHOLD`），yaw 与 pitch 各判一次 */
   fireAngleThreshold: 0.26,
   /** 最大俯仰角 ±45°（`MAX_PITCH_ANGLE`） */
@@ -49,15 +60,14 @@ export const TURRET = Object.freeze({
   /** AI 周期 125ms ≈ 8Hz（对齐 `TARGET_REACQUIRE_INTERVAL` 的 120ms）。主线程执行，不走 RPC */
   aiPeriodMs: 125,
   /**
-   * 弹丸实例池容量 **64**（派生值，不是魔数）：
-   * 20 炮塔 × 弹丸寿命（`projectileMaxDistance / projectileSpeed` = 50/40 = 1.25s）
-   * ÷ 开火冷却（500ms）≈ **50** → 取 64（2 的幂便于实例池索引）。
+   * 弹丸实例池容量 **128**（派生值，不是魔数）：
+   * 单炮塔最多同时在场 4 发（一轮 4 连发全部仍在 1.25s 寿命内；下一轮最早 1s 后才开始）；
+   * 20 炮塔 × 4 = **80** → 向上取 2 的幂 **128**（便于实例池索引）。
    *
-   * ⚠️ 验收须**实测峰值并重标定**（照 CLAUDE.md 的 cutout 容量教训：差一点就会触发扩容
-   * 撞破预算）。⚠️ **渲染层的缺省值必须从这里派生**（红线 1）—— 单测不传 maxActive 时
+   * ⚠️ **渲染层的缺省值必须从这里派生**（红线 1）—— 单测不传 maxActive 时
    * 钉的是本值，注入「渲染层写死别的数」会被抓到。
    */
-  projectilePoolSize: 64,
+  projectilePoolSize: 128,
 });
 
 /** 受控创造模式选择入口的物品名（照 nest-config.js 的 NEST_ALIAS_BLOCK 同手法） */
