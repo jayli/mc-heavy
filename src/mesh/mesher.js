@@ -678,11 +678,25 @@ function barsQuads(mask) {
 const WALL_QUADS = Array.from({ length: 16 }, (_, m) => wallQuads(m << 2));
 const BARS_QUADS = Array.from({ length: 16 }, (_, m) => barsQuads(m << 2));
 
+// 玻璃板（末地城 2026-12-16）：与 bars 同构的连接掩码族，但每侧是一整片 2/16 厚薄板
+// （原版 stained_glass_pane 是片不是格栅）。仍用 `boxQuads` 保持绕线/UV 唯一权威。
+const PANE_LO = 7 / 16, PANE_HI = 9 / 16;
+function paneQuads(mask) {
+  const quads = [...boxQuads(PANE_LO, 0, PANE_LO, PANE_HI, 1, PANE_HI)];
+  if (mask & FENCE_CONN.north) quads.push(...boxQuads(PANE_LO, 0, 0, PANE_HI, 1, PANE_LO));
+  if (mask & FENCE_CONN.south) quads.push(...boxQuads(PANE_LO, 0, PANE_HI, PANE_HI, 1, 1));
+  if (mask & FENCE_CONN.west) quads.push(...boxQuads(0, 0, PANE_LO, PANE_LO, 1, PANE_HI));
+  if (mask & FENCE_CONN.east) quads.push(...boxQuads(PANE_HI, 0, PANE_LO, 1, 1, PANE_HI));
+  return quads;
+}
+const PANE_QUADS = Array.from({ length: 16 }, (_, m) => paneQuads(m << 2));
+
 /** 连接掩码族几何 → 掩码缓存（buildSectionMesh 消费；模板默认档只是图标/碰撞兑底）。 */
-const CONN_QUADS = Object.freeze({ fence: FENCE_QUADS, wall: WALL_QUADS, bars: BARS_QUADS });
+const CONN_QUADS = Object.freeze({ fence: FENCE_QUADS, wall: WALL_QUADS, bars: BARS_QUADS, pane: PANE_QUADS });
 
 TEMPLATES.wall = WALL_QUADS[0];
 TEMPLATES.bars = BARS_QUADS[0];
+TEMPLATES.pane = PANE_QUADS[0];
 
 /**
  * 门（3/16 厚板，贴 -X 侧）—— 与活板门/按钮同族，单方块整门。
@@ -696,6 +710,20 @@ TEMPLATES.bars = BARS_QUADS[0];
  *   （薄边看不出门框图案）。
  */
 TEMPLATES.door = boxQuads(0, 0, 0, 0.1875, 1, 1);
+
+// 末地烛（末地城 2026-12-16）：底座 4/16×1/16×4/16 + 细杆 2/16×15/16×2/16。
+// 尺寸照原版 `blocks_models.json` 的 `end_rod`（[6,0,6]→[10,1,10] + [7,1,7]→[9,16,9]）。
+// UV 分区照原版 faces.uv：侧面取左 2 列（u 0..2, 15 行），顶面取发光端（u 2..4, 2 行），
+// 底座取 u 2..6 / 1 行。v 轴与 atlas 同口径（v = 1 - y/16）。
+const END_ROD_SIDE_REGION = [0, 1 / 16, 2 / 16, 1];
+const END_ROD_TOP_REGION = [2 / 16, 1 - 2 / 16, 4 / 16, 1];
+const END_ROD_BASE_REGION = [2 / 16, 1 - 7 / 16, 6 / 16, 1 - 6 / 16];
+TEMPLATES.end_rod = [
+  ...boxQuads(6 / 16, 0, 6 / 16, 10 / 16, 1 / 16, 10 / 16)
+    .map((q) => ({ ...q, uvRegion: END_ROD_BASE_REGION })),
+  ...boxQuads(7 / 16, 1 / 16, 7 / 16, 9 / 16, 1, 9 / 16)
+    .map((q) => ({ ...q, uvRegion: q.face === 2 ? END_ROD_TOP_REGION : END_ROD_SIDE_REGION })),
+];
 
 /**
  * 附着类几何的 **meta → orient 重映射**（2026-11-29）。

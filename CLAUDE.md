@@ -120,6 +120,7 @@ npm run stonebricks | nativeblocks | cornertextures | badlandsterracotta   # 贴
 npm run tarn | pyramid | arena | burningarena | ruinedcitadel | junglefortress
 npm run shallowtarns | ship | azaleatrees | gianttrees
 npm run hedgemaze | mysticalsite | wilden | cornerguard   # MineColonies / Ars Nouveau 地标
+npm run endcity | endcitytextures                       # 末地城（用户 .schem + 原版贴图入库）
 npm run turretop | zombieskin | mobskins | dragon | ignis | guardian
 npm run nightsky | normalsky   # 天空盒（改 sky 竖图或烘焙参数后必跑）
 npm run playerskin     # 第一人称手臂皮肤（改 view-arm-data.js 的 UV 或指纹参数后必跑）

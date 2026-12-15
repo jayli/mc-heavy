@@ -321,6 +321,17 @@ export const WET_CLASS_DATA = Object.freeze({
   red_terracotta: WET_CLASS.STONE,
   white_terracotta: WET_CLASS.STONE,
   light_gray_terracotta: WET_CLASS.STONE,
+  // ---- 末地城（End City，2026-12-16）----
+  // 按表面物理分类：紫珀系致密抛光面 ⇒ POLISHED；羊毛吸水 ⇒ FABRIC；
+  // 末地烛自发光 ⇒ NONE；紫颂植物/花是植被 ⇒ PLANT。
+  purpur_pillar: WET_CLASS.POLISHED,
+  purpur_step: WET_CLASS.POLISHED,
+  purpur_step_updown: WET_CLASS.POLISHED,
+  purpur_slab: WET_CLASS.POLISHED,
+  magenta_wool: WET_CLASS.FABRIC,
+  end_rod: WET_CLASS.NONE,
+  chorus_plant: WET_CLASS.PLANT,
+  chorus_flower: WET_CLASS.PLANT,
 });
 
 /**

@@ -62,6 +62,8 @@
     "wilden": "node tools/bake-wilden-den.mjs",
     "mysticalsite": "node tools/bake-mystical-site.mjs",
     "cornerguard": "node tools/bake-corner-guard.mjs",
+    "endcity": "node tools/bake-end-city.mjs",
+    "endcitytextures": "node tools/end-city-textures.mjs",
     "cornertextures": "node tools/corner-guard-textures.mjs",
     "badlandsterracotta": "node tools/badlands-textures.mjs"
   },

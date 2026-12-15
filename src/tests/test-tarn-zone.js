@@ -9,6 +9,7 @@ import { computeShallowTarnAnchor, shallowTarnSuppressedLandmarks } from '../gen
 import { computeBurningArenaAnchor, burningArenaSuppressedLandmarks } from '../gen/structures/burning-arena.js';
 import { computeRuinedCitadelAnchor, ruinedCitadelSuppressedLandmarks } from '../gen/structures/ruined-citadel.js';
 import { computeJungleFortressAnchor, jungleFortressSuppressedLandmarks } from '../gen/structures/jungle-fortress.js';
+import { computeEndCityAnchor, filterSkyIslandsForEndCity } from '../gen/structures/end-city.js';
 import { test } from './runner.js';
 import { assertEqual, assertTrue, assertFalse } from './assert.js';
 import {
@@ -1097,6 +1098,10 @@ test('地带接线：非地带且雪原未让路的 region 逐字段零回归（
   const burningArenaAnchor = computeBurningArenaAnchor(SEED);
   const ruinedCitadelAnchor = computeRuinedCitadelAnchor(SEED);
   const jungleFortressAnchor = computeJungleFortressAnchor(SEED);
+  // 末地城（2026-12-16）：第七张同构地图 —— 但它不是「压地标」，而是**逐岛剔除**空岛
+  // （`filterSkyIslandsForEndCity`）。在携带 endCity 的 region 里 skyIslands 会被合法删减，
+  // 故该 region 的 skyIslands 对照按过滤器算；其余 region 仍钉不得删减。
+  const endCityAnchor = computeEndCityAnchor(SEED);
   let checked = 0;
   for (let rx = -4; rx <= 4; rx++) {
     for (let rz = -4; rz <= 4; rz++) {
@@ -1136,8 +1141,12 @@ test('地带接线：非地带且雪原未让路的 region 逐字段零回归（
           `region(${rx},${rz}) 的 ${field} 必须与候选函数逐字段相同（零回归）`);
       }
       const sky = computeSkyCandidates(rx, rz, SEED);
-      assertEqual(lay.sky.skyIslands.length, sky.skyIslands.length,
-        `region(${rx},${rz}) 的 skyIslands 不得被删减（零回归）`);
+      // 末地城占地所在 region：空岛会被合法剔除（逐岛过滤器），其余 region 一字不得删。
+      const wantSkyIslands = lay.endCity
+        ? filterSkyIslandsForEndCity(sky.skyIslands, endCityAnchor)
+        : sky.skyIslands;
+      assertEqual(lay.sky.skyIslands.length, wantSkyIslands.length,
+        `region(${rx},${rz}) 的 skyIslands 不得被删减（零回归；仅 endCity region 允许剔除）`);
       assertEqual(lay.sky.cloudClusters.length, sky.cloudClusters.length,
         `region(${rx},${rz}) 的 cloudClusters 不得被删减（零回归）`);
       checked++;

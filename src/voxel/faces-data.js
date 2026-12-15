@@ -303,6 +303,19 @@ export const FACES_DATA = {
   red_terracotta: 'red_terracotta',
   white_terracotta: 'white_terracotta',
   light_gray_terracotta: 'light_gray_terracotta',
+  // ---- 末地城（End City，2026-12-16）----
+  // purpur_pillar 是原版 cube_column：顶/底用 _top、四侧用 side（与 end_stone_pillar 同口径）。
+  purpur_pillar: ['purpur_pillar', 'purpur_pillar', 'purpur_pillar_top', 'purpur_pillar_top', 'purpur_pillar', 'purpur_pillar'],
+  // 台阶 / 半砖复用既有 `purpur_block` tile（源 6,601 格紫珀方块也是这个 tile）。
+  purpur_step: 'purpur_block',
+  purpur_step_updown: 'purpur_block',
+  purpur_slab: 'purpur_block',
+  purple_stained_glass_pane: 'purple_stained_glass',
+  magenta_stained_glass: 'magenta_stained_glass',
+  magenta_wool: 'magenta_wool',
+  end_rod: 'end_rod',
+  chorus_plant: 'chorus_plant',
+  chorus_flower: 'chorus_flower',
 };
 
 /**

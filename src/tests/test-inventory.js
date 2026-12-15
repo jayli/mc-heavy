@@ -131,10 +131,10 @@ test('DEFAULT_INVENTORY_COUNT = 1500（对齐 mc-lite GameConfig）', () => {
 
 // --- BlockRegistry.all()：遍历接口（§4.1 v1.16 补记，冷路径专用） ---
 
-test('registry.all(): 按注册顺序返回 198 条 {id,name}，与 idOf/nameOf 一致', () => {
+test('registry.all(): 按注册顺序返回 215 条 {id,name}，与 idOf/nameOf 一致', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 198);  // 126 + 巨树 8 + 金字塔 2 + 浅水高台 2（dark_grass/light_grass）− 已删 realistic_oak_leaves + 飞地植被 3（fern/poppy/dandelion）+ Wilden Den 3（mud/coarse_dirt/绿架构原木）+ 神秘祭坛栅栏 1（dark_oak_fence）+ 树篱迷宫 2（stone_brick_step/acacia_fence）
+  assertEqual(all.length, 215);  // 126 + 巨树 8 + 金字塔 2 + 浅水高台 2（dark_grass/light_grass）− 已删 realistic_oak_leaves + 飞地植被 3（fern/poppy/dandelion）+ Wilden Den 3（mud/coarse_dirt/绿架构原木）+ 神秘祭坛栅栏 1（dark_oak_fence）+ 树篱迷宫 2（stone_brick_step/acacia_fence）
                                   // + 中世纪船 2（planks_step_updown/half_block_updown）
                                   // + 废弃堡垒 15（9 整块/柱 + 4 台阶 + 2 半砖，2026-11-10）
                                   // + 矮草丛 1（bush_grass，2026-11-17）
@@ -142,6 +142,8 @@ test('registry.all(): 按注册顺序返回 198 条 {id,name}，与 idOf/nameOf 
                                   // + 烟花方块 1（firework_block，2026-12-06）
                                   // + 石砖角楼 7（2026-12-07：倒置台阶/石砖墙/铁栏杆/深色橡树叶/海晶灯/灯笼/深色橡木门）
                                   //   − lantern 1（同日用户裁定删除：复用 hanging_lamp 几何时 UV 分区不跟新贴图走）⇒ 199 → 198
+                                  // + 恶地陶土 7（2026-12-08）⇒ 205
+                                  // + 末地城 10（2026-12-16：紫珀柱/正倒台阶/半砖/玻璃板/品红玻璃/羊毛/末地烛/紫颂植物/花）⇒ 215
   assertEqual(all[0].name, 'air', '注册序首项 = air（ID 0）');
   assertEqual(all[0].id, 0);
   for (const e of all) {
@@ -216,8 +218,10 @@ test('buildItemNames: 180 项（191 - 4 功能性 - 7 可放置但不进背包�
   // ⚠️ 石砖角楼 7 个新方块（2026-12-07）全进背包 → 物品数 181 → 188
   //    （同一裁定；`npm run icons` 必须重跑，否则 check:data 报 hotbar/inventory 档缺项）。
   // ⚠️ 同日删掉 lantern → 188 → 187
-  assertEqual(names.length, 187, '198 - 4 - 7 = 187');
-  assertEqual(new Set(names).size, 187, '无重复');
+  // ⚠️ 恶地陶土 7 色（2026-12-08）全进背包 → 187 → 194
+  // ⚠️ 末地城 10 个新方块（2026-12-16）全进背包 → 194 → 204
+  assertEqual(names.length, 204, '215 - 4 - 7 = 204');
+  assertEqual(new Set(names).size, 204, '无重复');
   for (const bad of NON_PLACEABLE_ITEMS) {
     assertFalse(names.includes(bad), `${bad} 不应在物品集合内`);
   }
@@ -243,7 +247,8 @@ test('buildItemNames: 第 HOTBAR_SIZE+1 项起按注册顺序补全且不再重�
   const names = buildItemNames(makeRegistry());
   const rest = names.slice(HOTBAR_SIZE);
   // ⚠️ 石砖角楼 7 项进背包（181→188）后同日删 lantern（188→187）⇒ 187 − 9 = 178
-  assertEqual(rest.length, 178, '187 - 9');
+  // ⚠️ 恶地陶土 7 → 194；末地城 10 → 204 ⇒ 204 − 9 = 195
+  assertEqual(rest.length, 195, '204 - 9');
   const reg = makeRegistry();
   const registered = reg.all().map((e) => e.name)
     .filter((n) => !NON_PLACEABLE_ITEMS.includes(n)
@@ -283,10 +288,11 @@ test('createCreativeInventory: 180 槽全部非空且 count=DEFAULT_INVENTORY_CO
   // ⚠️ 铺轨只留一个物品（v3.75，2026-12-04）：弯轨进 HIDDEN → 181 → 180
   // ⚠️ 烟花方块（2026-12-06）：firework_block 进背包 → 180 → 181
   // ⚠️ 石砖角楼 7 项（2026-12-07）→ 181 → 188；同日删 lantern → 188 → 187
-  assertEqual(filled.length, 187, '物品集合全量入包');
+  // ⚠️ 恶地陶土 7 → 194；末地城 10 → 204
+  assertEqual(filled.length, 204, '物品集合全量入包');
   for (const s of filled) assertEqual(s.count, DEFAULT_INVENTORY_COUNT, `${s.item} count=1500`);
-  // 剩余槽位保持空（未来生存 Epic 的掉落/拾取可用）；首个空槽 = 下标 187
-  assertTrue(inv.slots[187].isEmpty());
+  // 剩余槽位保持空（未来生存 Epic 的掉落/拾取可用）；首个空槽 = 下标 204
+  assertTrue(inv.slots[204].isEmpty());
   assertEqual(inv.slots.length, 1000);
   // 不入包的 7 项（= HIDDEN_FROM_INVENTORY 全量）
   for (const n of HIDDEN_FROM_INVENTORY) {

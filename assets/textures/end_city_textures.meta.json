@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "assetsVersion": "1.20.2",
+  "origin": "PrismarineJS/minecraft-assets（MC 本体资产抽取）",
+  "textures": {
+    "purpur_pillar": {
+      "source": "purpur_pillar",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        171.7695,
+        129.5,
+        171.5781
+      ],
+      "sourceSha256": "c611215e993eabfb3f5ed82e7f789b5ed98ba04be2ba8eaa64d21f1f64abc05b"
+    },
+    "purpur_pillar_top": {
+      "source": "purpur_pillar_top",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        171.8008,
+        128.3633,
+        171.4922
+      ],
+      "sourceSha256": "e39723b0da84397ecff57b77480f75fdd7c2465cc55f6ae3e1732ede250f26dc"
+    },
+    "purple_stained_glass": {
+      "source": "purple_stained_glass",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        127,
+        63,
+        178
+      ],
+      "sourceSha256": "da79fb23035869e65ebddf329c2f05b49217c30f6bf68d69e6488b2ca7630734"
+    },
+    "magenta_stained_glass": {
+      "source": "magenta_stained_glass",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        178,
+        76,
+        216
+      ],
+      "sourceSha256": "be07ea9fb37ff7f8c94945570c2ea2864a7080bcf16aeef7decea7479d9c73e4"
+    },
+    "magenta_wool": {
+      "source": "magenta_wool",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        189.543,
+        68.7656,
+        179.918
+      ],
+      "sourceSha256": "4f9ffec3612741cf9a65fa5975cdbf8bc5b6af68d72e5d7c6087351bb264963c"
+    },
+    "end_rod": {
+      "source": "end_rod",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 58,
+      "mean": [
+        207.5517,
+        198.2759,
+        187.1034
+      ],
+      "sourceSha256": "94f20a6cd82eed61af0597d690f26411f83693ef943f2c0d31d9fa5a5721128e"
+    },
+    "chorus_plant": {
+      "source": "chorus_plant",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        93.8789,
+        57.0938,
+        93.8086
+      ],
+      "sourceSha256": "a0af7aa83ac49c99d0adc1626ccff7532e4a0bf25a20eead0e7b02f6db86fd3f"
+    },
+    "chorus_flower": {
+      "source": "chorus_flower",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        151.3359,
+        120.9688,
+        151.7578
+      ],
+      "sourceSha256": "1b6aadfc12424f4ade66593294413d7b4d583cd7c9928e64e9461b56cd9b8650"
+    }
+  },
+  "fingerprints": {
+    "input": "8bc65ecda227:3a66d525a4ac",
+    "sourceSha256": "8bc65ecda2276f4ec07d5bbec188d9eab56450f8815bbb276ac7ea6338001526",
+    "paramsSha256": "3a66d525a4ac74aeaa1fe72fc8ddd7b19d1b3952b686b6006d2fa40de3d629e2",
+    "origin": "PrismarineJS/minecraft-assets (Minecraft 本体资产抽取)"
+  }
+}

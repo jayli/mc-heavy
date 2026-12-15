@@ -65,14 +65,14 @@ import {
 } from './hedge-maze-terrain.js';
 import { hedgeMazeBaseY, inHedgeMazeFootprint } from './hedge-maze.js';
 import {
-  CORNER_GUARD_VARIANTS, CORNER_GUARD_HALF_X, CORNER_GUARD_HALF_Z, CORNER_GUARD_FLOOR_ROW,
-  CORNER_GUARD_LOCAL_MIN, CORNER_GUARD_LOCAL_MAX,
-} from './corner-guard-data.js';
+  END_CITY_VARIANTS, END_CITY_HALF_X, END_CITY_HALF_Z, END_CITY_FLOOR_ROW,
+  END_CITY_LOCAL_MIN_X, END_CITY_LOCAL_MAX_X, END_CITY_LOCAL_MIN_Z, END_CITY_LOCAL_MAX_Z,
+  END_CITY_VEG_BAND, END_CITY_SKIRT_BAND,
+} from './end-city-data.js';
 import {
-  noteCornerGuardData, fillCornerGuardPiers,
-  cornerGuardGeometry,
-} from './corner-guard-terrain.js';
-import { cornerGuardBaseY, inCornerGuardFootprint } from './corner-guard.js';
+  noteEndCityData, fillEndCityPiers, fillEndCitySkirt, inEndCityFootprint, inEndCityTerraform,
+  inEndCityVegZone,
+} from './end-city-terrain.js';
 import {
   computeMesaTopTrees, MESA_TOP_TREE_LOG, MESA_TOP_TREE_LEAF, MESA_TOP_TREE_TYPE,
 } from './mesa-top-trees.js';
@@ -491,6 +491,11 @@ function pointContext(wx, wz, layouts, cityLayout, seed) {
   if (inMesaFootprint(wx, wz, layouts.map((l) => l.desertMesa))) {
     return { kind: 'none' };
   }
+  // 末地城地形整形区（占地 + 20 格台阶裙边）：整片让路（同恶地高山手法，
+  // 一个分支覆盖五个下游消费者）。
+  if (inEndCityTerraform(wx, wz, layouts.map((l) => l.endCity))) {
+    return { kind: 'none' };
+  }
   // 巨型金字塔占地：让路给塔。
   //
   // `kind: 'none'` 一个分支就同时覆盖五个下游消费者（**不要为每一处各写一份判据**）：
@@ -630,6 +635,7 @@ export function giantAllowedAtFor(layouts, cityLayout, seed) {
   const wdAnchors = layouts.map((l) => l.wildenDen).filter(Boolean);
   const msAnchorsForGiant = layouts.map((l) => l.mysticalSite).filter(Boolean);
   const hmAnchorsForGiant = layouts.map((l) => l.hedgeMaze).filter(Boolean);
+  const ecAnchorsForGiant = layouts.map((l) => l.endCity).filter(Boolean);
   return (wx, wz) => {
     // Wilden Den 植被管理区（2026-12-02）：区内不长巨树/杜鹃 ——
     // 它们的树冠高达 20+ 格、AABB 达 17×17，会直接打穿塔顶（实测 115 片叶穿顶）。
@@ -641,6 +647,8 @@ export function giantAllowedAtFor(layouts, cityLayout, seed) {
     // PLAINS/DESERT 交界 ±32（`giant-trees.js` 的 isBiomeEdge），实测 6/8 seed 的
     // 迷宫外扩 32 格内触及 PLAINS ⇒ 榕树会打穿叶墙。只加阶段 3 的管理区拦不住它。
     if (inHedgeMazeVegZone(wx, wz, hmAnchorsForGiant)) return false;
+    // 末地城（2026-12-16）：同理 —— 沙漠带里也可能长榕树，管理区外扩 8 格。
+    if (inEndCityVegZone(wx, wz, ecAnchorsForGiant)) return false;
     const kind = pointContext(wx, wz, layouts, cityLayout, seed).kind;
     return kind === 'normal' || kind === 'water';
   };
@@ -754,10 +762,10 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   if (layouts.some((l) => l.mysticalSite)) {
     for (const base of MYSTICAL_SITE_VARIANTS) needTypes.add(base);
   }
-  // 石砖角楼（2026-12-07）：惰性预载 —— 只有与占地相交的 region 才携带锚点。
-  // 产物仅 19KB（1,691 格），但仍照既有口径惰性拉。
-  if (layouts.some((l) => l.cornerGuard)) {
-    for (const base of CORNER_GUARD_VARIANTS) needTypes.add(base);
+  // 末地城（2026-12-16）：惰性预载 —— 只有与占地相交的 region 才携带锚点。
+  // 产物约 900KB（69,955 格），照既有口径惰性拉。
+  if (layouts.some((l) => l.endCity)) {
+    for (const base of END_CITY_VARIANTS) needTypes.add(base);
   }
   // 浅水高台：5 个产物。惰性预载 —— 只有整形区相交的 region 才拉。
   // 从 `SHALLOW_TARN_VARIANTS` 派生而不是手写清单（红线 1）。
@@ -865,46 +873,10 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     if (layout.desertMesa) fillDesertMesa(column, layout.desertMesa, seed, registry);
   }
 
-  // ---- 阶段 2.31：石砖角楼（MineColonies cornerguard，2026-12-07）----
-  //
-  // 层序理由（**必须紧跟 2.3 山体之后**，与祭坛 2.97 / 迷宫 2.98 刻意不同）：
-  //   · **必须在 2.3 之后** —— 角楼立在山顶平台上，baseY 要读 `mesaSurfaceY`
-  //     （= `nativeHeightOf + mesaLift`），而那个抬升是 2.3 写出来的；
-  //     放前面会把塔埋进还没抬升的地表里。
-  //   · **必须在 2.45 / 2.4 / 2.5 / 2.7 / 3 之前** —— 山的 `inMesaFootprint` 已让
-  //     浅水高台/高台地带/空岛/云/撒布/植被整片让路，角楼在这里写不会与它们冲突；
-  //     反过来放后面会让撒布物/树长进塔基。
-  //
-  // ☠️ **baseY 在这里算**（同妖巢/祭坛/迷宫）：layout 是同步纯函数、跑在 preload 之前，
-  //    拿不到产物几何（colMinNy）。本阶段已 await loadStructure ⇒ 此处才能算对。
-  // ☠️ **墩必须在光栅化之后**：墩逐格守 blocks[idx]===0。
-  // ☠️ **墩材质是 stone_bricks**：与塔身同族（塔身 911 格 stone_bricks + 占位地基层
-  //    256 格烘焙时已替换成 stone_bricks）⇒ 观感是「塔从岩石里长出来」，接缝看不出。
-  //    ⚠️ 不用迷宫的 sand / 祭坛的 dirt：这里是**恶地山顶裸岩**，不是沙丘也不是草地。
-  const cgAnchors = layouts.map((l) => l.cornerGuard).filter(Boolean);
-  const cgData = cgAnchors.length ? await loadStructure('cornerGuard') : null;
-  if (cgData) noteCornerGuardData(cgData);
-  const cgGeo = cgData ? cornerGuardGeometry(cgData) : null;
-  for (const cg of cgAnchors) {
-    // ☠️ **裁剪半宽用 LOCAL_MAX + 1（= 8），不用 HALF + VEG_BAND**：
-    //   本结构**没有植被管理区**（`corner-guard-terrain.js` 文件头实测证明它恒在
-    //   `inMesaFootprint` 内，那一个分支已覆盖全部五个植被下游）。
-    //   沿用祭坛/迷宫的 `HALF + VEG_BAND` 会多扫 8 圈 column（无害但多花 256 格 × 8 层）。
-    const cgBX = CORNER_GUARD_LOCAL_MAX + 1;
-    const cgBZ = CORNER_GUARD_LOCAL_MAX + 1;
-    if (!placementIntersects({ x: cg.wx, z: cg.wz }, cgBX, cgBZ, column.cx, column.cz)) continue;
-    // ☠️ **baseY 的底数是 `mesaSurfaceY`（山顶地表），不是 `nativeHeightOf`**：
-    //   两者差 MESA_HEIGHT = 36 格。`cornerGuardBaseY` 内部已转调前者，这里只传 mesa。
-    const baseY = Number.isFinite(cg.floorY)
-      ? cg.floorY : cornerGuardBaseY(cg.wx, cg.wz, seed, cgGeo, cg.mesa);
-    if (!Number.isFinite(baseY)) continue;
-    const anchor = { wx: cg.wx, wz: cg.wz, floorY: baseY };
-    // ① 光栅化：FLOOR_ROW 层坐在 baseY 上（用 -data.js 冻结常量，不用 floorRowOf）
-    rasterizeStructure('cornerGuard', cg.wx, baseY - (CORNER_GUARD_FLOOR_ROW - 1), cg.wz,
-      setBlock, column, registry, seed, false);
-    // ② 逐列 stone_bricks 石墩托底（**用户 2026-12-07 要求**：露出就在下方补齐）
-    fillCornerGuardPiers(column, anchor, seed, registry, cgData, cg.mesa);
-  }
+  // ---- 阶段 2.31：石砖角楼已按用户 2026-12-16 裁定移除 ----
+  // 角楼与恶地高山重叠（角楼建在山顶），用户裁定只保留恶地，角楼按钮换成末城。
+  // 角楼模块/产物保留（旧单测与 check:data 仍可跑），但 layout 不再携带 cornerGuard。
+
 
   // ---- 阶段 2.32：恶地山顶的 3 棵矮桦树（用户 2026-12-07：「山顶空白的地方还是有点多」）----
   //
@@ -930,7 +902,7 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       // ☠️ `colMinX`/`colMinZ` 在阶段 3 的植被循环里才定义（那里是 `const minX = column.cx * 16`），
       //   本阶段在它之前 ⇒ 必须自己取，不能沿用。
       const tMinX = column.cx * 16, tMinZ = column.cz * 16;
-      const towerForTrees = layouts.map((l) => l.cornerGuard).find(Boolean) || null;
+      const towerForTrees = null;   // 角楼已移除（2026-12-16）
       for (const t of computeMesaTopTrees(seed, towerForTrees)) {
         // 只写与本 column 相交的树（冠 5×5 ⇒ ±2，跨 column 边界时相邻 column 各自写自己那部分）
         if (t.wx + 2 < tMinX || t.wx - 2 > tMinX + 15) continue;
@@ -1167,6 +1139,7 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   // 神秘祭坛锚点列表（同上手法，同一判据函数消费）
   const mysticalSiteAnchors = layouts.map((l) => l.mysticalSite);
   const hedgeMazeAnchors = layouts.map((l) => l.hedgeMaze);
+  const endCityAnchors = layouts.map((l) => l.endCity);
   for (const arr of scatterCandidates) {
     for (let i = 0; i < arr.length; i += SCATTER_STRIDE) {
       const x = arr[i], y = arr[i + 1], z = arr[i + 2];
@@ -1219,6 +1192,8 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   // ☠️ 山在阶段 **2.3** 先写、撒布在 2.7 **后写胜** ⇒ 不剔除的话沙漠神殿/村落会直接长在崖壁上。
   const desertMesaAnchors = layouts.map((l) => l.desertMesa);
   if (inMesaFootprint(x, z, desertMesaAnchors)) continue;
+  // 末地城整形区（占地 + 20 格台阶裙边）内的撒布候选一律不落地（同上手法，阶段 2.99）。
+  if (inEndCityTerraform(x, z, endCityAnchors)) continue;
   const fp = SCATTER_FOOTPRINT[type];
       if (!fp) continue;
       // ☠️ **中心在占地外但足迹探进来也要剔**（本轮自审实测）：
@@ -1230,6 +1205,12 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
           x + fp.real.minX <= a.wx + HEDGE_MAZE_LOCAL_MAX &&
           z + fp.real.maxZ >= a.wz + HEDGE_MAZE_LOCAL_MIN &&
           z + fp.real.minZ <= a.wz + HEDGE_MAZE_LOCAL_MAX)) continue;
+      // 末地城同口径：撒布中心在整形区外但足迹探进来也要剔（含 20 格裙边）。
+      if (endCityAnchors.some((a) => a &&
+          x + fp.real.maxX >= a.wx + END_CITY_LOCAL_MIN_X - END_CITY_SKIRT_BAND &&
+          x + fp.real.minX <= a.wx + END_CITY_LOCAL_MAX_X + END_CITY_SKIRT_BAND &&
+          z + fp.real.maxZ >= a.wz + END_CITY_LOCAL_MIN_Z - END_CITY_SKIRT_BAND &&
+          z + fp.real.minZ <= a.wz + END_CITY_LOCAL_MAX_Z + END_CITY_SKIRT_BAND)) continue;
       if (!placementIntersects({ x, z }, fp.halfX, fp.halfZ, column.cx, column.cz)) continue;
       // 代码生成类型走映射表（house/ship），其余走 JSON 光栅化。
       // 用映射表而非 if/else if 链 —— 加第三个代码生成类型时不用改分支逻辑。
@@ -1601,6 +1582,32 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     fillHedgeMazePiers(column, anchor, seed, registry, hmData);
   }
 
+  // ---- 阶段 2.99：末地城（End City，用户提供 `.schem`，2026-12-16）----
+  // 层序：在树篱迷宫（2.98）之后、空中结构（2.5）之前 —— 地面级人工结构后写胜；
+  // 空岛已在 layout 层逐岛剔除，云在下面阶段 2.5 走 skipAt 门控。
+  //
+  // ☠️ `floorY` 由锚点纯函数给出（占地内自然最高 + 1，不依赖产物几何）。
+  // ☠️ 石墩必须在光栅化之后（逐格守 blocks[idx]===0）；浮空船列（minNy > FLOOR_ROW）不补柱。
+  // ☠️ 不补 groundSupport（第 9 参 false）：语义与墩不同。
+  const ecAnchors = layouts.map((l) => l.endCity).filter(Boolean);
+  const ecData = ecAnchors.length ? await loadStructure('endCity') : null;
+  if (ecData) noteEndCityData(ecData);
+  for (const ec of ecAnchors) {
+    const ecBX = END_CITY_HALF_X + END_CITY_VEG_BAND;
+    const ecBZ = END_CITY_HALF_Z + END_CITY_VEG_BAND;
+    if (!placementIntersects({ x: ec.wx, z: ec.wz }, ecBX, ecBZ, column.cx, column.cz)) continue;
+    const baseY = ec.floorY;
+    if (!Number.isFinite(baseY)) continue;
+    const anchor = { wx: ec.wx, wz: ec.wz, floorY: baseY };
+    // ① 光栅化：FLOOR_ROW（平台层）坐在 baseY 上（用 -data.js 冻结常量，不用 floorRowOf）
+    rasterizeStructure('endCity', ec.wx, baseY - (END_CITY_FLOOR_ROW - 1), ec.wz,
+      setBlock, column, registry, seed, false);
+    // ② 逐列 sand 石墩托底（只补与主岛相连的列，跳过浮空船）
+    fillEndCityPiers(column, anchor, seed, registry, ecData);
+    // ③ 边缘随机台阶裙边（只抬不削，衔接悬崖底部地面）
+    fillEndCitySkirt(column, anchor, seed, registry, ecData);
+  }
+
   // ---- 阶段 2.5：空中结构（M2-7：Y=55 单云 + 空岛，层序先云后岛；mc-lite 空中内容后写）----
   //
   // ☠️ **云让路（沙漠恶地高山，用户 2026-12-06 裁定「山优先、云让路」）**：
@@ -1612,8 +1619,9 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   const skyCandidates = layouts.map((l) => l.sky).filter(Boolean);
   if (skyCandidates.length > 0) {
     const mesaAnchors = layouts.map((l) => l.desertMesa);
-    const skipAt = mesaAnchors.some(Boolean)
-      ? (wx, wz) => inMesaFootprint(wx, wz, mesaAnchors)
+    // 末地城（2026-12-16）：高 91 格，云层 y=35/55 会穿过建筑 ⇒ 占地内云让路。
+    const skipAt = (mesaAnchors.some(Boolean) || ecAnchors.some(Boolean))
+      ? (wx, wz) => inMesaFootprint(wx, wz, mesaAnchors) || inEndCityFootprint(wx, wz, ecAnchors)
       : undefined;
     applySkyStructures(column, skyCandidates, seed, registry, skipAt);
   }
@@ -1647,6 +1655,8 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       // ☠️ DESERT 的原生植被是仙人掌 1% + 枯枝 0.5%（零树），但榕树带会在交界生成
       //   —— 后者已在 giantAllowedAtFor 里拦（阶段 2.8），这里拦的是阶段 3 的仙人掌/枯枝。
       const inHedgeMaze = inHedgeMazeVegZone(wx, wz, hmAnchors);
+      // 末地城植被管理区（2026-12-16）：占地 + 8 格内不生树/植物（沙漠仙人掌也会顶掉平台）。
+      const inEndCity = inEndCityVegZone(wx, wz, ecAnchors);
 
       if (inColumn && ctx.kind === 'water' && ctx.biome === 'SWAMP' && seededRandom(wx, wz, seed + 12) < 0.08) {
         // 睡莲放在水面格的**上一格**（SEA_Y+1，原本是空气），不是 SEA_Y：
@@ -1713,11 +1723,11 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
         //   ⇒ 只拦 roll.tree 根本拦不到任何东西。实测：1 格仙人掌盖掉了迷宫地板
         //   （local (−2,1,−26)，ctx.h+1 = nat+1 = baseY = 产物 ny=1 那一层）。
         //   FOREST 地标只拦树是因为那里「树下长草合理」；沙地上仙人掌直接顶掉地板不合理。
-        if (inColumn && roll.plant && !inHedgeMaze &&
+        if (inColumn && roll.plant && !inHedgeMaze && !inEndCity &&
             !(inGiant && column.blocks[blockIndex(wx - minX, ctx.h + 1, wz - minZ)] !== 0)) {
           setBlock(wx, ctx.h + 1, wz, roll.plant);
         }
-        if (roll.tree && !inWildenDen && !inMysticalSite && !inHedgeMaze) { tree = roll.tree; baseY = ctx.h + 1; }
+        if (roll.tree && !inWildenDen && !inMysticalSite && !inHedgeMaze && !inEndCity) { tree = roll.tree; baseY = ctx.h + 1; }
       } else if (ctx.kind === 'city') {
         // pavilion 占地区（外扩 2×树冠半径）内不生成城市树（v2.2，见 `buildPavilionCovers`）。
         // 必须判在 `rollCityTree` 之前 —— 它挡的是「基部在这里、树冠会伸进亭子」的树。

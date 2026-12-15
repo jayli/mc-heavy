@@ -35,7 +35,7 @@ REG.freeze();
 
 // ---------- 分类覆盖（Review Focus #1）----------
 
-test('wet class: 全部 opaque/cutout 方块都已显式分类（189 项）', () => {
+test('wet class: 全部 opaque/cutout 方块都已显式分类（204 项）', () => {
   const target = BLOCKS.filter((b) => b.cullMode === 'opaque' || b.cullMode === 'cutout');
   // native_ 20 项（批次一）：opaque +13（12 box + snow_layer）/ cutout +7
   // 同日 +3 档云杉变体叶（cutout）⇒ 170 → 173
@@ -50,7 +50,10 @@ test('wet class: 全部 opaque/cutout 方块都已显式分类（189 项）', ()
   // ☠️ 原为 +7：lantern 被用户同日裁定删除（复用 hanging_lamp 几何时 UV 分区不跟新贴图走
   //   ⇒ 渲染是空的），它是 cutout ⇒ 190 → 189
   // 恶地陶土 7 色（2026-12-08）：全 opaque（box + cullMode:'opaque'）⇒ 189 → 196
-  assertEqual(target.length, 196, 'opaque 129 + cutout 67');
+  // 末地城 8 项（2026-12-16）：opaque +3（purpur_pillar/magenta_wool/chorus_flower）
+  //   + cutout +5（purpur_step/purpur_step_updown/purpur_slab/end_rod/chorus_plant）
+  //   ⇒ 196 → 204（玻璃板与品红玻璃走 transparent 通道，不在本集合）
+  assertEqual(target.length, 204, 'opaque 132 + cutout 72');
   const missing = target.filter((b) => WET_CLASS_DATA[b.name] === undefined).map((b) => b.name);
   assertEqual(missing.join(','), '', '未分类方块');
   const names = new Set(target.map((b) => b.name));

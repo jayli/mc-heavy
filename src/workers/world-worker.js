@@ -15,6 +15,8 @@ import { computeArenaAnchor } from '../gen/structures/arena.js';
 import { computeBurningArenaAnchor } from '../gen/structures/burning-arena.js';
 import { computeRuinedCitadelAnchor } from '../gen/structures/ruined-citadel.js';
 import { computeJungleFortressAnchor } from '../gen/structures/jungle-fortress.js';
+import { computeEndCityAnchor } from '../gen/structures/end-city.js';
+import { endCitySkirtField, noteEndCityData } from '../gen/structures/end-city-terrain.js';
 import {
   noteJungleFortressData, jungleFortressSurfaceYAt, jungleFortressVegIndex,
 } from '../gen/structures/jungle-fortress-terrain.js';
@@ -241,6 +243,17 @@ installRpcHandler({
     // ⚠️ 必须留在 layout 入口：GEN 侧只读 `layout.jungleFortress` 字段、不调本函数
     //    ⇒ 20ms 不会落进 GEN 计时（genP95 门 10ms）。
     computeJungleFortressAnchor(p.seed);
+    // 预热末地城锚点（2026-12-16）：扫描城北沙漠带 + 逐格精检，实测 ~250~400ms（一次）。
+    // `layout` 不是 GEN 计时路径；不预热会落进首个 GEN 而撞破 genP95 门。
+    const ecAnchor = computeEndCityAnchor(p.seed);
+    // 预热末地城边缘台阶裙边场（首次建场实测 5~15ms；不预热会落进首个 GEN 的 10ms 门）。
+    if (ecAnchor) {
+      const ecData = await loadStructure('endCity');
+      if (ecData && ecData.blocks && ecData.blocks.length) {
+        noteEndCityData(ecData);
+        endCitySkirtField(ecAnchor, p.seed, ecData);
+      }
+    }
     // 预热丛林要塞的**接壤阶梯包络场**（v3.18 DR-10）：实测首次 **130~209ms**
     // （nat 预填 205×199 格 ≈121ms + max-plus Dijkstra ≈20ms + 索引构建）。
     // ⚠️⚠️ **不预热就会落进首个 GEN 的计时**（genP95 门 10ms）—— 实测逐 column

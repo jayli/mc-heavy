@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "source": "end_city.schem",
+  "containerSize": [
+    153,
+    105,
+    109
+  ],
+  "contentCells": 69955,
+  "columns": 8610,
+  "paletteSize": 14,
+  "droppedCells": 1,
+  "floorRow": 14,
+  "height": 91,
+  "localRange": {
+    "minX": -67,
+    "maxX": 66,
+    "minZ": -43,
+    "maxZ": 43
+  },
+  "targetCounts": {
+    "end_stone": 52512,
+    "purpur_pillar": 1792,
+    "purpur_block": 6601,
+    "end_stone_bricks": 5741,
+    "native_ladder": 215,
+    "chorus_plant": 48,
+    "purpur_step": 10,
+    "end_rod": 151,
+    "chorus_flower": 24,
+    "purple_stained_glass_pane": 1282,
+    "purpur_step_updown": 1142,
+    "purpur_slab": 409,
+    "magenta_stained_glass": 12,
+    "magenta_wool": 16
+  },
+  "paneMaskCounts": {
+    "1": 12,
+    "2": 6,
+    "3": 22,
+    "4": 12,
+    "5": 571,
+    "8": 3,
+    "9": 22,
+    "10": 612,
+    "12": 22
+  },
+  "stairOrientCounts": {
+    "3": 10
+  },
+  "stairUpdownOrientCounts": {
+    "0": 279,
+    "1": 292,
+    "2": 279,
+    "3": 292
+  },
+  "ladderMetaCounts": {
+    "0": 215
+  },
+  "colMinNyHist": {
+    "1": 179,
+    "2": 455,
+    "3": 451,
+    "4": 487,
+    "5": 546,
+    "6": 574,
+    "7": 608,
+    "8": 630,
+    "9": 626,
+    "10": 662,
+    "11": 685,
+    "12": 713,
+    "13": 709,
+    "14": 712,
+    "57": 173,
+    "59": 82,
+    "60": 89,
+    "61": 96,
+    "62": 104,
+    "63": 14,
+    "65": 1,
+    "66": 2,
+    "67": 2,
+    "68": 10
+  },
+  "fingerprints": {
+    "input": "0892ed6ead84:20b154462d74",
+    "sourceSha256": "0892ed6ead84393b3722afbcbcdd13540ecbc461a84761296781fb338a0467ec",
+    "paramsSha256": "20b154462d742f0b1790d817a9cbe82013c295e3fc53f6df87af7867cd72fd33",
+    "origin": "用户提供：末地城.schem（Sponge Schematic v3 / MC 1.20.1）"
+  }
+}

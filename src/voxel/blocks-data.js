@@ -466,4 +466,26 @@ export const BLOCKS = [
   {"name":"red_terracotta","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
   {"name":"white_terracotta","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
   {"name":"light_gray_terracotta","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  // ---- 末地城（End City，2026-12-16）----
+  // 来源：用户提供的 `末地城.schem`（Sponge v3）。贴图取 PrismarineJS/minecraft-assets
+  //       1.20.2（`npm run endcitytextures`）；台阶/半砖复用既有 `purpur_block` tile。
+  //
+  // ☠️ **全部必须末尾追加**：id = 注册顺序，插中间会让后面所有方块 id 前移
+  //   ⇒ `fingerprintOfPrefix` 判据不成立 ⇒ 旧存档玩家建造被清空。
+  // ☠️ **非 box 几何必须显式 opaque:false**（否则面剔除/AO/blocklight/炮塔 LOS 四项后果）。
+  // ☠️ **连接掩码族 orientationModes 必须 0**：形态由 meta 的 bit2~5 表达。
+  {"name":"purpur_pillar","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  // 台阶：源 1,152 格里 1,142 格是 `half=top` ⇒ 必须正/倒置两档（同角楼口径）。
+  {"name":"purpur_step","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step"},
+  {"name":"purpur_step_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step_updown"},
+  {"name":"purpur_slab","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block"},
+  // 紫色染色玻璃板：`pane` 几何（2/16 厚薄板 + 连接掩码），transparent 通道。
+  {"name":"purple_stained_glass_pane","solid":true,"cullMode":"transparent","opaque":false,"orientationModes":0,"geometry":"pane"},
+  {"name":"magenta_stained_glass","solid":true,"cullMode":"transparent","orientationModes":0,"geometry":"box"},
+  {"name":"magenta_wool","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  // 末地烛：细杆 + 底座（`end_rod` 几何），自发光 14。
+  {"name":"end_rod","solid":true,"cullMode":"cutout","opaque":false,"emissive":14,"orientationModes":0,"geometry":"end_rod"},
+  // 紫颂植物：细柱（复用 vertical_pillar 几何）；紫颂花：box。
+  {"name":"chorus_plant","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"vertical_pillar"},
+  {"name":"chorus_flower","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
 ];

@@ -34,6 +34,7 @@ import { WILDEN_DEN_VARIANTS } from './wilden-den-data.js';
 import { MYSTICAL_SITE_VARIANTS } from './mystical-site-data.js';
 import { HEDGE_MAZE_VARIANTS } from './hedge-maze-data.js';
 import { CORNER_GUARD_VARIANTS } from './corner-guard-data.js';
+import { END_CITY_VARIANTS } from './end-city-data.js';
 
 /** placement 类型 → JSON 文件名（mc-lite structureLoaders 映射） */
 const BASE_STRUCTURE_FILES = {
@@ -123,6 +124,10 @@ for (const base of HEDGE_MAZE_VARIANTS) {
 // （gzip+NBT → stride:5 palette JSON；铁栏杆/石砖墙/栅栏逐格带连接位掩码、
 // 台阶按 half 分流正/倒置并带 orient、梯子/贴墙火把/门逐格带 facing→meta）。
 for (const base of CORNER_GUARD_VARIANTS) {
+  BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
+}
+// 末地城（2026-12-16）：从 `END_CITY_VARIANTS` 派生（同上理由）。
+for (const base of END_CITY_VARIANTS) {
   BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
 }
 
