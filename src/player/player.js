@@ -1316,6 +1316,10 @@ export class Player {
    * 把三连挥进度同步到目标方块的裂痕叠加（每帧调，幂等）。
    *
    * ☠️ 以下情形一律清裂痕（不显示）：未满 1 挥、没有目标、目标是空气 / 不可破坏方块、
+   * **非完整六面体**（2026-12-15 用户裁定：台阶/栏杆/花草/藤蔓等异形几何，以及
+   * 矿车/炮塔/巢穴 alias 这类非单格方块占位物，都不出裂痕 —— 判据在
+   * `registry.isFullCube`，alias 走 `CREATIVE_SPECIALS` 同一份清单）、
+   * **炮塔顶部建模造型所在的锚点格**（顶部是模型不是方块表面），
    * 以及**延迟判定目标**（`_armTap` 非 null —— 挥矿车是拾取不是挖块，不能把裂痕
    * 打在矿车后面那块石头上）。
    */
@@ -1328,7 +1332,16 @@ export class Player {
       return;
     }
     const id = this.world.getBlockId(cell[0], cell[1], cell[2]);
-    if (!id || this.registry.isIndestructible(id)) {
+    if (!id || this.registry.isIndestructible(id)
+      || !this.registry.isFullCube(id)
+      || CREATIVE_SPECIALS.has(this.registry.nameOf(id))) {
+      this.blockCrackFx.clear();
+      return;
+    }
+    // 炮塔顶部是建模绘制的造型（不是方块表面）：它所在的锚点格（顶层 obsidian）不出裂痕。
+    // 其余结构方块（底座 iron_ore / 下层 obsidian）仍是完整六面体，照常显示。
+    const entity = this.world.getBlockEntity?.(cell[0], cell[1], cell[2]);
+    if (entity?.kind === 'turret') {
       this.blockCrackFx.clear();
       return;
     }

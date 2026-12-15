@@ -400,6 +400,63 @@ test('Player 裂痕：延迟判定目标（矿车）不出裂痕（拾取不是�
   player.dispose();
 });
 
+test('Player 裂痕：异形方块（台阶/栏杆/花草/藤蔓等）不出裂痕', () => {
+  for (const name of ['planks_step', 'sand_slab', 'dark_oak_fence', 'stone_brick_wall',
+    'iron_bars', 'handrail', 'flower', 'vine', 'native_torch', 'sand_train_track']) {
+    const f = makeFixture();
+    const { player, world, reg } = f;
+    world.setBlock(8, f.floorY, 11, reg.idOf(name));
+    const hit = aimFrom(f, [0, -0.35, 1]);
+    assertNotNull(hit, `前提：射线须命中 ${name}`);
+    const crack = fakeCrackFx();
+    player.blockCrackFx = crack;
+    player.primaryDown({});
+    for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);
+    assertEqual(crack.last, null, `${name} 是异形方块，不得显示裂痕`);
+    player.primaryUp();
+    player.dispose();
+  }
+});
+
+test('Player 裂痕：矿车 / 炮塔 / 巢穴 alias 占位方块不出裂痕', () => {
+  for (const name of ['mine_cart', 'turret_alias_block', 'zombie_nest_alias_block']) {
+    const f = makeFixture();
+    const { player, world, reg } = f;
+    world.setBlock(8, f.floorY, 11, reg.idOf(name));
+    const hit = aimFrom(f, [0, -0.35, 1]);
+    assertNotNull(hit, `前提：射线须命中 ${name}`);
+    const crack = fakeCrackFx();
+    player.blockCrackFx = crack;
+    player.primaryDown({});
+    for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);
+    assertEqual(crack.last, null, `${name} 是特殊占位方块，不得显示裂痕`);
+    player.primaryUp();
+    player.dispose();
+  }
+});
+
+test('Player 裂痕：炮塔顶部建模造型所在锚点格不出裂痕（普通 obsidian 对照会显示）', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  const cell = [8, f.floorY, 11];
+  world.setBlock(cell[0], cell[1], cell[2], reg.idOf('obsidian'), 0,
+    { kind: 'turret', id: 'turret-1' });
+  const hit = aimFrom(f, [0, -0.35, 1]);
+  assertNotNull(hit, '前提：射线须命中');
+  assertEqual(hit.blockPos.join(','), cell.join(','), '前提：射线命中炮塔锚点格');
+  const crack = fakeCrackFx();
+  player.blockCrackFx = crack;
+  player.primaryDown({});
+  for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);
+  assertEqual(crack.last, null, '炮塔锚点格（顶部建模造型所在）不得显示裂痕');
+  // 负向对照：同一格去掉锚点后是普通 obsidian，必须正常显示裂痕（证明判据不是恒清）
+  world.setBlock(cell[0], cell[1], cell[2], reg.idOf('obsidian'));
+  player._syncArmDigCrack();
+  assertEqual(crack.last?.stage, 2, '普通 obsidian 应正常显示重裂痕');
+  player.primaryUp();
+  player.dispose();
+});
+
 test('Player.primaryDown：手臂按住不连删（删完第一格后视线落到第二格，继续按住不得删它）', () => {
   // ☠️ **实测标定**（AGENTS.md「断言前先在真实数据上跑一次」）：`aimFrom(f, [0,-0.35,1])`
   // 的 fwd = (0, -0.3304, 0.9439)，命中 `blockPos = [8, -23, 11]`（dist 2.649）——

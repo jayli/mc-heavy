@@ -177,6 +177,24 @@ export function createRegistry() {
       return Number.isInteger(id) && id >= 0 && id < MAX_BLOCKS ? indestructibleTable[id] === 1 : false;
     },
     /**
+     * 该方块是否是**完整六面体**（占满整格的实心立方体，可显示挖掘裂痕）。
+     *
+     * 2026-12-15 用户裁定：徒手三连挥的裂痕只给「有完整六个面」的方块；台阶、栏杆、
+     * 花草/藤蔓、轨道、门、梯子等异形几何，以及矿车这类非实心/不渲染的占位方块
+     * 一律不出裂痕。判据 = **派生**（实心 + 非 none 通道 + geometry 为 box/cube），
+     * 不是名字白名单 —— 新增异形方块只要按既有口径声明 geometry，就自动不参与裂痕
+     * （与 `isPlant` / `hollowOccluderTable` 同一手法，红线 1：声明侧单一权威）。
+     * 唯一消费方是 `Player._syncArmDigCrack()`。
+     * @param {number} id @returns {boolean}
+     */
+    isFullCube(id) {
+      if (!Number.isInteger(id) || id < 0 || id >= MAX_BLOCKS) return false;
+      if (solidTable[id] !== 1) return false;
+      if (cullTable[id] === CULL_MODES.none) return false;
+      const geom = geometryNames[geometryTable[id]];
+      return geom === 'box' || geom === 'cube';
+    },
+    /**
      * 该方块是否向太阳阴影贴图投射（§4.4.4）。未知 id 返回 false（防御：不认识的方块
      * 不该投影）。消费方只有 mesher 一处，但走表而非在 mesher 里写字面量名单 ——
      * 与 `indestructibleTable` 同一手法（红线 1：声明侧单一权威）。

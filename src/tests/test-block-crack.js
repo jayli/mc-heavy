@@ -11,6 +11,15 @@ import * as THREE from 'three';
 import {
   CRACK_TEXTURE_PATHS, BLOCK_CRACK, CRACK_MAX_LUMA, crackTextureKeyForStage, BlockCrackOverlay,
 } from '../render/block-crack.js';
+import { createRegistry } from '../voxel/block-registry.js';
+import { BLOCKS } from '../voxel/blocks-data.js';
+
+function makeBlockRegistry() {
+  const reg = createRegistry();
+  for (const def of BLOCKS) reg.register(def.name, def);
+  reg.freeze();
+  return reg;
+}
 
 /**
  * 读一张真实 PNG 的 RGBA（Node 走 pngjs，浏览器走 createImageBitmap + canvas）。
@@ -49,6 +58,35 @@ function fakeTextures() {
 test('block crack: 两档贴图路径指向 assets/cracks/ 的 destroy_stage_4 / _8', () => {
   assertEqual(CRACK_TEXTURE_PATHS.light, 'assets/cracks/destroy_stage_4.png');
   assertEqual(CRACK_TEXTURE_PATHS.heavy, 'assets/cracks/destroy_stage_8.png');
+});
+
+test('block crack: 只给完整六面体方块显示裂痕（异形/非实心/不渲染方块一律排除）', () => {
+  const reg = makeBlockRegistry();
+  // 正例：占满整格的实心 box 方块（透明/镂空纹理仍是完整六面体）
+  for (const name of ['stone', 'cobblestone', 'obsidian', 'planks', 'glass_block', 'chest', 'leaves']) {
+    assertTrue(reg.isFullCube(reg.idOf(name)), `${name} 是完整六面体，应可显示裂痕`);
+  }
+  // 反例：异形几何（台阶/栏杆/花草/藤蔓/轨道/门/梯子/柱子……）
+  for (const name of [
+    'planks_step', 'sand_step', 'sand_slab', 'half_block_updown',
+    'cobblestone_step', 'cobblestone_step_updown', 'dark_oak_fence', 'acacia_fence',
+    'stone_brick_wall', 'iron_bars', 'handrail', 'handrailA', 'handrailB',
+    'cactus', 'flower', 'short_grass', 'vine', 'lilypad', 'bush_grass',
+    'native_torch', 'native_ladder', 'native_wheat', 'native_fern',
+    'dark_oak_door', 'sand_train_track', 'sand_train_track_corner',
+    'hanging_lamp', 'vertical_pillar', 'horizontal_pillar', 'chimney',
+    'native_snow_layer', 'bed_head', 'bed_tail',
+  ]) {
+    assertFalse(reg.isFullCube(reg.idOf(name)), `${name} 是异形方块，不得显示裂痕`);
+  }
+  // 反例：非实心 / 不渲染占位（矿车、水电、碰撞体）
+  for (const name of ['mine_cart', 'bed_alias_block', 'collider', 'realistic_trunk_collider',
+    'water', 'swamp_water', 'air']) {
+    assertFalse(reg.isFullCube(reg.idOf(name)), `${name} 不是可挖的完整六面体，不得显示裂痕`);
+  }
+  assertFalse(reg.isFullCube(-1));
+  assertFalse(reg.isFullCube(99999));
+  assertFalse(reg.isFullCube(undefined));
 });
 
 test('block crack: 档位映射 —— 0 无、1 轻、2 重；>=2 钳到重', () => {
