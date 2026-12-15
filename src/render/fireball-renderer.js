@@ -12,6 +12,13 @@
 //      相机四元数朝向），比核心大 ~3.4 倍 —— 读起来是「一团在烧的火」而不是「一个橙球」。
 // 光晕尺度按时间 ±15% 脉动（相位按 slot 错开）→ 火焰的「跳动」感。
 //
+// ## 火焰尾巴（Cinder Fall 同款 ribbon，逐火球实例）
+//
+// 第三层是相机朝向的火焰 ribbon（`createFlameRibbonMaterial` 与 Cinder Fall 共用同一份
+// TSL 噪声材质，`createFlameRibbonGeometry` 共用同一份参数化几何）：
+//   ③ **尾巴**：`InstancedBufferGeometry` + 逐实例 `aHead/aTail/aSeed/aFade/aBurn`
+//      （一个 mesh = 1 个 draw call；尾长随 `state.traveled` 生长并钳到 `CINDER_FX.trailSpan`）。
+//
 // ⚠️ **光晕用 InstancedMesh 而不是 N 个 Sprite**：16 个 Sprite = 16 个 draw call，
 // 而 InstancedMesh 恒 1 个。billboard 靠 `sync` 时把**相机四元数**写进实例矩阵实现
 // （调用方传 `camera.quaternion`；缺省单位四元数 = 面向 +Z，fixture 的相机正好朝 −Z 看）。
@@ -20,29 +27,24 @@
 // ⚠️ 光晕贴图是**运行时 canvas 径向渐变**（矿车车斗纹理同先例：纯程序化、无离线烘焙
 // ⇒ 无指纹门禁，观感回归靠 Tier 4 像素实测兜底）。
 import * as THREE from 'three';
+import { attribute, uniform } from 'three/tsl';
 import { FIREBALL, FIREBALL_TYPE } from '../entities/dragons/dragon-config.js';
+import {
+  FIREBALL_CORE_COLOR, FIREBALL_HALO_SCALE, FIREBALL_PULSE_AMP, FIREBALL_PULSE_HZ,
+} from './fireball-fx-config.js';
+import { CINDER_FX } from './cinder-fall-config.js';
+import { createFlameRibbonGeometry } from './cinder-fall-geometry.js';
+import { createFlameRibbonMaterial } from './cinder-fall-material.js';
+
+export {
+  FIREBALL_CORE_COLOR, FIREBALL_HALO_SCALE, FIREBALL_PULSE_AMP, FIREBALL_PULSE_HZ,
+};
 
 const _matrix = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
 const _scale = new THREE.Vector3(1, 1, 1);
 const _quat = new THREE.Quaternion();
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
-
-/**
- * 亮核颜色（炽橙）。
- *
- * ⚠️ **v2.45 从 v2.44 的 `0xff6a00` 调亮**：用户要「发光的样子」。纯橙在亮天空下读起来
- * 像塑料球；调亮到炽橙后 + 光晕层，读起来是「燃烧」。仍保持 R > G > B（Tier 4 的
- * 火焰色判据按此写）。改这个值必须重跑 `tests/fireball-render.spec.mjs`。
- */
-export const FIREBALL_CORE_COLOR = 0xffb340;
-
-/** 光晕相对核心的直径倍数（3.4 倍：够「发光」又不糊成一团） */
-export const FIREBALL_HALO_SCALE = 3.4;
-
-/** 脉动参数：幅度 ±15%、频率 6Hz（火焰跳动；相位按 slot 错开避免同步闪） */
-export const FIREBALL_PULSE_AMP = 0.15;
-export const FIREBALL_PULSE_HZ = 6;
 
 /**
  * 生成光晕贴图（径向渐变：白热中心 → 橙 → 透明边缘）。
@@ -117,6 +119,47 @@ export class FireballRenderer {
     this.haloMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(this.haloMesh);
 
+    // ---- ③ 火焰尾巴（照 Cinder Fall 的相机朝向 ribbon + TSL 噪声）----
+    // ⚠️ 多颗火球同时在飞 ⇒ 端点/淡入淡出走**逐实例属性**（一个 mesh = 1 个 draw call），
+    // 而不是 Cinder 单槽的 uniform。共享同一个 `createFlameRibbonMaterial` 保证观感一致。
+    this._tailUniforms = { uTime: uniform(0), uGain: uniform(CINDER_FX.gain) };
+    const tailBase = createFlameRibbonGeometry(CINDER_FX.trailNodes);
+    const tailGeometry = new THREE.InstancedBufferGeometry();
+    tailGeometry.index = tailBase.index;
+    tailGeometry.setAttribute('position', tailBase.attributes.position);
+    tailBase.dispose();
+    const mkTailAttr = (name, itemSize) => {
+      const attr = new THREE.InstancedBufferAttribute(
+        new Float32Array(maxActive * itemSize), itemSize);
+      attr.setUsage(THREE.DynamicDrawUsage);
+      tailGeometry.setAttribute(name, attr);
+      return attr;
+    };
+    this._tailHead = mkTailAttr('aHead', 3);
+    this._tailTail = mkTailAttr('aTail', 3);
+    this._tailSeed = mkTailAttr('aSeed', 1);
+    this._tailFade = mkTailAttr('aFade', 1);
+    this._tailBurn = mkTailAttr('aBurn', 1);
+    for (let i = 0; i < maxActive; i++) {
+      this._tailSeed.setX(i, (i * 1.37) % 10);
+      this._tailBurn.setX(i, 0);
+    }
+    tailGeometry.instanceCount = maxActive;
+    tailGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
+    const tailMaterial = createFlameRibbonMaterial(this._tailUniforms, {
+      tail: attribute('aTail', 'vec3'),
+      head: attribute('aHead', 'vec3'),
+      seed: attribute('aSeed', 'float'),
+      fade: attribute('aFade', 'float'),
+      burn: attribute('aBurn', 'float'),
+    });
+    this.tailMesh = new THREE.Mesh(tailGeometry, tailMaterial);
+    this.tailMesh.name = 'fireball:tail';
+    this.tailMesh.frustumCulled = false;
+    this.tailMesh.visible = false;
+    this.tailMesh.renderOrder = CINDER_FX.renderOrder;
+    this.scene.add(this.tailMesh);
+
     /** @type {Map<string, number>} entityId → slot（差集驱动，本层自己分配） */
     this._slots = new Map();
     this._nextSlot = 0;
@@ -124,6 +167,8 @@ export class FireballRenderer {
     this._material = material;
     this._haloGeometry = haloGeometry;
     this._haloMaterial = haloMaterial;
+    this._tailGeometry = tailGeometry;
+    this._tailMaterial = tailMaterial;
   }
 
   /**
@@ -139,7 +184,10 @@ export class FireballRenderer {
   sync(entities, cameraQuat = null, nowMs = 0) {
     const billboard = cameraQuat || _quat;
     const tSec = Number.isFinite(nowMs) ? nowMs / 1000 : 0;
+    this._tailUniforms.uTime.value = tSec;
     const live = new Set();
+    let anyTail = false;
+    let tailDirty = false;
     for (const entity of entities) {
       if (entity.type !== FIREBALL_TYPE) continue;
       live.add(entity.id);
@@ -161,19 +209,46 @@ export class FireballRenderer {
       _scale.set(pulse, pulse, pulse);
       _matrix.compose(_pos, billboard, _scale);
       this.haloMesh.setMatrixAt(slot, _matrix);
+
+      // ③ 火焰尾巴：沿飞行反方向回 trailSpan 格（不越过出生点，随 traveled 自然生长）
+      const dir = entity.state.direction;
+      const hadTail = Array.isArray(dir) && dir.length === 3 && dir.every(Number.isFinite);
+      tailDirty = true;
+      if (hadTail) {
+        const traveled = Number.isFinite(entity.state.traveled) ? entity.state.traveled : 0;
+        const tailLen = Math.min(CINDER_FX.trailSpan, Math.max(0, traveled));
+        this._tailHead.setXYZ(slot, position[0], position[1], position[2]);
+        this._tailTail.setXYZ(slot,
+          position[0] - dir[0] * tailLen,
+          position[1] - dir[1] * tailLen,
+          position[2] - dir[2] * tailLen);
+        this._tailFade.setX(slot, 1);
+        this._tailBurn.setX(slot, 0);
+        if (tailLen > 0.05) anyTail = true;
+      } else {
+        this._tailFade.setX(slot, 0);
+      }
     }
     // 归还消失实体的 slot（三条回收路径自动覆盖 —— 见文件头注释）
     for (const [id, slot] of [...this._slots]) {
       if (live.has(id)) continue;
       this.mesh.setMatrixAt(slot, _zero);
       this.haloMesh.setMatrixAt(slot, _zero);
+      this._tailHead.setXYZ(slot, 0, 0, 0);
+      this._tailTail.setXYZ(slot, 0, 0, 0);
+      this._tailFade.setX(slot, 0);
       this._slots.delete(id);
+      tailDirty = true;
     }
     this.mesh.instanceMatrix.needsUpdate = true;
     this.haloMesh.instanceMatrix.needsUpdate = true;
+    if (tailDirty) {
+      for (const attr of [this._tailHead, this._tailTail, this._tailFade]) attr.needsUpdate = true;
+    }
     const any = this._slots.size > 0;
     this.mesh.visible = any;      // ⚠️ 无火球时不提交渲染
     this.haloMesh.visible = any;
+    this.tailMesh.visible = anyTail;
   }
 
   /** 只读 slot 数（测试钩子：验证三条回收路径都归还了 slot）。@returns {number} */
@@ -182,10 +257,13 @@ export class FireballRenderer {
   dispose() {
     this.scene.remove(this.mesh);
     this.scene.remove(this.haloMesh);
+    this.scene.remove(this.tailMesh);
     this._geometry.dispose();
     this._material.dispose();   // InstancedMesh.dispose 不释放材质
     this._haloGeometry.dispose();
     this._haloMaterial.dispose();
+    this._tailGeometry.dispose();
+    this._tailMaterial.dispose();
     if (this._ownsHaloTexture) this._haloTexture.dispose();
     this.mesh.dispose();
     this.haloMesh.dispose();

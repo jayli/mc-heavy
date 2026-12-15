@@ -27,7 +27,7 @@
 // 但**火星 / 余烬 / 烟 三套 GPU 粒子要移植**（用户：「爆炸的时候蹦出的火星
 // 粒子很多，是爆炸的样子，而不是现在一样像烟花」）。
 import { WEAPONS } from '../player/weapons/weapon-catalog.js';
-import { FIREBALL_HALO_SCALE } from './fireball-renderer.js';
+import { FIREBALL_HALO_SCALE } from './fireball-fx-config.js';
 
 const CF = WEAPONS.sword.cinderFall;
 

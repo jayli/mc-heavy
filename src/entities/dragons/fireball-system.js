@@ -42,6 +42,7 @@
 import { FIREBALL } from './dragon-config.js';
 import { raycastAabbSlab } from '../entity-types.js';
 import { raycastVoxel } from '../../player/raycast.js';
+import { blockSurfacePoint } from '../block-surface.js';
 
 /** 火球 AABB：`FIREBALL.radius` 见方的小盒（与弹丸 `PROJECTILE_AABB` 同手法） */
 export const FIREBALL_AABB = Object.freeze({
@@ -110,8 +111,11 @@ function update(entity, dt, _context) {
  *          player: {position: [number,number,number], aabb: {min:number[],max:number[]}} | null,
  *          stepLen: number}} p
  *        `next` = 本步推进后的 state；`player.aabb` = `playerHitboxLocal()` 的局部盒
- * @returns {{reason: 'block'|'player'|'max-distance'|null, at?: [number,number,number]}}
+ * @returns {{reason: 'block'|'player'|'max-distance'|null, at?: [number,number,number],
+ *            surfaceAt?: [number,number,number], normal?: [number,number,number]}}
  *          `at` = 爆炸中心（block 用 blockPos，player 用命中点）；**超距不给 at**（不爆炸）
+ *          `surfaceAt` / `normal` = block 命中的**方块外表面接触点**与入射面法线
+ *          （视觉专用；`at` 仍保持格坐标 ⇒ 破坏/连锁口径逐位不变）
  */
 export function judgeFireball({ next, world, registry, player, stepLen }) {
   // ① 超距：没撞到东西就消失，**不爆炸**（故不给 at）
@@ -127,7 +131,13 @@ export function judgeFireball({ next, world, registry, player, stepLen }) {
   const blockHit = raycastVoxel(world, from, next.direction, stepLen,
     (id) => id !== 0 && registry.solidTable[id] === 1);
   if (blockHit.hit) {
-    return { reason: 'block', at: [blockHit.blockPos[0], blockHit.blockPos[1], blockHit.blockPos[2]] };
+    const surf = blockSurfacePoint(from, next.direction, blockHit, world);
+    return {
+      reason: 'block',
+      at: [blockHit.blockPos[0], blockHit.blockPos[1], blockHit.blockPos[2]],
+      surfaceAt: surf.at,
+      normal: surf.normal,
+    };
   }
 
   // ③ 玩家命中：raycastAabbSlab（实体 AABB 射线唯一权威，红线 1）。

@@ -91,6 +91,14 @@ test('火球 Tier 4：fixture 前提（池容量/几何/材质口径 + v2.45 光
   expect(info.haloHasMap, '光晕必须挂径向渐变贴图').toBe(true);
   expect(info.haloScaleRatio, `光晕尺寸必须 = 核心半径 × 3.4（实测 ${info.haloScaleRatio}）`)
     .toBeCloseTo(3.4, 5);
+  // ---- 火焰尾巴前提（Cinder 同款 ribbon，逐火球实例属性）----
+  expect(info.tailInstanceCount, '尾巴实例数必须 = poolSize').toBe(info.poolSize);
+  expect(info.tailVisibleAtStart, '构造后尾巴必须隐藏').toBe(false);
+  expect(info.tailIsInstanced, '尾巴必须是 InstancedBufferGeometry').toBe(true);
+  expect(info.tailAdditive, '尾巴必须 additive 混合').toBe(true);
+  expect(info.tailDepthWrite, '尾巴不得写深度').toBe(false);
+  expect(info.tailHasHeadAttr && info.tailHasTailAttr && info.tailHasFadeAttr,
+    '尾巴需逐实例端点/淡入属性').toBe(true);
 });
 
 test('火球 Tier 4：空场景噪声底为 0，有火球时出现火焰色像素（核心 + 光晕都提交）', async ({ page }) => {
@@ -177,6 +185,47 @@ test('火球 Tier 4：火球消失后画面回到全黑（slot 归还 + 两个 m
   expect(nonBlackRatio(empty1.png), '火球消失后画面必须全黑').toBe(0);
   // 两次空场景逐位相同（sanity：截图路径本身是确定的）
   expect(Buffer.compare(empty1.png.data, empty2.png.data)).toBe(0);
+});
+
+test('火球 Tier 4：火焰尾巴（尾焰像素在火球后方且为暖色，不是只有核心+光晕）', async ({ page }) => {
+  await setup(page);
+  // A/B 单变量：仅 traveled 0 → 6，同 nowMs / 同机位 / 同火球数
+  const noTail = await shot(page, { count: 1, traveled: 0, nowMs: 0 });
+  const tail = await shot(page, { count: 1, traveled: 6, nowMs: 0 });
+  expect(noTail.info.tailVisible, 'traveled=0 时尾巴不得上屏').toBe(false);
+  expect(tail.info.tailVisible, '飞行中尾巴必须上屏').toBe(true);
+  const a = noTail.png;
+  const b = tail.png;
+  const cx = b.width / 2, cy = b.height / 2;
+  let diff = 0, upper = 0, upperWarm = 0, far = 0, farWarm = 0, sumY = 0;
+  let maxDiff = 0;
+  for (let y = 0; y < b.height; y++) {
+    for (let x = 0; x < b.width; x++) {
+      const o = (y * b.width + x) * 4;
+      const d = Math.abs(b.data[o] - a.data[o])
+        + Math.abs(b.data[o + 1] - a.data[o + 1])
+        + Math.abs(b.data[o + 2] - a.data[o + 2]);
+      if (d <= 12) continue;
+      diff++;
+      const warm = b.data[o] > b.data[o + 2] + 20 && b.data[o] > 40;
+      if (y < cy - 40) {
+        upper++;
+        sumY += y;
+        if (warm) upperWarm++;
+      }
+      // 光晕几何半径 ≈32px ⇒ cy−60 之外只可能是尾巴本体
+      if (y < cy - 60) { far++; if (warm) farWarm++; }
+      if (d > maxDiff) maxDiff = d;
+    }
+  }
+  const avgY = upper > 0 ? sumY / upper : -1;
+  console.log('FB_TAIL', JSON.stringify({ diff, upper, upperWarm, far, farWarm, avgY, maxDiff }));
+  // 尾巴沿 +Y（方向 [0,-1,0] 的反侧）向上延伸 ⇒ 光晕之外的远处必须有尾焰像素
+  expect(diff, `尾巴必须真的改变画面（diff=${diff}）`).toBeGreaterThan(400);
+  expect(far, `尾巴必须延伸到光晕之外的后方（far=${far}）`).toBeGreaterThan(150);
+  expect(farWarm / far, `尾焰应偏暖色（暖色占比 ${(farWarm / far).toFixed(2)}）`)
+    .toBeGreaterThan(0.5);
+  expect(avgY, `尾焰重心应在上方（avgY=${avgY}，中心 y=${cy}）`).toBeLessThan(cy - 60);
 });
 
 test('火球 Tier 4：多颗火球各自成球（不重叠成一团）', async ({ page }) => {

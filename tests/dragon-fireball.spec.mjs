@@ -133,6 +133,62 @@ test('fireRequest 消费：龙有开火请求 → 生成火球；null → 不生
   expect(noop.after, 'fireRequest 为 null 不得生成火球').toBe(noop.before);
 });
 
+test('火球撞击爆炸视觉沿用 Cinder Fall 落点特效（不再触发 TNT 两层特效）', async ({ page }) => {
+  test.setTimeout(120_000);
+  await boot(page);
+  const setup = await setupPlatform(page);
+  const r = await page.evaluate(async (c) => {
+    const g = window.__MC_GAME__;
+    const cinder = [];
+    const debris = [];
+    const sprite = [];
+    const sphere = [];
+    const rawCinder = g.cinderFall.burst;
+    const rawDebris = g.blockHitFx.spawnDeathBurst;
+    const rawSprite = g.explosionSprite.spawn;
+    const rawSphere = g.explosionRenderer.burst;
+    g.cinderFall.burst = (at, nowMs, kind, cameraPos, normal) => {
+      cinder.push({ at: [...at], kind, normal: normal ? [...normal] : null });
+      return rawCinder.call(g.cinderFall, at, nowMs, kind, cameraPos, normal);
+    };
+    g.blockHitFx.spawnDeathBurst = (pos, color, nowMs, opts) => {
+      debris.push({ pos: [...pos], color: [...color], count: opts?.count ?? null });
+      return rawDebris.call(g.blockHitFx, pos, color, nowMs, opts);
+    };
+    g.explosionSprite.spawn = (pos, nowMs) => {
+      sprite.push([...pos]);
+      return rawSprite.call(g.explosionSprite, pos, nowMs);
+    };
+    g.explosionRenderer.burst = (pos, nowMs) => {
+      sphere.push([...pos]);
+      return rawSphere.call(g.explosionRenderer, pos, nowMs);
+    };
+    g.fireFireball([c.bx + 0.5, c.by + 2, c.bz + 0.5], [0, -1, 0], 'dragon:test');
+    await new Promise((resolve) => {
+      const t = setInterval(() => {
+        const alive = [...g.entities.entities()].filter((e) => e.type === 'fireball').length;
+        if (alive === 0) { clearInterval(t); resolve(); }
+      }, 20);
+    });
+    g.cinderFall.burst = rawCinder;
+    g.blockHitFx.spawnDeathBurst = rawDebris;
+    g.explosionSprite.spawn = rawSprite;
+    g.explosionRenderer.burst = rawSphere;
+    return { cinder, debris, sprite, sphere };
+  }, setup);
+  expect(r.cinder.length, '火球撞击必须触发一次 Cinder 落点特效').toBe(1);
+  expect(r.sprite.length, '不得再触发 TNT 序列帧特效').toBe(0);
+  expect(r.sphere.length, '不得再触发 TNT 球体扩张特效').toBe(0);
+  expect(r.cinder[0].kind, '撞方块按 block 口径').toBe('block');
+  expect(r.cinder[0].normal, '命中面法线必须朝上（落在平台顶面）').toEqual([0, 1, 0]);
+  // ⚠️ 爆炸视觉画在**表面接触点**（顶面 y = by），不是块心（by−1 + 0.5）
+  expect(r.cinder[0].at[0]).toBeCloseTo(setup.bx + 0.5, 5);
+  expect(r.cinder[0].at[1]).toBeCloseTo(setup.by, 5);
+  expect(r.cinder[0].at[2]).toBeCloseTo(setup.bz + 0.5, 5);
+  expect(r.debris.length, '沿用 Cinder 碎块视觉').toBe(1);
+  expect(r.debris[0].count, '碎块数量沿用 cinderFall.debrisCount').toBeGreaterThan(0);
+});
+
 test('火球 spawn 失败（实体池满额）不得静默吞掉（评审 I3）', async ({ page }) => {
   test.setTimeout(120_000);
   await boot(page);

@@ -4638,8 +4638,11 @@ export class Game {
    * 火球路径直接算 —— 两条路径共享本函数，行为逐位一致。
    *
    * @param {{center:[number,number,number], destroy:Array, chain:Array}} result
+   * @param {{effect?: 'cinder', at?: number[], normal?: number[], hitKind?: 'block'|'entity'}|null} [fx]
+   *        传 `effect:'cinder'` 则视觉改用 Cinder Fall 落点特效（爆壳+冲击环+粒子+碎块），
+   *        伤害/破坏/TNT 连锁/音效口径逐位不变；缺省/TNT/苦力怕仍走原两层爆炸特效。
    */
-  _applyExplosion(result) {
+  _applyExplosion(result, fx = null) {
     // ④ 破坏事务（周围 3×3×3，受开关门控）。⚠️ **过滤掉待爆 TNT** —— 否则连锁 TNT 会被
     //    自己的破坏事务删掉（连锁静默丢失：pending 队列里有它，但它已经是空气了）。
     //
@@ -4688,8 +4691,18 @@ export class Game {
     const burstPos = [
       result.center[0] + 0.5, result.center[1] + 0.5, result.center[2] + 0.5,
     ];
-    this.explosionSprite.spawn(burstPos, now);
-    this.explosionRenderer.burst(burstPos, now);
+    if (fx && fx.effect === 'cinder') {
+      // 飞龙火球：视觉沿用玩家持剑 Cinder Fall 落点特效（用户裁定）
+      const fxAt = Array.isArray(fx.at) ? fx.at : burstPos;
+      this.cinderFall.burst(fxAt, now, fx.hitKind === 'entity' ? 'entity' : 'block',
+        this.camera.position.toArray(), fx.normal ?? null);
+      this.blockHitFx?.spawnDeathBurst(fxAt, CINDER_DEBRIS_COLOR, now, {
+        count: WEAPONS[WEAPON_IDS.SWORD].cinderFall.debrisCount,
+      });
+    } else {
+      this.explosionSprite.spawn(burstPos, now);
+      this.explosionRenderer.burst(burstPos, now);
+    }
     // ⑥c 爆炸半径内的烟花方块 → 开启（2026-12-06 用户：「只要被 tnt 炸到就始终开启烟花」）。
     // ☠️ **不受 `canTntDestroyBlocks` 门控**：那个开关管的是**炸地形**，而这里是**触发状态**。
     //   默认关着时若被它门控，烟花方块永远不会被 TNT 开启（用户需求直接失效）。
@@ -6070,13 +6083,20 @@ export class Game {
       : null;
     for (const entity of [...this.entities.entities()]) {   // 快照：despawn 会改底层集合
       if (entity.type !== FIREBALL_TYPE) continue;
-      const { reason, at } = judgeFireball({
+      const { reason, at, surfaceAt, normal } = judgeFireball({
         next: entity.state, world: this.world, registry: this.registry,
         player, stepLen: FIREBALL.speed * dt,
       });
       if (!reason) continue;
-      // 命中玩家或方块 → 爆炸（TNT 同口径）；超距 → 只消失不爆炸
-      if (at) this._applyExplosion(computeExplosion({ world: this.world, registry: this.registry, center: at }));
+      // 命中玩家或方块 → 爆炸（伤害/破坏/TNT 连锁仍 TNT 同口径）；超距 → 只消失不爆炸
+      if (at) {
+        this._applyExplosion(computeExplosion({ world: this.world, registry: this.registry, center: at }), {
+          effect: 'cinder',
+          at: surfaceAt ?? at,
+          normal: normal ?? null,
+          hitKind: reason === 'player' ? 'entity' : 'block',
+        });
+      }
       this.entities.despawn(entity.id, reason);
     }
   }

@@ -203,7 +203,7 @@ function makeRockPass(uniforms) {
  *
  * ⚠️ 世界摆放走 `vertexNode`（口径 ①）；`Fn` 不返回多键对象（SplitNode 陷阱）。
  */
-function makeFlamePass(uniforms) {
+export function createFlameRibbonMaterial(uniforms, source) {
   const vT = varyingProperty('float', 'vCfFlameT');
   const vSide = varyingProperty('float', 'vCfFlameSide');
   const vHeat = varyingProperty('float', 'vCfFlameHeat');
@@ -222,8 +222,8 @@ function makeFlamePass(uniforms) {
   const vertex = Fn(() => {
     const t = positionGeometry.x;
     const side = positionGeometry.y;
-    const tail = U.uTail;
-    const head = U.uHead;
+    const tail = source.tail;
+    const head = source.head;
     const axis = head.sub(tail).toVar();
     const axisLen = max(length(axis), float(1e-4));
     const dirRaw = axis.div(axisLen);
@@ -267,7 +267,7 @@ function makeFlamePass(uniforms) {
       vec3(1, 0, 0));
 
     // 烧回：岩石没了之后尾巴从头部往尾端吃掉（上游 burn）
-    const burn = clamp(U.uTrailBurn, 0, 1);
+    const burn = clamp(source.burn, 0, 1);
     const alive = oneMinus(smoothstep(float(1).sub(burn), float(1).sub(burn).add(0.12), t));
 
     // 椭圆收拢因子：躯干恒 1；鼻锥 sqrt(1−s²)（s=1 时为 0 ⇒ 真正的尖）
@@ -275,7 +275,7 @@ function makeFlamePass(uniforms) {
     const taper = mix(float(FX.trailNoseJoin), noseTaper, inNose);
     const halfWidth = float(FX.trailWidth).mul(radiusProfile(bodyT)).mul(taper)
       .mul(float(1).sub(burn.mul(0.65)))
-      .mul(alive).mul(U.uTrailFade);
+      .mul(alive).mul(source.fade);
     // 向上拉伸（浮力伸长）—— 只括上半边，读作舔舐的火舌而不是对称丝带
     // ⚠️ 鼻锥段**对称**（plume=1）：不对称会把卵形头拉成歪的斜切面
     const plume = select(side.greaterThan(0),
@@ -294,9 +294,9 @@ function makeFlamePass(uniforms) {
     const v = clamp(abs(vSide), 0, 1);
     // 流场坐标：沿路径向后流（−t 方向）+ 向上爬
     const flow = vec3(
-      t.mul(float(FX.trailNoiseFrequency)).sub(U.uTime.mul(FX.trailSpeed * 0.35)),
-      vSide.mul(float(1.7)).sub(U.uTime.mul(FX.trailBuoyancy * 0.22)),
-      U.uSeed.mul(3.1),
+      t.mul(float(FX.trailNoiseFrequency)).sub(uniforms.uTime.mul(FX.trailSpeed * 0.35)),
+      vSide.mul(float(1.7)).sub(uniforms.uTime.mul(FX.trailBuoyancy * 0.22)),
+      source.seed.mul(3.1),
     ).toVar();
     // 域扭曲：先用低频噪声把采样坐标推弯 ⇒ 噪声折成卷曲的片（上游 trailWarp）
     const warp = perlin(flow.mul(0.6)).mul(FX.trailWarp);
@@ -313,7 +313,7 @@ function makeFlamePass(uniforms) {
     const body = oneMinus(pow(v, float(FX.trailTongue)));
     const eaten = body.add(turb.mul(FX.trailTurbulence))
       .sub(float(FX.trailTailFade).mul(pow(oneMinus(t), float(2.2))));
-    const mask = smoothstep(float(0.35), float(0.85), eaten).mul(vHeat).mul(U.uTrailFade);
+    const mask = smoothstep(float(0.35), float(0.85), eaten).mul(vHeat).mul(source.fade);
     Discard(mask.lessThanEqual(0.02));
 
     /**
@@ -337,11 +337,11 @@ function makeFlamePass(uniforms) {
 
     // 闪烁（量化，不是正弦呼吸 —— 真火是在几个亮度之间跳）
     const flick = float(1).sub(float(FX.trailFlicker)
-      .mul(fract(sin(floor(U.uTime.mul(18)).mul(12.9898).add(U.uSeed)).mul(43758.5453))));
+      .mul(fract(sin(floor(uniforms.uTime.mul(18)).mul(12.9898).add(source.seed)).mul(43758.5453))));
 
     const a = clamp(mask.mul(float(FX.trailOpacity)), 0, 1);
     Discard(a.lessThanEqual(0.02));
-    return vec4(col.mul(U.uGain).mul(float(1).add(core.mul(FX.trailGlow))).mul(flick), a);
+    return vec4(col.mul(uniforms.uGain).mul(float(1).add(core.mul(FX.trailGlow))).mul(flick), a);
   });
 
   const mat = new THREE.MeshBasicNodeMaterial();
@@ -640,7 +640,13 @@ export function createCinderMaterials() {
   const uniforms = U;
   return {
     rock: makeRockPass(uniforms),
-    flame: makeFlamePass(uniforms),
+    flame: createFlameRibbonMaterial(uniforms, {
+      tail: uniforms.uTail,
+      head: uniforms.uHead,
+      seed: uniforms.uSeed,
+      fade: uniforms.uTrailFade,
+      burn: uniforms.uTrailBurn,
+    }),
     spark: makeParticlePass(uniforms, true),
     ember: makeParticlePass(uniforms, false),
     smoke: makeSmokePass(uniforms),

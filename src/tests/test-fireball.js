@@ -107,6 +107,13 @@ test('火球撞实心不透明方块 → block，at = 那个 blockPos', () => {
   });
   assertEqual(r.reason, 'block');
   assertEqual(r.at[0], 10); assertEqual(r.at[1], 5); assertEqual(r.at[2], 14);
+  // 视觉用表面接触点 + 入射面法线（damage 用的 at 仍保持格坐标不变）
+  assertTrue(Array.isArray(r.surfaceAt), 'block 命中必须给 surfaceAt');
+  assertEqual(r.surfaceAt[0], 10.5, 'x 沿射线保持不变');
+  assertEqual(r.surfaceAt[1], 5.5, 'y 沿射线保持不变');
+  assertEqual(r.surfaceAt[2], 14, '从 −Z 方向撞到 z=14 格的 −Z 面');
+  assertTrue(Array.isArray(r.normal), 'block 命中必须给入射面法线');
+  assertEqual(r.normal[0], 0); assertEqual(r.normal[1], 0); assertEqual(r.normal[2], -1);
 });
 
 test('火球撞玻璃（solid 但 opaqueTable=0）→ block（**判别性用例**）', () => {

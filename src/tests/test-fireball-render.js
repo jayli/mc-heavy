@@ -14,14 +14,18 @@ import {
   FIREBALL_PULSE_AMP, FIREBALL_PULSE_HZ,
 } from '../render/fireball-renderer.js';
 import { FIREBALL, FIREBALL_TYPE } from '../entities/dragons/dragon-config.js';
+import { CINDER_FX } from '../render/cinder-fall-config.js';
 
 /** 假光晕贴图（单测免 canvas；构造注入 haloTexture 走同一路径） */
 function fakeHaloTexture() {
   return new THREE.Texture(new THREE.DataTexture(new Uint8Array(4), 1, 1));
 }
 
-function makeEntity(id, position = [0, 30, 0]) {
-  return { id, type: FIREBALL_TYPE, state: { position, direction: [0, -1, 0] } };
+function makeEntity(id, position = [0, 30, 0], over = {}) {
+  return {
+    id, type: FIREBALL_TYPE,
+    state: { position, direction: [0, -1, 0], traveled: 0, ...over },
+  };
 }
 
 test('火球渲染: 池容量从 FIREBALL.poolSize 派生（不硬编码）', () => {
@@ -30,6 +34,8 @@ test('火球渲染: 池容量从 FIREBALL.poolSize 派生（不硬编码）', ()
   assertEqual(r.maxActive, FIREBALL.poolSize, '缺省容量必须 = FIREBALL.poolSize');
   assertEqual(r.mesh.count, FIREBALL.poolSize, '核心 InstancedMesh 容量必须 = poolSize');
   assertEqual(r.haloMesh.count, FIREBALL.poolSize, '光晕 InstancedMesh 容量必须 = poolSize');
+  assertEqual(r.tailMesh.geometry.instanceCount, FIREBALL.poolSize,
+    '尾巴实例数必须 = poolSize（每颗火球各一条）');
   r.dispose();
 });
 
@@ -38,10 +44,12 @@ test('火球渲染: 零实例时两个 mesh 都 visible = false（draw call 归�
   const r = new FireballRenderer({ scene, haloTexture: fakeHaloTexture() });
   assertFalse(r.mesh.visible, '核心：构造后应隐藏（初始无火球）');
   assertFalse(r.haloMesh.visible, '光晕：构造后应隐藏（否则恒增 1 个 draw call）');
+  assertFalse(r.tailMesh.visible, '尾巴：构造后应隐藏（否则恒增 1 个 draw call）');
   assertEqual(r.slotCount(), 0);
   r.sync([]);
   assertFalse(r.mesh.visible, 'sync 空集合后核心仍须隐藏');
   assertFalse(r.haloMesh.visible, 'sync 空集合后光晕仍须隐藏');
+  assertFalse(r.tailMesh.visible, 'sync 空集合后尾巴仍须隐藏');
   r.dispose();
 });
 
@@ -177,15 +185,17 @@ test('火球渲染: pose 发布（实例矩阵的平移来自 state.position，�
   r.dispose();
 });
 
-test('火球渲染: dispose 后两个 mesh 都从 scene 摘除且 slot 清空', () => {
+test('火球渲染: dispose 后三个 mesh 都从 scene 摘除且 slot 清空', () => {
   const scene = new THREE.Scene();
   const r = new FireballRenderer({ scene, haloTexture: fakeHaloTexture() });
   r.sync([makeEntity('fb-1')]);
   assertTrue(scene.children.includes(r.mesh), '构造后核心须在 scene 里');
   assertTrue(scene.children.includes(r.haloMesh), '构造后光晕须在 scene 里');
+  assertTrue(scene.children.includes(r.tailMesh), '构造后尾巴须在 scene 里');
   r.dispose();
   assertFalse(scene.children.includes(r.mesh), 'dispose 后核心必须从 scene 摘除');
   assertFalse(scene.children.includes(r.haloMesh), 'dispose 后光晕必须从 scene 摘除');
+  assertFalse(scene.children.includes(r.tailMesh), 'dispose 后尾巴必须从 scene 摘除');
   assertEqual(r.slotCount(), 0);
 });
 
@@ -193,4 +203,61 @@ test('火球渲染: 脉动常量口径（幅度/频率是观感标定值，改�
   assertEqual(FIREBALL_PULSE_AMP, 0.15, '脉动幅度 ±15%（v2.45 标定）');
   assertEqual(FIREBALL_PULSE_HZ, 6, '脉动频率 6Hz（火焰跳动节奏）');
   assertEqual(FIREBALL_HALO_SCALE, 3.4, '光晕相对核心 3.4 倍（v2.45 标定）');
+});
+
+// ==================== 火焰尾巴（Cinder Fall 同款 ribbon）====================
+
+test('火球尾巴: 口径与 Cinder 火焰 ribbon 同源（additive + 不写深度 + 多实例属性）', () => {
+  const r = new FireballRenderer({ scene: new THREE.Scene(), haloTexture: fakeHaloTexture() });
+  assertEqual(r.tailMesh.name, 'fireball:tail');
+  assertTrue(r.tailMesh.geometry.isInstancedBufferGeometry,
+    '尾巴必须是 InstancedBufferGeometry（多颗火球各占一实例）');
+  for (const name of ['aHead', 'aTail', 'aSeed', 'aFade', 'aBurn']) {
+    assertTrue(r.tailMesh.geometry.getAttribute(name) !== undefined, `缺逐实例属性 ${name}`);
+  }
+  assertEqual(r.tailMesh.material.blending, THREE.AdditiveBlending,
+    '火焰尾巴必须 additive（与 Cinder 同口径）');
+  assertFalse(r.tailMesh.material.depthWrite, '尾巴不得写深度');
+  assertEqual(r.tailMesh.renderOrder, CINDER_FX.renderOrder);
+  assertFalse(r.tailMesh.frustumCulled, '尾巴须无条件提交（参数空间几何会被误剔除）');
+  r.dispose();
+});
+
+test('火球尾巴: 有 traveled 才上屏，端点沿飞行反方向回 trailSpan 且受 traveled 钳制', () => {
+  const r = new FireballRenderer({ scene: new THREE.Scene(), haloTexture: fakeHaloTexture() });
+  // traveled = 0 ⇒ 尾巴长度为 0，mesh 不上屏（避免出生瞬间画一个点）
+  r.sync([makeEntity('fb-1', [10, 20, 30], { direction: [0, 0, -1], traveled: 0 })], null, 1000);
+  assertFalse(r.tailMesh.visible, 'traveled=0 时尾巴不得上屏');
+  // traveled = 3 ⇒ 尾端在头后方 3 格（方向 (0,0,-1) ⇒ 尾端 z 更大）
+  r.sync([makeEntity('fb-1', [10, 20, 30], { direction: [0, 0, -1], traveled: 3 })], null, 1050);
+  assertTrue(r.tailMesh.visible, '飞行中尾巴必须上屏（用户：带有火焰尾巴效果）');
+  assertEqual(r._tailHead.getX(0), 10);
+  assertEqual(r._tailHead.getY(0), 20);
+  assertEqual(r._tailHead.getZ(0), 30);
+  assertEqual(r._tailTail.getZ(0), 33, '尾端必须在火球后方（方向反侧）');
+  assertEqual(r._tailTail.getX(0), 10);
+  assertEqual(r._tailFade.getX(0), 1, '活跃火球尾巴淡入度 = 1');
+  // traveled 超 trailSpan ⇒ 尾长钳到 trailSpan（尾巴不能无限拉长）
+  r.sync([makeEntity('fb-1', [10, 20, 30], { direction: [0, 0, -1], traveled: 50 })], null, 1100);
+  const len = Math.abs(r._tailTail.getZ(0) - r._tailHead.getZ(0));
+  assertEqual(len, CINDER_FX.trailSpan, '尾长必须钳到 trailSpan');
+  // 实体消失 ⇒ fade 归零、mesh 隐藏
+  r.sync([], null, 1150);
+  assertFalse(r.tailMesh.visible, '火球消失后尾巴必须隐藏（draw call 回基线）');
+  assertEqual(r._tailFade.getX(0), 0, '消失 slot 的 fade 必须归零');
+  r.dispose();
+});
+
+test('火球尾巴: 多颗火球各写各的实例端点（不互相覆盖）', () => {
+  const r = new FireballRenderer({ scene: new THREE.Scene(), haloTexture: fakeHaloTexture() });
+  r.sync([
+    makeEntity('fb-1', [0, 0, 0], { direction: [1, 0, 0], traveled: 2 }),
+    makeEntity('fb-2', [10, 0, 0], { direction: [0, 1, 0], traveled: 2 }),
+  ], null, 1000);
+  assertTrue(r.tailMesh.visible);
+  assertEqual(r._tailHead.getX(0), 0);
+  assertEqual(r._tailTail.getX(0), -2, '第一颗尾端在其 −X 方向');
+  assertEqual(r._tailHead.getX(1), 10);
+  assertEqual(r._tailTail.getY(1), -2, '第二颗尾端在其 −Y 方向');
+  r.dispose();
 });

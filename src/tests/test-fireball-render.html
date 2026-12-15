@@ -70,25 +70,40 @@
       haloHasMap: fb.haloMesh.material.map !== null,
       haloSize: fb.haloMesh.geometry.parameters.width,
       haloScaleRatio: fb.haloMesh.geometry.parameters.width / FIREBALL.radius,
+      // ---- 火焰尾巴（Cinder Fall 同款 ribbon，逐火球实例属性）----
+      tailInstanceCount: fb.tailMesh.geometry.instanceCount,
+      tailVisibleAtStart: fb.tailMesh.visible,
+      tailIsInstanced: fb.tailMesh.geometry.isInstancedBufferGeometry === true,
+      tailAdditive: fb.tailMesh.material.blending === THREE.AdditiveBlending,
+      tailDepthWrite: fb.tailMesh.material.depthWrite,
+      tailHasHeadAttr: fb.tailMesh.geometry.getAttribute('aHead') !== undefined,
+      tailHasTailAttr: fb.tailMesh.geometry.getAttribute('aTail') !== undefined,
+      tailHasFadeAttr: fb.tailMesh.geometry.getAttribute('aFade') !== undefined,
     };
 
     /**
      * 渲染一帧。
-     * @param {{count?: number, offset?: number, nowMs?: number}} [opts]
+     * @param {{count?: number, offset?: number, nowMs?: number, traveled?: number}} [opts]
      *        count = 火球数（0 = 空场景，测「零实例不提交渲染」）；
      *        offset = 相邻火球的 x 间距（多颗时铺开，避免完全重叠）；
-     *        nowMs = 光晕脉动的时间基准（v2.45）
+     *        nowMs = 光晕脉动/尾巴闪烁的时间基准（v2.45）；
+     *        traveled = 已飞行路程（决定尾巴长度；缺省 0 = 无尾焰）
      */
     window.__FB_RENDER__ = (opts = {}) => {
       const count = Number.isFinite(opts.count) ? opts.count : 1;
       const offset = Number.isFinite(opts.offset) ? opts.offset : 2;
       const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : 0;
+      const traveled = Number.isFinite(opts.traveled) ? opts.traveled : 0;
       const entities = [];
       for (let i = 0; i < count; i++) {
         entities.push({
           id: `fb-${i}`,
           type: FIREBALL_TYPE,
-          state: { position: [(i - (count - 1) / 2) * offset, 0, 0], direction: [0, -1, 0] },
+          state: {
+            position: [(i - (count - 1) / 2) * offset, 0, 0],
+            direction: [0, -1, 0],
+            traveled,
+          },
         });
       }
       // ⚠️ 传相机四元数：光晕是 billboard，必须面向相机（否则侧看时退化成一条线）
@@ -98,6 +113,7 @@
         slots: fb.slotCount(),
         visible: fb.mesh.visible,
         haloVisible: fb.haloMesh.visible,
+        tailVisible: fb.tailMesh.visible,
       };
     };
   } catch (err) {
