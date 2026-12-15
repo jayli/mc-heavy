@@ -270,6 +270,66 @@ test.describe('焰魔（Ignis）Tier 4', () => {
     // ③ id 带本图标识（与高台地带的焰魔不互抢槽位）
     expect(got.id, '实体 id 必须带 burningarena 地图标识').toContain('burningarena:0');
 
+    // ⑤ 第二次按 B → 第二个焰魔（slot 1）；两只都在顶层且自动错开（同伴分离）
+    //   用户 2026-12-15：「在竞技场增加一个boss，增加一个焰魔的boss……两个都是焰魔」。
+    await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', {
+        code: 'KeyB', repeat: false, bubbles: true, cancelable: true,
+      }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', bubbles: true, cancelable: true }));
+    });
+    await page.waitForFunction(
+      () => window.__MC_GAME__.ignises.activeEntities().length === 2,
+      null, { timeout: 30_000 });
+    // 等两只真的错开（同点召唤时分离力把水平距推到 minDistance≈3；玩家在屋顶、
+    // 视线被房顶挡住 ⇒ 两只都处于 idle，分离力对 idle/chase 都生效）。
+    await page.waitForFunction(() => {
+      const g = window.__MC_GAME__;
+      const list = g.ignises.activeEntities();
+      if (list.length !== 2) return false;
+      const [a, b] = list;
+      const dx = a.state.position[0] - b.state.position[0];
+      const dz = a.state.position[2] - b.state.position[2];
+      return Math.hypot(dx, dz) > 2
+        && a.state.onGround === true && b.state.onGround === true;
+    }, null, { timeout: 30_000 });
+    const pair = await page.evaluate(() => {
+      const g = window.__MC_GAME__;
+      const list = g.ignises.activeEntities();
+      const [a, b] = list;
+      return {
+        entries: list.map((e) => ({
+          id: e.id, y: e.state.position[1], onGround: e.state.onGround,
+        })),
+        dist: Math.hypot(
+          a.state.position[0] - b.state.position[0],
+          a.state.position[2] - b.state.position[2]),
+      };
+    });
+    console.log('ARENA BOSS PAIR:', JSON.stringify(pair));
+    expect(pair.entries.length, '竞技场应召出两只焰魔').toBe(2);
+    expect(pair.entries.map((p) => p.id).sort(), '两只焰魔必须是不同槽位的实体').toEqual([
+      'ignis:burningarena:0:0', 'ignis:burningarena:0:1',
+    ]);
+    for (const p of pair.entries) {
+      expect(p.onGround, `两只焰魔都必须站稳：${JSON.stringify(p)}`).toBe(true);
+      expect(p.y, `两只都必须在室内顶层附近（summonY=${arena.summonY}）`)
+        .toBeGreaterThanOrEqual(arena.summonY - 1);
+      expect(p.y).toBeLessThanOrEqual(arena.summonY);
+    }
+    expect(pair.dist, '两只焰魔必须被同伴分离力错开（否则完全重叠像一只）').toBeGreaterThan(2);
+
+    // ⑥ 第三次按 B：名册只有两个槽位 ⇒ 仍只有两只（不产生第三只）
+    await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', {
+        code: 'KeyB', repeat: false, bubbles: true, cancelable: true,
+      }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => window.__MC_GAME__.ignises.activeEntities().length),
+      '第三次按 B 不得召出第三只（名册只有两个槽位）').toBe(2);
+
     // ④ Boss BGM 切换（与高台地带同一逻辑：`_syncBossAudio` 按 IGNIS 计数置意图位）
     await page.locator('#app-canvas').click({ position: { x: 200, y: 200 } });
     await page.waitForFunction(

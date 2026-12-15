@@ -47,8 +47,8 @@ export const FIRE_RING = Object.freeze({
    */
   renderOrder: 3,
   /**
-   * 并发环数。**从 `IGNIS.maxAlive` 派生**（同时最多两只焰魔，各出一个环）。
-   * ⚠️ 不硬编码 2：那是第二份权威，改 maxAlive 时会静默不够用。
+   * 并发环数。**从 `IGNIS.maxAlive` 派生**（每只焰魔一个环）。
+   * ⚠️ 不硬编码数字：那是第二份权威，改 maxAlive 时会静默不够用。
    */
   maxActive: IGNIS.maxAlive,
 

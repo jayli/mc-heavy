@@ -11,8 +11,8 @@
 // Tier 1（状态机 + 热路径）⇒ 必须 TDD。
 import { test } from './runner.js';
 import { assertEqual, assertTrue, assertNotNull, assertNull, assertFalse } from './assert.js';
-import { IgnisBossAgent } from '../entities/bosses/ignis-boss-agent.js';
-import { IGNIS, IGNIS_AI, IGNIS_ATTACKS, IGNIS_ATTACK_IDS, IGNIS_SPIKE } from '../entities/ignis/ignis-config.js';
+import { IgnisBossAgent, ignisSeparationForce } from '../entities/bosses/ignis-boss-agent.js';
+import { IGNIS, IGNIS_AI, IGNIS_ATTACKS, IGNIS_ATTACK_IDS, IGNIS_SPIKE, IGNIS_SEPARATION } from '../entities/ignis/ignis-config.js';
 
 /**
  * 假注册表：`hasLineOfSight`（炮塔的唯一权威）需要 `solidTable` / `opaqueTable`。
@@ -2152,4 +2152,65 @@ test('焰魔 AI(v3.07): 粗 dt 下一帧跳过两个命中帧，双刀空档仍�
   const soloTail = Math.max(0, IGNIS_SPIKE.soloSeconds - s.attackAnimT);
   assertTrue(Math.abs(wantTail - soloTail) > 0.5,
     `单/双刀收势必须显著不同（判别力前提），实得双 ${wantTail.toFixed(4)} / 单 ${soloTail.toFixed(4)}`);
+});
+
+// ==================== 同伴分离（2026-12-15，大竞技场双焰魔）====================
+
+test('焰魔同伴分离: 距离 ≥ minDistance 时不产生排斥力', () => {
+  const d = IGNIS_SEPARATION.minDistance;
+  const f = ignisSeparationForce(0, 0, 'a', [
+    { id: 'a', position: [0, 0, 0] },
+    { id: 'b', position: [d, 0, 0] },
+  ]);
+  assertEqual(f.x, 0);
+  assertEqual(f.z, 0);
+});
+
+test('焰魔同伴分离: 距离 < minDistance 时背离同伴，大小按线性衰减', () => {
+  const d = IGNIS_SEPARATION.minDistance;
+  const f = ignisSeparationForce(0, 0, 'a', [
+    { id: 'a', position: [0, 0, 0] },
+    { id: 'b', position: [d / 2, 0, 0] },
+  ]);
+  assertTrue(f.x < 0, `自身在左、同伴在右 ⇒ 应向左推，实得 x=${f.x}`);
+  assertEqual(f.z, 0);
+  const want = -((d - d / 2) / d) * IGNIS_SEPARATION.repulsionStrength;
+  assertTrue(Math.abs(f.x - want) < 1e-9, `排斥力应为 ${want}，实得 ${f.x}`);
+});
+
+test('焰魔同伴分离: 同点（d = 0）两只按 id 序朝相反方向（死锁 tie-break）', () => {
+  const peers = [
+    { id: 'a', position: [0, 0, 0] },
+    { id: 'b', position: [0, 0, 0] },
+  ];
+  const fa = ignisSeparationForce(0, 0, 'a', peers);
+  const fb = ignisSeparationForce(0, 0, 'b', peers);
+  assertTrue(Math.hypot(fa.x, fa.z) > 0, '同点必须给出非零推力（否则永远叠在一起）');
+  assertTrue(Math.abs(fa.x + fb.x) < 1e-9 && Math.abs(fa.z + fb.z) < 1e-9,
+    `两只必须反向（否则同步移动永不分开），实得 a=(${fa.x},${fa.z}) b=(${fb.x},${fb.z})`);
+});
+
+test('焰魔同伴分离: 跳过自身 id（peers 含自身）', () => {
+  const f = ignisSeparationForce(0, 0, 'a', [{ id: 'a', position: [0, 0, 0] }]);
+  assertEqual(f.x, 0);
+  assertEqual(f.z, 0);
+});
+
+test('焰魔 AI: idle 下同点两只被同伴分离力推开（无玩家也不需要视线）', () => {
+  const agent = new IgnisBossAgent({ rng: () => 0.5 });
+  let sa = st({ position: [0, 11, 0], mode: 'idle', onGround: true });
+  let sb = st({ position: [0, 11, 0], mode: 'idle', onGround: true });
+  const world = groundWorld(10);
+  for (let i = 0; i < 120; i++) {
+    const peers = [
+      { id: 'a', position: sa.position },
+      { id: 'b', position: sb.position },
+    ];
+    const ctx = { world, player: null, ignisPeers: peers };
+    sa = agent.update(sa, 1 / 60, ctx, 'a');
+    sb = agent.update(sb, 1 / 60, ctx, 'b');
+  }
+  assertEqual(sa.mode, 'idle', '无玩家必须保持 idle（分离力不该改状态机）');
+  const dist = Math.hypot(sa.position[0] - sb.position[0], sa.position[2] - sb.position[2]);
+  assertTrue(dist > 1.5, `2 秒内同点两只应被推开，实测水平距 ${dist.toFixed(3)}`);
 });

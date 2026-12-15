@@ -10,7 +10,7 @@
 //
 // ## 为什么环是「小池」而火星是「共享池」
 //
-// 环最多 `IGNIS.maxAlive`（2）个并发 ⇒ 2 个 Mesh 足够，每个自带 uniform 组
+// 环最多 `IGNIS.maxAlive`（3）个并发 ⇒ 3 个 Mesh，每个自带 uniform 组
 // （⚠️ 共享一组会让两只焰魔的环互相覆写半径，形态是「一个环忽然跳到另一个的尺寸」）。
 // 火星是几百颗的量 ⇒ 一个 InstancedBufferGeometry 环形缓冲，CPU 只写出生数据。
 //

@@ -31,7 +31,7 @@
 // 3. **命中只在一帧触发**：`attackAnimT` 越过 `hitFrameSeconds` 的那一帧（不是每帧）。
 
 import { BossAgent } from './boss-agent.js';
-import { IGNIS, IGNIS_AI, IGNIS_ATTACKS, IGNIS_ATTACK_IDS, IGNIS_STEERING, IGNIS_SPIKE }
+import { IGNIS, IGNIS_AI, IGNIS_ATTACKS, IGNIS_ATTACK_IDS, IGNIS_STEERING, IGNIS_SEPARATION, IGNIS_SPIKE }
   from '../ignis/ignis-config.js';
 import { aabbCollidesAt, steerIntentAabb } from '../zombies/zombie-navigation.js';
 
@@ -78,6 +78,53 @@ const PATH_DEVIATION_EPS = 5 * Math.PI / 180;
  * ⇒ `yaw = atan2(−dx, −dz)`。与 `BossAgent._angleTo` 同一个（基类已提供，这里不重复实现）。
  */
 
+/**
+ * 两只焰魔之间的水平分离力（2026-12-15，大竞技场双焰魔）。
+ *
+ * 照 `zombie-system.js` 的 `separationForce` 同口径（AI 层叠加进意图、经物理推进），参数
+ * 取焰魔自己的 `IGNIS_SEPARATION`。
+ *
+ * ⚠️ **同点（distance ≤ 0.001）必须有 id 派生的 tie-break 方向**：两只同点召唤时走位
+ * 完全相同，没有 tie-break 会永远同步移动、永不分开（丧尸侧实测过的死锁，见
+ * `separationForce` 注释）。用排序后的 id 对派生黄金角 + 符号由 id 序决定 ⇒ 两只反向。
+ *
+ * 纯函数、无状态、同构层（`test-ignis-boss-agent.js` 直接驱动）。
+ *
+ * @param {number} px 自身 x @param {number} pz 自身 z
+ * @param {string|null} selfId 自身实体 id
+ * @param {Array<{id:string, position:number[]}>|null} peers 全部焰魔（含自身）
+ * @returns {{x:number, z:number}} 排斥力（格/秒）
+ */
+export function ignisSeparationForce(px, pz, selfId, peers) {
+  let fx = 0, fz = 0;
+  if (!Array.isArray(peers)) return { x: 0, z: 0 };
+  const { minDistance, repulsionStrength } = IGNIS_SEPARATION;
+  for (const other of peers) {
+    if (!other || !Array.isArray(other.position)) continue;
+    if (selfId != null && other.id === selfId) continue;
+    const dx = px - other.position[0];
+    const dz = pz - other.position[2];
+    const d = Math.hypot(dx, dz);
+    if (d < minDistance && d > 0.001) {
+      const force = (minDistance - d) / minDistance * repulsionStrength;
+      fx += (dx / d) * force;
+      fz += (dz / d) * force;
+    } else if (d <= 0.001) {
+      const a = selfId != null ? String(selfId) : '';
+      const b = other.id != null ? String(other.id) : '';
+      const selfFirst = a < b;
+      const pairKey = selfFirst ? a + b : b + a;
+      let codeSum = 0;
+      for (let i = 0; i < pairKey.length; i++) codeSum += pairKey.charCodeAt(i);
+      const ang = codeSum * 0.6180339887498949;
+      const sign = selfFirst ? 1 : -1;
+      fx += Math.cos(ang) * repulsionStrength * sign;
+      fz += Math.sin(ang) * repulsionStrength * sign;
+    }
+  }
+  return { x: fx, z: fz };
+}
+
 export class IgnisBossAgent extends BossAgent {
   /**
    * @param {{rng?: () => number}} deps `rng` 可注入（默认 `Math.random`）—— 攻击冷却用它，
@@ -94,10 +141,12 @@ export class IgnisBossAgent extends BossAgent {
    * @param {object} state 焰魔 state（含 mode / attackAnimT / attackCooldown / losTimer …）
    * @param {number} dt 秒
    * @param {{world: object|null, registry?: object,
-   *          player: {position: [number,number,number]} | null}} ctx
+   *          player: {position: [number,number,number]} | null,
+   *          ignisPeers?: Array<{id:string, position:number[]}> | null}} ctx
+   * @param {string|null} [selfId] 自身实体 id（同伴分离用；直调单测可不传）
    * @returns {object} 全新 state 各字段（plain 对象，由 `ignis-system` 的 `createState` 包裹）
    */
-  update(state, dt, ctx) {
+  update(state, dt, ctx, selfId = null) {
     const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
     const world = ctx && ctx.world ? ctx.world : null;
     const player = ctx && ctx.player && Array.isArray(ctx.player.position)
@@ -510,6 +559,44 @@ export class IgnisBossAgent extends BossAgent {
       }
     }
 
+    // ---- 同伴分离（2026-12-15，大竞技场双焰魔）----
+    //
+    // 两只焰魔同点召唤 / 追同一个玩家时会走出完全相同的轨迹（实测水平距恒 0.000），
+    // 叠加 `ignisSeparationForce` 让它们自动错开。只作用于 idle / chase：attack 站位
+    // 挥砍期间不改意图（同站定语义），leap 的抛物线向量也不改。
+    // ⚠️ 先记下分离前的朝向意图：死区站定被推开时，朝向仍应对着玩家而不是背离同伴。
+    const faceVx = wantVx;
+    const faceVz = wantVz;
+    if ((mode === 'chase' || mode === 'idle') && ctx && Array.isArray(ctx.ignisPeers)) {
+      const sep = ignisSeparationForce(px, pz, selfId, ctx.ignisPeers);
+      if (sep.x !== 0 || sep.z !== 0) {
+        let nx = wantVx + sep.x, nz = wantVz + sep.z;
+        // 合并后速度钳在 chaseSpeed：分离是让开不是加速（同 `_ringIntent` 的速度上限）
+        const len = Math.hypot(nx, nz);
+        if (len > IGNIS_AI.chaseSpeed) {
+          nx = nx / len * IGNIS_AI.chaseSpeed;
+          nz = nz / len * IGNIS_AI.chaseSpeed;
+        }
+        // 分离方向也要过障碍绕行（贴墙时不会顶进实心方块；0° 可通行时逐位原样返回）
+        if (world) {
+          const steered = steerIntentAabb({
+            world,
+            position: [px, py, pz],
+            vx: nx,
+            vz: nz,
+            halfWidth: IGNIS.halfWidth,
+            height: IGNIS.height,
+            maxStep: IGNIS_AI.maxStep,
+            steering: IGNIS_STEERING_PARAMS,
+          });
+          nx = steered.vx;
+          nz = steered.vz;
+        }
+        wantVx = nx;
+        wantVz = nz;
+      }
+    }
+
     // ---- 卡住飞跃的触发（v2.62 用户缺陷⑤；v2.63 改随机方向）----
     //
     // ⚠️ **必须在意图确定之后、物理之前**（起跳当帧就要把 `wantVx/wantVz` 换成飞跃向量）。
@@ -622,8 +709,8 @@ export class IgnisBossAgent extends BossAgent {
     //
     // ⚠️ **idle 不在这里转向**（Task 2 的语义：待机保持最后朝向，不炮塔式追踪）。
     if (mode === 'chase') {
-      if (wantVx !== 0 || wantVz !== 0) {
-        yaw = this._steerYaw(yaw, Math.atan2(-wantVx, -wantVz), step);
+      if (faceVx !== 0 || faceVz !== 0) {
+        yaw = this._steerYaw(yaw, Math.atan2(-faceVx, -faceVz), step);
       } else if (player && losVisible) {
         // v2.63：死区站定面向也用快照（转向同样不实时跟随）
         yaw = this._steerYaw(yaw, this._angleTo([px, py, pz], sensedPlayer || player), step);

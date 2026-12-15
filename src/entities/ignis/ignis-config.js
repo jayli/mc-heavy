@@ -94,9 +94,35 @@ export const IGNIS = Object.freeze({
    * 同时存在的焰魔上限（= 渲染池容量 = draw call 上限）。
    *
    * 每条焰魔是一个独立 SkinnedMesh（骨骼是 Object3D，无法合批）⇒ N 条 = N 个 draw call。
-   * 2 是「玩家要跑到 2 个不同高台地带各按两次 C」才达得到的量。
+   * **3 = 高台地带 1 只 + 大竞技场 2 只**（2026-12-15 用户要求竞技场可召两只焰魔）。
+   * ⚠️ 必须 ≥ 各图名册合计上限，否则先在高台地带召出焰魔、再来竞技场按 B 第二只会命中
+   * `limit`（「Boss 数量已达上限」）—— 同 `GUARDIAN.maxAlive = 2` 的口径。
+   * `IgnisRenderer` / `BladeSweepRenderer` / `FireRing` 池容量均从本常量派生。
    */
-  maxAlive: 2,
+  maxAlive: 3,
+});
+
+/**
+ * 多只焰魔同场时的**同伴分离**参数（2026-12-15，大竞技场双焰魔）。
+ *
+ * 背景：大竞技场名册新增第二个焰魔槽位。两只焰魔若同点召唤，AI 走位完全相同
+ *（同一 `_ringIntent` 直线追同一个玩家、同一物理步长）⇒ 实测 8 秒内水平距恒为 0.000，
+ * 画面里像只有一只。照丧尸 `ZOMBIE_SEPARATION` 的手法在 Agent 层叠加排斥力。
+ *
+ * 取值：
+ * - `minDistance: 3.0`：视觉躯干半宽 0.83 ⇒ 两只躯干相接约 1.66 格；3.0 留出可见间隙，
+ *   同时小于站定环直径（`standoffRange × 2 = 10`），不会把两只挤出攻击范围。
+ * - `repulsionStrength: 5.0`：格/秒（本仓 AI 速度单位，同 `chaseSpeed` 2.93）。
+ *   合并后的速度在 Agent 里钳到 `chaseSpeed` ⇒ 不会超速、也不会把焰魔弹飞。
+ *
+ * ⚠️ 与 `ZOMBIE_SEPARATION` **不共享**：那是丧尸的（1.2 / 3.0，宽度 0.6），焰魔体型与
+ * 追击速度都不同（宽度 1.0 / 速度 2.93），共用会改丧尸手感（红线 1 精神）。
+ */
+export const IGNIS_SEPARATION = Object.freeze({
+  /** 最小安全距离（格）：水平距小于此值才产生排斥力 */
+  minDistance: 3.0,
+  /** 排斥强度（格/秒）：`force = (minDistance − distance) / minDistance × repulsionStrength` */
+  repulsionStrength: 5.0,
 });
 
 /**
@@ -705,7 +731,7 @@ export const IGNIS_AI = Object.freeze({
   /**
    * 寻路的决策周期（秒）= 20Hz。**取自 `ZOMBIE.aiPeriod` 的同一个口径**。
    *
-   * 与丧尸同周期的理由：寻路是主线程计算（A\* 最坏 2401 格）。焰魔 `maxAlive = 2`，
+   * 与丧尸同周期的理由：寻路是主线程计算（A\* 最坏 2401 格）。焰魔 `maxAlive = 3`，
    * 但周期不随数量放宽 —— 周期是「路线多快跟着玩家更新」的手感参数，应该与实体数无关。
    *
    * ⚠️ **只有 `needsPath === true` 的焰魔才真跑 A\***：直线可达时它根本不进寻路分支，

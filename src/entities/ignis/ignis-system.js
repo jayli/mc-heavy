@@ -319,7 +319,7 @@ export const ignisDefinition = Object.freeze({
    * @returns {object|null} 全新 state
    */
   update(entity, dt, context) {
-    const next = ignisAgent.update(entity.state, dt, context || {});
+    const next = ignisAgent.update(entity.state, dt, context || {}, entity.id);
     if (!next) return null;
     return createState(next);
   },
@@ -390,7 +390,7 @@ export class IgnisService {
      *
      * ⚠️ **为什么不能直接遍历 `entities.entities()`**：`overlapsAabb` 被玩家物理的
      * `_collides()` 每帧调几十次（含二分回退），若每次都遍历全部实体（常态 20+ 丧尸）
-     * + 分配一个数组，就是热路径上的无谓开销 —— 而场上最多只有 2 只焰魔。
+     * + 分配一个数组，就是热路径上的无谓开销 —— 而场上最多只有 `IGNIS.maxAlive`（3）只焰魔。
      *
      * ⚠️ **不需要在 column 卸载时清理**：id 由 `ignisEntityIdFor(mapKey, slot)` 确定性派生，
      * 「走远 column 卸载 → 回来重召」复用同一个 id ⇒ Set 不累积；已 despawn 的 id
@@ -755,6 +755,24 @@ export class IgnisService {
       if (entity.type === IGNIS_TYPE) out.push(entity);
     }
     return out;
+  }
+
+  /**
+   * 喂给 Agent 的同伴上下文（装配层把它并进 `entities.update` 的 ctx）。
+   *
+   * 只有 ≥ 2 只焰魔在场才返回 `ignisPeers` 数组（单只时 `null` ⇒ 零行为变化）。
+   * 复用 `_ignisIds` 热路径集合 + `entities.get(id)` O(1) 查找（不遍历全部实体，
+   * 同 `overlapsAabb` 手法）；`position` 直接引用 state 数组，消费方只读。
+   */
+  agentContext() {
+    if (this._ignisIds.size < 2) return { ignisPeers: null };
+    const peers = [];
+    for (const id of this._ignisIds) {
+      const e = this.entities.get(id);
+      if (!e || e.type !== IGNIS_TYPE) continue;
+      peers.push({ id, position: e.state.position });
+    }
+    return { ignisPeers: peers.length >= 2 ? peers : null };
   }
 
   dispose() {

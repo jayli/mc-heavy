@@ -31,6 +31,7 @@ import {
 } from '../entities/bosses/boss-registry.js';
 import { findAltarTarnRegion } from '../gen/structures/tarn-zone.js';
 import { computeArenaAnchor } from '../gen/structures/arena.js';
+import { computeBurningArenaAnchor } from '../gen/structures/burning-arena.js';
 import { getCityBoundsForSeed } from '../gen/structures/city-layout.js';
 import {
   BossHintHUD, BOSS_HINT_Z_INDEX, BOSS_HINT_TITLE, BOSS_HINT_KEY, BOSS_HINT_INTERVAL_MS,
@@ -192,6 +193,28 @@ test('Boss 提示: Boss 死掉后槽位重新可召（提示自己回来，不�
   assertEqual(next.slot, 0);
 });
 
+test('Boss 提示: 大竞技场空场 → Boss1 焰魔；召一只后仍有 Boss2 焰魔；召满消失', () => {
+  // 2026-12-15 用户要求：竞技场可召出两个 Boss，两个都是焰魔。
+  const a = computeBurningArenaAnchor(SEED);
+  assertNotNull(a, '前提：seed 12345 有大竞技场');
+  const game = hintFixture(a.wx, a.wz);
+  const map = bossMapAt(a.wx, a.wz, SEED);
+  assertEqual(map.kind, 'BURNING_ARENA');
+  const first = nextSummonableBoss(map, game.entities);
+  assertNotNull(first, '空场必须有一个可召槽位');
+  assertEqual(first.slot, 0);
+  assertEqual(first.type, IGNIS_TYPE);
+  assertEqual(first.label, '焰魔');
+  assertTrue(game.ignises.summon(map.key, map.cx, map.cz, 0, map.summonY).ok);
+  const second = nextSummonableBoss(map, game.entities);
+  assertNotNull(second, '⚠️ 只召了 Boss1，还能召 Boss2 ⇒ 提示不得消失');
+  assertEqual(second.slot, 1);
+  assertEqual(second.type, IGNIS_TYPE);
+  assertEqual(second.label, '焰魔');
+  assertTrue(game.ignises.summon(map.key, map.cx, map.cz, 1, map.summonY).ok);
+  assertNull(nextSummonableBoss(map, game.entities), '两只都召了 ⇒ 无更多 Boss');
+});
+
 test('Boss 提示: 单 Boss 地图（围场）召满即无可召，死后恢复', () => {
   const a = computeArenaAnchor(SEED);
   assertNotNull(a, '前提：seed 12345 有围场');
@@ -214,7 +237,7 @@ test('Boss 提示: 下一槽的类型已达全球上限 → 无可召（与 summ
   // 只有走到那个空槽时才碰 limit 门。不占 slot0 的话按 B 会召出飞龙（真的能召），
   // 提示当然也该显示 —— 初版本用例漏了这一步，判据与真实行为相反。
   assertTrue(game.dragons.summon(map.key, map.cx, map.cz, 0).ok, '前提：先召出 Boss1');
-  // 在**别的地图**把焰魔占满（maxAlive=2）：本图 slot1 的 id 是空的，但按 B 会得 limit
+  // 在**别的地图**把焰魔占满（maxAlive=3）：本图 slot1 的 id 是空的，但按 B 会得 limit
   for (let i = 0; i < IGNIS.maxAlive; i++) {
     assertTrue(game.ignises.summon(`tarn:9${i}:9`, 5000 + i * 400, 5000, 1, 11).ok,
       `前提：第 ${i} 只焰魔应召唤成功`);

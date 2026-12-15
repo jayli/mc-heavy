@@ -653,6 +653,32 @@ test('焰魔: 超出 maxAlive 返回 limit', () => {
   assertEqual(over.reason, 'limit');
 });
 
+test('焰魔: 同图两槽可各召一只（大竞技场双焰魔）', () => {
+  const em = new EntityManager();
+  em.registerType(IGNIS_TYPE, ignisDefinition);
+  const svc = new IgnisService({ entities: em, world: flatWorld(10), seed: 1 });
+  const a = svc.summon('burningarena:0', 100, 200, 0, 11);
+  const b = svc.summon('burningarena:0', 100, 200, 1, 11);
+  assertTrue(a.ok, JSON.stringify(a));
+  assertTrue(b.ok, JSON.stringify(b));
+  assertTrue(a.id !== b.id, '两个槽位的实体 id 必须不同');
+  assertEqual(svc.activeEntities().length, 2);
+});
+
+test('焰魔: agentContext 单只返回 null peers，两只返回全部在场 peers', () => {
+  const em = new EntityManager();
+  em.registerType(IGNIS_TYPE, ignisDefinition);
+  const svc = new IgnisService({ entities: em, world: flatWorld(10), seed: 1 });
+  svc.summon('burningarena:0', 100, 200, 0, 11);
+  assertNull(svc.agentContext().ignisPeers, '单只时无需同伴上下文（零分配）');
+  svc.summon('burningarena:0', 100, 200, 1, 11);
+  const peers = svc.agentContext().ignisPeers;
+  assertNotNull(peers, '两只在场必须返回 peers');
+  assertEqual(peers.length, 2);
+  assertTrue(peers.every((p) => typeof p.id === 'string' && Array.isArray(p.position)),
+    'peers 形状须为 {id, position}');
+});
+
 test('焰魔: 空世界（isSolid 恒 false）也能召唤（兜底落点，不抛）', () => {
   const em = new EntityManager();
   em.registerType(IGNIS_TYPE, ignisDefinition);

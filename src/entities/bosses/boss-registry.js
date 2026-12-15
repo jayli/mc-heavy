@@ -74,13 +74,22 @@ export const BOSS_ROSTER = Object.freeze({
       entityId: ignisEntityIdFor, maxAlive: IGNIS.maxAlive,
     }),
   ]),
-  // 大竞技场（城东沙漠，v2.85 移植）：唯一 Boss = 焰魔（与高台地带的 Boss2 同一实体）。
-  // ⚠️ **slot 0**（不是 1）：本图没有飞龙，焰魔就是这里的 Boss1（toast 文案「已召唤 Boss1」）。
+  // 大竞技场（城东沙漠，v2.85 移植）：**两个 Boss，都是焰魔**（2026-12-15 用户要求）。
+  // 用户原文：「在竞技场增加一个boss，增加一个焰魔的boss，也就是说，在竞技场可以召唤出
+  // 两个 boss，两个都是焰魔」。
+  // ⚠️ **slot 0 / slot 1**（按升序找空槽）：第一次按 B 召 Boss1，第二次 Boss2，第三次
+  //    「Boss 都在了」；两个槽位的实体 id 由 `ignisEntityIdFor` 派生 ⇒ 互不冲突。
+  // ⚠️ **两图合计 3 只（高台地带 1 + 大竞技场 2）⇒ `IGNIS.maxAlive` 必须 ≥ 3**，否则
+  //    先在高台地带召了焰魔、再来竞技场按 B 会得「Boss 数量已达上限」（同 GUARDIAN 教训）。
   // ⚠️ **召唤点恒在顶层平台**：`bossMapAt` 给本图返回 `summonY`，`Game.summonBoss()` 据此
   //    无视玩家所在高度（用户裁定：任意层按 B 都召到最高层中心）。
   BURNING_ARENA: Object.freeze([
     Object.freeze({
       slot: 0, type: IGNIS_TYPE, service: 'ignises', label: '焰魔',
+      entityId: ignisEntityIdFor, maxAlive: IGNIS.maxAlive,
+    }),
+    Object.freeze({
+      slot: 1, type: IGNIS_TYPE, service: 'ignises', label: '焰魔',
       entityId: ignisEntityIdFor, maxAlive: IGNIS.maxAlive,
     }),
   ]),

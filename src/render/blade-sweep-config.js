@@ -66,8 +66,8 @@ export const IGNIS_BLADE_SWEEP = Object.freeze({
    */
   renderOrder: FR.renderOrder,
   /**
-   * 并发条数。**从 `IGNIS.maxAlive` 派生**（同时最多两只焰魔，各一条轨迹）。
-   * ⚠️ 不硬编码 2：那是第二份权威，改 maxAlive 时会静默不够用。
+   * 并发条数。**从 `IGNIS.maxAlive` 派生**（每只焰魔一条轨迹）。
+   * ⚠️ 不硬编码数字：那是第二份权威，改 maxAlive 时会静默不够用。
    */
   maxActive: IGNIS.maxAlive,
   /**

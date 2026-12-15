@@ -1946,6 +1946,8 @@ export class Game {
         },
         // 士兵 Agent 的班组上下文（由 SoldierService.update 本帧算好）
         ...(this.soldiers ? this.soldiers.agentContext() : {}),
+        // 焰魔同伴上下文（≥2 只在场才有值；同伴分离力用，单只时 null）
+        ...(this.ignises ? this.ignises.agentContext() : {}),
       });
       // 批次二：被动生物编排（留尸计时 / 超时回收 / 远距 despawn）+ 自然刷怪。
       // ⚠️ **必须在 entities.update 之后**（与巢穴刷怪同口径）：本帧新生的实体

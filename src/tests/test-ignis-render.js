@@ -4,7 +4,7 @@
 // 红闪、无实体时隐藏、姿态衔接（v2.76：idle ↔ 攻击片段的淡入淡出，见文件末尾那一节）。
 //
 // 与飞龙渲染器（`test-dragon-render.js`）的差异只测三处：
-//   ① 池容量 = IGNIS.maxAlive(2)；
+//   ① 池容量 = IGNIS.maxAlive(3)；
 //   ② mesh 的 y 偏移多一个「脚底补偿」（模型最低顶点在 −0.3042 格）；
 //   ③ 动画由 `attackAnimT > 0` 选择（飞龙是内部状态机）。
 import * as THREE from 'three';

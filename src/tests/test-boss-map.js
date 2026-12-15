@@ -240,12 +240,19 @@ test('bossMapAt: 雪原盒伸进竞技场占地的重叠处 → 判 BURNING_AREN
   assertTrue(checked > 0, '前提：8 个 seed 里至少有一个「雪原盒 ∩ 竞技场占地」的重叠点');
 });
 
-test('名册: 大竞技场登记了唯一 Boss（slot 0 = 焰魔）', () => {
+test('名册: 大竞技场登记了两个 Boss（slot 0 / slot 1 都是焰魔）', () => {
+  // 2026-12-15 用户要求：竞技场可召出两个 Boss，两个都是焰魔。
   const slots = bossSlotsFor('BURNING_ARENA');
-  assertEqual(slots.length, 1, '大竞技场只有焰魔一个 Boss');
+  assertEqual(slots.length, 2, '大竞技场应有 Boss1 + Boss2，两者都是焰魔');
   assertEqual(slots[0].slot, 0);
   assertEqual(slots[0].type, 'ignis');
   assertEqual(slots[0].service, 'ignises');
+  assertEqual(slots[1].slot, 1);
+  assertEqual(slots[1].type, 'ignis');
+  assertEqual(slots[1].service, 'ignises');
+  // 两个槽位必须派生出不同实体 id（同槽重召才幂等，跨槽不互抢）
+  assertTrue(slots[0].entityId('burningarena:0', 0) !== slots[1].entityId('burningarena:0', 1),
+    '两个焰魔槽位的实体 id 必须不同');
 });
 
 test('名册: 槽位 slot 下标从 0 起且互不重复（召唤按升序找第一个空槽）', () => {
