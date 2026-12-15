@@ -65,6 +65,13 @@ import {
 } from './hedge-maze-terrain.js';
 import { hedgeMazeBaseY, inHedgeMazeFootprint } from './hedge-maze.js';
 import {
+  CORNER_GUARD_VARIANTS, CORNER_GUARD_FLOOR_ROW, CORNER_GUARD_LOCAL_MAX,
+} from './corner-guard-data.js';
+import {
+  noteCornerGuardData, fillCornerGuardPiers, cornerGuardGeometry,
+} from './corner-guard-terrain.js';
+import { cornerGuardBaseY } from './corner-guard.js';
+import {
   END_CITY_VARIANTS, END_CITY_HALF_X, END_CITY_HALF_Z, END_CITY_FLOOR_ROW,
   END_CITY_LOCAL_MIN_X, END_CITY_LOCAL_MAX_X, END_CITY_LOCAL_MIN_Z, END_CITY_LOCAL_MAX_Z,
   END_CITY_VEG_BAND, END_CITY_SKIRT_BAND,
@@ -762,8 +769,13 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   if (layouts.some((l) => l.mysticalSite)) {
     for (const base of MYSTICAL_SITE_VARIANTS) needTypes.add(base);
   }
+  // 石砖角楼（2026-12-07）：惰性预载 —— 只有与占地相交的 region 才携带锚点。
+  // 产物仅 19KB（1,691 格），但仍照既有口径惰性拉。
+  if (layouts.some((l) => l.cornerGuard)) {
+    for (const base of CORNER_GUARD_VARIANTS) needTypes.add(base);
+  }
   // 末地城（2026-12-16）：惰性预载 —— 只有与占地相交的 region 才携带锚点。
-  // 产物约 900KB（69,955 格），照既有口径惰性拉。
+  // 产物约 900KB（70,030 格），照既有口径惰性拉。
   if (layouts.some((l) => l.endCity)) {
     for (const base of END_CITY_VARIANTS) needTypes.add(base);
   }
@@ -873,10 +885,48 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     if (layout.desertMesa) fillDesertMesa(column, layout.desertMesa, seed, registry);
   }
 
-  // ---- 阶段 2.31：石砖角楼已按用户 2026-12-16 裁定移除 ----
-  // 角楼与恶地高山重叠（角楼建在山顶），用户裁定只保留恶地，角楼按钮换成末城。
-  // 角楼模块/产物保留（旧单测与 check:data 仍可跑），但 layout 不再携带 cornerGuard。
-
+  // ---- 阶段 2.31：石砖角楼（MineColonies cornerguard，2026-12-07）----
+  //
+  // ☠️ **用户 2026-12-16：只去掉「角楼」瞬移按钮，角楼生成保留**（勿再连根移除）。
+  //
+  // 层序理由（**必须紧跟 2.3 山体之后**，与祭坛 2.97 / 迷宫 2.98 刻意不同）：
+  //   · **必须在 2.3 之后** —— 角楼立在山顶平台上，baseY 要读 `mesaSurfaceY`
+  //     （= `nativeHeightOf + mesaLift`），而那个抬升是 2.3 写出来的；
+  //     放前面会把塔埋进还没抬升的地表里。
+  //   · **必须在 2.45 / 2.4 / 2.5 / 2.7 / 3 之前** —— 山的 `inMesaFootprint` 已让
+  //     浅水高台/高台地带/空岛/云/撒布/植被整片让路，角楼在这里写不会与它们冲突；
+  //     反过来放后面会让撒布物/树长进塔基。
+  //
+  // ☠️ **baseY 在这里算**（同妖巢/祭坛/迷宫）：layout 是同步纯函数、跑在 preload 之前，
+  //    拿不到产物几何（colMinNy）。本阶段已 await loadStructure ⇒ 此处才能算对。
+  // ☠️ **墩必须在光栅化之后**：墩逐格守 blocks[idx]===0。
+  // ☠️ **墩材质是 stone_bricks**：与塔身同族（塔身 911 格 stone_bricks + 占位地基层
+  //    256 格烘焙时已替换成 stone_bricks）⇒ 观感是「塔从岩石里长出来」，接缝看不出。
+  //    ⚠️ 不用迷宫的 sand / 祭坛的 dirt：这里是**恶地山顶裸岩**，不是沙丘也不是草地。
+  const cgAnchors = layouts.map((l) => l.cornerGuard).filter(Boolean);
+  const cgData = cgAnchors.length ? await loadStructure('cornerGuard') : null;
+  if (cgData) noteCornerGuardData(cgData);
+  const cgGeo = cgData ? cornerGuardGeometry(cgData) : null;
+  for (const cg of cgAnchors) {
+    // ☠️ **裁剪半宽用 LOCAL_MAX + 1（= 8），不用 HALF + VEG_BAND**：
+    //   本结构**没有植被管理区**（`corner-guard-terrain.js` 文件头实测证明它恒在
+    //   `inMesaFootprint` 内，那一个分支已覆盖全部五个植被下游）。
+    //   沿用祭坛/迷宫的 `HALF + VEG_BAND` 会多扫 8 圈 column（无害但多花 256 格 × 8 层）。
+    const cgBX = CORNER_GUARD_LOCAL_MAX + 1;
+    const cgBZ = CORNER_GUARD_LOCAL_MAX + 1;
+    if (!placementIntersects({ x: cg.wx, z: cg.wz }, cgBX, cgBZ, column.cx, column.cz)) continue;
+    // ☠️ **baseY 的底数是 `mesaSurfaceY`（山顶地表），不是 `nativeHeightOf`**：
+    //   两者差 MESA_HEIGHT = 36 格。`cornerGuardBaseY` 内部已转调前者，这里只传 mesa。
+    const baseY = Number.isFinite(cg.floorY)
+      ? cg.floorY : cornerGuardBaseY(cg.wx, cg.wz, seed, cgGeo, cg.mesa);
+    if (!Number.isFinite(baseY)) continue;
+    const anchor = { wx: cg.wx, wz: cg.wz, floorY: baseY };
+    // ① 光栅化：FLOOR_ROW 层坐在 baseY 上（用 -data.js 冻结常量，不用 floorRowOf）
+    rasterizeStructure('cornerGuard', cg.wx, baseY - (CORNER_GUARD_FLOOR_ROW - 1), cg.wz,
+      setBlock, column, registry, seed, false);
+    // ② 逐列 stone_bricks 石墩托底（**用户 2026-12-07 要求**：露出就在下方补齐）
+    fillCornerGuardPiers(column, anchor, seed, registry, cgData, cg.mesa);
+  }
 
   // ---- 阶段 2.32：恶地山顶的 3 棵矮桦树（用户 2026-12-07：「山顶空白的地方还是有点多」）----
   //
@@ -902,7 +952,7 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       // ☠️ `colMinX`/`colMinZ` 在阶段 3 的植被循环里才定义（那里是 `const minX = column.cx * 16`），
       //   本阶段在它之前 ⇒ 必须自己取，不能沿用。
       const tMinX = column.cx * 16, tMinZ = column.cz * 16;
-      const towerForTrees = null;   // 角楼已移除（2026-12-16）
+      const towerForTrees = layouts.map((l) => l.cornerGuard).find(Boolean) || null;
       for (const t of computeMesaTopTrees(seed, towerForTrees)) {
         // 只写与本 column 相交的树（冠 5×5 ⇒ ±2，跨 column 边界时相邻 column 各自写自己那部分）
         if (t.wx + 2 < tMinX || t.wx - 2 > tMinX + 15) continue;

@@ -63,12 +63,12 @@
 | 档 | spec 数 | 覆盖 |
 |---|---|---|
 | `test:core` | 25 | 协议 / 竞态 / 物理 / 编辑 / 数据契约（含 `harness` 整页 + `harness-slow` 慢档） |
-| `test:ui` | 24 | 面板 / HUD / 文案 / 存档交互 |
-| `test:entity` | 43 | 实体玩法 / AI / 武器 |
-| `test:struct` | 19 | 地形与结构落地 |
+| `test:ui` | 25 | 面板 / HUD / 文案 / 存档交互 |
+| `test:entity` | 44 | 实体玩法 / AI / 武器 |
+| `test:struct` | 20 | 地形与结构落地 |
 | `test:pixel` | 27 | Tier 4 GPU 像素 |
 
-五档合计 138 = 仓库里全部非 `tmp-` 的 spec（互斥穷尽）。另有 `test:slow`（只跑 `harness-slow`）
+五档合计 141 = 仓库里全部非 `tmp-` 的 spec（互斥穷尽）。另有 `test:slow`（只跑 `harness-slow`）
 与 `test:fast`（`check` + Node 轻档 + `unit-fast`）。
 
 ☠️ **`test:<档>` 默认排除 `@slow` 用例**（慢启动 + 负向对照，当前 5 个 spec 有），
@@ -98,7 +98,7 @@
 npm start                       # 静态服务 http://localhost:8081（MC_PORT 可改，无构建步骤）
 npm run check                   # 日常最小门 = check:arch + check:data + lint（实测 ≈6.5s）
 npm run lint                    # eslint src tools tests（基线 0 error / 334 warnings）
-npm test                        # 全套：Node 白名单全量单测 + 全部 138 spec —— 见上节，需理由
+npm test                        # 全套：Node 白名单全量单测 + 全部 141 spec —— 见上节，需理由
 npx playwright test tests/dragon.spec.mjs          # 只跑一个 spec
 npx playwright test tests/dragon.spec.mjs -g "血量" # 只跑一个用例
 MC_ALLOW_TMP=1 npx playwright test tests/tmp-x.spec.mjs   # 一次性探针（默认被 testIgnore）
@@ -156,7 +156,7 @@ npm run validate:weapon-assets
 | `src/player/` | `player.js` / `physics.js` / `raycast.js`（**体素 DDA**）/ `place-ray.js` / `attach-ray.js`（梯子）/ `rail-ray.js`（轨道）/ `view-bob.js` / `step-lift.js` / `orientation.js` / `inventory.js` / `weapons/*` |
 | `src/ui/` `src/save/` | HUD / 背包 / 设置面板（瞬移按钮 9+6）/ 迷你地图 / Pad 触屏层；IndexedDB edits + entities + 进度包编解码 |
 | `src/workers/` | `world-worker.js`（唯一 worker 入口；GEN / MESH / LIGHT / AI 全部 RPC） |
-| `src/tests/` `tests/` | 浏览器内单测（204 个 `test-*.js`，入口 `index.html` 逐条 import）/ Playwright spec（138 个 + `tmp-*` 探针） |
+| `src/tests/` `tests/` | 浏览器内单测（209 个 `test-*.js`，入口 `index.html` 逐条 import）/ Playwright spec（141 个 + `tmp-*` 探针） |
 | `tools/` | 烘焙脚本 + 指纹共享模块（`*-fingerprint.mjs`）+ 两道静态门 + 分档 runner（`test-tiers.mjs` / `run-unit-node.mjs` / `run-spec-tier.mjs`）+ `unit-node-shim.mjs` / `three-resolver.mjs` |
 
 **一次列加载（GEN）**：`Scheduler` 派 `gen` RPC（带 `edits` + `layouts`）→ `world-worker` 里

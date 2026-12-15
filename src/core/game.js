@@ -189,6 +189,7 @@ import { wildenDenTeleportPoint } from '../gen/structures/wilden-den.js';
 import { mysticalSiteTeleportPoint } from '../gen/structures/mystical-site.js';
 import { hedgeMazeTeleportPoint } from '../gen/structures/hedge-maze.js';
 import { desertMesaTeleportPoint } from '../gen/structures/desert-mesa.js';
+import { cornerGuardTeleportPoint } from '../gen/structures/corner-guard.js';
 import { endCityTeleportPoint } from '../gen/structures/end-city.js';
 import {
   computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS,
@@ -3391,7 +3392,24 @@ export class Game {
   }
 
   /**
-   * 瞬移到末地城（设置面板「末城」按钮，用户 2026-12-16；替换原「角楼」按钮）。
+   * 瞬移到石砖角楼（2026-12-07；2026-12-16 只删了面板按钮，角楼生成与方法保留）。
+   *
+   * 落点唯一权威 = `cornerGuardTeleportPoint(seed)`（占地**南缘**外 2 格、
+   * **在山顶平台上**，y = `mesaSurfaceY` + 1）—— 不得在此复算。
+   *
+   * ☠️ **落点必须在山顶而不是山脚**：山的 `riser=3` > `MAX_STEP=1.0`，
+   * 实测可达顶面 0%（设计稿 §5.3）⇒ 落山脚的话玩家永远只能仰视塔。
+   */
+  teleportToCornerGuard() {
+    if (!this.player?.physics?.pos) return { ok: false, reason: 'no-player' };
+    const p = cornerGuardTeleportPoint(this.seed);
+    if (!p) return { ok: false, reason: 'no-corner-guard' };
+    this._teleportTo(p.x, p.y, p.z);
+    return { ok: true, kind: 'corner-guard', ...p };
+  }
+
+  /**
+   * 瞬移到末地城（设置面板「末城」按钮，用户 2026-12-16；替换面板上的「角楼」按钮）。
    *
    * 落点唯一权威 = `endCityTeleportPoint(seed)`（占地**南缘**外 6 格、
    * y = 自然地表 + 1）—— 不得在此复算。

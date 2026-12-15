@@ -268,7 +268,7 @@ export const TELEPORT_HEDGE_MAZE_LABEL = '迷宫';
  *  文案取 2 字（同第二排既有口径）。 */
 export const TELEPORT_DESERT_MESA_LABEL = '恶地';
 /** 「末城」= **末地城**（End City，用户提供 `.schem`，城北第二块沙漠带，2026-12-16）。
- *  ☠️ **用户 2026-12-16：角楼与恶地重叠，只保留恶地、把角楼按钮换成末城** ⇒ 紧跟「恶地」之后。
+ *  ☠️ **用户 2026-12-16：只把角楼的瞬移按钮去掉、换成末城，角楼的生成保留** ⇒ 紧跟「恶地」之后。
  *  文案取 2 字（同第二排既有口径）。 */
 export const TELEPORT_END_CITY_LABEL = '末城';
 
@@ -1418,7 +1418,7 @@ export class SettingsPanel {
     mk2(TELEPORT_DESERT_MESA_LABEL, 'btn-teleport-desert-mesa', () => {
       this._teleportThenAutoClose(this.game.teleportToDesertMesa());
     });
-    // 末地城（2026-12-16）—— 用户裁定：角楼与恶地重叠，只保留恶地，角楼按钮换「末城」。
+    // 末地城（2026-12-16）—— 用户裁定：只去掉角楼瞬移按钮（角楼生成保留），按钮换成「末城」。
     // 落点 = 占地**南缘**外 6 格的地表（唯一权威 `endCityTeleportPoint`）。
     mk2(TELEPORT_END_CITY_LABEL, 'btn-teleport-end-city', () => {
       this._teleportThenAutoClose(this.game.teleportToEndCity());

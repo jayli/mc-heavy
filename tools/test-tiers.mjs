@@ -144,7 +144,8 @@ const STRUCT = [
   'mystical-site',
   'hedge-maze',
   'desert-mesa',        // 2026-12-06 沙漠恶地高山：真实 Worker GEN + 按钮位置 + 瞬移落点 + Tier 4 像素
-  'end-city',           // 2026-12-16 末地城：真实 Worker GEN + 按钮位置 + 瞬移落点 + 浮空船不补柱（角楼已按用户裁定移除）
+  'corner-guard',       // 2026-12-07 石砖角楼：真实 Worker GEN + 塔/石墩/山顶树（用户 2026-12-16 只删了按钮，生成保留）
+  'end-city',           // 2026-12-16 末地城：真实 Worker GEN + 按钮位置 + 瞬移落点 + 浮空船不补柱
   'giant-pyramid',
   'giant-trees',
   'azalea-trees',

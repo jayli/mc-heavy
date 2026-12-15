@@ -8,14 +8,14 @@
 ## 0. 一句话结论
 
 **主世界城北第二块沙漠带里生成一座 134×87×91 的末地城（70,030 格 / 8,610 列，含 2026-12-16
-用户通道叠加层 75 格），新增 10 个方块、2 样几何、8 张原版贴图；角楼按钮替换为「末城」（角楼地标因与恶地重叠被移除）。**
+用户通道叠加层 75 格），新增 10 个方块、2 样几何、8 张原版贴图；面板上的角楼按钮替换为「末城」（**角楼仅去掉瞬移按钮，生成保留**）。**
 
 ## 1. 用户裁定（2026-12-16）
 
 1. 按主世界新地标接入；选址由实现自行决定，要求沙漠地带、相对平坦、不与既有地标重叠（例如城北正北方第二块沙漠地带）。
 2. 缺的方块贴图从 `~/jaylli/mc/minecraft-assets-1` 取。
 3. 龙头（`dragon_head` 1 格）丢弃。
-4. 角楼与恶地地标重叠 ⇒ 只保留恶地，把角楼瞬移按钮换成「末城」。
+4. 角楼与恶地地标重叠 ⇒ 把面板上的「角楼」瞬移按钮换成「末城」；**2026-12-16 随后澄清：只去掉角楼瞬移按钮，角楼的生成仍需要保留**。
 
 ## 2. 上游普查（实测）
 
@@ -122,8 +122,8 @@
 - `endCityTeleportPoint(seed)`：占地南缘外 `END_CITY_TELEPORT_GAP = 22` 格（= 裙边带 20 + 2）、
   沿中线 ±96 格扫描干燥 DESERT 点，`y = nativeHeightOf + 1`。
 - 设置面板第二行第 6 个按钮（紧跟「恶地」之后）：id `btn-teleport-end-city`，文案「末城」。
-- 原「角楼」按钮与 `Game.teleportToCornerGuard` 移除；`structure-layout` 不再携带 `cornerGuard`
-  （角楼模块/产物保留作历史，但世界不生成）；`apply.js` 阶段 2.31 移除，山顶 4 棵矮桦树保留。
+- 原「角楼」面板按钮替换为「末城」；`Game.teleportToCornerGuard` 方法、`structure-layout` 的 `cornerGuard` 字段、`apply.js` 阶段 2.31（角楼光栅化 + `fillCornerGuardPiers` 石墩）**全部保留**，角楼照旧生成
+  （用户 2026-12-16 澄清：只去按钮，不去生成）；山顶 4 棵矮桦树仍读塔位避让。
 
 ## 7. 测试与门禁
 
@@ -131,5 +131,5 @@
   （注册进 `src/tests/index.html` 与 `tools/test-tiers.mjs` 的 `UNIT_NODE_SAFE`）。
 - `check:data` 新增 `[末地城]` 契约：指纹、格数、palette、玻璃板逐掩码、台阶逐 orient、梯子 meta、
   10 新方块注册 + faces + 几何 + 8 张贴图指纹与冻结均值 + 用户通道叠加层（条数/无 air/方块已注册）。
-- E2E：`tests/end-city.spec.mjs`（原 `corner-guard.spec.mjs` 位置；真实 Worker GEN + 按钮位置 +
-  瞬移落点 + 平台方块）。
+- E2E：`tests/end-city.spec.mjs`（真实 Worker GEN + 按钮位置 + 瞬移落点 + 平台方块）；
+  `tests/corner-guard.spec.mjs` 已恢复为验角楼生成（不再验按钮，改调 `Game.teleportToCornerGuard` API）。
