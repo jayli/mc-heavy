@@ -64,6 +64,9 @@ export default [
         expect: 'readonly',
         beforeEach: 'readonly',
         afterEach: 'readonly',
+        // WebGPU 全局常量（准心异步回读：src/ui/crosshair.js 的 copyTextureToBuffer）
+        GPUBufferUsage: 'readonly',
+        GPUMapMode: 'readonly',
       },
     },
     rules: {

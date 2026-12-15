@@ -2276,8 +2276,9 @@ export class Game {
       // v3.31：雨天档也走**单 pass** renderer.render —— 整条后处理链已按用户裁定删除
       // （体积雾/bloom/色差/暗角/冷调/颗粒）。ACES 仍由 renderer 那份应用（v1.70）。
       this.renderer.render(this.scene, this.camera);
-      // 准心配色（v1.64）：**必须在 render 之后** —— WebGPU canvas 在 render 前不可读
-      // （实测读到恒为 0，会让准心永远判为暗背景而恒白）。内部 100ms 节流 + 迟滞。
+      // 准心配色（v1.64）：**必须在 render 之后** —— 取的是本帧交换链纹理
+      // （渲染前/帧外取到空白纹理，会让准心永远判为暗背景而恒白）。
+      // 异步 GPU 回读（copyTextureToBuffer + mapAsync）+ 200ms 节流 + 迟滞，帧循环零等待。
       this.crosshair.update(nowMs);
       // 丧尸/Boss 受击浮动数字（生命系统显示层）。
       // ⚠️ **必须在 render 之后**（与准心同一理由，但成因不同）：投影读

@@ -22,8 +22,10 @@ import { test, expect } from 'playwright/test';
  *   ② **只在极亮时转黑**：极亮天空必须转黑，否则白芯会消失（这是功能存在的理由）。
  *      亮度处于中间地带（如雪地 181）时**不许**转黑，否则就是退回「按中点选色」的旧行为。
  *   ③ **迟滞方向正确**：转黑后要明显变暗才回白 —— 防止黑白反复横跳。
- *   ④ **采样值来自 `render()` 之后**（0 说明取在渲染前，会让准心永远判暗而恒白）。
+ *   ④ **采样值来自本帧 `render()` 之后的交换链纹理**（取到空白纹理会是 0，准心永远判暗而恒白）。
  *   ⑤ **笔画几何恒为两笔 2px**（用户明确要求不显粗、不加衬层）。
+ *   ⑥ **帧循环不得同步回读**（2026-12-15 改异步）：帧循环里不许出现 `getImageData` /
+ *      `drawImage(WebGPU canvas)` —— 同步 GPU→CPU 回读是 120Hz 下周期性掉帧的主因。
  *
  * ⚠️ 四个测量陷阱（都实际踩过，会得到「机制上不可能」的数值）：
  *   a. **不能用 `pushModal` 冻结视角**：它阻断 `player.update` → 相机不跟随 pitch →
@@ -31,23 +33,24 @@ import { test, expect } from 'playwright/test';
  *      `physics.step`，相机仍由 `player.update()` 跟随新位置（`fog-color.spec` 的既有教训）。
  *   b. **参考板不影响采样**：准心采样的是 **canvas**（真实场景），DOM 参考板只盖住屏幕像素、
  *      不改变画面内容。所以场景必须靠**转视角或铺方块**构造，铺 DOM 板无效。
- *   c. **`drawImage(canvas)` 必须在 `renderer.render()` 之后**：WebGPU swapchain 在渲染前
- *      读到恒 0（实测 `beforeRender`=0 / `afterRender`=209）→ 准心会永远判为暗背景而恒白。
+ *   c. **采样必须在 `renderer.render()` 之后、同一帧 rAF 内**：WebGPU swapchain 在渲染前
+ *      取到的是空白纹理（实测 `beforeRender` 恒 0 / `afterRender` 正常）→ 准心会永远判为
+ *      暗背景而恒白。旧实现用 `drawImage` 读 canvas，现实现取 `context.getCurrentTexture()`，
+ *      这条时机约束两边都成立。
  *   d. **不能靠「低头看地」假定暗、靠「看天」假定亮**：准心只采样中央 28px，出生点地面可能
  *      是亮沙地 / 水面（实测低头采样 181，与看天 180 几乎相同）→ 按视角假定明暗会偶发 FAIL
  *      （实测 1/6）。亮暗场景一律用**铺固定方块** + **扫多个天区角度**确定性构造。
  */
 
-/** 在帧循环内插桩，收集真实采样到的亮度序列 */
+/** 在帧循环内插桩，收集真实采样到的亮度序列（异步回读结果落地的唯一入口） */
 async function traceLuminance(page) {
   await page.evaluate(() => {
     const ch = window.__MC_GAME__.crosshair;
-    const orig = ch._sampleLuminance.bind(ch);
+    const orig = ch._applyLuminance.bind(ch);
     window.__lumLog = [];
-    ch._sampleLuminance = (canvas) => {
-      const v = orig(canvas);
-      window.__lumLog.push(v);
-      return v;
+    ch._applyLuminance = (lum) => {
+      window.__lumLog.push(lum);
+      return orig(lum);
     };
   });
 }
@@ -140,8 +143,33 @@ test('准心配色：默认白，仅极亮背景转黑，且不显粗', async ({
   // 正确做法：**扫描球面找实际最亮处**，再按实测值断言。
   const skyOut = await page.evaluate(async () => {
     const g = window.__MC_GAME__;
-    const ch = g.crosshair;
     const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    // 测试侧扫描采样器（仅在 evaluate 内调用，不进生产帧循环）：中央 28 CSS px 缩到 1×1 再读，
+    // 只为找出最亮天区方向；生产路径走异步 GPU 回读，断言靠颜色与 __lumLog。
+    // ⚠️ 必须在 rAF 回调内、且排在游戏自己的 rAF 之后执行（游戏先把本帧 render 出来）；
+    // 普通 setTimeout 循环里 drawImage 读到恒 0（WebGPU swapchain 已 present 后不可读）。
+    const cv = g.renderer.domElement;
+    const scratch = document.createElement('canvas');
+    scratch.width = 1; scratch.height = 1;
+    const sctx = scratch.getContext('2d', { willReadFrequently: true });
+    const sampleNow = () => {
+      const w = cv.width, h = cv.height;
+      if (!w || !h) return null;
+      const dpr = w / window.innerWidth || 1;
+      const box = Math.max(1, Math.round(28 * dpr));
+      const x = Math.max(0, Math.round(w / 2 - box / 2));
+      const y = Math.max(0, Math.round(h / 2 - box / 2));
+      const sw = Math.min(box, w - x), sh = Math.min(box, h - y);
+      if (sw <= 0 || sh <= 0) return null;
+      try {
+        sctx.drawImage(cv, x, y, sw, sh, 0, 0, 1, 1);
+        const d = sctx.getImageData(0, 0, 1, 1).data;
+        return 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
+      } catch { return null; }
+    };
+    const sample = () => new Promise((resolve) => {
+      requestAnimationFrame(() => resolve(sampleNow()));
+    });
     const out = [];
     // 粗扫整个球面（步长 0.4 rad，约 208 个方向）—— 只为找最亮方向，故取快档
     for (let pitch = -1.5; pitch <= 1.55; pitch += 0.25) {
@@ -149,7 +177,7 @@ test('准心配色：默认白，仅极亮背景转黑，且不显粗', async ({
         g.player.pitch = pitch;
         g.player.yaw = yaw;
         await pause(140);
-        const lum = ch._sampleLuminance(ch._resolveCanvas());
+        const lum = await sample();
         if (lum !== null) out.push({ pitch, yaw, lum });
       }
     }
@@ -237,8 +265,8 @@ test('准心配色：默认白，仅极亮背景转黑，且不显粗', async ({
     g.player.yaw = 0;
     g.player.pitch = -1.5;
     await pause(2200);
-    // ⚠️ 必须读**帧循环写入的** `lastLuminance`，不要手动调 `_sampleLuminance` ——
-    // 手动调发生在 evaluate 内、渲染循环之外，读到的可能是上一帧的天空（实测读到 255）
+    // ⚠️ 必须读**帧循环写入的** `lastLuminance`（异步回读结果）：不要在 evaluate 里手动发起
+    // 采样 —— 它不在渲染后同一帧，取不到本帧交换链纹理（旧手动同步采样实测读到上一帧天空 255）
     return {
       blackState,
       whiteState: { color: getComputedStyle(ch.el).color, lum: ch.lastLuminance },
@@ -249,4 +277,52 @@ test('准心配色：默认白，仅极亮背景转黑，且不显粗', async ({
     hysteresis.whiteState.color,
     `转黑后看到雪地（亮度 ${Math.round(hysteresis.whiteState.lum)}，低于回白阈值 200）必须回白`
   ).toBe('rgb(255, 255, 255)');
+});
+
+test('准心采样：帧循环走异步 GPU 回读，不触发同步 getImageData', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/?vd=4&weather=clear');
+  await page.waitForFunction(() => window.__MC_BOOT__?.rendererReady === true, null, { timeout: 60_000 });
+  await page.waitForSelector('#crosshair', { timeout: 10_000 });
+  await page.waitForTimeout(1500);
+
+  const probe = await page.evaluate(async () => {
+    const ch = window.__MC_GAME__.crosshair;
+    const proto = CanvasRenderingContext2D.prototype;
+    const origGetImageData = proto.getImageData;
+    const origDrawImage = proto.drawImage;
+    let getImageDataCalls = 0;
+    let drawImageCalls = 0;
+    proto.getImageData = function (...args) {
+      getImageDataCalls++;
+      return origGetImageData.apply(this, args);
+    };
+    proto.drawImage = function (...args) {
+      drawImageCalls++;
+      return origDrawImage.apply(this, args);
+    };
+    // 记录异步采样结果落地次数（消费采样结果的唯一入口）
+    let applied = 0;
+    if (typeof ch._applyLuminance === 'function') {
+      const origApply = ch._applyLuminance.bind(ch);
+      ch._applyLuminance = (lum) => { applied++; return origApply(lum); };
+    }
+    await new Promise((r) => setTimeout(r, 900));
+    proto.getImageData = origGetImageData;
+    proto.drawImage = origDrawImage;
+    return {
+      getImageDataCalls,
+      drawImageCalls,
+      applied,
+      hasSyncSampler: typeof ch._sampleLuminance === 'function',
+      lastLuminance: ch.lastLuminance,
+    };
+  });
+
+  // 900ms 内至少 3~4 个 200ms 采样窗口；任一同步调用都说明帧循环还在走 stall 路径
+  expect(probe.getImageDataCalls, '帧循环不得触发 2D canvas 同步回读 getImageData').toBe(0);
+  expect(probe.drawImageCalls, '帧循环不得走 drawImage(WebGPU canvas) 同步路径').toBe(0);
+  expect(probe.hasSyncSampler, '同步采样入口 _sampleLuminance 应已移除').toBe(false);
+  expect(probe.applied, '900ms 内应有多个异步采样结果落地（200ms 周期 ≈ 4 次）').toBeGreaterThanOrEqual(3);
+  expect(probe.lastLuminance, '异步回读必须真的落地（lastLuminance 应为数值）').not.toBeNull();
 });
