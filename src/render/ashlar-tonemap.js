@@ -65,50 +65,6 @@ function agxContrast(x) {
 }
 
 /**
- * 上游 AgX + display-space punch 的 TSL 实现。
- *
- * 签名必须是 `(color: vec3, exposure: float) => vec3` —— `ToneMappingNode` 就是这么调的
- * （`three.webgpu.js:10175`：`toneMappingFn(colorNode.rgb, this.exposureNode)`）。
- *
- * 步骤（顺序**载荷性**，与上游逐字对应）：
- *   ① c = inset × max(color × exposure, 1e-10)
- *   ② c = (clamp(log2(c), minEv, maxEv) − minEv) / (maxEv − minEv)
- *   ③ c = agxContrast(c)
- *   ④ **display-space punch**：c = pow(c, 1.28); l = luma(c); c = l + 1.17×(c − l)
- *   ⑤ c = outset × c
- *   ⑥ return pow(max(c, 0), 2.2)   ← 回到线性，随后由 renderOutput 做 sRGB 编码
- *
- * ⚠️ ④ 必须在 display 空间（③ 之后、⑤ 之前）。挪到线性空间或 sRGB 之后都会得出不同结果。
- * ⚠️ ⑥ 的 pow(2.2) 是上游 `agx()` 的收尾（它返回线性值，调用方再 toSrgb）——
- * 漏掉它会让整个画面偏亮一大截。
- */
-const ashlarAgxToneMapping = Fn(([color, exposure]) => {
-  const inset = mat3FromCols(ASHLAR_AGX_INSET);
-  const outset = mat3FromCols(ASHLAR_AGX_OUTSET);
-  const minEv = float(ASHLAR_AGX_MIN_EV);
-  const maxEv = float(ASHLAR_AGX_MAX_EV);
-  const lumaW = vec3(ASHLAR_LUMA_WEIGHTS[0], ASHLAR_LUMA_WEIGHTS[1], ASHLAR_LUMA_WEIGHTS[2]);
-
-  const c = vec3(color).toVar();
-  c.assign(inset.mul(max(c.mul(exposure), vec3(1e-10))));
-  c.assign(clamp(log2(c), minEv, maxEv).sub(minEv).div(maxEv.sub(minEv)));
-  c.assign(agxContrast(c));
-  // display-space punch
-  c.assign(pow(max(c, vec3(0.0)), vec3(uPunchGamma)));
-  const l = c.dot(lumaW);
-  c.assign(mix(vec3(l), c, uPunchSat));
-  c.assign(outset.mul(c));
-  return pow(max(c, vec3(0.0)), vec3(2.2));
-}).setLayout({
-  name: 'ashlarAgxToneMapping',
-  type: 'vec3',
-  inputs: [
-    { name: 'color', type: 'vec3' },
-    { name: 'exposure', type: 'float' },
-  ],
-});
-
-/**
  * v3.51：display-space punch 两参数的**运行时 uniform**（「光影微调」Tab 可拖）。
  *
  * ## 为什么是 uniform 而不是改 config 常量
@@ -121,12 +77,77 @@ const ashlarAgxToneMapping = Fn(([color, exposure]) => {
  * ⚠️ **初值 = 那两个常量**（不写字面量，红线 1）⇒ 未调参时曲线逐位回到 v3.50。
  * ⚠️ **模块顶层单例**：`renderer.library.addToneMapping` 只注册一次，曲线节点只建一份，
  * 句柄放顶层才能被 `DayNight._apply` 拿同一份写（与 `uSkyDim` 同口径）。
+ * ⚠️⚠️ **它们是 Fn 的入参，不得在 Fn 函数体里直接引用**（v3.94 实测，见下方
+ * `ashlarToneMapping` 的注释）—— 函数体是 three 按 backend 永久缓存的。
  * ⚠️ **副作用（不是 bug）**：天空立方图已经过一次 AgX+punch（预烘），运行时再调
  * punch 会让天空与方块一起变，但天空是「二次经过曲线」—— 预烘天空架构的必然结果。
  */
 const uPunchGamma = uniform(ASHLAR_PUNCH_GAMMA);
 const uPunchSat = uniform(ASHLAR_PUNCH_SAT);
 export const ASHLAR_PUNCH_UNIFORMS = { uPunchGamma, uPunchSat };
+
+/**
+ * 上游 AgX + display-space punch 的 TSL 实现。
+ *
+ * 外层注册入口 `ashlarToneMapping(color, exposure)` 满足 `ToneMappingNode` 的
+ * `(color, exposure) => vec3` 签名（`three.webgpu.js:10175`：
+ * `toneMappingFn(colorNode.rgb, this.exposureNode)`）；punch 两参数作为显式入参传入。
+ *
+ * 步骤（顺序**载荷性**，与上游逐字对应）：
+ *   ① c = inset × max(color × exposure, 1e-10)
+ *   ② c = (clamp(log2(c), minEv, maxEv) − minEv) / (maxEv − minEv)
+ *   ③ c = agxContrast(c)
+ *   ④ **display-space punch**：c = pow(c, gamma); l = luma(c); c = l + sat×(c − l)
+ *   ⑤ c = outset × c
+ *   ⑥ return pow(max(c, 0), 2.2)   ← 回到线性，随后由 renderOutput 做 sRGB 编码
+ *
+ * ⚠️ ④ 必须在 display 空间（③ 之后、⑤ 之前）。挪到线性空间或 sRGB 之后都会得出不同结果。
+ * ⚠️ ⑥ 的 pow(2.2) 是上游 `agx()` 的收尾（它返回线性值，调用方再 toSrgb）——
+ * 漏掉它会让整个画面偏亮一大截。
+ * ⚠️⚠️ **punchGamma / punchSat 必须走 Fn 入参**（v3.94 实测）：three 按 backend 永久缓存
+ * `Fn` 生成的 WGSL 函数体（`NodeBuilder.buildFunctionNode` 的 `_functionNodeCache`）。
+ * 函数体里若直接引用模块级 uniform（`uPunchGamma` / `uPunchSat`），首次构建时分配的
+ * `object.nodeUniformN` 名字会被烘死在缓存代码里；切风格重建输出 pass 时（如正午 ACES
+ * → 普通 ASHLAR）新 builder 的 uniform 编号不同 ⇒ 引用不存在的 struct 成员 ⇒
+ * WGSL 解析报 `struct member nodeUniform0 not found` ⇒ 整屏黑（实测第二次进普通档）。
+ */
+const ashlarAgxToneMapping = Fn(([color, exposure, punchGamma, punchSat]) => {
+  const inset = mat3FromCols(ASHLAR_AGX_INSET);
+  const outset = mat3FromCols(ASHLAR_AGX_OUTSET);
+  const minEv = float(ASHLAR_AGX_MIN_EV);
+  const maxEv = float(ASHLAR_AGX_MAX_EV);
+  const lumaW = vec3(ASHLAR_LUMA_WEIGHTS[0], ASHLAR_LUMA_WEIGHTS[1], ASHLAR_LUMA_WEIGHTS[2]);
+
+  const c = vec3(color).toVar();
+  c.assign(inset.mul(max(c.mul(exposure), vec3(1e-10))));
+  c.assign(clamp(log2(c), minEv, maxEv).sub(minEv).div(maxEv.sub(minEv)));
+  c.assign(agxContrast(c));
+  // display-space punch
+  c.assign(pow(max(c, vec3(0.0)), vec3(punchGamma)));
+  const l = c.dot(lumaW);
+  c.assign(mix(vec3(l), c, punchSat));
+  c.assign(outset.mul(c));
+  return pow(max(c, vec3(0.0)), vec3(2.2));
+}).setLayout({
+  name: 'ashlarAgxToneMapping',
+  type: 'vec3',
+  inputs: [
+    { name: 'color', type: 'vec3' },
+    { name: 'exposure', type: 'float' },
+    { name: 'punchGamma', type: 'float' },
+    { name: 'punchSat', type: 'float' },
+  ],
+});
+
+/**
+ * v3.94：注册给 `renderer.library` 的色调映射入口 —— 每次构建都重新求值的普通函数。
+ *
+ * ⚠️ **为什么不能把 Fn 直接注册**：`ToneMappingNode.setup` 只传 (color, exposure)；
+ * 而 punch uniform 必须以**节点入参**形式进入调用点（主 flow），才能让每个 NodeBuilder
+ * 按自己的 uniform 编号表重新注册它们。把 uniform 单例求值放在 Fn 函数体里会被
+ * `_functionNodeCache` 连同首次分配的名字一起烘死（缺陷形态见上方注释）。
+ */
+const ashlarToneMapping = (color, exposure) => ashlarAgxToneMapping(color, exposure, uPunchGamma, uPunchSat);
 
 /**
  * 把自定义曲线注册到 renderer 的 NodeLibrary（**幂等**）。
@@ -144,7 +165,7 @@ export const ASHLAR_PUNCH_UNIFORMS = { uPunchGamma, uPunchSat };
 const registered = new WeakSet();
 export function ensureAshlarToneMapping(renderer) {  if (!renderer || !renderer.library) return false;
   if (registered.has(renderer)) return false;
-  renderer.library.addToneMapping(ashlarAgxToneMapping, ASHLAR_TONE_MAPPING);
+  renderer.library.addToneMapping(ashlarToneMapping, ASHLAR_TONE_MAPPING);
   registered.add(renderer);
   return true;
 }

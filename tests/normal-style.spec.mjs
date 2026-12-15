@@ -747,3 +747,82 @@ test('普通⑦：立方图里有体积云，且形态正确（覆盖率/亮度/
   expect(now.clippedPct, `削顶像素 ${now.clippedPct.toFixed(2)}% —— 云过曝成死白（丢掉顶亮底灰的层次）`)
     .toBeLessThan(3);
 });
+
+// ---------------------------------------------------------------------------
+// 普通⑨：正午↔普通 反复切换后输出 pass 重建仍正常（v3.94 回归守卫）
+//
+// 根因（2026-12-15 实测）：`ashlarAgxToneMapping` 是 `Fn()`，three 按 backend 永久缓存
+// 它生成的 WGSL 函数体（`_functionNodeCache`）。函数体里直接引用模块级 uniform 单例
+// `uPunchGamma`/`uPunchSat` ⇒ 首次构建时把 `object.nodeUniform0/1` 这种**按 builder
+// 计数器分配的名字**烘死在缓存代码里。切到正午（ACES）再切回普通时，输出 pass 由新
+// builder 重建：punch uniform 不再经过注册（该 builder 的名字已分给纹理/屏幕尺寸），
+// `objectStruct` 缺成员 ⇒ WGSL 解析失败 `struct member nodeUniform0 not found` ⇒ 整屏黑
+// （实测平均亮度 7.2，正常 ≈103）。
+//
+// 判据分三层（缺一不可）：
+//   ① 第二次进普通档不得黑屏（主判据）；② 与第一次普通档亮度同量级；
+//   ③ 过程无 WebGPU 校验/WGSL 报错 + 重建后的 punch uniform 仍真的接线（防假修复）。
+// ---------------------------------------------------------------------------
+test('普通⑨：正午↔普通 反复切换后输出 pass 重建仍正常（不黑屏、无 WGSL 报错）', async ({ page }) => {
+  test.setTimeout(300_000);
+  const consoleErrors = [];
+  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+
+  await boot(page, '/?vd=2&seed=12345&weather=clear&ambient=0&style=noon');
+
+  const meanLuma = async () => {
+    const png = PNG.sync.read(await page.screenshot());
+    let sum = 0;
+    const n = png.width * png.height;
+    for (let i = 0; i < n; i++) {
+      const o = i * 4;
+      sum += 0.2126 * png.data[o] + 0.7152 * png.data[o + 1] + 0.0722 * png.data[o + 2];
+    }
+    return sum / n;
+  };
+  const switchTo = async (style) => {
+    await page.evaluate((s) => window.__MC_GAME__.setVisualStyle(s), style);
+    await page.waitForTimeout(900);
+    return meanLuma();
+  };
+
+  const noon1 = await switchTo('noon');
+  const normal1 = await switchTo('normal');
+  const noon2 = await switchTo('noon');
+  const normal2 = await switchTo('normal');
+
+  console.log('NORMAL-TOGGLE:', JSON.stringify({
+    noon1: +noon1.toFixed(1), normal1: +normal1.toFixed(1),
+    noon2: +noon2.toFixed(1), normal2: +normal2.toFixed(1), consoleErrors: consoleErrors.length,
+  }));
+
+  // sanity：两个正午读数与第一次普通档都须读到正常画面（不是黑屏/白屏）
+  expect(noon1).toBeGreaterThan(40);
+  expect(noon2).toBeGreaterThan(40);
+  expect(normal1).toBeGreaterThan(40);
+  // ① 主判据：第二次切回普通档不得黑屏（缺陷实测 7.2）
+  expect(normal2, `第二次切回普通档须正常渲染（黑屏 = 输出 pass 的 WGSL 重建失败）：${normal2.toFixed(1)}`)
+    .toBeGreaterThan(40);
+  // ② 与第一次普通档同量级（同风格同机位）
+  expect(Math.abs(normal2 - normal1) / normal1,
+    `第二次普通档亮度须与第一次同量级：normal1=${normal1.toFixed(1)} normal2=${normal2.toFixed(1)}`)
+    .toBeLessThan(0.25);
+  // ③a 切换全程不得有 WebGPU 校验/WGSL 错误
+  const bad = consoleErrors.filter((t) => /GPUValidationError|WGSL|Invalid ShaderModule|outputColorTransform/.test(t));
+  expect(bad, `切换过程不得出现 WebGPU 校验/WGSL 错误：\n${bad.slice(0, 2).join('\n')}`).toEqual([]);
+  // ③b 重建后的新 shader 仍须真的接上 punch uniform（防「编译通过但参数写死」的假修复）
+  const beforeTune = PNG.sync.read(await page.screenshot());
+  await page.evaluate(() => window.__MC_GAME__.setLightTuning('punchSat', 2.4));
+  await page.waitForTimeout(700);
+  const afterTune = PNG.sync.read(await page.screenshot());
+  let changed = 0;
+  for (let i = 0; i < beforeTune.data.length; i += 4) {
+    if (Math.abs(beforeTune.data[i] - afterTune.data[i]) > 6
+      || Math.abs(beforeTune.data[i + 1] - afterTune.data[i + 1]) > 6
+      || Math.abs(beforeTune.data[i + 2] - afterTune.data[i + 2]) > 6) changed++;
+  }
+  const changedPct = (changed / (beforeTune.width * beforeTune.height)) * 100;
+  console.log('NORMAL-TOGGLE-TUNE:', JSON.stringify({ changedPct: +changedPct.toFixed(1) }));
+  expect(changedPct, `重建后的 punch uniform 仍须生效（punchSat 0.94→2.4 应改变画面）：changed=${changedPct.toFixed(1)}%`)
+    .toBeGreaterThan(5);
+});
