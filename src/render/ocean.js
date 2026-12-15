@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import {
   uniform, Fn, float, vec2, vec3, sin, cos, max, pow, dot, normalize, length, floor,
   smoothstep, mix, positionWorld, cameraPosition, Discard, and, select,
-  reflector, screenUV, atan, sign,
+  reflector, screenUV, atan, sign, mx_noise_vec3 as perlinVec,
 } from 'three/tsl';
 import {
   OCEAN_MASK_THRESHOLD, OCEAN_MASK_OFFSET, OCEAN_MASK_NO_CITY, OCEAN_MASK_NO_LAKE, OCEAN_MASK_NO_ENCLAVE,
@@ -118,14 +118,41 @@ const WATER_EDGE_FADE_BAND = 15;
 export { OCEAN_FOG_FALLBACK };
 
 /**
+ * 波纹斜率总幅度（**标定值**：两层噪声斜率相加后乘它，再乘距离衰减 `calm`）。
+ *
+ * 迁移自 miplands `src/water/optics.ts` 的 `slopeAt`（2026-12-16 用户裁定）。
+ * miplands 的 0.16 是给它自己的 PBR 材质标定的；本仓是自写 Blinn-Phong
+ * （`pow(dot(n,h),100)`），旧波场法线分量的 RMS ≈ 0.245、总倾角 RMS ≈ 0.347 ——
+ * 实测 `mx_noise_vec3(vec2)` 单通道 std ≈ 0.319（两层合成 ×√(1+0.36) ≈ 0.372）
+ * ⇒ 0.65 × 0.372 ≈ 0.242，与旧口径同量级（不是拍脑袋的 0.16）。
+ */
+const WAVE_SLOPE = 0.65;
+/**
  * 波纹场的**唯一公式**（红线 1）—— 水面高光与倒影扰动共用它。
  *
- * ⚠️ **为什么必须共享而不是各写一份**：倒影的 UV 偏移若用另一套 sin 参数或另一个时间
- * uniform，倒影会与水纹**错相位** —— 水纹往左涌时倒影往右晃。那类缺陷所有数值判据
- * （uniform 值、draw call、帧时、像素亮度带）全对，只有盯着画面看才发现。
+ * ## v3.97 迁移：周期正弦标量波高 → 两层漂移 2D Perlin 斜率向量
  *
- * 返回 `{ waves, detailMask }`：`waves` 是标量波高（既有高光用它算法线），
- * `detailMask` 是远景 LOD 衰减（两处都要，避免远景各算一遍 smoothstep）。
+ * 旧实现是 4 个 sin 的标量波高 `waves`，法线写 `vec3(waves*2, 1, waves*2)` ——
+ * **x/z 共用同一个标量**（法线恒沿 (1,1) 对角线）+ 周期波长 ≈4 格，画面上全是
+ * 规则的 4 瓣白斑网格（用户 2026-12-16：「面积过于大、排列过于整齐划一」）。
+ *
+ * 新实现照 miplands `slopeAt`：宽/细两层 Perlin 各出一个**二维斜率向量**（两个分量来自
+ * 同一 `mx_noise_vec3` 的 x/y 通道 —— 实测独立、零均值、std≈0.32、值域 ±1），
+ * 因此没有周期、没有固定波脊方向；`calm` 让远处波纹自然压平（miplands 同式）。
+ * 两层都是纯 ALU（无纹理、无新采样器、无新 pass），替换掉旧的 6 次 sin。
+ *
+ * ⚠️ **为什么必须共享而不是各写一份**：倒影的 UV 偏移若另写一套噪声/相位或另一个时间
+ * uniform，倒影会与水纹错位。`slopeX/slopeY` 同时喂法线与倒影扰动，且两个分量独立
+ * ⇒ 倒影天然是「揉动」而不是沿对角线的整体平移（旧 `wavesCross` 就是为此打的补丁）。
+ *
+ * ⚠️ 相位漂移按 `uTime` 换算：`update()` 每帧 `+= 0.015 * dt * 60` ⇒ 每秒 +0.9。
+ * miplands 原值为每秒 0.33/0.21（细层 -0.52/0.38），本仓初版取 ÷0.9 得 0.37/0.23；
+ * 用户 2026-12-16 实玩反馈「水的震荡频率太小，显得水面过于安静」⇒ 漂移系数整体 ×2
+ * （0.74/0.46，细层 -1.16/0.84）。
+ *
+ * 返回 `{ slopeX, slopeY, detailMask }`：
+ * - `slopeX/slopeY` 是水面二维斜率（法线 = normalize(vec3(-sx, 1, -sy))），也直接做倒影 UV 偏移；
+ * - `detailMask` 是远景 LOD 衰减（保留既有 25→50 格口径，细层与高光项共用）。
  *
  * @param {*} pos `positionWorld.xz`
  * @param {*} dist 片元到相机的水平距离
@@ -133,22 +160,15 @@ export { OCEAN_FOG_FALLBACK };
  */
 function waveField(pos, dist, uTime) {
   const detailMask = smoothstep(float(50.0), float(25.0), dist);
-  let waves = sin(pos.x.mul(1.5).add(uTime.mul(5.5))).mul(0.1)
-    .add(sin(pos.y.mul(1.3).sub(uTime.mul(3.2))).mul(0.1));
-  waves = waves.add(
-    sin(pos.x.mul(2.8).add(pos.y.mul(2.2)).add(uTime.mul(3.5))).mul(0.08).mul(detailMask)
-      .add(sin(pos.x.mul(-2.1).add(pos.y.mul(3.7)).add(uTime.mul(2.8))).mul(0.06).mul(detailMask)),
-  );
-  /**
-   * 正交相位的第二分量 —— **只给倒影扰动的 z 方向用**。
-   *
-   * ⚠️ 两个方向必须用**不同相位**：共用同一个 `waves` 时 UV 偏移是 `(w, w)`，
-   * 整幅倒影沿 45° 对角线**同向平移** —— 观感是「一张画在滑动」而不是水波。
-   * 实测：取不同频率/相位后倒影才是「揉动」而非「平移」。
-   */
-  const wavesCross = sin(pos.x.mul(1.7).sub(uTime.mul(4.1))).mul(0.1)
-    .add(sin(pos.y.mul(2.3).add(uTime.mul(3.7))).mul(0.08).mul(detailMask));
-  return { waves, wavesCross, detailMask };
+  // miplands `calm = 1/(1 + distance*0.03)`：远处波纹压平，避免闪烁
+  const calm = float(1.0).div(float(1.0).add(dist.mul(0.03)));
+  // 宽层（λ≈1.8 格，慢漂移）与细层（λ≈0.6 格，仅近处）—— miplands slopeAt 同构
+  const wide = perlinVec(pos.mul(0.55).add(uTime.mul(vec2(0.74, 0.46))));
+  const fine = perlinVec(pos.mul(1.7).add(uTime.mul(vec2(-1.16, 0.84))));
+  const gain = float(WAVE_SLOPE).mul(calm);
+  const slopeX = wide.x.add(fine.x.mul(0.6).mul(detailMask)).mul(gain);
+  const slopeY = wide.y.add(fine.y.mul(0.6).mul(detailMask)).mul(gain);
+  return { slopeX, slopeY, detailMask };
 }
 
 /**
@@ -440,10 +460,11 @@ export function setupOcean(scene, fog = null) {
     );
     Discard(oceanMask.lessThanEqual(0.001));
 
-    // 波纹场（LOD detailMask + 波高 + 正交分量）—— **与倒影扰动共用同一份公式与同一 uTime**
-    const { waves, wavesCross, detailMask } = waveField(pos, dist, uTime);
+    // 波纹场（LOD detailMask + 二维斜率向量）—— **与倒影扰动共用同一份公式与同一 uTime**
+    const { slopeX, slopeY, detailMask } = waveField(pos, dist, uTime);
 
-    const normal = normalize(vec3(waves.mul(2.0), 1.0, waves.mul(2.0)));
+    // miplands：normal = normalize(UP + vec3(-slope.x, 0, -slope.y))
+    const normal = normalize(vec3(slopeX.negate(), 1.0, slopeY.negate()));
     const viewDir = normalize(cameraPosition.sub(positionWorld));
 
     // Blinn-Phong 太阳高光 + 漫反射/散射 + Fresnel
@@ -484,10 +505,8 @@ export function setupOcean(scene, fog = null) {
     // 边界常量与 CPU 参考实现 `reflectDistortAt()` 共享（红线 1）。
     const reflNear = smoothstep(float(REFLECT_DISTORT_FAR), float(REFLECT_DISTORT_NEAR), dist);
     const reflAmt = uReflectDistort.mul(reflNear);
-    reflectNode.uvNode = screenUV.flipX().add(vec2(
-      waves.add(wavesCross).mul(reflAmt),
-      wavesCross.sub(waves.mul(0.5)).mul(reflAmt),
-    ));
+    // 二维斜率向量直接做 UV 偏移（x/z 两分量独立 ⇒ 倒影「揉动」而不是整体平移）
+    reflectNode.uvNode = screenUV.flipX().add(vec2(slopeX, slopeY).mul(reflAmt));
     reflectNode.levelNode = uReflectMip;
     // ⚠️ **显式拆分量**：`vec3(node)` 在 WebGPU 后端会静默输出黑（同炮塔三档色调 v3.14 的教训：
     // 单参 `vec3()` 走「转成 vec3」路径，而节点类型不是 'vec3' 时拿不到分量）。
