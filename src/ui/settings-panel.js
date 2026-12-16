@@ -271,6 +271,8 @@ export const TELEPORT_DESERT_MESA_LABEL = '恶地';
  *  ☠️ **用户 2026-12-16：只把角楼的瞬移按钮去掉、换成末城，角楼的生成保留** ⇒ 紧跟「恶地」之后。
  *  文案取 2 字（同第二排既有口径）。 */
 export const TELEPORT_END_CITY_LABEL = '末城';
+/** 「宫殿」= **宫殿**（用户提供 `.schem`，城北第一块沙漠带，2026-12-16）。紧跟「末城」之后。 */
+export const TELEPORT_PALACE_LABEL = '宫殿';
 
 /**
  * v3.30：「雨天光影」行的标题与两个档位文案（用户 2026-11-22 需求）。
@@ -1423,6 +1425,11 @@ export class SettingsPanel {
     mk2(TELEPORT_END_CITY_LABEL, 'btn-teleport-end-city', () => {
       this._teleportThenAutoClose(this.game.teleportToEndCity());
     });
+    // 宫殿（2026-12-16，方案 2）—— 紧跟「末城」之后。
+    // 落点 = 占地**南缘**外 6 格的地表（唯一权威 `palaceTeleportPoint`）。
+    mk2(TELEPORT_PALACE_LABEL, 'btn-teleport-palace', () => {
+      this._teleportThenAutoClose(this.game.teleportToPalace());
+    });
     return row;
   }
 
@@ -1485,6 +1492,7 @@ export class SettingsPanel {
         case 'hedge-maze': return `已瞬移到迷宫：${r.x}, ${r.y}, ${r.z}`;
         case 'desert-mesa': return `已瞬移到恶地：${r.x}, ${r.y}, ${r.z}`;
         case 'end-city': return `已瞬移到末城：${r.x}, ${r.y}, ${r.z}`;
+        case 'palace': return `已瞬移到宫殿：${r.x}, ${r.y}, ${r.z}`;
         case 'mountain': return `已瞬移到山地：${r.x}, ${r.y}, ${r.z}`;
         case 'lake': return `已瞬移到浅水高台：${r.x}, ${r.y}, ${r.z}`;
         // 未打 kind 的返回值（将来新增入口忘了打）也不得静默变成空提示
@@ -1503,6 +1511,7 @@ export class SettingsPanel {
       case 'no-hedge-maze': return '这个世界里没有生成迷宫';
       case 'no-desert-mesa': return '这个世界里没有生成恶地';
       case 'no-end-city': return '这个世界里没有生成末城';
+      case 'no-palace': return '这个世界里没有生成宫殿';
       case 'no-mountain': return '这个世界里没有山地';
       case 'no-lake': return '这个世界里没有生成浅水高台';
       default: return '操作失败';

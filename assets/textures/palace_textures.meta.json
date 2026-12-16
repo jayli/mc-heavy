@@ -1,0 +1,1229 @@
+{
+  "version": 1,
+  "assetsVersion": "1.21.1",
+  "origin": "PrismarineJS/minecraft-assets（MC 本体资产抽取）",
+  "textures": {
+    "quartz_block_bottom": {
+      "source": "quartz_block_bottom",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        236.8438,
+        230.375,
+        223.9063
+      ],
+      "sourceSha256": "71257d89af4fa37b33d9454eb6575ec187022dfc591c39a771bd0ffb1cad23e5"
+    },
+    "quartz_block_side": {
+      "source": "quartz_block_side",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        235.7813,
+        229.9023,
+        222.957
+      ],
+      "sourceSha256": "6a1525cca96303a1fa02e019861ae4fe795c9ad93a79123c654db242cce898f8"
+    },
+    "quartz_block_top": {
+      "source": "quartz_block_top",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        235.7813,
+        229.9023,
+        222.957
+      ],
+      "sourceSha256": "6a1525cca96303a1fa02e019861ae4fe795c9ad93a79123c654db242cce898f8"
+    },
+    "quartz_pillar": {
+      "source": "quartz_pillar",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        235.5,
+        230.6875,
+        224
+      ],
+      "sourceSha256": "ab2830d534354b5c36c93b23905a9e860c6f1e5482f106ce54ceb930d54f0f2e"
+    },
+    "quartz_pillar_top": {
+      "source": "quartz_pillar_top",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        235.1133,
+        229.8125,
+        222.9531
+      ],
+      "sourceSha256": "be9c0e0da646d65bf8b085a70612009d25a2c996ebf16fb6756e3ad045acb0e7"
+    },
+    "chiseled_quartz_block": {
+      "source": "chiseled_quartz_block",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        231.8633,
+        226.8633,
+        218.0039
+      ],
+      "sourceSha256": "40767ed458089f10c46c7fff891e74afa5860201f6b9f3f264b1d697add48fe5"
+    },
+    "chiseled_quartz_block_top": {
+      "source": "chiseled_quartz_block_top",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        231.5586,
+        226.5742,
+        217.1836
+      ],
+      "sourceSha256": "f04fa86e81ac39c4f25474315c2ef446c36602ff6d901d29bf12c312f137fea0"
+    },
+    "white_concrete": {
+      "source": "white_concrete",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        207.1094,
+        213.0781,
+        214.0742
+      ],
+      "sourceSha256": "2498f62595e4520d2168b0a446bd5d616bbdeeb41983708f7c12a88e69edd7de"
+    },
+    "pink_concrete": {
+      "source": "pink_concrete",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        213.5,
+        101.0117,
+        142.8672
+      ],
+      "sourceSha256": "66431c251d44e33d7ef4c1ee6d4c2f70670be2ac662092de82f3c612d7c0cd27"
+    },
+    "black_concrete": {
+      "source": "black_concrete",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        8.4023,
+        10.4023,
+        15.4023
+      ],
+      "sourceSha256": "0d2f1cf4f6b7f1abada383bb2dbeb4bf274628a65793b2d388805dd8a5c1b0cb"
+    },
+    "white_wool": {
+      "source": "white_wool",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        233.5898,
+        236.2969,
+        236.7734
+      ],
+      "sourceSha256": "66688395b5ddc7f413c2e91ffabd33abfc78e0a870ce0111c45d7d09d9b4e100"
+    },
+    "brown_wool": {
+      "source": "brown_wool",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        114.2344,
+        71.6094,
+        40.5859
+      ],
+      "sourceSha256": "d6bfcd1e5a8ecef072201c73ba6b8e50dd4a6065cd504e8413da8413c6d0fd60"
+    },
+    "black_wool": {
+      "source": "black_wool",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        20.6016,
+        21.2969,
+        25.6328
+      ],
+      "sourceSha256": "ca2d4dc4ee191a3d49bf3ed4a097f0e817bbfd34d6b3424d12d54ad14c7f8ec4"
+    },
+    "lime_wool": {
+      "source": "lime_wool",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        112.2109,
+        185.1953,
+        25.7969
+      ],
+      "sourceSha256": "859212a0539264adf8a5d15d796fb22eed3a8dcf5fbfa9a22a12ad1ca2ca3240"
+    },
+    "red_wool": {
+      "source": "red_wool",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        160.9688,
+        39.3203,
+        34.6406
+      ],
+      "sourceSha256": "b0ffb8c5e070c8e9c96dfa4a02cd07382ba3bc245c9c6543042ec78156ed7a39"
+    },
+    "cherry_planks": {
+      "source": "cherry_planks",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        226.5117,
+        178.7266,
+        172.7148
+      ],
+      "sourceSha256": "efbbc8ffdbe0d7803a2da0e350987d12390ad79c4eb375246d7115dcc904a436"
+    },
+    "stripped_cherry_log": {
+      "source": "stripped_cherry_log",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        215.0781,
+        145.1602,
+        148.9453
+      ],
+      "sourceSha256": "7678a36695cb336de8d190dbf3e21f800b7229b710863ee78abf8ab860617ad8"
+    },
+    "stripped_cherry_log_top": {
+      "source": "stripped_cherry_log_top",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        221.0391,
+        164.5547,
+        157.668
+      ],
+      "sourceSha256": "8028c75525634649df575ef447b89538c606b17374cac20e2f44d568642a40fa"
+    },
+    "light_gray_stained_glass": {
+      "source": "light_gray_stained_glass",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        153,
+        153,
+        153
+      ],
+      "sourceSha256": "be543d3ad17a329c69b7496bb45ab5ee34d6cb174b35a50c72a871dc45caf1e8"
+    },
+    "pink_stained_glass": {
+      "source": "pink_stained_glass",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        242,
+        127,
+        165
+      ],
+      "sourceSha256": "f0ec69c010c1483ede08e4f97366f265e4955907f74b7df8ebb3f3c94b01d025"
+    },
+    "white_stained_glass": {
+      "source": "white_stained_glass",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        255,
+        255,
+        255
+      ],
+      "sourceSha256": "696d5d7f921d0e39889c3e051e2cb9b1e740cbf9c1468ab8ff31bde854721693"
+    },
+    "black_stained_glass": {
+      "source": "black_stained_glass",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        25,
+        25,
+        25
+      ],
+      "sourceSha256": "c05b4138b96551d63357ec3845911ef3848cbbd76957ac1aa1ae4003b113c75f"
+    },
+    "tinted_glass": {
+      "source": "tinted_glass",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        43.5039,
+        38.9375,
+        45.5781
+      ],
+      "sourceSha256": "56fc544d8b2e5304a74e88da809faee9d5fafe143612ee3e40b02b27ca373014"
+    },
+    "lantern": {
+      "source": "lantern",
+      "sourceSize": [
+        16,
+        48
+      ],
+      "frames": 3,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 106,
+      "mean": [
+        106.6038,
+        92.4151,
+        84.7547
+      ],
+      "sourceSha256": "d0820909a8de7c2736abbf184eac99f4faa536f07a58e10cff4d446291b45aaa"
+    },
+    "chain": {
+      "source": "chain",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 56,
+      "mean": [
+        51.375,
+        57.9286,
+        74.3929
+      ],
+      "sourceSha256": "44c712141c2914ef9d49143d5236b9f138810f947ab9c9992618e3b11d902ef4"
+    },
+    "pearlescent_froglight_side": {
+      "source": "pearlescent_froglight_side",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        235.5,
+        224.9805,
+        228.5156
+      ],
+      "sourceSha256": "bf79d1cf3a37449378a61c505cf768d58a1082ab28032f74216a23d635b3acaa"
+    },
+    "pearlescent_froglight_top": {
+      "source": "pearlescent_froglight_top",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        245.7266,
+        240.0547,
+        239.6641
+      ],
+      "sourceSha256": "29a87517055c6708c9b836bb35361578d8c86caed60ca2e927cea62a30cde8ce"
+    },
+    "verdant_froglight_side": {
+      "source": "verdant_froglight_side",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        211.2109,
+        234.6445,
+        208.25
+      ],
+      "sourceSha256": "b8c0d032dd57f1515c51e715884f3e0726f41462d7df06b682514ac1cc9339a8"
+    },
+    "verdant_froglight_top": {
+      "source": "verdant_froglight_top",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        229.2578,
+        244.4609,
+        228.1094
+      ],
+      "sourceSha256": "e52f93a69b3e48b76948493b681a49c1a8452b5b383e57da5f59f3af76252477"
+    },
+    "amethyst_cluster": {
+      "source": "amethyst_cluster",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 140,
+      "mean": [
+        163.85,
+        126.8643,
+        207.2643
+      ],
+      "sourceSha256": "96e6011d4f1f5ed50c0c16f90f99ec28ed287dc51e8e9f7db04bbc018356a7ce"
+    },
+    "budding_amethyst": {
+      "source": "budding_amethyst",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        132.418,
+        96.1914,
+        186.7656
+      ],
+      "sourceSha256": "9b708a170d41ddbcd5b3fbc4a0b11fbaccf2730c6503f542b8ab494c1e13f6f4"
+    },
+    "brain_coral_fan": {
+      "source": "brain_coral_fan",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 95,
+      "mean": [
+        202.5789,
+        84.1895,
+        153.9368
+      ],
+      "sourceSha256": "076ca0458b10e466a96e162b81ab059fbd25015933f8e6147241c8f418c53561"
+    },
+    "bubble_coral_fan": {
+      "source": "bubble_coral_fan",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 112,
+      "mean": [
+        160.0893,
+        32.5714,
+        159.4286
+      ],
+      "sourceSha256": "27b714c2dc1906d94ce1ac98981f5bc978d6f6ab02f2b0790d831359aa8d6cf2"
+    },
+    "fire_coral_fan": {
+      "source": "fire_coral_fan",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 105,
+      "mean": [
+        158.7619,
+        34.7905,
+        45.5619
+      ],
+      "sourceSha256": "e90eb29a039998eac21cc64a4ed2573d75cb0917707f4e6218e0555439dfe34f"
+    },
+    "horn_coral_fan": {
+      "source": "horn_coral_fan",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 94,
+      "mean": [
+        205.9787,
+        183,
+        61.0319
+      ],
+      "sourceSha256": "65f51ffdbeca97909c40b5799773f203c53f0e1055500585fddd65bd76b06d8e"
+    },
+    "dead_brain_coral_fan": {
+      "source": "dead_brain_coral_fan",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 95,
+      "mean": [
+        132.9263,
+        125.2421,
+        121.2842
+      ],
+      "sourceSha256": "8dd2fa72b85ce7e6fcb4df769219538c2af4b318234af58f439a7d2044e3c734"
+    },
+    "tube_coral": {
+      "source": "tube_coral",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 153,
+      "mean": [
+        47.6405,
+        83.4314,
+        197.0719
+      ],
+      "sourceSha256": "cf86f748f18c20217f8216205f4419ad13f15990146cfa59e01d717ff9982bdc"
+    },
+    "kelp": {
+      "source": "kelp",
+      "sourceSize": [
+        16,
+        320
+      ],
+      "frames": 20,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 50,
+      "mean": [
+        87.76,
+        141.92,
+        45.12
+      ],
+      "sourceSha256": "885bd57d74dccd15c8fad3e2356a0fdd13abfc72c3b46163c6a7d70b5674235a"
+    },
+    "kelp_plant": {
+      "source": "kelp_plant",
+      "sourceSize": [
+        16,
+        320
+      ],
+      "frames": 20,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 101,
+      "mean": [
+        86.9406,
+        130.5347,
+        42.8515
+      ],
+      "sourceSha256": "7934334efee88c1bbf06a54adf29a33072f6a9460ff0fd779036fbccba0ee14b"
+    },
+    "seagrass": {
+      "source": "seagrass",
+      "sourceSize": [
+        16,
+        288
+      ],
+      "frames": 18,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 77,
+      "mean": [
+        51.2468,
+        126.3766,
+        8.6234
+      ],
+      "sourceSha256": "528a31c2f6bdd3755f1e71a106dcfca7782ea7fbf0ab38110a09d1ebb5fb66e7"
+    },
+    "sea_pickle": {
+      "source": "sea_pickle",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 216,
+      "mean": [
+        90.4074,
+        97.4352,
+        39.588
+      ],
+      "sourceSha256": "84b3c60c2a68629345885bdd82f8f076f5cdb4ff96428e2214d30437926e8bbd"
+    },
+    "peony_top": {
+      "source": "peony_top",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 110,
+      "mean": [
+        129.6636,
+        126.5273,
+        139.4909
+      ],
+      "sourceSha256": "318be29d07cab2db0cb790acf74377d2424208cfee419523b522007b335978b5"
+    },
+    "lilac_top": {
+      "source": "lilac_top",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 75,
+      "mean": [
+        154.64,
+        125.0133,
+        147.4933
+      ],
+      "sourceSha256": "de72fcfdac85da26cf706af1d5f2c6cbb24895f772bb45d519ddd61c8ea3a2ca"
+    },
+    "rose_bush_top": {
+      "source": "rose_bush_top",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 93,
+      "mean": [
+        131.043,
+        66.1183,
+        37.3871
+      ],
+      "sourceSha256": "47ffca415b9ea6925adad167ca89836e026ffd7e07ec129f495017c2ec54eecc"
+    },
+    "flower_pot": {
+      "source": "flower_pot",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 50,
+      "mean": [
+        124.14,
+        68.6,
+        53.42
+      ],
+      "sourceSha256": "7c72119fc47918edeedb19d83e52ab3eb73953af03868780b02ae1249236f60d"
+    },
+    "potted_flowering_azalea_bush_side": {
+      "source": "potted_flowering_azalea_bush_side",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 58,
+      "mean": [
+        109.6724,
+        113.569,
+        69.6207
+      ],
+      "sourceSha256": "ac400d6a65e6b489a85fa160806b2f7a977daac78479e836b37e68ffcafcd9ed"
+    },
+    "blue_orchid": {
+      "source": "blue_orchid",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 44,
+      "mean": [
+        47.2955,
+        162.5,
+        168.2727
+      ],
+      "sourceSha256": "e15cea1035869808b16ab03efae88deeefd6dcaa859f9f647927739fd6e34436"
+    },
+    "red_tulip": {
+      "source": "red_tulip",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 49,
+      "mean": [
+        89.551,
+        128.5714,
+        32.9388
+      ],
+      "sourceSha256": "312a1f6c6e355909ce5db48880a5debf4d90b0aadf4a14a927992f02f2dd51c2"
+    },
+    "cherry_sapling": {
+      "source": "cherry_sapling",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 122,
+      "mean": [
+        164.0656,
+        117.9016,
+        143.1885
+      ],
+      "sourceSha256": "eb9e0212b6938a385c5f9d9378299b348cf818c819ed65067d1cf1a1dddb468f"
+    },
+    "bamboo_stalk": {
+      "source": "bamboo_stalk",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        93.6328,
+        144.4648,
+        19.5
+      ],
+      "sourceSha256": "c490d62516aeda9565cd3f6471edbfa52f9b306879bc56b23d115eb9a2de2ad8"
+    },
+    "bookshelf": {
+      "source": "bookshelf",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        117.4297,
+        94.5664,
+        59.8203
+      ],
+      "sourceSha256": "a1c9dd1cdd60c60dbd285645af578e4e3f473704489ccab6d329071842f70197"
+    },
+    "cherry_trapdoor": {
+      "source": "cherry_trapdoor",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 220,
+      "mean": [
+        226.45,
+        178.5909,
+        172.4
+      ],
+      "sourceSha256": "161505e7e0c9abd2eb6f4d7eb73bff92652e8bedf8c080e8a502de54fb45c28d"
+    },
+    "birch_trapdoor": {
+      "source": "birch_trapdoor",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        207.0156,
+        194.3906,
+        157.1016
+      ],
+      "sourceSha256": "77e234ea588f5d3396c15b9bc1bc737f156530e83f3b220aa6e7a6a2537f444d"
+    },
+    "jungle_trapdoor": {
+      "source": "jungle_trapdoor",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 214,
+      "mean": [
+        152.8692,
+        110.3505,
+        77.4813
+      ],
+      "sourceSha256": "013c4bc7d6fd9cbb01abb013697be00688f8778c058feca1971226b25d2bc84a"
+    },
+    "spruce_trapdoor": {
+      "source": "spruce_trapdoor",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        103.6875,
+        79.043,
+        47.8555
+      ],
+      "sourceSha256": "c0efab1e2383a82171322377f1709ca7abb14f77a67e0c9320e329909db3314a"
+    },
+    "acacia_trapdoor": {
+      "source": "acacia_trapdoor",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 196,
+      "mean": [
+        156.699,
+        87.2041,
+        51.2704
+      ],
+      "sourceSha256": "9d8aebedce220ba31aea5b2c67e6180d4eec1e7dbabefc334d341e0a49ee668b"
+    },
+    "iron_trapdoor": {
+      "source": "iron_trapdoor",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 220,
+      "mean": [
+        202.9818,
+        202.2364,
+        202.2364
+      ],
+      "sourceSha256": "ca84a5c288bcfe8c9a53f066536175f50effa21e85cfb933094805527c5894ba"
+    },
+    "spruce_door_bottom": {
+      "source": "spruce_door_bottom",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        105.8672,
+        80.3828,
+        48.8633
+      ],
+      "sourceSha256": "5684f6fa01b213babc2ee0a07d8a5b1803fc652fe1bfbf461ff973cb07dffd89"
+    },
+    "birch_door_bottom": {
+      "source": "birch_door_bottom",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        208.3516,
+        194.0195,
+        144.25
+      ],
+      "sourceSha256": "5a0f57920a0c143dd056eac1d3f7f3c1b16bb718e9aeea28dd15141f68bef028"
+    },
+    "acacia_door_bottom": {
+      "source": "acacia_door_bottom",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 184,
+      "mean": [
+        162.913,
+        91.7446,
+        57.3804
+      ],
+      "sourceSha256": "c5c76cb20a697a0c902b22b51e47f06cc0943abcfb65db07dfed4713ea5e86cf"
+    },
+    "iron_door_bottom": {
+      "source": "iron_door_bottom",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        195.7305,
+        194.7656,
+        194.7656
+      ],
+      "sourceSha256": "70126b91566a6f743838d0e3f4054e29dc9291a45a41376178ff4a7991f657d2"
+    },
+    "jungle_door_bottom": {
+      "source": "jungle_door_bottom",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        158.1445,
+        113.6055,
+        78.75
+      ],
+      "sourceSha256": "d4ffff63cc942d02bfff2f97b41f571b39521e759fd1e4eb7759f45343ba611c"
+    },
+    "oak_door_bottom": {
+      "source": "oak_door_bottom",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        138.7266,
+        108.1406,
+        62.3828
+      ],
+      "sourceSha256": "2798f124c14eba14e1aa98459e5ba4575279bdd8b0656c42dffbe660d0d619f6"
+    },
+    "diorite": {
+      "source": "diorite",
+      "sourceSize": [
+        16,
+        16
+      ],
+      "frames": 1,
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        188.7188,
+        188.4531,
+        188.9805
+      ],
+      "sourceSha256": "5f44c6743cd72c00a074e6c43cc9c46b9cf54a82c0cf87c5eb675a7207cff648"
+    }
+  },
+  "fingerprints": {
+    "input": "c97dfd24f025:16d142ef3a1f",
+    "sourceSha256": "c97dfd24f0255a81eaee075b4a6a4fa35189efb22a4e47be9fc983d4bfbdcd92",
+    "paramsSha256": "16d142ef3a1f161c28673d62b8fcec65ff45407bbeaef031762a622d4179c988",
+    "origin": "PrismarineJS/minecraft-assets (Minecraft 本体资产抽取)"
+  }
+}

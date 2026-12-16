@@ -81,6 +81,12 @@ import {
   inEndCityVegZone, endCityBlocksAt,
 } from './end-city-terrain.js';
 import {
+  PALACE_VARIANTS, PALACE_HALF_X, PALACE_HALF_Z, PALACE_FLOOR_ROW, PALACE_VEG_BAND,
+} from './palace-data.js';
+import {
+  notePalaceData, fillPalacePiers, inPalaceFootprint, inPalaceVegZone,
+} from './palace-terrain.js';
+import {
   computeMesaTopTrees, MESA_TOP_TREE_LOG, MESA_TOP_TREE_LEAF, MESA_TOP_TREE_TYPE,
 } from './mesa-top-trees.js';
 import { fillDesertMesa, inMesaFootprint, mesaSurfaceY } from './desert-mesa.js';
@@ -503,6 +509,10 @@ function pointContext(wx, wz, layouts, cityLayout, seed) {
   if (inEndCityTerraform(wx, wz, layouts.map((l) => l.endCity))) {
     return { kind: 'none' };
   }
+  // 宫殿占地（2026-12-16，方案 2）：整片让路（同恶地/末地城手法，一个分支覆盖五个下游消费者）。
+  if (inPalaceFootprint(wx, wz, layouts.map((l) => l.palace))) {
+    return { kind: 'none' };
+  }
   // 巨型金字塔占地：让路给塔。
   //
   // `kind: 'none'` 一个分支就同时覆盖五个下游消费者（**不要为每一处各写一份判据**）：
@@ -643,6 +653,7 @@ export function giantAllowedAtFor(layouts, cityLayout, seed) {
   const msAnchorsForGiant = layouts.map((l) => l.mysticalSite).filter(Boolean);
   const hmAnchorsForGiant = layouts.map((l) => l.hedgeMaze).filter(Boolean);
   const ecAnchorsForGiant = layouts.map((l) => l.endCity).filter(Boolean);
+  const palaceAnchorsForGiant = layouts.map((l) => l.palace).filter(Boolean);
   return (wx, wz) => {
     // Wilden Den 植被管理区（2026-12-02）：区内不长巨树/杜鹃 ——
     // 它们的树冠高达 20+ 格、AABB 达 17×17，会直接打穿塔顶（实测 115 片叶穿顶）。
@@ -656,6 +667,8 @@ export function giantAllowedAtFor(layouts, cityLayout, seed) {
     if (inHedgeMazeVegZone(wx, wz, hmAnchorsForGiant)) return false;
     // 末地城（2026-12-16）：同理 —— 沙漠带里也可能长榕树，管理区外扩 8 格。
     if (inEndCityVegZone(wx, wz, ecAnchorsForGiant)) return false;
+    // 宫殿（2026-12-16）：同理 —— 沙漠带里也可能长榕树，管理区外扩 8 格。
+    if (inPalaceVegZone(wx, wz, palaceAnchorsForGiant)) return false;
     const kind = pointContext(wx, wz, layouts, cityLayout, seed).kind;
     return kind === 'normal' || kind === 'water';
   };
@@ -778,6 +791,10 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   // 产物约 900KB（70,030 格），照既有口径惰性拉。
   if (layouts.some((l) => l.endCity)) {
     for (const base of END_CITY_VARIANTS) needTypes.add(base);
+  }
+  // 宫殿（2026-12-16）：惰性预载 —— 只有与占地相交的 region 才携带锚点。
+  if (layouts.some((l) => l.palace)) {
+    for (const base of PALACE_VARIANTS) needTypes.add(base);
   }
   // 浅水高台：5 个产物。惰性预载 —— 只有整形区相交的 region 才拉。
   // 从 `SHALLOW_TARN_VARIANTS` 派生而不是手写清单（红线 1）。
@@ -1190,6 +1207,7 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   const mysticalSiteAnchors = layouts.map((l) => l.mysticalSite);
   const hedgeMazeAnchors = layouts.map((l) => l.hedgeMaze);
   const endCityAnchors = layouts.map((l) => l.endCity);
+  const palaceAnchors = layouts.map((l) => l.palace);
   for (const arr of scatterCandidates) {
     for (let i = 0; i < arr.length; i += SCATTER_STRIDE) {
       const x = arr[i], y = arr[i + 1], z = arr[i + 2];
@@ -1244,6 +1262,8 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   if (inMesaFootprint(x, z, desertMesaAnchors)) continue;
   // 末地城整形区（占地 + 20 格台阶裙边）内的撒布候选一律不落地（同上手法，阶段 2.99）。
   if (inEndCityTerraform(x, z, endCityAnchors)) continue;
+  // 宫殿占地内的撒布候选一律不落地（同上手法，阶段 2.991）。
+  if (inPalaceFootprint(x, z, palaceAnchors)) continue;
   const fp = SCATTER_FOOTPRINT[type];
       if (!fp) continue;
       // ☠️ **中心在占地外但足迹探进来也要剔**（本轮自审实测）：
@@ -1658,6 +1678,27 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     fillEndCitySkirt(column, anchor, seed, registry, ecData);
   }
 
+  // ---- 阶段 2.991：宫殿（Palace，用户提供 `.schem`，2026-12-16，方案 2）----
+  // 层序：在末地城（2.99）之后、空中结构（2.5）之前 —— 地面级人工结构后写胜。
+  // ☠️ `floorY` 由锚点纯函数给出（占地内自然最高 + 1，不依赖产物几何）。
+  // ☠️ 石墩必须在光栅化之后（逐格守 blocks[idx]===0）。
+  const palaceAnchorsForStage = layouts.map((l) => l.palace).filter(Boolean);
+  const palaceData = palaceAnchorsForStage.length ? await loadStructure('palace') : null;
+  if (palaceData) notePalaceData(palaceData);
+  for (const pl of palaceAnchorsForStage) {
+    const plBX = PALACE_HALF_X + PALACE_VEG_BAND;
+    const plBZ = PALACE_HALF_Z + PALACE_VEG_BAND;
+    if (!placementIntersects({ x: pl.wx, z: pl.wz }, plBX, plBZ, column.cx, column.cz)) continue;
+    const baseY = pl.floorY;
+    if (!Number.isFinite(baseY)) continue;
+    const anchor = { wx: pl.wx, wz: pl.wz, floorY: baseY };
+    // ① 光栅化：FLOOR_ROW（地台层）坐在 baseY 上（用 -data.js 冻结常量）
+    rasterizeStructure('palace', pl.wx, baseY - (PALACE_FLOOR_ROW - 1), pl.wz,
+      setBlock, column, registry, seed, false);
+    // ② 逐列 sand 石墩托底
+    fillPalacePiers(column, anchor, seed, registry, palaceData);
+  }
+
   // ---- 阶段 2.5：空中结构（M2-7：Y=55 单云 + 空岛，层序先云后岛；mc-lite 空中内容后写）----
   //
   // ☠️ **云让路（沙漠恶地高山，用户 2026-12-06 裁定「山优先、云让路」）**：
@@ -1713,6 +1754,8 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       const inHedgeMaze = inHedgeMazeVegZone(wx, wz, hmAnchors);
       // 末地城植被管理区（2026-12-16）：占地 + 8 格内不生树/植物（沙漠仙人掌也会顶掉平台）。
       const inEndCity = inEndCityVegZone(wx, wz, ecAnchors);
+      // 宫殿植被管理区（2026-12-16）：同样只抑制树，不抑制单格植物。
+      const inPalace = inPalaceVegZone(wx, wz, palaceAnchors);
 
       if (inColumn && ctx.kind === 'water' && ctx.biome === 'SWAMP' && seededRandom(wx, wz, seed + 12) < 0.08) {
         // 睡莲放在水面格的**上一格**（SEA_Y+1，原本是空气），不是 SEA_Y：
@@ -1779,11 +1822,11 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
         //   ⇒ 只拦 roll.tree 根本拦不到任何东西。实测：1 格仙人掌盖掉了迷宫地板
         //   （local (−2,1,−26)，ctx.h+1 = nat+1 = baseY = 产物 ny=1 那一层）。
         //   FOREST 地标只拦树是因为那里「树下长草合理」；沙地上仙人掌直接顶掉地板不合理。
-        if (inColumn && roll.plant && !inHedgeMaze && !inEndCity &&
+        if (inColumn && roll.plant && !inHedgeMaze && !inEndCity && !inPalace &&
             !(inGiant && column.blocks[blockIndex(wx - minX, ctx.h + 1, wz - minZ)] !== 0)) {
           setBlock(wx, ctx.h + 1, wz, roll.plant);
         }
-        if (roll.tree && !inWildenDen && !inMysticalSite && !inHedgeMaze && !inEndCity) { tree = roll.tree; baseY = ctx.h + 1; }
+        if (roll.tree && !inWildenDen && !inMysticalSite && !inHedgeMaze && !inEndCity && !inPalace) { tree = roll.tree; baseY = ctx.h + 1; }
       } else if (ctx.kind === 'city') {
         // pavilion 占地区（外扩 2×树冠半径）内不生成城市树（v2.2，见 `buildPavilionCovers`）。
         // 必须判在 `rollCityTree` 之前 —— 它挡的是「基部在这里、树冠会伸进亭子」的树。

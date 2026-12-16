@@ -1537,6 +1537,11 @@ function checkShadowCastContract() {
     // 轨道薄片（2026-12-04）：零厚度水平片，与 lilypad 同口径 ——
     // 投影会在地面留下一条硬边（而不是轨道影）。原版 rail 也不投影。
     'sand_train_track', 'sand_train_track_corner',
+    // 宫殿（2026-12-16，方案 2）：非满格装饰（灯笼/珊瑚扇/海草/花丛/灌木）
+    // 与既有时 flower/vine/短草同口径 —— 细柄/十字/薄层投影会在地面留下整格硬边。
+    'lantern', 'amethyst_cluster', 'brain_coral_fan', 'bubble_coral_fan',
+    'dead_brain_coral_fan', 'fire_coral_fan', 'horn_coral_fan', 'sea_pickle', 'tube_coral',
+    'kelp', 'kelp_plant', 'seagrass', 'lilac', 'peony', 'rose_bush',
   ]);
 
   // ① 声明侧：shadowCast:false 的集合必须恰好等于期望清单
@@ -5651,6 +5656,7 @@ await checkMysticalSite();   // 神秘祭坛：蓝图转换产物/**栅栏逐掩
 await checkHedgeMaze();      // 树篱迷宫：**栅栏逐掩码 + 台阶逐 orient + BFS 可玩性**/本地区间对称（⚠️ 同上）
 await checkCornerGuard();    // 石砖角楼：**铁栏杆/石砖墙/栅栏逐掩码 + 正/倒置台阶逐 orient + 梯子/火把/门逐 meta**（⚠️ 同上）
 await checkEndCity();        // 末地城：10 新方块/2 新几何/产物契约/逐掩码/逐 orient/贴图指纹（⚠️ 同上）
+await checkPalace();         // 宫殿（2026-12-16，方案 2）：83 新方块/6 新几何/产物契约/逐掩码/逐 orient/贴图指纹
 await checkShallowTarns();   // 浅水高台：5 产物/palette 白名单/源方块映射/草基准色/尺寸契约
 await checkMedievalShip();   // 中世纪船：4 旋转变体/朝向自洽/新方块声明/朝向表同源（⚠️ 漏了本行则门禁永不执行）
 checkGrassTextures();        // 草贴图：两个 16×16 产物 + 均值偏差 + 源图未改
@@ -6000,6 +6006,197 @@ async function checkEndCity() {
       + ` / 台阶 ${byType.get(fp.END_CITY_STAIR_TARGETS.bottom)} 正置 + ${byType.get(fp.END_CITY_STAIR_TARGETS.top)} 倒置`
       + ` / 梯子 ${byType.get('native_ladder')} 格（全 meta 0）/ 用户通道叠加层 ${byType.get('white_terracotta') || 0} 格白陶土+${M.userFixSetCells} 格已施加`
       + ` / 10 新方块已注册 / 8 张贴图指纹与冻结均值一致`);
+  }
+}
+
+// ---------------------------------------------------------------- [宫殿] 契约（Palace，2026-12-16，方案 2）
+
+/**
+ * [宫殿] 契约：产物指纹 / 逐目标格数 / 玻璃板逐掩码 / 墙/栅栏逐掩码 / 台阶逐 orient /
+ * 活板门/灯笼/链/箱子/门逐 meta / 83 新方块注册 + 6 新几何 + 64 张贴图指纹。
+ */
+async function checkPalace() {
+  const fp = await import('./palace-fingerprint.mjs');
+  const dataMod = await import('../src/gen/structures/palace-data.js');
+  const sjMod = await import('../src/gen/structures/structure-json.js');
+  const mesherMod = await import('../src/mesh/mesher.js');
+  const tex = await import('./palace-textures-fingerprint.mjs');
+  const before = failures.length;
+  const fail = (m) => failures.push(`[宫殿] ${m}`);
+
+  const src = path.join(fp.PALACE_SOURCE_DIR, fp.PALACE_SOURCE_FILE);
+  if (!fs.existsSync(src)) { fail(`烘焙输入缺失：${path.relative(ROOT, src)}`); return; }
+  if (!fs.existsSync(fp.PALACE_JSON) || !fs.existsSync(fp.PALACE_META)) {
+    fail('缺 assets/structures/palace.json 或 .meta.json（跑 npm run palace）'); return;
+  }
+  let meta, json;
+  try {
+    meta = JSON.parse(fs.readFileSync(fp.PALACE_META, 'utf8'));
+    json = JSON.parse(fs.readFileSync(fp.PALACE_JSON, 'utf8'));
+  } catch { fail('产物不是合法 JSON（重跑 npm run palace）'); return; }
+
+  const cur = fp.palaceInputFingerprint();
+  if (meta.fingerprints?.input !== cur.input) {
+    fail(`产物已过期：指纹不匹配（烘焙时 "${meta.fingerprints?.input}" vs 当前 "${cur.input}"）→ 跑 npm run palace`);
+  }
+  if ([...fp.PALACE_VARIANTS].sort().join(',') !== [...dataMod.PALACE_VARIANTS].sort().join(',')) {
+    fail('PALACE_VARIANTS 两侧不一致（tools vs src）');
+  }
+  if (sjMod.STRUCTURE_FILES.palace !== 'palace.json') {
+    fail(`STRUCTURE_FILES.palace = ${sjMod.STRUCTURE_FILES.palace} ≠ 'palace.json'`);
+  }
+  const M = fp.PALACE_METRICS.palace;
+  const STRIDE = Number.isInteger(json.stride) ? json.stride : 4;
+  if (STRIDE !== 5) fail(`产物 stride=${STRIDE} ≠ 5 —— 台阶/门/活板门朝向被丢弃`);
+  if (json.floorRow !== fp.PALACE_FLOOR_ROW) fail(`产物 floorRow ≠ fingerprint ${fp.PALACE_FLOOR_ROW}`);
+  if (dataMod.PALACE_FLOOR_ROW !== json.floorRow) fail(`-data.js FLOOR_ROW=${dataMod.PALACE_FLOOR_ROW} ≠ 产物 ${json.floorRow}`);
+  if (dataMod.PALACE_HEIGHT !== M.height) fail(`-data.js HEIGHT ≠ METRICS ${M.height}`);
+  if (dataMod.PALACE_HALF_X !== fp.PALACE_HALF_X || dataMod.PALACE_HALF_Z !== fp.PALACE_HALF_Z) {
+    fail('-data.js HALF 与 fingerprint 不一致');
+  }
+  const spanX = dataMod.PALACE_LOCAL_MAX_X - dataMod.PALACE_LOCAL_MIN_X + 1;
+  const spanZ = dataMod.PALACE_LOCAL_MAX_Z - dataMod.PALACE_LOCAL_MIN_Z + 1;
+  if (spanX !== M.width || spanZ !== M.depth) fail(`-data.js 本地区间 ${spanX}×${spanZ} ≠ METRICS ${M.width}×${M.depth}`);
+
+  const blocks = json.blocks || [];
+  const pal = json.palette || [];
+  if (pal.length !== M.paletteSize) fail(`palette ${pal.length} ≠ 冻结 ${M.paletteSize}`);
+  if (blocks.length !== M.contentCells * STRIDE) fail(`blocks 长度 ${blocks.length} ≠ ${M.contentCells}×${STRIDE}`);
+
+  const byType = new Map();
+  const paneHist = new Map(), wallHist = new Map(), fenceHist = new Map();
+  const stairDown = new Map(), stairUp = new Map();
+  const trapHist = new Map(), lanternHist = new Map(), chainHist = new Map();
+  const chestHist = new Map(), doorHist = new Map();
+  const colMinNy = new Map();
+  let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity, mnz = Infinity, mxz = -Infinity;
+  for (let i = 0; i + STRIDE <= blocks.length; i += STRIDE) {
+    const x = blocks[i], y = blocks[i + 1], z = blocks[i + 2], pi = blocks[i + 3], dir = blocks[i + 4];
+    const name = pal[pi];
+    if (!name) { fail(`palette 索引 ${pi} 越界`); break; }
+    byType.set(name, (byType.get(name) || 0) + 1);
+    if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+    if (y < mny) mny = y; if (y > mxy) mxy = y;
+    if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+    if (name.endsWith('_pane')) paneHist.set((dir >> 2) & 15, (paneHist.get((dir >> 2) & 15) || 0) + 1);
+    if (name.endsWith('_wall')) wallHist.set((dir >> 2) & 15, (wallHist.get((dir >> 2) & 15) || 0) + 1);
+    if (name.endsWith('_fence')) fenceHist.set((dir >> 2) & 15, (fenceHist.get((dir >> 2) & 15) || 0) + 1);
+    if (name.endsWith('_step')) stairDown.set(dir, (stairDown.get(dir) || 0) + 1);
+    if (name.endsWith('_step_updown')) stairUp.set(dir, (stairUp.get(dir) || 0) + 1);
+    if (name.endsWith('_trapdoor')) trapHist.set(dir, (trapHist.get(dir) || 0) + 1);
+    if (name === 'lantern') lanternHist.set(dir, (lanternHist.get(dir) || 0) + 1);
+    if (name === 'chain') chainHist.set(dir, (chainHist.get(dir) || 0) + 1);
+    if (name === 'chest') chestHist.set(dir, (chestHist.get(dir) || 0) + 1);
+    if (name.endsWith('_door')) doorHist.set(dir, (doorHist.get(dir) || 0) + 1);
+    const ck = `${x},${z}`;
+    if (!colMinNy.has(ck) || y < colMinNy.get(ck)) colMinNy.set(ck, y);
+  }
+  if (mnx !== fp.PALACE_LOCAL_MIN_X || mxx !== fp.PALACE_LOCAL_MAX_X
+      || mnz !== fp.PALACE_LOCAL_MIN_Z || mxz !== fp.PALACE_LOCAL_MAX_Z) {
+    fail(`产物 bbox x[${mnx},${mxx}] z[${mnz},${mxz}] ≠ 冻结 [${fp.PALACE_LOCAL_MIN_X},${fp.PALACE_LOCAL_MAX_X}] [${fp.PALACE_LOCAL_MIN_Z},${fp.PALACE_LOCAL_MAX_Z}]`);
+  }
+  if (mxy !== M.height || mny !== 1) fail(`产物 y 范围 [${mny},${mxy}] ≠ [1,${M.height}]`);
+  if (colMinNy.size !== M.columns) fail(`列数 ${colMinNy.size} ≠ 冻结 ${M.columns}`);
+  for (const [name, want] of Object.entries(M.targetCounts)) {
+    if ((byType.get(name) || 0) !== want) fail(`"${name}" 格数 ${byType.get(name) || 0} ≠ 冻结 ${want}`);
+  }
+  const sameCounts = (map, want) => {
+    const keys = new Set([...map.keys()].map(String).concat(Object.keys(want)));
+    for (const k of keys) if ((map.get(Number(k)) || map.get(k) || 0) !== (want[k] || 0)) return false;
+    return true;
+  };
+  if (byType.has('air')) fail('产物含 air —— 不得写显式 air');
+  if (!sameCounts(paneHist, M.paneMaskCounts)) fail('玻璃板掩码计数不符');
+  if (!sameCounts(wallHist, M.wallMaskCounts)) fail('墙掩码计数不符');
+  if (!sameCounts(fenceHist, M.fenceMaskCounts)) fail('栅栏掩码计数不符');
+  if (!sameCounts(stairDown, M.stairOrientCounts)) fail('正置台阶 orient 不符');
+  if (!sameCounts(stairUp, M.stairUpdownOrientCounts)) fail('倒置台阶 orient 不符');
+  if (!sameCounts(trapHist, M.trapdoorMetaCounts)) fail('活板门 meta 不符');
+  if (!sameCounts(lanternHist, M.lanternMetaCounts)) fail('灯笼 meta 不符');
+  if (!sameCounts(chainHist, M.chainMetaCounts)) fail('链 meta 不符');
+  if (!sameCounts(chestHist, M.chestOrientCounts)) fail('箱子 orient 不符');
+  if (!sameCounts(doorHist, M.doorOrientCounts)) fail('门 orient 不符');
+
+  // 新方块注册 + faces + 新几何模板
+  const reg = await buildDefaultRegistry();
+  for (const name of pal) {
+    if (reg.idOf(name) === undefined) fail(`palette 方块 "${name}" 未注册`);
+  }
+  const newBlocks = [
+    'smooth_quartz', 'chiseled_quartz_block', 'quartz_pillar', 'white_concrete', 'pink_concrete',
+    'black_concrete', 'white_wool', 'brown_wool', 'black_wool', 'lime_wool', 'cherry_planks',
+    'stripped_cherry_log', 'bookshelf', 'pearlescent_froglight', 'verdant_froglight',
+    'light_gray_stained_glass', 'pink_stained_glass', 'tinted_glass', 'budding_amethyst',
+    'smooth_quartz_slab', 'smooth_quartz_slab_updown', 'birch_slab', 'birch_slab_updown',
+    'cherry_slab', 'quartz_slab', 'quartz_slab_updown',
+    'smooth_quartz_step', 'smooth_quartz_step_updown', 'quartz_step', 'quartz_step_updown',
+    'birch_step', 'cherry_step', 'cherry_step_updown', 'spruce_step', 'spruce_step_updown',
+    'brown_carpet', 'white_carpet', 'red_carpet', 'lime_carpet', 'pink_carpet',
+    'brick_wall', 'diorite_wall', 'birch_fence', 'cherry_fence',
+    'spruce_door', 'acacia_door', 'birch_door', 'iron_door', 'oak_door', 'jungle_door',
+    'cherry_trapdoor', 'birch_trapdoor', 'jungle_trapdoor', 'spruce_trapdoor',
+    'iron_trapdoor', 'acacia_trapdoor',
+    'glass_pane', 'white_stained_glass_pane', 'pink_stained_glass_pane', 'black_stained_glass_pane',
+    'lantern', 'chain', 'amethyst_cluster', 'dead_brain_coral_fan', 'sea_pickle', 'brain_coral_fan',
+    'fire_coral_fan', 'tube_coral', 'bubble_coral_fan', 'horn_coral_fan',
+    'kelp_plant', 'kelp', 'seagrass', 'rose_bush', 'peony', 'lilac', 'flower_pot',
+    'potted_flowering_azalea_bush', 'potted_blue_orchid', 'potted_azure_bluet',
+    'potted_red_tulip', 'potted_cherry_sapling', 'potted_bamboo',
+  ];
+  for (const nm of newBlocks) {
+    if (reg.idOf(nm) === undefined) fail(`新方块 "${nm}" 未注册`);
+    if (!FACES_DATA[nm]) fail(`新方块 "${nm}" 缺 FACES_DATA 映射（会兜底成 stone）`);
+  }
+  for (const g of ['carpet', 'trapdoor', 'trapdoor_top', 'trapdoor_open', 'lantern',
+    'lantern_hanging', 'chain', 'chain_x', 'flower_pot', 'potted']) {
+    if (!mesherMod.TEMPLATES[g]) fail(`TEMPLATES.${g} 不存在`);
+  }
+  for (const [dir, shift] of Object.entries(fp.PALACE_CONN_SHIFT)) {
+    if (mesherMod.FENCE_CONN[dir] !== (1 << shift)) fail(`FENCE_CONN.${dir} ≠ 1<<${shift}（烘焙侧与 mesher 漂移）`);
+  }
+
+  // 贴图入库契约
+  if (!fs.existsSync(tex.PALACE_TEX_META)) {
+    fail('缺 assets/textures/palace_textures.meta.json（跑 npm run palacetextures）');
+  } else {
+    let tmeta;
+    try { tmeta = JSON.parse(fs.readFileSync(tex.PALACE_TEX_META, 'utf8')); }
+    catch { fail('贴图 meta 不是合法 JSON'); tmeta = null; }
+    if (tmeta) {
+      let tfp = null;
+      try { tfp = tex.palaceTexturesFingerprint(); }
+      catch (e) { fail(String(e.message).split('\n')[0]); }
+      if (tfp && tmeta.fingerprints?.input !== tfp.input) fail('贴图产物已过期（指纹不匹配）→ npm run palacetextures');
+      if (tmeta.assetsVersion !== tex.PALACE_ASSETS_VERSION) fail('贴图 meta.assetsVersion 不一致');
+      for (const name of Object.keys(tex.PALACE_TEXTURES)) {
+        const out = tex.palaceOutputPath(name);
+        if (!fs.existsSync(out)) { fail(`缺贴图产物 ${name}.png`); continue; }
+        const png = PNG.sync.read(fs.readFileSync(out));
+        const want = tex.PALACE_TEX_FROZEN[name];
+        if (png.width !== 16 || png.height !== 16) fail(`${name} 产物尺寸 ${png.width}×${png.height} ≠ 16×16（动画条应取第 0 帧）`);
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let k = 0; k < png.data.length; k += 4) {
+          if (png.data[k + 3] === 0) continue;
+          n++; r += png.data[k]; g += png.data[k + 1]; b += png.data[k + 2];
+        }
+        if (n !== want.opaque) fail(`${name} 不透明像素 ${n} ≠ 冻结 ${want.opaque}`);
+        const got = n ? [r / n, g / n, b / n] : [0, 0, 0];
+        if (got.some((v, i) => Math.abs(v - want.mean[i]) > 1e-2)) fail(`${name} 均值偏离冻结`);
+        if (!tiles.has(name)) fail(`atlas 缺 tile "${name}"（跑 npm run atlas）`);
+        const rec = tmeta.textures?.[name];
+        if (!rec) fail(`${name} 不在贴图 meta 里`);
+        else if (rec.sourceSha256 !== tex.fileSha256(tex.palaceSourcePath(name))) fail(`${name} 源图字节变了但未重烘`);
+      }
+    }
+  }
+
+  if (failures.length === before) {
+    infos.push(`[宫殿] ${M.contentCells} 格 / ${M.columns} 列 / ${M.width}×${M.height}×${M.depth}`
+      + ` / floorRow ${json.floorRow}（三处一致）/ 本地 x∈[${mnx},${mxx}]`
+      + ` / 玻璃板 ${byType.get('glass_pane') || 0} 格分 ${paneHist.size} 种连接形态`
+      + ` / 台阶 ${byType.get('smooth_quartz_step') || 0}+ 正置 / 倒置逐 orient 保真`
+      + ` / 墙 ${byType.get('brick_wall') || 0} 格分 ${wallHist.size} 种掩码`
+      + ` / 83 新方块已注册 / ${Object.keys(tex.PALACE_TEXTURES).length} 张贴图指纹与冻结均值一致`);
   }
 }
 

@@ -41,6 +41,7 @@ import { cornerGuardGeometry } from './corner-guard-terrain.js';
 import {
   computeEndCityAnchor, endCityOverlapsRegion, filterSkyIslandsForEndCity,
 } from './end-city.js';
+import { computePalaceAnchor, palaceOverlapsRegion } from './palace.js';
 import { peekStructure } from './structure-json.js';
 import { isTarnZone, computeTarnZone, inTarnRadius } from './tarn-zone.js';
 import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
@@ -187,6 +188,11 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // ☠️ 锚点纯函数自带 floorY（不依赖产物几何）；占地跨多个 region ⇒ 只让相交 region 携带。
   const endCityAll = computeEndCityAnchor(seed);
   const endCity = endCityOverlapsRegion(endCityAll, regionX, regionZ) ? endCityAll : null;
+
+  // 宫殿（2026-12-16，方案 2）：City 北方第一块沙漠带里最平的 50×70 窗，全世界唯一一处。
+  // ☠️ 锚点纯函数自带 floorY（不依赖产物几何）；占地跨多个 region ⇒ 只让相交 region 携带。
+  const palaceAll = computePalaceAnchor(seed);
+  const palace = palaceOverlapsRegion(palaceAll, regionX, regionZ) ? palaceAll : null;
 
   // 石砖角楼（2026-12-07）：**恶地高山顶面中心**，全世界唯一一处（山本身唯一）。
   // ☠️ **同祭坛/迷宫：必须带 geo 算 baseY**（不传 geo 时 floorY 是 null，apply 阶段会跳过
@@ -359,7 +365,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
     regionX, regionZ, pyramidRaw, pyramid, frozenMountain, snowLand, plainLand,
     island, city, sky, scatter, giantTrees, azaleaTrees, giantPyramid, arena, tarn, shallowTarn, enclave,
     burningArena, ruinedCitadel, jungleFortress, wildenDen, mysticalSite, hedgeMaze, desertMesa,
-    cornerGuard, endCity,
+    cornerGuard, endCity, palace,
   };
 }
 

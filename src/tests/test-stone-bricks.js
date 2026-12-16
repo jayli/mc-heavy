@@ -242,6 +242,6 @@ test('stone-bricks: 新方块追加在 BLOCKS 末尾，既有 155 个 id 逐位�
   // **末尾追加，既有 id 逐位不变**（上面的 FROZEN_IDS 与下面的 slice 断言仍钉住）。
   // 恶地陶土 7 色（2026-12-08）：terracotta 族 ⇒ 198 → 205（同样末尾追加）。
   // 末地城 10 项（2026-12-16）：紫珀柱/台阶/半砖/玻璃板/品红玻璃/羊毛/末地烛/紫颂植物/花 ⇒ 205 → 215。
-  assertEqual(BLOCKS.length, 215, '205 + 末地城 10（2026-12-16）');
+  assertEqual(BLOCKS.length, 298, '205 + 末地城 10 + 宫殿 83（2026-12-16）');
   assertDeepEqual(BLOCKS.slice(155, 159).map((b) => b.name), NEW_BLOCKS, '石砖 4 项按序在 155..158');
 });

@@ -35,6 +35,7 @@ import { MYSTICAL_SITE_VARIANTS } from './mystical-site-data.js';
 import { HEDGE_MAZE_VARIANTS } from './hedge-maze-data.js';
 import { CORNER_GUARD_VARIANTS } from './corner-guard-data.js';
 import { END_CITY_VARIANTS } from './end-city-data.js';
+import { PALACE_VARIANTS } from './palace-data.js';
 
 /** placement 类型 → JSON 文件名（mc-lite structureLoaders 映射） */
 const BASE_STRUCTURE_FILES = {
@@ -128,6 +129,10 @@ for (const base of CORNER_GUARD_VARIANTS) {
 }
 // 末地城（2026-12-16）：从 `END_CITY_VARIANTS` 派生（同上理由）。
 for (const base of END_CITY_VARIANTS) {
+  BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
+}
+// 宫殿（2026-12-16）：从 `PALACE_VARIANTS` 派生（同上理由）。
+for (const base of PALACE_VARIANTS) {
   BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
 }
 

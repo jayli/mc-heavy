@@ -191,6 +191,7 @@ import { hedgeMazeTeleportPoint } from '../gen/structures/hedge-maze.js';
 import { desertMesaTeleportPoint } from '../gen/structures/desert-mesa.js';
 import { cornerGuardTeleportPoint } from '../gen/structures/corner-guard.js';
 import { endCityTeleportPoint } from '../gen/structures/end-city.js';
+import { palaceTeleportPoint } from '../gen/structures/palace.js';
 import {
   computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS,
   BEACH_WIDTH, SLOPE_WIDTH, shallowTarnShapePhase, shallowTarnLakeRadiusAt,
@@ -3420,6 +3421,20 @@ export class Game {
     if (!p) return { ok: false, reason: 'no-end-city' };
     this._teleportTo(p.x, p.y, p.z);
     return { ok: true, kind: 'end-city', ...p };
+  }
+
+  /**
+   * 瞬移到宫殿（设置面板「宫殿」按钮，用户 2026-12-16，方案 2）。
+   *
+   * 落点唯一权威 = `palaceTeleportPoint(seed)`（占地**南缘**外 6 格、
+   * y = 自然地表 + 1）—— 不得在此复算。
+   */
+  teleportToPalace() {
+    if (!this.player?.physics?.pos) return { ok: false, reason: 'no-player' };
+    const p = palaceTeleportPoint(this.seed);
+    if (!p) return { ok: false, reason: 'no-palace' };
+    this._teleportTo(p.x, p.y, p.z);
+    return { ok: true, kind: 'palace', ...p };
   }
 
   /**

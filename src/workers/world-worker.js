@@ -17,6 +17,8 @@ import { computeRuinedCitadelAnchor } from '../gen/structures/ruined-citadel.js'
 import { computeJungleFortressAnchor } from '../gen/structures/jungle-fortress.js';
 import { computeEndCityAnchor } from '../gen/structures/end-city.js';
 import { endCitySkirtField, noteEndCityData } from '../gen/structures/end-city-terrain.js';
+import { computePalaceAnchor } from '../gen/structures/palace.js';
+import { notePalaceData } from '../gen/structures/palace-terrain.js';
 import {
   noteJungleFortressData, jungleFortressSurfaceYAt, jungleFortressVegIndex,
 } from '../gen/structures/jungle-fortress-terrain.js';
@@ -253,6 +255,13 @@ installRpcHandler({
         noteEndCityData(ecData);
         endCitySkirtField(ecAnchor, p.seed, ecData);
       }
+    }
+    // 预热宫殿锚点（2026-12-16）：扫描城北第一沙漠带 + 逐格精检，实测 ~370ms（一次）。
+    // `layout` 不是 GEN 计时路径；不预热会落进首个 GEN 而撞破 genP95 门。
+    const palaceAnchor = computePalaceAnchor(p.seed);
+    if (palaceAnchor) {
+      const palaceData = await loadStructure('palace');
+      if (palaceData && palaceData.blocks && palaceData.blocks.length) notePalaceData(palaceData);
     }
     // 预热丛林要塞的**接壤阶梯包络场**（v3.18 DR-10）：实测首次 **130~209ms**
     // （nat 预填 205×199 格 ≈121ms + max-plus Dijkstra ≈20ms + 索引构建）。

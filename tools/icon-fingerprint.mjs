@@ -101,6 +101,12 @@ export const FLAT_BLOCKS = [
   // 轨道薄片（2026-12-04）：solid=false 的零厚度水平片 ⇒ 图标必须走平面图，
   // 否则等轴测立方体把轨道渲成一个不透明坐方体（看不出是轨道）。
   'sand_train_track', 'sand_train_track_corner',
+  // 宫殿（2026-12-16）：非立方体装饰（花/珊瑚/海藻/灌木/灯笼）走平面图标
+  'amethyst_cluster', 'brain_coral_fan', 'bubble_coral_fan', 'dead_brain_coral_fan', 'fire_coral_fan', 'horn_coral_fan', 'kelp', 'kelp_plant', 'lantern', 'lilac', 'peony', 'rose_bush', 'sea_pickle', 'seagrass', 'tube_coral',
+  // 花盆 / 盆栽（2026-12-16 用户裁定）：等轴测渲出来是变形的小立体，不自然 ——
+  // 像 seagrass 一样直接展示平面侧面贴图（face0 tile）。
+  'flower_pot', 'potted_azure_bluet', 'potted_blue_orchid', 'potted_cherry_sapling',
+  'potted_flowering_azalea_bush', 'potted_red_tulip',
 ];
 
 /** 平面路径方块名 → 手工图标 tile（其余走 faces-data 的 face 0） */

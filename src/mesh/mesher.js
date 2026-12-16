@@ -725,6 +725,142 @@ TEMPLATES.end_rod = [
     .map((q) => ({ ...q, uvRegion: q.face === 2 ? END_ROD_TOP_REGION : END_ROD_SIDE_REGION })),
 ];
 
+// ---- 宫殿（Palace，2026-12-16，方案 2）：5 样新几何 ----
+//
+// 尺寸均取自原版 `blocks_models.json`（1.21.1）实测，不凭直觉：
+//
+// · `carpet`：1×1/16×1 薄毯（`carpet`：[0,0,0]→[16,1,16]）。侧面取贴图底行（uv y 15..16）。
+// · `trapdoor`：1×3/16×1 薄板（`template_orientable_trapdoor_bottom/top`：[0,0,0]→[16,3,16] /
+//   [0,13,0]→[16,16,16]）。meta 低 2 位 orient = facing 旋转；bit2 = `half=top`（贴块顶）
+//   —— 两档各一个模板，由 `rawMeta & 4` 在 buildSectionMesh 分支选（同 torch 的 rawMeta 先例）。
+//   `open` 态忽略（本仓无状态机；源里 open=true 的活板门是围水池的侧格与地板开洞盖，贴地/贴顶
+//   两档在观感上已足够）。
+// · `lantern`：底座 [5,0,5]→[11,7,11] + 中环 [6,7,6]→[10,9,10]；立地档（meta 0）顶环在
+//   y 9..11，挂顶档（meta 1，`TEMPLATES.lantern_hanging`）整体上移 1/16 且顶环拉长到 y 15..16
+//   （照 `template_hanging_lantern`：底座 y 1..8、中环 8..10、顶环段 11..15/16）。
+//   无旋转（中心对称），orientationModes 0。自发光 15。
+// · `chain`：2 片对角交叉 3/16 宽薄柱（原版 `chain`：x∈[6.5,9.5]、z∈[8,8] 与 z∈[6.5,9.5]、
+//   x∈[8,8]，45° 旋转）。meta 0 = y 轴竖链；meta 1 = x 轴横链（`TEMPLATES.chain_x`，x/y 互换）。
+// · `flower_pot`：原版 `flower_pot` 的 4 片壁 + 底盒（[5,0,5]→[11,6,11] 外轮廓、中空）。
+//   简化：外壁 4 片 1/16 厚 + 底 4/16 见方（[6,0,6]→[10,4,10]），与原版观感一致。
+//   `potted_*`：花盆（`q.tile='flower_pot'`）+ 植物 cross（`q.tile=各自贴图`，y 4..16 ——
+//   原版 `flower_pot_cross` 的 cross quad 从 y 4 到 16）。
+//
+// ⚠️ **逐 quad `q.tile` 覆盖**：`potted_*` 需要在同一方块内采样两张贴图（盆体 + 植物）。
+//   buildSectionMesh 的模板分支本来就逐 quad 查 `getFaceTile(blockName, q.face)`，
+//   这里加一行 `const tileName = q.tile ?? getFaceTile(blockName, q.face)` ——
+//   与 `uvRegion` 同族的模板扩展，不改任何既有方块的输出。
+
+/** 地毯 UV 侧面/顶底分区（原版 `carpet` 侧面 uv y 15..16） */
+const CARPET_SIDE_REGION = [0, 0, 1, 1 / 16];
+TEMPLATES.carpet = [
+  ...boxQuads(0, 0, 0, 1, 1 / 16, 1).map((q) => ({
+    ...q,
+    uvRegion: q.face === 2 || q.face === 3 ? undefined : CARPET_SIDE_REGION,
+  })),
+];
+
+// 活板门：贴底档 [0,0,0]→[16,3,16]；贴顶档 [0,13,0]→[16,16,16]；**open 档**是竖板
+// （原版 `template_orientable_trapdoor_open`：[0,0,13]→[16,16,16]，满高竖板，竖板在 facing 侧边）。
+// 薄板侧面 uv 取贴图底 3 行（y 13..16），顶/底整幅（照 template_orientable_trapdoor_* 的 uv）。
+// 基准档（orient 0 = west，FACING_TO_ORIENT.west）：竖板靠在 -X 边（x 0..3/16）；
+// 四向由 `rotateOffset(orient)` 旋转得出（south=+Z / east=+X / north=−Z，与 FACING_TO_ORIENT 同源）。
+// meta 编码：bit0~1 = orient；bit2（值 4）= open；bit3（值 8）= half top。
+const TRAPDOOR_SIDE_REGION = [0, 1 - 3 / 16, 1, 1];
+TEMPLATES.trapdoor = boxQuads(0, 0, 0, 1, 3 / 16, 1).map((q) => ({
+  ...q,
+  uvRegion: q.face === 2 || q.face === 3 ? undefined : TRAPDOOR_SIDE_REGION,
+}));
+TEMPLATES.trapdoor_top = boxQuads(0, 1 - 3 / 16, 0, 1, 1, 1).map((q) => ({
+  ...q,
+  uvRegion: q.face === 2 || q.face === 3 ? undefined : TRAPDOOR_SIDE_REGION,
+}));
+TEMPLATES.trapdoor_open = boxQuads(1 - 3 / 16, 0, 0, 1, 1, 1);
+
+// 灯笼 UV 分区（原版 template_lantern/template_hanging_lantern 的 faces.uv，1.21.1 实测）：
+//   底座侧面 uv [0,2,6,9] → u 0..6/16、v 行 2..9（v=1-y/16）
+//   底座底/顶 uv [0,9,6,15] → u 0..6/16、v 行 9..15
+//   中环侧面 uv [1,0,5,2]  → u 1..5/16、v 行 0..2
+//   中环顶 uv   [1,10,5,14] → u 1..5/16、v 行 10..14
+const LANTERN_BODY_SIDE = [0, 1 - 9 / 16, 6 / 16, 1 - 2 / 16];
+const LANTERN_BODY_CAP = [0, 1 - 15 / 16, 6 / 16, 1 - 9 / 16];
+const LANTERN_RING_SIDE = [1 / 16, 1 - 2 / 16, 5 / 16, 1];
+const LANTERN_RING_TOP = [1 / 16, 1 - 14 / 16, 5 / 16, 1 - 10 / 16];
+/** 立地档（meta 0）：底座 y 0..7/16 + 中环 y 7..9/16（原版 template_lantern） */
+TEMPLATES.lantern = [
+  ...boxQuads(5 / 16, 0, 5 / 16, 11 / 16, 7 / 16, 11 / 16).map((q) => ({
+    ...q,
+    uvRegion: q.face === 2 || q.face === 3 ? LANTERN_BODY_CAP : LANTERN_BODY_SIDE,
+  })),
+  ...boxQuads(6 / 16, 7 / 16, 6 / 16, 10 / 16, 9 / 16, 10 / 16).map((q) => ({
+    ...q,
+    uvRegion: q.face === 2 ? LANTERN_RING_TOP : LANTERN_RING_SIDE,
+  })),
+  ...boxQuads(7 / 16, 9 / 16, 7 / 16, 9 / 16, 11 / 16, 9 / 16).map((q) => ({
+    ...q,
+    uvRegion: LANTERN_RING_SIDE,
+  })),
+];
+/** 挂顶档（meta 1）：底座 y 1..8/16 + 中环 y 8..10/16 + 吊环 y 10..16/16（原版 template_hanging_lantern） */
+TEMPLATES.lantern_hanging = [
+  ...boxQuads(5 / 16, 1 / 16, 5 / 16, 11 / 16, 8 / 16, 11 / 16).map((q) => ({
+    ...q,
+    uvRegion: q.face === 2 || q.face === 3 ? LANTERN_BODY_CAP : LANTERN_BODY_SIDE,
+  })),
+  ...boxQuads(6 / 16, 8 / 16, 6 / 16, 10 / 16, 10 / 16, 10 / 16).map((q) => ({
+    ...q,
+    uvRegion: q.face === 2 ? LANTERN_RING_TOP : LANTERN_RING_SIDE,
+  })),
+  ...boxQuads(7 / 16, 10 / 16, 7 / 16, 9 / 16, 1, 9 / 16).map((q) => ({
+    ...q,
+    uvRegion: LANTERN_RING_SIDE,
+  })),
+];
+
+// 锁链：两片 45° 对角交叉薄柱（原版 chain 的 elements 实测：x∈[6.5,9.5]/z 8 与 z∈[6.5,9.5]/x 8）。
+// 用 boxQuads 造两片 3/16 宽薄板并绕块中心 (0.5,0.5,0.5) y 轴转 45°（与 rotateOffset 同轴，但这里
+// 是**模型面**的固定朝向 —— 不写进 meta 旋转）。
+function chainQuads() {
+  // 两片交叉 3/16 宽薄平面（复用 crossQuads；原版是两片 45° 对角薄片）
+  return crossQuads(3 / 16, 0, 1);
+}
+TEMPLATES.chain = chainQuads();
+// 横链（meta 1，axis=x）：x/y 互换（把竖链转 90°，令链沿 x 方向横穿）
+function chainXQuads() {
+  const base = chainQuads();
+  return base.map((q) => ({
+    ...q,
+    v: q.v.map(([x, y, z]) => [y, x, z]),
+  }));
+}
+TEMPLATES.chain_x = chainXQuads();
+
+// 花盆（原版 flower_pot 的 4 片壁 + 底盒；外轮廓 [5,0,5]→[11,6,11]）
+const POT_SIDE_REGION = [5 / 16, 0, 11 / 16, 1 - 5 / 16];
+const FLOWER_POT_WALL = boxQuads(5 / 16, 0, 5 / 16, 6 / 16, 6 / 16, 11 / 16)
+  .map((q) => ({ ...q, uvRegion: POT_SIDE_REGION }));
+const FLOWER_POT_WALL2 = boxQuads(10 / 16, 0, 5 / 16, 11 / 16, 6 / 16, 11 / 16)
+  .map((q) => ({ ...q, uvRegion: POT_SIDE_REGION }));
+const FLOWER_POT_WALL3 = boxQuads(6 / 16, 0, 5 / 16, 10 / 16, 6 / 16, 6 / 16)
+  .map((q) => ({ ...q, uvRegion: POT_SIDE_REGION }));
+const FLOWER_POT_WALL4 = boxQuads(6 / 16, 0, 10 / 16, 10 / 16, 6 / 16, 11 / 16)
+  .map((q) => ({ ...q, uvRegion: POT_SIDE_REGION }));
+const FLOWER_POT_BASE = boxQuads(6 / 16, 0, 6 / 16, 10 / 16, 4 / 16, 10 / 16)
+  .map((q) => ({ ...q, uvRegion: POT_SIDE_REGION }));
+TEMPLATES.flower_pot = [
+  ...FLOWER_POT_WALL, ...FLOWER_POT_WALL2, ...FLOWER_POT_WALL3, ...FLOWER_POT_WALL4, ...FLOWER_POT_BASE,
+];
+// 盆栽：花盆（q.tile 指向 flower_pot —— 但 faces-data 里 potted_* 的 tile 是植物贴图，
+// 所以盆体 quad 必须显式 q.tile='flower_pot'）+ 4..16/16 高的两片 cross 植物（q.tile 取 faces-data）。
+TEMPLATES.potted = [
+  ...[...FLOWER_POT_WALL, ...FLOWER_POT_WALL2, ...FLOWER_POT_WALL3, ...FLOWER_POT_WALL4, ...FLOWER_POT_BASE]
+    .map((q) => ({ ...q, tile: 'flower_pot' })),
+  // 植物 cross：原版 flower_pot_cross 从 y 4 到 16、对角 45°（x 2.6..13.4 → rescale 后≈ 0.1..0.9）
+  { v: [[0.1, 4 / 16, 0.5], [0.9, 4 / 16, 0.5], [0.9, 1, 0.5], [0.1, 1, 0.5]], face: 4, ds: true },
+  { v: [[0.5, 4 / 16, 0.1], [0.5, 1, 0.1], [0.5, 1, 0.9], [0.5, 4 / 16, 0.9]], face: 0, ds: true },
+];
+
+
 /**
  * 附着类几何的 **meta → orient 重映射**（2026-11-29）。
  *
@@ -1055,12 +1191,17 @@ export function buildSectionMesh(view, registry, atlasMeta, _cx, _sy, _cz) {
         // 火把：meta=0 立地（中心细柱）/ meta≠0 贴墙（22.5° 斜插档，见 TEMPLATES.wall_torch）。
         const template = CONN_QUADS[geom]
           ? CONN_QUADS[geom][(rawMeta >> 2) & 0xF]
-          : (geom === 'torch' && rawMeta !== 0 ? TEMPLATES.wall_torch : TEMPLATES[geom]);
+          : (geom === 'torch' && rawMeta !== 0 ? TEMPLATES.wall_torch
+            : (geom === 'lantern' && rawMeta === 1 ? TEMPLATES.lantern_hanging
+              : (geom === 'trapdoor'
+                ? ((rawMeta & 4) ? TEMPLATES.trapdoor_open
+                  : ((rawMeta & 8) ? TEMPLATES.trapdoor_top : TEMPLATES.trapdoor))
+                : (geom === 'chain' && rawMeta === 1 ? TEMPLATES.chain_x : TEMPLATES[geom]))));
         if (template) {
           const selfLight = light[viewIdx(vx, vy, vz)];
           let emitted = 0;
           for (const q of template) {
-            const tileName = getFaceTile(blockName, q.face); // 模型面：贴图随方块转
+            const tileName = q.tile ?? getFaceTile(blockName, q.face); // 模型面：贴图随方块转（q.tile 为逐 quad 覆盖）
             // null 面（床连接面）不渲染。
             // TODO(床渲染，2026-09-03 搁置)：床方块有一个侧面**没有贴面**，导致该面出现
             // 镂空透视（可以看到方块内部/背景）。**根因未定位**，已排除的是 UV 采样方向问题

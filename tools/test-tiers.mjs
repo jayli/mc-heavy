@@ -146,6 +146,7 @@ const STRUCT = [
   'desert-mesa',        // 2026-12-06 沙漠恶地高山：真实 Worker GEN + 按钮位置 + 瞬移落点 + Tier 4 像素
   'corner-guard',       // 2026-12-07 石砖角楼：真实 Worker GEN + 塔/石墩/山顶树（用户 2026-12-16 只删了按钮，生成保留）
   'end-city',           // 2026-12-16 末地城：真实 Worker GEN + 按钮位置 + 瞬移落点 + 浮空船不补柱
+  'palace',             // 2026-12-16 宫殿（方案 2）：真实 Worker GEN + 按钮位置 + 瞬移落点 + 地台/新方块
   'giant-pyramid',
   'giant-trees',
   'azalea-trees',
@@ -313,6 +314,10 @@ export const UNIT_NODE_SAFE = [
   'test-end-city-blocks.js',
   'test-end-city-contract.js',
   'test-end-city-gen.js',
+  // 宫殿（2026-12-16，方案 2）：83 新方块 + 6 新几何 + 产物契约 + 落点/地形/瞬移
+  'test-palace-blocks.js',
+  'test-palace-contract.js',
+  'test-palace-gen.js',
   // 恶地山顶 3 棵矮桦树（2026-12-07）：落点判据 + 真实 apply 逐格保真 ——
   // 全 three-free 纯函数 + 真实 apply（loadStructure 走 unit-node-shim 的 file:// 垫片）⇒ Node 可跑
   'test-mesa-top-trees.js',

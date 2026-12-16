@@ -45,7 +45,7 @@ test('orientation: nextOrientation 非法输入回落 EAST（mc-lite `(current||
 test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 215);   // 198 + 7 恶地陶土（2026-12-08）+ 10 末地城（2026-12-16：紫珀台阶正/倒置 2 项启用，其余 8 项不参与）
+  assertEqual(all.length, 298);   // 215 + 宫殿 83（2026-12-16，方案 2）
   const enabled = all.filter((b) => reg.orientationModesTable[b.id] > 0);
   const disabled = all.filter((b) => reg.orientationModesTable[b.id] === 0);
   // ⚠️ 2026-11-04：realistic_oak_leaves（orientationModes=4）已删除 → 42 → 41。
@@ -65,7 +65,7 @@ test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转
   //    形态由 **meta 的 shape 位**表达（rail-shape.js，邻居自动推导），
   //    与栅栏同口径：设 4 会让放置期写低 2 位 ⇒ 与 shape 位打架。
   //    ⇒ 启用 52 → 50，不参与 139 → 141。**这是裁定的预期代价，不是放宽阈值。**
-  assertEqual(enabled.length, 54, '启用朝向的方块数（既有 50 + 2 角楼 + 2 末地城台阶）');
+  assertEqual(enabled.length, 89, '启用朝向的方块数（既有 54 + 宫殿 35：台阶 21 + 门 6 + 活板门 6 + 栅栏/花/藤/花盆等）');
   // ⚠️ 飞地植被（2026-12-02）：fern/poppy/dandelion 三项都是 orientationModes=0
   //    （照既有 native_sapling_* / native_brown_mushroom 口径：cross 植物不由玩家朝向派生）
   //    ⇒ 启用 51 不变，不参与 131 → 134。
@@ -82,7 +82,7 @@ test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转
   //    其余 5 个（石砖墙/铁栏杆走 meta bit2~5 掩码；树叶/海晶灯/灯笼是 box 或无朝向）
   //    orientationModes=0 ⇒ 不参与 142 → 147。
   //    ⚠️ 同日删掉 lantern（它 orientationModes=0）⇒ 不参与 147 → 146，启用 52 不变。
-  assertEqual(disabled.length, 161, '恒 EAST 的方块数（146 + 7 恶地陶土 + 8 末地城非台阶方块）');
+  assertEqual(disabled.length, 209, '恒 EAST 的方块数（161 + 宫殿 48）');
   // 抽查：chest 启用、stone 不参与旋转、M2-7 新增的两个 sky 方块不参与旋转
   assertTrue(reg.orientationModesTable[reg.idOf('chest')] > 0, 'chest 启用朝向');
   assertEqual(reg.orientationModesTable[reg.idOf('stone')], 0, 'stone 不参与旋转');

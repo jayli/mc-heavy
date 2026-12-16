@@ -76,7 +76,7 @@ test('末地城：按钮位置 + 瞬移落点 + 平台/新方块真的在世界�
   expect(layout.immediatelyAfter, '末城必须紧跟恶地之后（DOM 顺序）').toBe(true);
   expect(layout.belowFirstRow, '第二排必须在第一排下方').toBe(true);
   expect(layout.firstRowCount, '第一排固定 9 个').toBe(9);
-  expect(layout.secondRowCount, '第二排 6 个：山地 + 妖巢 + 祭坛 + 迷宫 + 恶地 + 末城').toBe(6);
+  expect(layout.secondRowCount, '第二排 7 个：山地 + 妖巢 + 祭坛 + 迷宫 + 恶地 + 末城 + 宫殿').toBe(7);
   expect(layout.rects, '「末城」文案单行不折行').toBe(1);
   expect(layout.mesaRects, '「恶地」文案仍单行不折行').toBe(1);
   expect(layout.modalScrollable, '面板不得出现纵向滚动').toBe(false);
