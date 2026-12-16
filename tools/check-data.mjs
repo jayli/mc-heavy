@@ -122,6 +122,8 @@ const NATIVE_TEX = await import('./native-blocks-fingerprint.mjs');
 const MOB_SKIN = await import('./mob-skin-fingerprint.mjs');
 // 恶地陶土 7 色的入库定义/冻结均值/指纹（2026-12-08）
 const BADLANDS_TEX = await import('./badlands-textures-fingerprint.mjs');
+// 开关引线 4 张（2026-12-16）
+const POWER_TEX = await import('./power-textures-fingerprint.mjs');
 // 跨湖拱桥的材质契约（v2.24）：六种必须都是已注册的 opaque 方块
 const BRIDGE = await import('../src/gen/structures/shallow-water-bridge.js');
 const atlasMeta = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'atlas.json'), 'utf8'));
@@ -1542,6 +1544,8 @@ function checkShadowCastContract() {
     'lantern', 'amethyst_cluster', 'brain_coral_fan', 'bubble_coral_fan',
     'dead_brain_coral_fan', 'fire_coral_fan', 'horn_coral_fan', 'sea_pickle', 'tube_coral',
     'kelp', 'kelp_plant', 'seagrass', 'lilac', 'peony', 'rose_bush',
+    // 引线薄片（2026-12-16）：零厚度水平片，同轨道口径。
+    'power_wire', 'power_wire_on',
   ]);
 
   // ① 声明侧：shadowCast:false 的集合必须恰好等于期望清单
@@ -5668,6 +5672,7 @@ checkBirchLeafTints();       // 桦树叶色（2026-12-02）：飞地桦树 4 �
 checkLeafCullingContract();  // v1.70：镂空遮挡体派生表与树叶族声明的一致性（⚠️ 漏了本行则门禁永不执行）
 checkEtDensity();            // 山地飞地（2026-12-01）：ET DF 烘焙产物的指纹 + 纯2D + 节点数
 checkBadlandsTextures();     // 恶地陶土（2026-12-08）：7 张 16×16 + 指纹 + 冻结均值 + 方块/面映射/atlas 入图
+checkPowerTextures();        // 开关引线（2026-12-16）：4 张 16×16 + 指纹 + 冻结均值 + 方块/面映射/atlas 入图
 
 // ---------------------------------------------------------------- [恶地贴图] 契约（陶土 7 色）
 
@@ -5752,6 +5757,101 @@ function checkBadlandsTextures() {
 
   if (summary.length === Object.keys(B.BADLANDS_TEXTURES).length) {
     infos.push(`[恶地贴图] ${summary.length} 张陶土贴图指纹与冻结均值一致：${summary.join(', ')}`);
+  }
+}
+
+// ---------------------------------------------------------------- [引线贴图] 契约（开关引线 4 张，2026-12-16）
+
+/**
+ * [引线贴图] 契约：4 张开关引线贴图的存在性 / 指纹 / 冻结均值 / 与方块声明的一致性。
+ *
+ * 钉的失效路径：
+ *   ① 换源版本而漏跑 `npm run powertextures` → 指纹不匹配；
+ *   ② 烘焙器退化成「重采样」→ 均值偏离冻结值（1e-3/通道）；
+ *   ③ 方块声明了但 `faces-data` 漏了 → 渲成兜底 `stone`；
+ *   ④ 漏跑 `npm run atlas` → 引用完整性会另报，这里先拦一道。
+ */
+function checkPowerTextures() {
+  const P = POWER_TEX;
+  const fail = (m) => failures.push(`[引线贴图] ${m}`);
+
+  if (!fs.existsSync(P.POWER_TEX_META)) { fail('缺 meta（跑 npm run powertextures）'); return; }
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(P.POWER_TEX_META, 'utf8')); }
+  catch { fail('meta 不是合法 JSON（重跑 npm run powertextures）'); return; }
+
+  let fp;
+  try { fp = P.powerTexturesFingerprint(); }
+  catch (e) {
+    fail(String(e.message).split('\n')[0]);
+    return;
+  }
+  if (meta.fingerprints?.input !== fp.input) {
+    fail(`产物已过期：指纹不匹配（烘焙时 "${meta.fingerprints?.input}" vs 当前 "${fp.input}"）`
+      + ' → 跑 npm run powertextures');
+  }
+  if (meta.assetsVersion !== P.POWER_ASSETS_VERSION) {
+    fail(`meta.assetsVersion ${meta.assetsVersion} ≠ 当前 ${P.POWER_ASSETS_VERSION}（换版本忘重烘）`);
+  }
+
+  const summary = [];
+  for (const name of Object.keys(P.POWER_TEXTURES)) {
+    const out = P.powerOutputPath(name);
+    if (!fs.existsSync(out)) { fail(`缺产物 ${name}.png（跑 npm run powertextures）`); continue; }
+    const png = PNG.sync.read(fs.readFileSync(out));
+    const want = P.POWER_TEX_FROZEN[name];
+    if (png.width !== want.size[0] || png.height !== want.size[1]) {
+      fail(`${name}: 产物尺寸 ${png.width}×${png.height} ≠ ${want.size.join('×')}`);
+      continue;
+    }
+    const rec = meta.textures?.[name];
+    if (!rec) { fail(`${name}: meta 里没有该贴图的记录`); continue; }
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < png.data.length; i += 4) {
+      if (png.data[i + 3] === 0) continue;
+      n++; r += png.data[i]; g += png.data[i + 1]; b += png.data[i + 2];
+    }
+    if (n !== want.opaque) fail(`${name}: 不透明像素 ${n} ≠ 冻结 ${want.opaque}`);
+    const got = n ? [r / n, g / n, b / n] : [0, 0, 0];
+    const dev = got.map((v, i) => Math.abs(v - want.mean[i]));
+    if (dev.some((d) => d > 1e-2)) {
+      fail(`${name}: 均值 ${got.map((v) => v.toFixed(2)).join('/')}`
+        + ` 偏离冻结 ${want.mean.map((v) => v.toFixed(2)).join('/')} > 1e-2/通道（重采样了？）`);
+    }
+    if (P.POWER_TEXTURES[name].kind === 'wire') {
+      const srcName = 'redstone_dust_line0';
+      if (rec.sourceSha256 !== P.fileSha256(P.powerSourcePath(srcName))) {
+        fail(`${name}: 源图字节变了但未重烘（跑 npm run powertextures）`);
+      }
+    }
+    // 方块声明 + faces-data 映射（2026-12-16 用户第二轮修订：开关把手 = 立体凸出几何）：
+    //   · 引线单 tile；开关 faces-data = 'Cobblestone'（底座），把手部件走模板的 q.tile
+    //   · 开关 geometry = power_switch_off / power_switch_on 模板（带斜置立体扳手）
+    //   · 开关非 box 几何必须显式 opaque:false（AGENTS.md 约束，同 chimney）
+    const blockName = name === 'power_wire_off' ? 'power_wire'
+      : name === 'power_wire_on' ? 'power_wire_on'
+      : name === 'power_switch_off' ? 'power_switch'
+      : 'power_switch_on';
+    const def = BLOCKS.find((x) => x.name === blockName);
+    if (!def) { fail(`方块 ${blockName} 未在 blocks-data.js 声明`); continue; }
+    const face = FACES_DATA[blockName];
+    if (name.startsWith('power_wire')) {
+      if (face !== name) {
+        fail(`${blockName}: faces-data 必须是 '${name}'（实得 ${JSON.stringify(face)}）`);
+      }
+    } else {
+      if (face !== 'Cobblestone') {
+        fail(`${blockName}: faces-data 必须是 'Cobblestone'（底座，把手走 q.tile；实得 ${JSON.stringify(face)}）`);
+      }
+      if (def.opaque !== false) fail(`${blockName}: 非 box 几何必须显式 opaque:false`);
+      if (def.geometry !== name) fail(`${blockName}: geometry 应为带立体把手的模板 ${name}（实得 ${JSON.stringify(def.geometry)}）`);
+    }
+    if (!tiles.has(name)) fail(`atlas 缺 tile "${name}"（跑 npm run atlas）`);
+    summary.push(`${name} ${got.map((v) => v.toFixed(0)).join('/')}`);
+  }
+
+  if (summary.length === Object.keys(P.POWER_TEXTURES).length) {
+    infos.push(`[引线贴图] ${summary.length} 张开关引线贴图指纹与冻结均值一致：${summary.join(', ')}`);
   }
 }
 

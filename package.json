@@ -65,7 +65,8 @@
     "endcity": "node tools/bake-end-city.mjs",
     "endcitytextures": "node tools/end-city-textures.mjs",
     "cornertextures": "node tools/corner-guard-textures.mjs",
-    "badlandsterracotta": "node tools/badlands-textures.mjs"
+    "badlandsterracotta": "node tools/badlands-textures.mjs",
+    "powertextures": "node tools/power-textures.mjs"
   },
   "author": "jayli",
   "repository": "git@github.com:jayli/mc-heavy.git",
