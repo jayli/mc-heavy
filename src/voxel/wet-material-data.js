@@ -332,6 +332,13 @@ export const WET_CLASS_DATA = Object.freeze({
   end_rod: WET_CLASS.NONE,
   chorus_plant: WET_CLASS.PLANT,
   chorus_flower: WET_CLASS.PLANT,
+  // ---- 开关与引线（2026-12-16）----
+  // 引线零厚度薄片 ⇒ NONE（与 cloud / 自发光体同口径，薄片不吃湿反光）；
+  // 开关是圆石底座的实心块 ⇒ STONE（同 cobblestone）。
+  power_wire: WET_CLASS.NONE,
+  power_wire_on: WET_CLASS.NONE,
+  power_switch: WET_CLASS.STONE,
+  power_switch_on: WET_CLASS.STONE,
 });
 
 /**

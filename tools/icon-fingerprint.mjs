@@ -101,6 +101,8 @@ export const FLAT_BLOCKS = [
   // 轨道薄片（2026-12-04）：solid=false 的零厚度水平片 ⇒ 图标必须走平面图，
   // 否则等轴测立方体把轨道渲成一个不透明坐方体（看不出是轨道）。
   'sand_train_track', 'sand_train_track_corner',
+  // 引线（2026-12-16）：零厚度水平片 ⇒ 平面图标（同轨道）。开关是 box 走等轴测，不在此。
+  'power_wire',
 ];
 
 /** 平面路径方块名 → 手工图标 tile（其余走 faces-data 的 face 0） */
@@ -181,7 +183,12 @@ export function fingerprint(name, def, flat) {
   parts.push(`geom:${def?.geometry ?? 'cube'}`);
   parts.push(`quads:${quads.length}`);
   // 顶点序列进指纹：几何改了（哪怕 quad 数不变）也能抓到
-  for (const q of quads) parts.push(`f${q.face}:` + q.v.map((p) => p.join(',')).join('|'));
+  // quad 级 tile 覆盖（q.tile）也进指纹：把手贴图名 + 内容哈希（改贴图必过期）
+  for (const q of quads) {
+    parts.push(`f${q.face}:`
+      + (q.tile ? `tile:${q.tile}#${texHash(q.tile)};` : '')
+      + q.v.map((p) => p.join(',')).join('|'));
+  }
   // 三个可见面的贴图名 + 内容哈希（逐面采样 → 任一面改贴图都会让图标过期）
   for (const face of VISIBLE_FACES) {
     const tile = getFaceTile(name, face) ?? '';

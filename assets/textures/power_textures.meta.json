@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "assetsVersion": "26.1",
+  "origin": "PrismarineJS/minecraft-assets (Minecraft 本体资产抽取)",
+  "textures": {
+    "power_wire_off": {
+      "source": "redstone_dust_line0+redstone_dust_dot",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 41,
+      "mean": [
+        76.6098,
+        4.7561,
+        4.7561
+      ],
+      "sourceSha256": "a50ece684d8da788fbf97a90cb64586956ca2bd4787ce8a046d9d89e42ebe72a",
+      "bytes": 219
+    },
+    "power_wire_on": {
+      "source": "redstone_dust_line0+redstone_dust_dot",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 41,
+      "mean": [
+        240.3415,
+        24.0244,
+        19.0244
+      ],
+      "sourceSha256": "a50ece684d8da788fbf97a90cb64586956ca2bd4787ce8a046d9d89e42ebe72a",
+      "bytes": 238
+    },
+    "power_switch_off": {
+      "source": "procedural_wrench_handle",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        165.4297,
+        165.4297,
+        177.5
+      ],
+      "bytes": 193
+    },
+    "power_switch_on": {
+      "source": "procedural_wrench_handle",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        165.4297,
+        41.5078,
+        35.4805
+      ],
+      "bytes": 202
+    }
+  },
+  "fingerprints": {
+    "input": "6370f0a96c61:75700c52d49d",
+    "sourceSha256": "6370f0a96c619b0dbee016752d83e3088f77d64bf216326abf8de0b988074aad",
+    "paramsSha256": "75700c52d49dcc0dfd7746dc89270ebd98e31cf660239f03afb01bafbca396fe"
+  }
+}

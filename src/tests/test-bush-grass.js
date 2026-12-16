@@ -146,7 +146,7 @@ test('新方块必须追加在 BLOCKS 末尾（id 不得位移，否则旧存档
   // 烟花方块（2026-12-06）：firework_block 追加在末尾（191）
   // 恶地陶土 7 色（2026-12-08）：terracotta 族追加在末尾（199..205）
   // 末地城 10 项（2026-12-16）：205 → 215（同样末尾追加）
-  assertEqual(BLOCKS.length, 215, '205 + 末地城 10（2026-12-16）');
+  assertEqual(BLOCKS.length, 219, '205 + 末地城 10 + 开关引线 4（2026-12-16）');
   assertDeepEqual(BLOCKS.slice(155, 159).map((b) => b.name),
     ['mossy_stone_bricks', 'cracked_stone_bricks', 'chiseled_stone_bricks', 'purpur_block'],
     '石砖 4 项按序在 155..158');

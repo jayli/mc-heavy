@@ -64,6 +64,9 @@ export const SUPPORT_RULES = Object.freeze({
   //   旧口径下轨道 solid:true 自己就是支撑，所以从未暴露。
   sand_train_track: 'rail',
   sand_train_track_corner: 'rail',
+  // 引线（2026-12-16）：贴顶面零厚度薄片，与轨道**同一支撑规则**（下方实心即可，玻璃算）。
+  power_wire: 'rail',
+  power_wire_on: 'rail',
 });
 
 /** 植物可扎根的地表（草/土族 + 耕地） */

@@ -140,7 +140,7 @@ test('背包 open：显示 + pushModal + 清空按键', async () => {
   });
 });
 
-test('背包 open：渲染 180 个非空槽且首槽选中', async () => {
+test('背包 open：渲染 206 个非空槽且首槽选中', async () => {
   await withPanel((panel) => {
     panel.open();
     const slots = document.querySelectorAll('#inventory-grid .mc-slot');
@@ -158,7 +158,9 @@ test('背包 open：渲染 180 个非空槽且首槽选中', async () => {
     // ⚠️ 树篱迷宫（2026-12-04）：stone_brick_step + acacia_fence → 179 → 181
     // ⚠️ 铺轨只留一个物品（v3.75，2026-12-04）：弯轨进 HIDDEN_FROM_INVENTORY
     //    → 181 → **180**（本处 2026-12-04 之前停在 175，与 test-inventory.js 同批过期）
-    assertEqual(slots.length, 180, '物品集合全量入包 = 180 槽（7 项不入包）');
+    // ⚠️ 石砖角楼 7（2026-12-07）→ 188；同日删 lantern → 187；恶地陶土 7 → 194；末地城 10 → 204
+    // ⚠️ 开关引线 4 进背包、其中开态 2 项进 HIDDEN_FROM_INVENTORY（2026-12-16）→ 206
+    assertEqual(slots.length, 206, '物品集合全量入包 = 206 槽（9 项不入包）');
     assertEqual(document.querySelectorAll('#inventory-grid .mc-slot.selected').length, 1);
     assertTrue(slots[0].classList.contains('selected'), 'selectedSlot=0 高亮首槽');
     assertEqual(slots[0].dataset.index, '0');
@@ -410,14 +412,14 @@ test('渲染：异形方块槽位图标裁剪参数互不相同（9 项等轴测
 test('渲染：空槽不列出（只渲染非空槽，mc-lite 同行为）', async () => {
   await withPanel((panel, game) => {
     panel.open();
-    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 180);
-    game.player.inventory.slots[179].clear(); // 清空末槽（180 项 → 下标 179）
+    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 206);
+    game.player.inventory.slots[205].clear(); // 清空末槽（206 项 → 下标 205）
     game.player.inventory.slots[5].clear();
     panel.render();
-    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 178);
+    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 204);
     const idxs = [...document.querySelectorAll('#inventory-grid .mc-slot')]
       .map((el) => Number(el.dataset.index));
-    assertFalse(idxs.includes(179), '空槽不在列');
+    assertFalse(idxs.includes(205), '空槽不在列');
     assertFalse(idxs.includes(5));
     assertEqual(idxs[0], 0, 'data-index 仍是背包真实槽索引（非渲染序号）');
     assertEqual(idxs[5], 6, '跳过空槽后索引连续但值跳号');

@@ -488,4 +488,21 @@ export const BLOCKS = [
   // 紫颂植物：细柱（复用 vertical_pillar 几何）；紫颂花：box。
   {"name":"chorus_plant","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"vertical_pillar"},
   {"name":"chorus_flower","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  // ---- 开关与引线（2026-12-16）----
+  // 来源：原版红石粉 / lever 素材（~/jaylli/mc/minecraft-assets-1/data/26.1/blocks，
+  // `npm run powertextures` 烘成 4 张 16×16 贴图）。
+  //
+  // ☠️ **全部必须末尾追加**：id = 注册下标，插中间会让后面方块 id 前移 ⇒ 旧存档清空。
+  // ☠️ **引线四项缺一不可**（同轨道）：
+  //   · solid:false —— 零厚度水平片，玩家可穿过；
+  //   · opaque:false —— 非 box 几何不得参与面剔除 / AO / blocklight / 炮塔 LOS；
+  //   · cullMode:'cutout' —— alphaTest 0.3 让镂空贴图生效；
+  //   · orientationModes:0 —— 连接掩码占 meta bit2~5（同 FENCE_CONN），开 4 会写低 2 位打架。
+  // ☠️ **开 / 关用两个方块名**：mesher 按 blockName 查 faces-data 贴图（getFaceTile），
+  //   不看 meta 位选贴图 ⇒ 只能换方块名。引线 on/off 与开关 on/off 各两名字。
+  // ☠️ 引线 shadowCast:false（零厚度薄片投影是硬边，同轨道）。
+  {"name":"power_wire","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"power_wire","shadowCast":false},
+  {"name":"power_wire_on","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"power_wire","shadowCast":false},
+  {"name":"power_switch","solid":true,"opaque":false,"cullMode":"opaque","orientationModes":0,"geometry":"power_switch_off"},
+  {"name":"power_switch_on","solid":true,"opaque":false,"cullMode":"opaque","orientationModes":0,"geometry":"power_switch_on"},
 ];

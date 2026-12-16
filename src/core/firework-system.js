@@ -148,6 +148,23 @@ export class FireworkSystem {
   }
 
   /**
+   * 关闭一格（电网络断电电平路径，2026-12-16）。已是关态则零写入。
+   *
+   * 只写 meta 关位 + 注销登记；**已升空的火箭不被打断**（它们有自己的燃爆时刻，
+   * 不受登记影响），也不会复活下一发（登记已删）。
+   * @returns {boolean} 是否发生了写入
+   */
+  turnOff(x, y, z) {
+    const id = this.world.getBlockId(x, y, z);
+    if (!isFireworkBlock(id, this.registry)) return false;
+    const meta = this.world.getBlockMeta(x, y, z);
+    if (!isFireworkOn(meta)) { this.unregister(x, y, z); return false; }
+    this.editor.setBlock({ x, y, z, id, meta: setFireworkOn(meta, false) });
+    this.unregister(x, y, z);
+    return true;
+  }
+
+  /**
    * column ready 时扫该 column 的 **edits** 恢复登记（重启后烟花仍开启的唯一保证）。
    * ☠️ **只扫 edits 不扫整列**：玩家放的烟花方块必然是 edit（GEN 不产生它），
    *   而 edits 是稀疏层 ⇒ 成本与「玩家改过多少格」成正比，不是 32768。

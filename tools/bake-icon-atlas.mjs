@@ -111,13 +111,15 @@ function sampleTexAt(png, u, v) {
  * 变成黑底；树叶孔洞同理变成黑点（用户报告「镂空过去是黑色的」）。
  */
 function makeFaceSampler(name) {
-  const byFace = new Map();
-  return (u, v, face) => {
-    if (!byFace.has(face)) {
-      const tile = getFaceTile(name, face) ?? getFaceTile(name, 0);
-      byFace.set(face, tile ? loadTex(tile) : null);
+  const byTile = new Map();
+  return (u, v, face, tileOverride) => {
+    // quad 级贴图覆盖（2026-12-16：开关立体把手）优先；否则按 face 查 faces-data
+    const key = tileOverride ?? face;
+    if (!byTile.has(key)) {
+      const tile = tileOverride ?? getFaceTile(name, face) ?? getFaceTile(name, 0);
+      byTile.set(key, tile ? loadTex(tile) : null);
     }
-    const png = byFace.get(face);
+    const png = byTile.get(key);
     if (!png) return [0, 0, 0, 255]; // 该方块无 faces-data 条目（正常不触发，check:data 会抓）
     return sampleTexAt(png, u, v);
   };

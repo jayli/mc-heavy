@@ -101,7 +101,8 @@ export function isoPolygons(quads) {
       depth += d;
     }
     // `uv` 透传：模板自带自定义 UV 的（吊灯绳/灯体棱柱）优先于按面查表
-    polys.push({ v, face: q.face, depth: depth / q.v.length, dv, uv: q.uv });
+    // `tile` 透传（2026-12-16）：quad 级贴图覆盖（开关立体把手用，同 mesher 的 `q.tile`）
+    polys.push({ v, face: q.face, depth: depth / q.v.length, dv, uv: q.uv, tile: q.tile });
   }
   polys.sort((a, b) => b.depth - a.depth); // 远的先画 → 近的覆盖
   return polys;
@@ -248,7 +249,7 @@ function baryWeights(p, pts, tris, px, py) {
  *
  * @param {Array<{v:number[][],face:number,uv?:number[][]}>} quads TEMPLATES 条目或 cubeQuads()
  * @param {number} size 画布边长（px，按显示尺寸烘焙：快捷栏 40 / 背包 32）
- * @param {(u:number,v:number,face:number)=>number[]} sampleTex 贴图采样回调：
+ * @param {(u:number,v:number,face:number, tile?:string)=>number[]} sampleTex 贴图采样回调：
  *        tile 局部 UV(0..1) + 面索引 → `[r,g,b]` 或 `[r,g,b,a]`（单测传恒色回调验证明暗
  *        分层；烘焙脚本按 face 取 PNG 做 nearest 采样）。**三元素返回值按不透明处理**
  *        （向后兼容：旧调用方与单测无需改）。
@@ -298,7 +299,7 @@ export function renderIsoIcon(quads, size, sampleTex, spanPad = 1.12, opts = {})
         v += bw.w[k] * uvs[bw.idx[k]][1];
       }
     }
-    const texel = sampleTex(u, v, p.face);
+    const texel = sampleTex(u, v, p.face, p.tile);
     const shade = ISO_SHADE[p.face];
     // 第四分量缺省 = 不透明（向后兼容三元素回调）
     const texAlpha = (texel[3] === undefined ? 255 : texel[3]) / 255;

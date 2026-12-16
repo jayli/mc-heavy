@@ -316,6 +316,15 @@ export const FACES_DATA = {
   end_rod: 'end_rod',
   chorus_plant: 'chorus_plant',
   chorus_flower: 'chorus_flower',
+  // ---- 开关与引线（2026-12-16）----
+  // 引线：单 tile 六面同名（模板 quad 用显式 `q.uv` 直接采合并图的中心线列）。
+  // 开关（2026-12-16 用户第二轮修订：立体凸出的扳手把手，非贴图）：
+  //   几何模板 `power_switch_off` / `power_switch_on` = 圆石立方体 + 斜置立体扳手
+  //   （把手 quad 自带 `q.tile` 部件级贴图覆盖）。底座用 `Cobblestone`，六面同一张。
+  power_wire: 'power_wire_off',
+  power_wire_on: 'power_wire_on',
+  power_switch: 'Cobblestone',
+  power_switch_on: 'Cobblestone',
 };
 
 /**

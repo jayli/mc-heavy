@@ -7,6 +7,7 @@ import { findRailCell } from './rail-ray.js';
 import { RAIL_DROP_ITEM } from '../voxel/rail-shape.js';
 // 烟花方块（2026-12-06）：徒手单击切换开关态的判据（2026-12-10 起，原 ctrl+左键）。
 import { isFireworkBlock } from '../voxel/firework-state.js';
+import { isPowerSwitchBlock } from '../voxel/power-network.js';
 import { PlayerPhysics } from './physics.js';
 import { StepLift } from './step-lift.js';
 import { ViewBob, BOB } from './view-bob.js';
@@ -113,7 +114,7 @@ export class Player {
    * @param {() => boolean} [opts.isModal] 模态谓词（M3.1）：返回 true 时 keydown 全部拦截。
    *        注入而非直接引用 Game，保持 Player 不反向依赖 core/（依赖方向 §3）
    */
-  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null, passives = null, onTouchPassive = null, onToggleFirework = null, entities = null, onPunchEntity = null }) {
+  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null, passives = null, onTouchPassive = null, onToggleFirework = null, onTogglePowerSwitch = null, entities = null, onPunchEntity = null }) {
     this.world = world;
     this.camera = camera;
     this.scheduler = scheduler;
@@ -216,6 +217,11 @@ export class Player {
      * 与 `onIgniteTnt` 同手法（Player 不反向依赖 core/）。缺省 null → 徒手单击不切状态。
      */
     this._onToggleFirework = onToggleFirework;
+    /**
+     * 开关方块切换回调（2026-12-16）：Game 注入 `(x,y,z) => this.power.toggleSwitch(x,y,z)`。
+     * 与 `onToggleFirework` 同手法（Player 不反向依赖 core/）。缺省 null → 徒手单击不切状态。
+     */
+    this._onTogglePowerSwitch = onTogglePowerSwitch;
     /** 当前选中的受控创造模式物品名（null = 走常规背包槽）。见 CREATIVE_SPECIALS */
     this._selectedPlaceable = null;
     // M4 武器运行时（视图模型/曳光/音频由 Game 注入；controller 随后由 Game 赋值）
@@ -1257,6 +1263,7 @@ export class Player {
     //    —— 按下先起挥并记快照；松手 = 互动，按满三挥 = 拾取 / 拆除。
     //    ⚠️ **烟花必须要求回调已注入**：缺省时（fixture）若也延迟，单击会既不切也不挖。
     if (hit && (hit.kind === 'minecart'
+      || (hit.kind === 'power-switch' && this._onTogglePowerSwitch)
       || (hit.kind === 'firework' && this._onToggleFirework))) {
       // 快照直接存扫描结果（`hit` 已是 `{kind, id}` / `{kind, cell}` 形状，且是新对象）
       this._armTap = hit;
@@ -1407,6 +1414,11 @@ export class Player {
       this.minecarts?.activate(tap.id, !!mods.shift);
       return;
     }
+    if (tap.kind === 'power-switch') {
+      const [x, y, z] = tap.cell;
+      if (this._onTogglePowerSwitch) this._onTogglePowerSwitch(x, y, z);
+      return;
+    }
     if (tap.kind === 'firework') {
       const [x, y, z] = tap.cell;
       // 回调缺省（fixture 未注入）⇒ 无反应（与旧 ctrl 分支的 `&& this._onToggleFirework` 同口径）
@@ -1422,6 +1434,13 @@ export class Player {
     if (tap.kind === 'minecart') {
       // 拾取（despawn + 清索引）—— 原来的「徒手单击拾取」迁到这里。
       this.minecarts?.pickUp(tap.id);
+      return;
+    }
+    if (tap.kind === 'power-switch') {
+      const [x, y, z] = tap.cell;
+      // 复核那一格仍是开关（按住期间可能被换掉）
+      if (!isPowerSwitchBlock(this.world.getBlockId(x, y, z), this.registry)) return;
+      this._digRemove([x, y, z]);
       return;
     }
     if (tap.kind === 'firework') {
@@ -1678,6 +1697,8 @@ export class Player {
     if (cart) return { kind: 'minecart', id: cart.id };
     const ent = this._pickEntityInteraction();
     if (ent) return ent;
+    const sw = this._switchCellAtTarget();
+    if (sw) return { kind: 'power-switch', cell: sw };
     const fw = this._fireworkCellAtTarget();
     if (fw) return { kind: 'firework', cell: fw };
     const tnt = this._tntCellAtTarget();
@@ -1699,6 +1720,17 @@ export class Player {
     const nearest = pet && punch ? (pet.dist <= punch.dist ? pet : punch) : (pet ?? punch);
     if (!nearest) return null;
     return { kind: nearest === pet ? 'pet' : 'punch', id: nearest.id };
+  }
+
+  /**
+   * 准心所指的那一格是不是开关方块（power_switch / power_switch_on）。
+   * @returns {number[]|null} `[x, y, z]`（`target.blockPos`）；不是 ⇒ null
+   */
+  _switchCellAtTarget() {
+    if (!this.target) return null;
+    const cell = this.target.blockPos;
+    const id = this.world.getBlockId(cell[0], cell[1], cell[2]);
+    return isPowerSwitchBlock(id, this.registry) ? [cell[0], cell[1], cell[2]] : null;
   }
 
   /**
@@ -1745,7 +1777,9 @@ export class Player {
     // 轨道挖后归一（2026-12-04 用户「挖弯轨掉直轨」）：本仓无掉落系统 ⇒ 落在原位重放的
     // 匹配语义上（见 RAIL_DROP_ITEM 文件头）。⚠️ 只改**记录的 id**，世界删除仍用真实 id。
     const removedName = this.registry.nameOf(id);
-    const dropName = RAIL_DROP_ITEM[removedName];
+    // 开关 / 引线开态挖后归一为基础形（2026-12-16）：同 RAIL_DROP_ITEM「挖弯轨掉直轨」口径。
+    const POWER_DROP_ITEM = { power_wire_on: 'power_wire', power_switch_on: 'power_switch' };
+    const dropName = RAIL_DROP_ITEM[removedName] ?? POWER_DROP_ITEM[removedName];
     const recordId = dropName ? this.registry.idOf(dropName) : id;
     this.lastRemovedBlock = recordRemovedBlock(x, y, z, recordId, this.world.getBlockMeta(x, y, z));
     // M4-0：改走唯一编辑路径（remesh fast path / 事件由 WorldEditor 协调）

@@ -45,7 +45,7 @@ test('orientation: nextOrientation 非法输入回落 EAST（mc-lite `(current||
 test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 215);   // 198 + 7 恶地陶土（2026-12-08）+ 10 末地城（2026-12-16：紫珀台阶正/倒置 2 项启用，其余 8 项不参与）
+  assertEqual(all.length, 219);   // 198 + 7 恶地陶土（2026-12-08）+ 10 末地城（2026-12-16：紫珀台阶正/倒置 2 项启用，其余 8 项不参与）
   const enabled = all.filter((b) => reg.orientationModesTable[b.id] > 0);
   const disabled = all.filter((b) => reg.orientationModesTable[b.id] === 0);
   // ⚠️ 2026-11-04：realistic_oak_leaves（orientationModes=4）已删除 → 42 → 41。
@@ -82,7 +82,7 @@ test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转
   //    其余 5 个（石砖墙/铁栏杆走 meta bit2~5 掩码；树叶/海晶灯/灯笼是 box 或无朝向）
   //    orientationModes=0 ⇒ 不参与 142 → 147。
   //    ⚠️ 同日删掉 lantern（它 orientationModes=0）⇒ 不参与 147 → 146，启用 52 不变。
-  assertEqual(disabled.length, 161, '恒 EAST 的方块数（146 + 7 恶地陶土 + 8 末地城非台阶方块）');
+  assertEqual(disabled.length, 165, '恒 EAST 的方块数（161 + 开关引线 4）');
   // 抽查：chest 启用、stone 不参与旋转、M2-7 新增的两个 sky 方块不参与旋转
   assertTrue(reg.orientationModesTable[reg.idOf('chest')] > 0, 'chest 启用朝向');
   assertEqual(reg.orientationModesTable[reg.idOf('stone')], 0, 'stone 不参与旋转');

@@ -161,6 +161,7 @@ const STRUCT = [
 /** Tier 4：GPU 像素实测 */
 const PIXEL = [
   'rail-render',        // 2026-12-04 轨道薄片：6 档形态在 GPU 上各不相同 + 镂空真生效
+  'power-wire-render',  // 2026-12-16 开关引线：引线 off/on 与开关 off/on 的 GPU 像素可区分
   'ambient-fx',
   'ao-visual',
   'ao-corner-visual',
@@ -244,6 +245,14 @@ export const UNIT_NODE_SAFE = [
   'test-firework-fx.js',
   // 烟花两条接线（矿车→TNT 引爆 / TNT→烟花开启）：Game 原型壳，无 DOM ⇒ Node 可跑
   'test-firework-wiring.js',
+  // 开关引线通电网络（2026-12-16）：连接掩码 + BFS 网络 + 末端判据纯函数 ⇒ Node 可跑
+  'test-power-network.js',
+  // 开关引线方块声明 / 掩码几何 / faces-data / 支撑（2026-12-16）⇒ Node 可跑
+  'test-power-wire-shape.js',
+  // 开关引线 PowerSystem 主线程服务（2026-12-16）⇒ Node 可跑
+  'test-power-system.js',
+  // 开关引线接线（WorldEditor 掩码传播 / Game._updatePower / findRailCell 互斥）⇒ Node 可跑
+  'test-power-wiring.js',
   'test-fireball-render.js', 'test-fireball.js', 'test-fire-ring.js', 'test-flame-sigil.js', 'test-fog-sky-direction.js',
   // 焰魔挥刀轨迹刀光（v3.72）：纯函数 + 真实产物 SkinnedMesh（无 DOM）⇒ Node 可跑
   'test-blade-sweep.js',

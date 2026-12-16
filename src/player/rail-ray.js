@@ -26,6 +26,7 @@
 import { raycastVoxel } from './raycast.js';
 import { PLACE_RAY_MAX_DIST } from './place-ray.js';
 import { isTrackBlock } from '../entities/minecarts/minecart-config.js';
+import { isPowerWireBlock } from '../voxel/power-network.js';
 
 /**
  * 沿视线找轨道落点：第一个**实心**方块的**顶面**，落在其正上方一格。
@@ -85,9 +86,10 @@ export function findRailCell(world, registry, origin, dir, id, opts = {}) {
   const px = hitCell[0], py = hitCell[1] + 1, pz = hitCell[2];
   // ③ 落点是头格 ⇒ 拒放
   if (px === headX && py === headY && pz === headZ) return { hit: false };
-  // ④ 已有任一种轨道 ⇒ 拒放（不重写；弯轨也算 —— 自动连接会在两名之间切换）
+  // ④ 已有任一种轨道或引线 ⇒ 拒放（不重写；弯轨也算 —— 自动连接会在两名之间切换）
+  // 引线（2026-12-16）与轨道都是顶面零厚度薄片，两种不能叠在同一格（互斥）。
   const occupant = world.getBlockId(px, py, pz);
-  if (isTrackBlock(occupant, registry)) return { hit: false };
+  if (isTrackBlock(occupant, registry) || isPowerWireBlock(occupant, registry)) return { hit: false };
   // ⑤ 其余非实心占位物（草/花/藤蔓）由 _placeSingle → editor 覆盖，与梯子同口径。
   return { hit: true, placeCell: [px, py, pz], support: hitCell, normal: hitNormal };
 }

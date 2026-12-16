@@ -7,6 +7,9 @@ import { WORLD_MIN_Y, WORLD_MAX_Y, columnKey } from '../voxel/constants.js';
 import { unsupportedNeighbors } from '../voxel/block-support.js';
 import { isTrackBlock } from '../entities/minecarts/minecart-config.js';
 import { RAIL_DIRS, deriveShape, shapeOfMeta, railWriteFor } from '../voxel/rail-shape.js';
+import {
+  isPowerWireBlock, metaWithConn, wireNeighborMask,
+} from '../voxel/power-network.js';
 
 /**
  * 支撑传播的递归上限。
@@ -87,6 +90,8 @@ export class WorldEditor {
     // 轨道连接传播（2026-12-04）：铺/挖轨道后邻居自动接上。
     // ⚠️ 同样必须在 remesh 之前（同上一条理由）。
     this._propagateRailShape(x, y, z, id, report);
+    // 引线连接掩码传播（2026-12-16）：放/挖引线后邻居掩码重算（同轨道挂点）。
+    this._propagatePowerWireShape(x, y, z, id, report);
     this.scheduler.remeshSections(report.affected, { fastPath });
     this._emit(changes);
     return report;
@@ -217,6 +222,40 @@ export class WorldEditor {
   }
 
   /**
+   * 引线连接掩码传播（2026-12-16）—— 铺/挖引线后邻居掩码重算。
+   *
+   * 设计稿：docs/superpowers/specs/2026-12-16-power-switch-wire-design.md §2
+   *
+   * 与 `_propagateRailShape` 同一条挂法（setBlock / setBlocks 两条路径），但更简单：
+   * 引线只有一种几何（`power_wire`），**只改 meta 掩码位、不换方块名**（on/off id 归 PowerSystem）。
+   * ☠️ 不过「已连接不动」规则②（那会留下断口）：每次按当前邻居全量重算，幂等无抖动。
+   *
+   * @param {number} x @param {number} y @param {number} z 刚变更的格
+   * @param {number} newId 变更后的方块 id（0 = 挖除）
+   * @param {EditReport} report
+   */
+  _propagatePowerWireShape(x, y, z, newId, report) {
+    const reg = this.world.registry;
+    const cells = [];
+    if (isPowerWireBlock(newId, reg)) cells.push([x, y, z]);
+    for (const d of RAIL_DIRS) cells.push([x + d.dx, y, z + d.dz]);
+    for (const [cx, cy, cz] of cells) {
+      const cell = this.world.readCell(cx, cy, cz);
+      if (!cell.column || !isPowerWireBlock(cell.id, reg)) continue;
+      const mask = wireNeighborMask(this.world, cx, cy, cz);
+      const nextMeta = metaWithConn(cell.meta, mask);
+      if (cell.meta === nextMeta) continue;   // no-change
+      const write = this.world.setBlock(cx, cy, cz, cell.id, nextMeta);
+      report.changes.push({
+        x: cx, y: cy, z: cz, oldId: cell.id, oldMeta: cell.meta, newId: cell.id, newMeta: nextMeta,
+      });
+      report.affected.push(...write.affected);
+      const key = columnKey(Math.floor(cx / 16), Math.floor(cz / 16));
+      if (!report.changedColumns.includes(key)) report.changedColumns.push(key);
+    }
+  }
+
+  /**
    * 只写一格的 blockEntity（M7）：巢穴锚点的唯一持久写入路径。
    * 与 `setBlock`/`setBlocks` 的本质区别 —— **不 bump version、不 remesh/light**
    * （纯 entity 写不改变任何渲染输入），但仍记入 `column.edits` 并调度落盘（DR-6）。
@@ -254,6 +293,8 @@ export class WorldEditor {
     for (const c of report.changes) this._propagateSupport(c.x, c.y, c.z, report, 0);
     // 轨道连接传播：与单块挖放**同口径**（否则 TNT 炸轨不重算 ⇒ 静默不一致）。
     for (const c of report.changes) this._propagateRailShape(c.x, c.y, c.z, c.newId, report);
+    // 引线连接掩码传播（2026-12-16）：与单块挖放同口径。
+    for (const c of report.changes) this._propagatePowerWireShape(c.x, c.y, c.z, c.newId, report);
     for (const key of new Set(report.affected.map(({ cx, cz }) => columnKey(cx, cz)))) {
       const [cx, cz] = key.split(',').map(Number);
       this.scheduler.enqueueLight(cx, cz);

@@ -691,12 +691,135 @@ function paneQuads(mask) {
 }
 const PANE_QUADS = Array.from({ length: 16 }, (_, m) => paneQuads(m << 2));
 
+// ---------------------------------------------------------------------------
+// 引线（开关引线网络，2026-12-16）—— 连接掩码族的**水平薄片**版
+//
+// 设计稿：docs/superpowers/specs/2026-12-16-power-switch-wire-design.md §3
+//
+// ☠️ 与 fence/wall/bars 共用**同一套掩码位**（FENCE_CONN 的 bit2~5：north/east/south/west），
+//   但几何不同：栅栏类是立体柱+臂，引线是**贴顶面 y=1/16 的零厚度水平片**（ds:true 双面）。
+// 形状 = 中心方片（x,z∈[4/16,12/16]）+ 掩码置位的各侧臂（从格边到中心片边缘，
+// **不与中心片重叠** —— 同 y 同面重叠会叠绘）。
+// ⚠️ **顶点序照 `FACE_VERTICES[2]`（+Y）**：(x,z) 序 (0,1),(1,1),(1,0),(0,0)，
+//   与 rail 模板同一口径（见上方 rail 注释）。
+// ⚠️ **uv 显式给出（q.uv）**：南北臂用 u=x / v 在贴图外带（线列居中），东西臂转置
+//   （u=v_along? 见下方实现）—— 贴图是 16×16 竖线（列 6..10 不透明），转角靠换带不换图。
+const POWER_WIRE_Y = 1 / 16;
+const POWER_WIRE_CENTER_LO = 4 / 16;
+const POWER_WIRE_CENTER_HI = 12 / 16;
+
+/** 双面水平 quad（+Y 面顶点序）—— 给定 (x0,x1,z0,z1) 与逐顶点 uv 回调。 */
+function flatPowerQuad(x0, z0, x1, z1, uvOf) {
+  // 顶点序：(x0,z1) (x1,z1) (x1,z0) (x0,z0) —— 同 FACE_VERTICES[2]
+  const pts = [[x0, z1], [x1, z1], [x1, z0], [x0, z0]];
+  return {
+    v: pts.map(([x, z]) => [x, POWER_WIRE_Y, z]),
+    face: 2,
+    ds: true,
+    uv: pts.map(([x, z]) => uvOf(x, z)),
+  };
+}
+
+/**
+ * 按连接掩码造引线 quad。
+ * @param {number} mask 掩码值（bit2~5，同 FENCE_CONN）
+ * @returns {Array} quad 列表（中心片 + 掩码置位各臂）
+ */
+function powerWireQuads(mask) {
+  const quads = [];
+  // 中心方片：采样贴图中心 [0.25,0.75]²（含圆点 + 线交汇）
+  quads.push(flatPowerQuad(POWER_WIRE_CENTER_LO, POWER_WIRE_CENTER_LO,
+    POWER_WIRE_CENTER_HI, POWER_WIRE_CENTER_HI,
+    (x, z) => [x, 1 - z]));
+  // 南北臂：线沿 z，纹理竖线本就读作南北向 ⇒ u=x、v=1-z（贴图外带 [0.75,1] / [0,0.25]）
+  if (mask & FENCE_CONN.north) {
+    quads.push(flatPowerQuad(0, 0, 1, POWER_WIRE_CENTER_LO,
+      (x, z) => [x, 1 - z]));
+  }
+  if (mask & FENCE_CONN.south) {
+    quads.push(flatPowerQuad(0, POWER_WIRE_CENTER_HI, 1, 1,
+      (x, z) => [x, 1 - z]));
+  }
+  // 东西臂：线沿 x，纹理需要转 90° ⇒ u=z（跨整格宽→贴图竖线落在 z 中心）、v=x（沿臂长）
+  if (mask & FENCE_CONN.west) {
+    quads.push(flatPowerQuad(0, 0, POWER_WIRE_CENTER_LO, 1,
+      (x, z) => [z, x]));
+  }
+  if (mask & FENCE_CONN.east) {
+    quads.push(flatPowerQuad(POWER_WIRE_CENTER_HI, 0, 1, 1,
+      (x, z) => [z, x]));
+  }
+  return quads;
+}
+
+const POWER_WIRE_QUADS = Array.from({ length: 16 }, (_, m) => powerWireQuads(m << 2));
+
 /** 连接掩码族几何 → 掩码缓存（buildSectionMesh 消费；模板默认档只是图标/碰撞兑底）。 */
-const CONN_QUADS = Object.freeze({ fence: FENCE_QUADS, wall: WALL_QUADS, bars: BARS_QUADS, pane: PANE_QUADS });
+export const CONN_QUADS = Object.freeze({
+  fence: FENCE_QUADS, wall: WALL_QUADS, bars: BARS_QUADS, pane: PANE_QUADS,
+  power_wire: POWER_WIRE_QUADS,
+});
 
 TEMPLATES.wall = WALL_QUADS[0];
 TEMPLATES.bars = BARS_QUADS[0];
 TEMPLATES.pane = PANE_QUADS[0];
+TEMPLATES.power_wire = POWER_WIRE_QUADS[0];
+
+// ---------------------------------------------------------------------------
+// 开关（2026-12-16 用户第二轮修订）—— **立体凸出的把手**（不是贴在面上的贴图）
+//
+// 用户：「我要的是把手，凸出来的一个把手，凸出来朝上是关，朝下一扳就扳下来了，
+//   就变成朝下了呀，把手一头要伸进方块，一头露出方块。不是贴图的样子」
+//
+// 形状 = 圆石立方体（boxQuads 6 面，贴图走 faces-data = 'Cobblestone'）
+//   + 一根 **斜置立体杆**（从 +Z 南面伸出格对，根插在方块内）：
+//     · 杆身：x∈[7/16,9/16]（2/16 宽）、厚 2/16；z 从 0.50（方块内）到 1.16；
+//     · 扳手头：横向加宽到 6/16（x∈[5/16,11/16]）+ U 形开口两爪（z 1.30..1.42）；
+//     · 轴心 (y=0.5, z=0.72)，绕 X 轴旋转：关态 −35°（斜向上）/ 开态 +35°（斜向下）。
+//     · 实测包盒：关态 y∈[0.32,0.95] z≤1.33；开态 y∈[0.05,0.68]。头尾都不出 [0,1] y。
+//   · 把手四个盒子的贴图走部件级 `q.tile`（power_switch_off / power_switch_on，后者染红）。
+// ☠️ **非 box 几何必须显式 opaque:false**（AGENTS.md 惯例，同 chimney / handrail）：
+//   不参与邻居面剔除 / AO / blocklight / 灼塔 LOS。
+// ☠️ 顶点必须由 boxQuads 派生再旋转（照 wall_torch 手法）—— 手写下标会让绕线全乱。
+const POWER_SWITCH_PIVOT_Y = 0.5;
+const POWER_SWITCH_PIVOT_Z = 0.72;
+
+/** 绕组心 (oy, oz) 绕 X 轴旋转（格内 0..1 坐标） */
+function rotateAboutX(quads, deg, oy, oz) {
+  const a = (deg * Math.PI) / 180;
+  const c = Math.cos(a), s = Math.sin(a);
+  return quads.map((q) => ({
+    ...q,
+    v: q.v.map(([x, y, z]) => {
+      const dy = y - oy, dz = z - oz;
+      return [x, oy + dy * c - dz * s, oz + dy * s + dz * c];
+    }),
+  }));
+}
+
+/**
+ * 开关模板：圆石立方体 + 斜置立体扳手把手。
+ * @param {number} handleAngleDeg −40 = 关态朝上；+40 = 开态朝下
+ * @param {string} handleTile 把手部件贴图（power_switch_off / power_switch_on）
+ */
+function powerSwitchQuads(handleAngleDeg, handleTile) {
+  const py = POWER_SWITCH_PIVOT_Y, pz = POWER_SWITCH_PIVOT_Z;
+  const h = 1 / 16;   // 把手半厚
+  // 局部坐标（未旋转）：杆沿 +Z 从 0.50（方块内）到 1.16；头 1.16..1.30；两爪 1.30..1.42
+  const handleLocal = [
+    // 杆身
+    ...boxQuads(7 / 16, py - h, 0.50, 9 / 16, py + h, 1.16),
+    // 扳手头座（横向加宽到 6/16）
+    ...boxQuads(5 / 16, py - h, 1.16, 11 / 16, py + h, 1.30),
+    // 左爪 / 右爪（U 形开口朝 +Z）
+    ...boxQuads(5 / 16, py - h, 1.30, 7 / 16, py + h, 1.42),
+    ...boxQuads(9 / 16, py - h, 1.30, 11 / 16, py + h, 1.42),
+  ].map((q) => ({ ...q, tile: handleTile }));
+  return [...boxQuads(0, 0, 0, 1, 1, 1), ...rotateAboutX(handleLocal, handleAngleDeg, py, pz)];
+}
+
+TEMPLATES.power_switch_off = powerSwitchQuads(-35, 'power_switch_off');
+TEMPLATES.power_switch_on = powerSwitchQuads(35, 'power_switch_on');
 
 /**
  * 门（3/16 厚板，贴 -X 侧）—— 与活板门/按钮同族，单方块整门。
@@ -1060,7 +1183,7 @@ export function buildSectionMesh(view, registry, atlasMeta, _cx, _sy, _cz) {
           const selfLight = light[viewIdx(vx, vy, vz)];
           let emitted = 0;
           for (const q of template) {
-            const tileName = getFaceTile(blockName, q.face); // 模型面：贴图随方块转
+            const tileName = q.tile ?? getFaceTile(blockName, q.face); // 模型面：贴图随方块转（q.tile = 部件级覆盖）
             // null 面（床连接面）不渲染。
             // TODO(床渲染，2026-09-03 搁置)：床方块有一个侧面**没有贴面**，导致该面出现
             // 镂空透视（可以看到方块内部/背景）。**根因未定位**，已排除的是 UV 采样方向问题

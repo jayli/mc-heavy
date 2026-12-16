@@ -132,16 +132,16 @@
 - 产物：`assets/textures/power_wire_off.png`、`power_wire_on.png`、`power_switch_off.png`、`power_switch_on.png`、`assets/textures/power_textures.meta.json`（再由 `npm run atlas && npm run icons` 生成 atlas/icons 产物）
 
 **Interfaces:**
-- Consumes: 源图 `~/jaylli/mc/minecraft-assets-1/data/26.1/blocks/{redstone_dust_line0.png, redstone_dust_dot.png, lever.png}`；仓内 `assets/textures/Cobblestone.png`。⚠️ **worktree 下须补软链**：`power-textures-fingerprint.mjs` 用 `ROOT/../mc/...` 拼源目录，worktree 里 `ROOT/..` 是 `.worktrees/feat` ⇒ 建 `ln -s /Users/bachi/jaylli/mc .worktrees/feat/mc`（不入库）。缺源时 `powerTexturesFingerprint()` 抛 `[引线贴图] 源图缺失：<路径>`，`npm run check` 硬失败。
+- Consumes: 源图 `~/jaylli/mc/minecraft-assets-1/data/26.1/blocks/{redstone_dust_line0.png, redstone_dust_dot.png}`；仓内 `assets/textures/Cobblestone.png`；扳手由脚本程序化绘制（`WRENCH_UP`）。⚠️ **worktree 下须补软链**：`power-textures-fingerprint.mjs` 用 `ROOT/../mc/...` 拼源目录，worktree 里 `ROOT/..` 是 `.worktrees/feat` ⇒ 建 `ln -s /Users/bachi/jaylli/mc .worktrees/feat/mc`（不入库）。缺源时 `powerTexturesFingerprint()` 抛 `[引线贴图] 源图缺失：<路径>`，`npm run check` 硬失败。
 - Produces: `power_textures.meta.json` 含 `textures[name] = { source, size, opaque, mean, sourceSha256, bytes }` 与 `fingerprints.input`（照 `badlands_textures.meta.json` 的形状）；`powerTexturesFingerprint()` 供 `check-data.mjs` 对比
 
 **Steps:**
 
 - [ ] Step 1: 写 `tools/power-textures-fingerprint.mjs`（照 `badlands-textures-fingerprint.mjs`）：定义 `POWER_TEX_SRC_DIR`（`ROOT/../mc/minecraft-assets-1/data/26.1/blocks`）、`POWER_ASSETS_VERSION = '26.1'`、`POWER_TEXTURES`（4 个产物 → 源描述 + tint）、`POWER_TEX_FROZEN`（烘焙后实测填入的尺寸 / 不透明像素 / 均值，先填占位再按 `--census` 实测写入）、`powerSourcePath(name)`（`Cobblestone` 走仓内，其余走素材目录）、`powerOutputPath(name)`、`powerTexturesFingerprint()`（源 sha256 + 参数哈希）、`fileSha256`。
 - [ ] Step 2: 写 `tools/power-textures.mjs`（照 `badlands-textures.mjs` 骨架，支持 `--census`）：
-  - **源图实测事实**（写代码前先打印确认，别凭印象）：`redstone_dust_line0.png` 不透明像素在**列 6..9**（列 10 全透明）、行 0..15 有跨度但**不贯穿**（每行 1~2 个不透明像素，第 1 行整行透明），共 20 个；`redstone_dust_dot.png` 在列 5..11 × 行 5..11（29 个）；`lever.png` 在**列 7..8 × 行 6..15**（20 个，2×10 手柄）。
+  - **源图实测事实**（写代码前先打印确认，别凭印象）：`redstone_dust_line0.png` 不透明像素在**列 6..9**（列 10 全透明）、行 0..15 有跨度但**不贯穿**（每行 1~2 个不透明像素，第 1 行整行透明），共 20 个；`redstone_dust_dot.png` 在列 5..11 × 行 5..11（29 个）；扳手不用外部图（程序化 `WRENCH_UP` 16×16）。
   - 引线合成：`out = line0`（用 `PNG.bitblt(src, dst, 0, 0, w, h, 0, 0)`，⚠️ pngjs 的 bitblt 是静态方法且 **dst 在第二个参数**，不是实例方法）；再把 `dot` 的非透明像素覆写到中心 → 41 个不透明像素；再按两种 tint 出 `power_wire_off.png`（乘 `[0.32,0.02,0.02]`）与 `power_wire_on.png`（乘 `[1.0,0.10,0.08]`），只染 RGB、保留 alpha。
-  - 开关合成：底 `Cobblestone.png`（16×16 全不透明）；把 `lever.png` 像素按原位（列 7..8 × 行 6..15）拷到顶上，**只对手柄像素**乘 tint：off `[1,1,1]`；on `[1.0, 0.25, 0.20]`（**R 不变、压暗 G/B** —— 所以 on/off 的 R 均值几乎相等，判据须用红度 R−G；不要把 on 写成「提亮 R」）。
+  - 开关（2026-12-16 用户第二轮：立体凸出的扳手把手，非贴图）：`power_switch` / `power_switch_on` 声明改 `geometry:'power_switch_off'|'power_switch_on'` + `opaque:false`（非 box 几何）；mesher.js 新增 `powerSwitchQuads(angle, tile)`（底座 boxQuads + 4 盒立体杆：杆身/头座/两爪，q.tile 覆盖把手贴图；轴心 (y=0.5,z=0.72) 绕 X 轴旋转；关态 −35° 朝上 / 开态 +35° 朝下；局部 z∈[0.50,1.42] 端埋入方块）。mesher 模板分支加 `q.tile` 覆盖；iso-icon 采样回调透传 `p.tile`；icon-fingerprint 指纹加 `q.tile`+`texHash`。faces-data 开关改 `'Cobblestone'`（底座）。贴图改纯金属柄（`WRENCH_HANDLE`，frozen off 165.4297/165.4297/177.5、on 165.4297/41.5078/35.4805）。像素测试：南侧平视 + 凸出区（z∈[1.0,1.42]）off/on 差异 > 10（验证真凸出）；删掉旧的「俯视零差异」。
   - 度量并 assert 冻结值（照 `assertFrozen`；`--census` 时跳过）；写 4 张 PNG + `power_textures.meta.json`（含指纹）。
 - [ ] Step 3: 跑 `node tools/power-textures.mjs --census` 取实测均值，把冻结值（四舍五入到 4 位小数）写进 fingerprint 文件；再跑 `node tools/power-textures.mjs` 落盘。实测冻结值：off 77/5/5、on 240/24/19（引线，opaque 41）；开关 off 124/122/120、on 124/117/116（opaque 256）。
 - [ ] Step 4: `package.json` 加 script；`tools/check-data.mjs` 新增 `[引线贴图]` 环节（照 `[恶地贴图]`：meta 存在、`assetsVersion` 对、`fingerprints.input` 对、4 个产物存在且均值 / 尺寸 / 不透明数对、`sourceSha256` 对；tile 名 → 方块名的映射：`power_wire_off→power_wire`、`power_switch_off→power_switch`）；在该文件调用清单处挂上本环节。
@@ -174,14 +174,16 @@
   - `'TNT 首次结算（无记忆项）: 已通电也不入队，只记状态'` — 摆好开开关 + 引线 + TNT，调 `scanColumnInputs(column)` ⇒ `pendingTntDetonations.length === 0`；之后真实拨动（关→开）才入队一次。
   - `'TNT 加载跨列顺序：开关列后加载也不得误触发（读档不炸 TNT）'` — 列 (0,0) 有引线+TNT（先只写该列并 `scanColumnInputs`），列 (1,0) 有开态开关且**后加入 world** + `scanColumnInputs` ⇒ 仍不得入队；跨列连通后引线应变 `on`；之后真实拨动才入队。这条钉 `incomplete` 跳过结算的语义。
   - `'scanColumnInputs: 从 edits 里找引线 / 开关并入 dirty'` — 用 `column.set` 在 edits 里放引线 / 开关，`scanColumnInputs(column)` 后引线被结算。
+  - `'垂直相邻（正上方）的开关 / 烟花方块 / TNT 也按六邻驱动'` — 开关在引线正上方（非水平四邻）：`toggleSwitch` 后引线变 on；通电引线正上方放烟花方块 ⇒ `isFireworkOn` 为 true；正上方 TNT 在真上升沿入队。☠️ 这三条钉 `PowerSystem` 的 `SIX_DIRS`（dirty 扩散 / seed 查找 / 未扩散）必须含上下。
+  - `'scanColumnInputs: 最后加载的列只有 TNT 编辑时也要重新结算（三列跨列顺序）'` — 列 (0,0) 引线+开关先扫（incomplete 跳过）→ 列 (1,0) 只有 TNT 编辑后加载 → 加载后首次拨开关必须触发 TNT（记忆须在加载结算时种下）。
   - `'非相关方块变更不入 dirty（石头挖掉不触发结算）'`。
 - [ ] Step 2: `firework-system.js` 加 `turnOff(x, y, z)`：读 id 非烟花 → false；读 meta 关 → 只 `unregister`、返回 false；开 → `editor.setBlock({x,y,z,id, meta:setFireworkOn(meta,false)})` + `unregister` + 返回 true。
 - [ ] Step 3: 写 `src/core/power-system.js`：
   - 构造：`this._dirty = new Set()`（键 `"x,y,z"`）；`this._lastPowered = new Map()`（键 `"x,y,z"` → bool，只记末端）；`this.pendingTntDetonations = []`；`this._applying = false`；`editor.subscribe((e) => this._onChanged(e))`（保存 unsubscribe）。
-  - `_onChanged(event)`：`if (this._applying) return`；对每个 change 的格（及是否相关）：若 `change` 涉及引线 / 开关 / `tnt` / `firework_block`（按 `newId` 或 `oldId` 的名字）⇒ 把该格与四水平邻入 `_dirty`。
+  - `_onChanged(event)`：`if (this._applying) return`；对每个 change 的格（及是否相关）：若 `change` 涉及引线 / 开关 / `tnt` / `firework_block`（按 `newId` 或 `oldId` 的名字）⇒ 把该格与**六邻**（含上下）入 `_dirty`（开关 / 末端是六邻判据，只扩散水平四邻会漏正上方 / 正下方的开关与末端）。
   - `resolveDirty()`：置 `_applying = true`，遍历 `_dirty`（取快照并清空），对每格若是引线（或它邻居里找引线）且未访问过 → `computeNetwork` → **若 `net.incomplete` 则 `continue`（跳过本网络：不写引线 id、不记末端记忆、不触发 TNT；等邻列加载后 `scanColumnInputs` 重新入队）** → 写引线 id（仅当不同才 `editor.setBlock`，**meta 原样透传**保留掩码位，即只换 id）→ 处理 targets：level 用 `fireworks.turnOn/turnOff`（仅在状态变化时调）；edge 用 `_lastPowered` 判上升沿入队 `pendingTntDetonations`、更新记忆；对没有记忆项的 edge：只写记忆，不触发。`finally` 恢复 `_applying`；若期间 `_dirty` 又有新项 → 再跑一轮（上限 8 轮防死循环，超限 console.warn）。
-  - `toggleSwitch(x,y,z)`：读 id 是 `power_switch`/`power_switch_on`，换名字走 `editor.setBlock`（meta 传 0），把该格与水平四邻引线入 dirty，同步 `resolveDirty()`，返回新 `on` 布尔；否则返回 null。
-  - `scanColumnInputs(column)`：扫 `column.edits`（`decodeBlockIndex`），凡 id 是引线 / 开关 → 入 dirty；再 `resolveDirty()`。
+  - `toggleSwitch(x,y,z)`：读 id 是 `power_switch`/`power_switch_on`，换名字走 `editor.setBlock`（meta 传 0），把该格与**六邻**入 dirty，同步 `resolveDirty()`，返回新 `on` 布尔；否则返回 null。
+  - `scanColumnInputs(column)`：扫 `column.edits`（`decodeBlockIndex`），凡 id 是引线 / 开关 / **末端（`tnt`、`firework_block`）** → 入 dirty（含六邻）；再 `resolveDirty()`。
   - `dispose()`：unsubscribe、清 `_dirty` / `_lastPowered` / `pendingTntDetonations`。
 - [ ] Step 4: 跑 `node tools/run-unit-node.mjs --only=test-power-system.js,test-firework-system.js,test-power-network.js`，期望全绿（`test-firework-system.js` 零回归）。
 - [ ] Step 5: 注册 `test-power-system.js` 进 `index.html` 与 `UNIT_NODE_SAFE`。

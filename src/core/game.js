@@ -77,6 +77,7 @@ import { computeExplosion, EXPLOSION_DAMAGE_RADIUS, EXPLOSION_DAMAGE } from '../
 import { FireworkFxRenderer } from '../render/firework-fx.js';
 import { FIREWORK_TYPES, FIREWORK_PAIRS } from '../render/firework-fx-config.js';
 import { FireworkSystem } from './firework-system.js';
+import { PowerSystem } from './power-system.js';
 import {
   isFireworkBlock, isFireworkOn, setFireworkOn, FIREWORK_BLOCK_NAME,
 } from '../voxel/firework-state.js';
@@ -200,6 +201,7 @@ import { shallowTarnSurfaceYAt } from '../gen/structures/shallow-water-terrain.j
 import { tarnSurfaceYAt } from '../gen/structures/tarn-terrain.js';
 import { WORLD_MAX_Y, WORLD_MIN_Y, SEA_Y, decodeBlockIndex } from '../voxel/constants.js';
 import { RAIL_DIRS, deriveShape, shapeOfMeta, railWriteFor } from '../voxel/rail-shape.js';
+import { isPowerWireBlock, metaWithConn, wireNeighborMask } from '../voxel/power-network.js';
 
 /**
  * 「标记位置」的 localStorage key（v1.92）。
@@ -881,6 +883,8 @@ export class Game {
       // 新语义下会被读成 shape 位 ⇒ 形态可能错。这里按邻居重算一次，
       // **不写存档迁移代码**（轨道仍是 edits 里的方块，重算结果自然进下次 flush）。
       this._fixRailShapesInColumn(key, column);
+      // 引线连接掩码（2026-12-16）：column 加载时按邻居重算掩码（跨列加载收敛）。
+      this._fixPowerWireMasksInColumn(key, column);
       // M7：为该 column 内的巢穴锚点创建 controller（闭包延迟引用 this.nests，
       // 注册时尚未创建，column 真正 ready 时已装配完成 —— 与上方 this.zombies 同手法）。
       this._createNestControllers(key, column);
@@ -889,6 +893,8 @@ export class Game {
       // 烟花方块：从 edits 稀疏层恢复开启态登记（重启后仍开启的唯一保证）。
       // 只扫 edits（玩家放的烟花方块必然是 edit），不扫整列 32768 格。
       if (this.fireworks) this.fireworks.scanColumnEdits(column);
+      // 开关引线（2026-12-16）：column 加载时扫 edits 里的引线 / 开关入 dirty 并结算。
+      if (this.power) this.power.scanColumnInputs(column);
       // 解卡（传送/出生被埋的主修复点，见 `_resolvePlayerStuck`）：传送不等 column，
       // 玩家可能已掉到世界底，而本 column 的「底部补实」刚把那段填成实心 → 加载完成的
       // 这一刻把玩家抬出来。内部先做「column 与玩家 AABB 相交」门控，远处 column 零成本。
@@ -1321,6 +1327,17 @@ export class Game {
     });
     this.fireworks.setPalette(FIREWORK_TYPES, FIREWORK_PAIRS);
 
+    // ---- 开关与引线（2026-12-16）----
+    // 通电网络结算服务：订阅 block-changed、BFS 求通电集合、写引线 off/on、
+    // 烟花方块电平（turnOn/turnOff）、TNT 上升沿入队（由 `_updatePower` 消费）。
+    // 必须在 `this.fireworks` 之后构造（构造函数引用它）。
+    this.power = new PowerSystem({
+      world: this.world,
+      registry: this.registry,
+      editor: this.editor,
+      fireworks: this.fireworks,
+    });
+
     /**
      * v1.64：枪击方块命中的特效（白闪 / 碎块）。
      *
@@ -1606,6 +1623,9 @@ export class Game {
       // （2026-12-10 起，原 ctrl+左键）。
       // 与 `onIgniteTnt` 同手法 —— Player 不反向依赖 core/。
       onToggleFirework: (x, y, z) => this.fireworks?.toggle(x, y, z) ?? null,
+      // 开关方块切换路由（2026-12-16）：徒手单击命中 power_switch / power_switch_on 时调。
+      // 换方块名（off↔on）由 PowerSystem.toggleSwitch 完成。
+      onTogglePowerSwitch: (x, y, z) => this.power?.toggleSwitch(x, y, z) ?? null,
       // v3.38：跑动脚步声的「雨天湿地」判据（用户 2026-11-24）。
       // 注入而非让 `player/` import `render/`（依赖方向 §3，与 isModal 同手法）。
       isRainWetGround: () => this._isOnRainWetGround(),
@@ -2039,6 +2059,9 @@ export class Game {
         this.explodeTnt(tx, ty, tz);
       }
       this.minecarts.pendingTntDetonations.length = 0;
+      // 开关引线（2026-12-16）：结算通电网络 + 消费上升沿触发的 TNT。
+      // 放在 `_updateTntChain` 之后（同帧到期的连锁与新触发的引爆走同一个去重权威）。
+      this._updatePower();
       // 烟花方块：发射节拍 + 火箭升空 + 碰撞/到高爆炸（含两个音效，见 `_updateFireworks`）。
       // ⚠️ **时间基准必须 performance.now()**（禁 Date.now() —— 相差约 17 亿毫秒）。
       this._updateFireworks(nowMs, dt);
@@ -5097,6 +5120,22 @@ export class Game {
   }
 
   /**
+   * 开关引线通电网络（2026-12-16）：每帧结算 dirty + 消费上升沿 TNT。
+   *
+   * 顺序：先 `resolveDirty()`（写引线 off/on、烟花 turnOn/turnOff、把上升沿 TNT
+   * 入队 `pendingTntDetonations`），再逐项调 `explodeTnt`（自带去重，与矿车
+   * `pendingTntDetonations` 消费点同一段）。
+   */
+  _updatePower() {
+    if (!this.power) return;
+    this.power.resolveDirty();
+    for (const [tx, ty, tz] of this.power.pendingTntDetonations) {
+      this.explodeTnt(tx, ty, tz);
+    }
+    this.power.pendingTntDetonations.length = 0;
+  }
+
+  /**
    * 烟花**发射**瞬间的音效（用户 2026-12-06：「发射的时候的声音：firework-fire.mp3」）。
    *
    * ⚠️ **不是空间音**：`AudioManager` 没有 `PannerNode`，所有音效都是全向同响。
@@ -5437,6 +5476,32 @@ export class Game {
     for (const p of pending) {
       column.set(p.lx, p.y, p.lz, p.id, p.meta);
     }
+  }
+
+  /**
+   * 引线连接掩码的 column ready 收敛（2026-12-16）—— 照 `_fixRailShapesInColumn` 同手法。
+   *
+   * 存档里可能存着旧掩码（或跨列邻格尚未加载时写下的残缺掩码）⇒ column 就绪时按当前
+   * 邻居全量重算一次。邻居列尚未加载的方向暂不算（与轨道同口径），邻列 ready 时各自
+   * 纠正自己那侧 ⇒ 最终收敛；玩家后续铺/挖引线时 `_propagatePowerWireShape` 再纠一次。
+   * ⚠️ **只写 column 本地 typed array**（同轨道理由：column 刚 ready、网格未发布，
+   *   走 editor 会触发多余 remesh/version bump）；不换方块名（on/off 归 PowerSystem）。
+   * @param {string} key @param {import('../voxel/chunk-column.js').ChunkColumn} column
+   */
+  _fixPowerWireMasksInColumn(key, column) {
+    if (!column) return;
+    const reg = this.registry;
+    const pending = [];
+    for (let i = 0; i < column.blocks.length; i++) {
+      if (!isPowerWireBlock(column.blocks[i], reg)) continue;
+      const { lx, y, lz } = decodeBlockIndex(i);
+      const wx = column.cx * 16 + lx, wz = column.cz * 16 + lz;
+      const mask = wireNeighborMask(this.world, wx, y, wz);
+      const nextMeta = metaWithConn(column.meta[i], mask);
+      if (column.meta[i] === nextMeta) continue;
+      pending.push({ i, lx, y, lz, id: column.blocks[i], meta: nextMeta });
+    }
+    for (const p of pending) column.set(p.lx, p.y, p.lz, p.id, p.meta);
   }
 
   /**
@@ -6432,6 +6497,7 @@ export class Game {
     this.explosionSprite?.dispose();
     this.fireworkRenderer?.dispose();
     this.fireworks?.dispose();
+    this.power?.dispose();
     this.blockHitFx?.dispose();
     this.blockCrackOverlay?.dispose();
     // v3.30 KV-9：视图模型与五个特效池

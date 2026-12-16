@@ -8,7 +8,7 @@
 - **默认断电，拨动拉杆通电**（电平驱动，不是一次性脉冲）。
 - **方案 A：分型对接** —— 状态型方块由电平驱动（烟花方块随通电 / 断电开 / 关），一次性事件型方块由上升沿触发一次（TNT 等价于徒手单击引爆一次）。
 
-素材：`~/jaylli/mc/minecraft-assets-1/data/26.1/blocks/` 有 `redstone_dust_dot.png`、`redstone_dust_line0.png`、`redstone_dust_line1.png`、`redstone_dust_overlay.png`（后者实测整张透明）、`lever.png`。原版红石粉按连接方向用 `redstone_dust_dot`（中心点）+ 四向半格线（`redstone_dust_side*` 模型采样 `line0/line1` 的半张 UV）叠加成形状，本仓照这个语义在自有 mesher 里实现。贴图源是灰度图，原版运行时染色；本仓无运行时染色通道 ⇒ 烘焙成暗红（off）/ 亮红（on）两套。
+素材：`~/jaylli/mc/minecraft-assets-1/data/26.1/blocks/` 有 `redstone_dust_dot.png`、`redstone_dust_line0.png`、`redstone_dust_line1.png`、`redstone_dust_overlay.png`（后者实测整张透明）、`lever.png`（早期版本用手柄细杆；2026-12-16 用户后续改为程序化像素扳手，不再用 lever.png）。原版红石粉按连接方向用 `redstone_dust_dot`（中心点）+ 四向半格线（`redstone_dust_side*` 模型采样 `line0/line1` 的半张 UV）叠加成形状，本仓照这个语义在自有 mesher 里实现。贴图源是灰度图，原版运行时染色；本仓无运行时染色通道 ⇒ 烘焙成暗红（off）/ 亮红（on）两套。
 
 ## 非目标
 
@@ -61,13 +61,18 @@
 - 实现：`mesher.js` 的 `powerWireQuads(mask)` / `flatPowerQuad` —— 中心片与各臂都是**零厚度双面水平 quad**（`ds:true`、y 恒 1/16、`face:2`），顶点序按 `FACE_VERTICES[2]` 的 (x,z) 序 `[0,1,1],[1,1,1],[1,1,0],[0,1,0]`。
 
 **合并贴图**（烘焙产物，16×16；以下源图事实均为实测，且已固化进 `POWER_TEX_FROZEN`）：
-- 源图事实：`redstone_dust_line0.png` 不透明像素在**列 6..9**（列 10 全透明）、行 0..15 有跨度但**不是贯穿**（每行 1~2 个不透明像素，第 1 行整行透明），共 20 个不透明像素、纯灰 217~254；`redstone_dust_dot.png` 在列 5..11 × 行 5..11（7×7 中心斑，29 个不透明像素）；`lever.png` 在**列 7..8 × 行 6..15**（2×10 手柄，20 个不透明像素）。
+- 源图事实：`redstone_dust_line0.png` 不透明像素在**列 6..9**（列 10 全透明）、行 0..15 有跨度但**不是贯穿**（每行 1~2 个不透明像素，第 1 行整行透明），共 20 个不透明像素、纯灰 217~254；`redstone_dust_dot.png` 在列 5..11 × 行 5..11（7×7 中心斑，29 个不透明像素）。
 - `power_wire_off.png` / `power_wire_on.png`：底 = `line0`，再把 `dot` 的非透明像素盖到中心（[5,12)²）上形成更宽的结点斑 → 共 41 个不透明像素。两者形状逐位同源，只差乘法 tint（RGB 乘、alpha 保留；tint 值记在 `POWER_TEXTURES` 里）：
   - off tint `[0.32, 0.02, 0.02]` → 均值 ≈ 77/5/5（暗红）
   - on tint `[1.0, 0.10, 0.08]` → 均值 ≈ 240/24/19（亮红）
-- 开关：`power_switch_off.png` / `power_switch_on.png`（16×16 全不透明，256 个不透明像素）：底 = 仓内既有 `assets/textures/Cobblestone.png`，把 `lever.png` 的手柄像素按原位（列 7..8 × 行 6..15）贴到顶面中央，**只对手柄像素**乘 tint：off `[1,1,1]`（原色，均值 ≈ 124/122/120）；on `[1.0, 0.25, 0.20]`（**R 不变、压暗 G/B** ⇒ 均值 ≈ 124/117/116，红度 R−G 从 13 升到 62）。像素测试判据用**红度 R−G**，不是 R 均值。
+- 开关（2026-12-16 用户第二轮修订：**立体凸出的扳手把手**，不是贴图）：`power_switch` / `power_switch_on` 不再是 box 几何 —— 改用模板几何 `power_switch_off` / `power_switch_on`（mesher.js 的 `powerSwitchQuads`）：
+  - 底座 = `boxQuads(0,0,0,1,1,1)` 六面圆石（faces-data = `'Cobblestone'`，单字符串；非 box 几何必须显式 `opaque:false`）。
+  - 把手 = 4 个盒子的**立体杆**（杆身 + 扳手头 + 左右两爪 U 形开口），`q.tile` 部件级覆盖贴图（`power_switch_off` 钢灰 / `power_switch_on` 染红）。杆在局部坐标 z∈[0.50, 1.42]（**根埋入方块内**）、轴心 (y=0.5, z=0.72) 绕 X 轴旋转：**关态 −35°（斜向上）/ 开态 +35°（斜向下）**。实测包围盒：关态 y∈[0.32,0.95] z≤1.33，开态 y∈[0.05,0.68] —— 头尾不出 y∈[0,1]，+Z 方向凸出方块 0.33~0.42 格。
+  - mesher 模板分支新增可选 `q.tile`（quad 级贴图覆盖，`q.tile ?? getFaceTile(blockName, q.face)`）；iso-icon 的 `renderIsoIcon` 采样回调透传 `p.tile`（第 4 参）供背包图标按部件采图；`icon-fingerprint` 的 `fingerprint()` 把 `q.tile` + `texHash` 写进指纹。
+  - 贴图 `power_switch_off.png` / `power_switch_on.png`：**纯金属柄纹理**（16×16 全不透明，程序化 `WRENCH_HANDLE`；不再叠圆石底——底座由几何渲）。关态 tint [1,1,1]、开态 [1.0, 0.25, 0.20]（压暗 G/B 染红）。实测均值：off 165.4297/165.4297/177.5、on 165.4297/41.5078/35.4805。
+  - 像素测试：相机移到南侧平视（`power_switch` 在 (ox, wireY, oz+1)）；+Z 取样框 off/on 变化 + 红度 R−G 抬升；**另加凸出区（z 方块外 [1.0,1.42]）取样框 off/on 差异 > 10** 验证立体把手真的凸出（把手退回贴图则无差异）。原「俯视零差异」断言删除（立体把手俯视可见凸起）。
 
-**烘焙脚本** `tools/power-textures.mjs` + `tools/power-textures-fingerprint.mjs`（照 `badlands-textures*.mjs` 手法）：读源图（`redstone_dust_line0.png`、`redstone_dust_dot.png`、`lever.png` 来自 `~/jaylli/mc/minecraft-assets-1/data/26.1/blocks/`；Cobblestone 来自仓内），按上述规则产出 4 张 PNG + `assets/textures/power_textures.meta.json`（含源 sha256、每项冻结均值 / 不透明像素数 / 源字节 sha256、参数哈希）。`check:data` 新增 `[引线贴图]` 环节比对指纹与产物。之后 `npm run atlas && npm run icons`。
+**烘焙脚本** `tools/power-textures.mjs` + `tools/power-textures-fingerprint.mjs`（照 `badlands-textures*.mjs` 手法）：读源图（`redstone_dust_line0.png`、`redstone_dust_dot.png` 来自 `~/jaylli/mc/minecraft-assets-1/data/26.1/blocks/`；开关底座用 faces-data 的 Cobblestone tile；把手柄由脚本程序化绘制），按上述规则产出 4 张 PNG + `assets/textures/power_textures.meta.json`（含源 sha256、每项冻结均值 / 不透明像素数 / 源字节 sha256、参数哈希）。`check:data` 新增 `[引线贴图]` 环节比对指纹与产物。之后 `npm run atlas && npm run icons`。
 
 ⚠️ **源图在仓外**：`powerTexturesFingerprint()` 用 `ROOT/../mc/minecraft-assets-1/...` 拼路径（`ROOT` = `tools/..`）。主仓下 `ROOT/..` 是 `~/jaylli`，恰能解析到 `~/jaylli/mc/...`；**在 worktree 下 `ROOT/..` 是 `.worktrees/feat`，必须手工建软链** `ln -s /Users/bachi/jaylli/mc .worktrees/feat/mc`（不入库，随 worktree 目录删除）。源图缺失时 `powerTexturesFingerprint()` 抛 `[引线贴图] 源图缺失：<路径>`，`npm run check` 会直接失败而不是静默放过。
 
@@ -98,7 +103,7 @@ isDrivenTarget(name) → 'level' | 'edge' | null
 
 ### 5. 运行期结算（`src/core/power-system.js`，主线程服务）
 
-- **订阅**：构造时 `editor.subscribe(event => this._onChanged(event))`，把涉及 `power_wire` / `power_wire_on` / `power_switch` / `power_switch_on` / `tnt` / `firework_block` 的变更格记进 `dirty` 集合（每格连同水平四邻的引线一起入队，保证网络能覆盖）。
+- **订阅**：构造时 `editor.subscribe(event => this._onChanged(event))`，把涉及 `power_wire` / `power_wire_on` / `power_switch` / `power_switch_on` / `tnt` / `firework_block` 的变更格记进 `dirty` 集合（每格连同**六邻**的引线一起入队，保证网络能覆盖 —— 开关 / 末端是六邻判据，只扩散水平四邻会漏正上方 / 正下方的开关与末端）。
 - **结算入口 `resolveDirty()`**（由 `Game` 帧循环 `_updatePower()` 调用；`toggleSwitch` 与 column ready 路径也会同步调一次）：
   1. 对 `dirty` 中每个格（及其邻居）扫到的引线做 BFS 去重（记已访问格避免重复算同一网络）。
   2. 每个网络：**先判 `incomplete`**（触及未加载列，见 §4）⇒ 跳过本网络、不写任何状态；否则 ① 写引线 id（`powered` → 全部 `power_wire_on`，否则 `power_wire`；走 `editor.setBlock`，**meta 原样透传**保留掩码位，无变化不写 —— 幂等靠这个终止）；② 对末端按类型处理：
@@ -106,9 +111,9 @@ isDrivenTarget(name) → 'level' | 'edge' | null
      - `'edge'`（TNT）：读瞬态记忆 `_lastPowered.get(targetKey)`；若 `powered && !last` ⇒ **上升沿** 入队 `this.pendingTntDetonations.push([x,y,z])`；随后写 `_lastPowered.set(targetKey, powered)`。不入队直接 `explodeTnt`（避免嵌套编辑）。
   3. 写世界期间置 `_applying` 标志，自订阅事件被忽略；结束后若 `dirty` 又有新项再跑一轮（有界 8 轮，直到收敛；超限 console.warn）。
 - **上升沿记忆的初始化**：`_lastPowered` 是 `Map<"x,y,z", boolean>` 瞬态（不落盘）。column ready 首次扫描 / 第一次结算时若该末端没有记忆项：**只记录当前 powered 状态、不触发**（避免加载存档 / 传送后瞬间炸掉旧 TNT）。此后只有真变化才触发。
-- **跨列加载顺序**：引线列先于开关列 ready 时，先加载那次网络必为 `incomplete` ⇒ 跳过结算、**不记末端记忆**；开关列 ready 后 `scanColumnInputs` 重新入队，此时网络完整、首次见到该 TNT ⇒ 仍按「无记忆项只记状态不触发」处理 ⇒ 读档不会误炸 TNT（`test-power-system.js` 的「TNT 加载跨列顺序」用例钉住）。
-- **`toggleSwitch(x,y,z)`**：该格是 `power_switch` ↔ `power_switch_on` 则切换名字（`editor.setBlock`，id 换），并把该格与四邻入 `dirty` 后同步 `resolveDirty()`。返回新状态或 null（非开关零写入）。
-- **`scanColumnInputs(column)`**（column ready 钩子）：扫该列 edits，凡引线 / 开关格入 `dirty` 并调用 `resolveDirty()`（不产生 TNT 上升沿，见上条初始化规则）。
+- **跨列加载顺序**：引线列先于开关列 ready 时，先加载那次网络必为 `incomplete` ⇒ 跳过结算、**不记末端记忆**；开关列 ready 后 `scanColumnInputs` 重新入队，此时网络完整、首次见到该 TNT ⇒ 仍按「无记忆项只记状态不触发」处理 ⇒ 读档不会误炸 TNT（`test-power-system.js` 的「TNT 加载跨列顺序」用例钉住）。若最后 ready 的列只含末端编辑，`scanColumnInputs` 仍扫描末端入 dirty ⇒ 完整结算、只记状态不触发。
+- **`toggleSwitch(x,y,z)`**：该格是 `power_switch` ↔ `power_switch_on` 则切换名字（`editor.setBlock`，id 换），并把该格与**六邻**入 `dirty` 后同步 `resolveDirty()`。返回新状态或 null（非开关零写入）。
+- **`scanColumnInputs(column)`**（column ready 钩子）：扫该列 edits，凡引线 / 开关 / **末端（`tnt`、`firework_block`）格**入 `dirty` 并调用 `resolveDirty()`（不产生 TNT 上升沿，见上条初始化规则）。☠️ 末端也得扫：跨列加载时，最后 ready 的那列可能只含 TNT / 烟花方块编辑（无引线 / 开关）—— 不扫它就永远不重新结算，TNT 的记忆项种不下，后续第一次拨开关会被当成「无记忆」而漏触发。
 - **TNT 消费**：`Game` 帧循环 `_updatePower()` 里，先 `power.resolveDirty()`，再消费 `power.pendingTntDetonations` 逐项调 `this.explodeTnt(x,y,z)`（放在既有 `_updateTntChain` 与矿车 `pendingTntDetonations` 消费点同一段；`explodeTnt` 自带去重）。
 
 **引线状态的持久性**：引线 off/on 与开关 off/on 都是方块 id，写进 edits 自然落盘；重新加载后由 `scanColumnInputs` + 邻居 BFS 重新结算收敛（不依赖存任何网络拓扑）。
