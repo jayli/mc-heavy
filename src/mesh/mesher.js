@@ -699,17 +699,26 @@ TEMPLATES.bars = BARS_QUADS[0];
 TEMPLATES.pane = PANE_QUADS[0];
 
 /**
- * 门（3/16 厚板，贴 -X 侧）—— 与活板门/按钮同族，单方块整门。
+ * 门（3/16 厚板）—— 与活板门/按钮同族，单方块整门；**开合态存 meta bit2**（见 voxel/door-state.js）。
  *
- * 权威：原版 `door_bottom_left` = [0,0,0]→[3,16,16]。
- * ⚠️ **单方块整门**（不分上下两半、无开合状态）是有意偏离：本仓无方块状态机。
- *   角楼里的 4 格 `dark_oak_door`（2 扇）烘焙时上下两半各占一格，
- *   每格渲染一个整门 ⇒ 视觉上 4 格高、2 格宽的“厚门”（见烘焙脚本的 DROP 裁定）。
+ * 权威：原版 `door_bottom_left` = [0,0,0]→[3,16,16]（关态：厚板贴 -X 侧）。
+ * ⚠️ **单方块整门**（不分上下两半）是有意偏离：本仓无方块状态机，结构里 2 格高的门
+ *   是两格独立门方块（上下同 id 同朝向，`door-state.js` 的 `doorTogglePlan` 联动切换）。
  * ⚠️ 贴图：上下两半各一张（`dark_oak_door_top` / `_bottom`），本几何只占一格高，
  *   故 faces-data 里**只给 -X/+X 两个大面配贴图**，其余四面配母材质 `dark_planks`
  *   （薄边看不出门框图案）。
  */
 TEMPLATES.door = boxQuads(0, 0, 0, 0.1875, 1, 1);
+
+/**
+ * 开态门：厚板转到 +Z 侧边（base orient 0 下，由关态的 -X 边转 90°）。
+ * 四向由 `rotateOffset(orient)` 旋转 ⇒ 关态在边 o、开态在边 o+1（o=0..3 依次 -X/+Z/+X/-Z）。
+ * 开态大面变成 ±Z（face 4/5），用 `tileFace` 指向 faces-data 的门面槽位 0/1；薄边用 4（母材质）。
+ */
+TEMPLATES.door_open = boxQuads(0, 0, 1 - 3 / 16, 1, 1, 1).map((q) => ({
+  ...q,
+  tileFace: q.face === 4 ? 0 : (q.face === 5 ? 1 : 4),
+}));
 
 // 末地烛（末地城 2026-12-16）：底座 4/16×1/16×4/16 + 细杆 2/16×15/16×2/16。
 // 尺寸照原版 `blocks_models.json` 的 `end_rod`（[6,0,6]→[10,1,10] + [7,1,7]→[9,16,9]）。
@@ -984,6 +993,38 @@ export function collisionBoxesOf(geometry) {
 }
 
 /**
+ * meta 相关的模板档位键（唯一权威：渲染选模板与碰撞选盒共用本函数，不得各写一份档位规则）。
+ * 只有带状态档位的几何需要分支；其余几何原样返回自身名。
+ * @param {string} geometry @param {number} [rawMeta=0]
+ * @returns {string} TEMPLATES 键
+ */
+export function templateKeyFor(geometry, rawMeta = 0) {
+  switch (geometry) {
+    case 'torch': return rawMeta !== 0 ? 'wall_torch' : 'torch';
+    case 'lantern': return rawMeta === 1 ? 'lantern_hanging' : 'lantern';
+    // 活板门：bit2（值 4）= open 优先于 bit3（值 8）= half top
+    case 'trapdoor': return (rawMeta & 4) ? 'trapdoor_open' : ((rawMeta & 8) ? 'trapdoor_top' : 'trapdoor');
+    // 门：bit2（值 4）= open（关态几何是 `door`、开态是 `door_open`）
+    case 'door': return (rawMeta & 4) ? 'door_open' : 'door';
+    case 'chain': return rawMeta === 1 ? 'chain_x' : 'chain';
+    default: return geometry;
+  }
+}
+
+/**
+ * 该方块实际使用的碰撞子盒（按几何 + meta 选档，复用 `collisionBoxesOf` 缓存）。
+ * 目前只有门 / 活板门是状态相关几何；其余直接回落 `collisionBoxesOf(geometry)` 逐位不变。
+ * @param {string} geometry @param {number} [rawMeta=0]
+ * @returns {Array<[number,number,number,number,number,number]>|null}
+ */
+export function collisionBoxesFor(geometry, rawMeta = 0) {
+  if (geometry === 'door' || geometry === 'trapdoor') {
+    return collisionBoxesOf(templateKeyFor(geometry, rawMeta));
+  }
+  return collisionBoxesOf(geometry);
+}
+
+/**
  * 把格内盒按 orient 旋转（**复用 `rotateOffset`**，不写第二份旋转公式）。
  *
  * ⚠️ 旋转后端点会互换（如 x0=0,x1=0.5 转 180° 后成 x0=0.5,x1=1 的**反序**），
@@ -1189,19 +1230,15 @@ export function buildSectionMesh(view, registry, atlasMeta, _cx, _sy, _cz) {
         // 连接掩码族（fence / wall / bars）：形态由 meta 的 bit2~5 表达，**不走 orient**。
         // ☠️ 只读模板常量会拿到孤柱兑底档 ⇒ 全部栅栏/墙/铁栏杆变孤柱（方块层面看不出）。
         // 火把：meta=0 立地（中心细柱）/ meta≠0 贴墙（22.5° 斜插档，见 TEMPLATES.wall_torch）。
+        // 门 / 活板门 / 灯笼 / 链的档位选择统一走 `templateKeyFor`（与碰撞盒同一份规则）。
         const template = CONN_QUADS[geom]
           ? CONN_QUADS[geom][(rawMeta >> 2) & 0xF]
-          : (geom === 'torch' && rawMeta !== 0 ? TEMPLATES.wall_torch
-            : (geom === 'lantern' && rawMeta === 1 ? TEMPLATES.lantern_hanging
-              : (geom === 'trapdoor'
-                ? ((rawMeta & 4) ? TEMPLATES.trapdoor_open
-                  : ((rawMeta & 8) ? TEMPLATES.trapdoor_top : TEMPLATES.trapdoor))
-                : (geom === 'chain' && rawMeta === 1 ? TEMPLATES.chain_x : TEMPLATES[geom]))));
+          : TEMPLATES[templateKeyFor(geom, rawMeta)];
         if (template) {
           const selfLight = light[viewIdx(vx, vy, vz)];
           let emitted = 0;
           for (const q of template) {
-            const tileName = q.tile ?? getFaceTile(blockName, q.face); // 模型面：贴图随方块转（q.tile 为逐 quad 覆盖）
+            const tileName = q.tile ?? getFaceTile(blockName, q.tileFace ?? q.face); // 模型面：贴图随方块转（q.tile 为逐 quad 覆盖；q.tileFace 复用另一面槽位，开态门用）
             // null 面（床连接面）不渲染。
             // TODO(床渲染，2026-09-03 搁置)：床方块有一个侧面**没有贴面**，导致该面出现
             // 镂空透视（可以看到方块内部/背景）。**根因未定位**，已排除的是 UV 采样方向问题

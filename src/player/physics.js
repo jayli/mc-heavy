@@ -1,6 +1,6 @@
 // src/player/physics.js — AABB 碰撞 + 定步长积分（§4.5.1，常数移植 mc-lite Physics.js）
 import { WORLD_HEIGHT } from '../voxel/constants.js';
-import { collisionBoxesOf, rotateCollisionBoxes } from '../mesh/mesher.js';
+import { collisionBoxesOf, collisionBoxesFor, rotateCollisionBoxes } from '../mesh/mesher.js';
 
 const PLAYER_WIDTH = 0.6;
 const PLAYER_HEIGHT = 1.8;
@@ -554,7 +554,17 @@ export class PlayerPhysics {
           const id = w.getBlockId(bx, by, bz);
           const solid = solidTable[id] === 1;
           if (!solid && !(includeSupportsPlayer && supportTable[id] === 1)) continue;
-          const boxes = collisionBoxesOf(w.registry.geometryNameOf(id));
+          // 门 / 活板门的碰撞盒随开合态（meta）变（`collisionBoxesFor` 内部按 meta 选档）；
+          // 其余几何仍走 `collisionBoxesOf`（不读 meta，与旧热路径逐位相同）。
+          const geom = w.registry.geometryNameOf(id);
+          let meta;
+          let boxes;
+          if (geom === 'door' || geom === 'trapdoor') {
+            meta = w.getBlockMeta(bx, by, bz);
+            boxes = collisionBoxesFor(geom, meta);
+          } else {
+            boxes = collisionBoxesOf(geom);
+          }
           if (boxes === null) {
             // 满格：与旧整格口径逐位等价
             if (aMinX < bx + 1 && aMaxX > bx && aMinY < by + 1 && aMaxY > by
@@ -566,7 +576,8 @@ export class PlayerPhysics {
             }
             continue;
           }
-          const oriented = rotateCollisionBoxes(boxes, w.getBlockMeta(bx, by, bz) & 3);
+          if (meta === undefined) meta = w.getBlockMeta(bx, by, bz);
+          const oriented = rotateCollisionBoxes(boxes, meta & 3);
           for (let i = 0; i < oriented.length; i++) {
             const b = oriented[i];
             const minX = bx + b[0], maxX = bx + b[3];

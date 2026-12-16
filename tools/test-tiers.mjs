@@ -318,6 +318,9 @@ export const UNIT_NODE_SAFE = [
   'test-palace-blocks.js',
   'test-palace-contract.js',
   'test-palace-gen.js',
+  // 门 / 活板门开关合（2026-12-16）：状态位纯函数 + 真实 mesher 档位 + 碰撞盒 ——
+  // 全 three-free 纯函数 + 真实 mesher 发射，零 DOM ⇒ Node 可跑
+  'test-door-state.js',
   // 恶地山顶 3 棵矮桦树（2026-12-07）：落点判据 + 真实 apply 逐格保真 ——
   // 全 three-free 纯函数 + 真实 apply（loadStructure 走 unit-node-shim 的 file:// 垫片）⇒ Node 可跑
   'test-mesa-top-trees.js',

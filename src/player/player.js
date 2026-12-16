@@ -7,6 +7,8 @@ import { findRailCell } from './rail-ray.js';
 import { RAIL_DROP_ITEM } from '../voxel/rail-shape.js';
 // 烟花方块（2026-12-06）：徒手单击切换开关态的判据（2026-12-10 起，原 ctrl+左键）。
 import { isFireworkBlock } from '../voxel/firework-state.js';
+// 门 / 活板门（2026-12-16）：徒手单击开关合（meta bit2），按满三挥拆除。
+import { isDoorBlock, toggleDoor } from '../voxel/door-state.js';
 import { PlayerPhysics } from './physics.js';
 import { StepLift } from './step-lift.js';
 import { ViewBob, BOB } from './view-bob.js';
@@ -311,8 +313,9 @@ export class Player {
     /**
      * 徒手按下时命中「**延迟判定**」互动的快照（2026-12-10 用户裁定：ctrl+单击整体迁到徒手单击）。
      *
-     * 形态：`{ kind: 'minecart', id }` 或 `{ kind: 'firework', cell: [x, y, z] }`；null = 本次按下
-     * 没有命中这类对象（普通挖块 / 按下即生效的交互）。
+     * 形态：`{ kind: 'minecart', id }` 或 `{ kind: 'firework', cell: [x, y, z] }`
+     * 或 `{ kind: 'door', cell: [x, y, z] }`；null = 本次按下没有命中这类对象
+     *（普通挖块 / 按下即生效的交互）。
      *
      * ☠️ **为什么必须快照而不是松手时重扫**：松手那一刻准心可能已经移开（0.6s 的按住窗口里
      * 玩家会转视角），重扫会把互动打到玩家没点过的东西上；而 `completed` 帧对**普通方块**仍读
@@ -1253,11 +1256,13 @@ export class Player {
     this.blockCrackFx?.clear();
     // 扫描一次（唯一权威的优先级链），按「命中哪一类」决定本次按下的形态。
     const hit = this._scanInteractTarget();
-    // ① 延迟判定（原 ctrl 动作）：矿车 / 烟花方块
+    // ① 延迟判定（原 ctrl 动作）：矿车 / 烟花方块 / 门（平开门·活板门）
     //    —— 按下先起挥并记快照；松手 = 互动，按满三挥 = 拾取 / 拆除。
     //    ⚠️ **烟花必须要求回调已注入**：缺省时（fixture）若也延迟，单击会既不切也不挖。
+    //    ⚠️ **门必须要求 editor 已注入**：没有唯一写入口时回落普通挖块（否则单击零效果）。
     if (hit && (hit.kind === 'minecart'
-      || (hit.kind === 'firework' && this._onToggleFirework))) {
+      || (hit.kind === 'firework' && this._onToggleFirework)
+      || (hit.kind === 'door' && this.editor))) {
       // 快照直接存扫描结果（`hit` 已是 `{kind, id}` / `{kind, cell}` 形状，且是新对象）
       this._armTap = hit;
     } else if (hit && (hit.kind === 'pet' || hit.kind === 'punch')) {
@@ -1397,8 +1402,8 @@ export class Player {
   }
 
   /**
-   * 徒手**单击**（松手且未满三挥）触发的互动 —— 原 ctrl+单击的两个动作。
-   * @param {{kind:'minecart', id:string}|{kind:'firework', cell:number[]}} tap 按下时的快照
+   * 徒手**单击**（松手且未满三挥）触发的互动 —— 原 ctrl+单击的两个动作 + 门开关合。
+   * @param {{kind:'minecart', id:string}|{kind:'firework', cell:number[]}|{kind:'door', cell:number[]}} tap 按下时的快照
    * @param {{shift?: boolean}} [mods] 按下时的修饰键快照（shift = 矿车后退）
    */
   _armTapInteract(tap, mods = {}) {
@@ -1411,12 +1416,18 @@ export class Player {
       const [x, y, z] = tap.cell;
       // 回调缺省（fixture 未注入）⇒ 无反应（与旧 ctrl 分支的 `&& this._onToggleFirework` 同口径）
       if (this._onToggleFirework) this._onToggleFirework(x, y, z);
+      return;
+    }
+    if (tap.kind === 'door') {
+      const [x, y, z] = tap.cell;
+      // 复核 + 2 格高平开门联动都在 `toggleDoor` 里（`doorTogglePlan` 判非门返回 null 零写入）
+      if (this.editor) toggleDoor(this.world, this.registry, this.editor, x, y, z);
     }
   }
 
   /**
    * 徒手**按满三挥**时对延迟判定对象做的动作（与单击互动互斥）。
-   * @param {{kind:'minecart', id:string}|{kind:'firework', cell:number[]}} tap 按下时的快照
+   * @param {{kind:'minecart', id:string}|{kind:'firework', cell:number[]}|{kind:'door', cell:number[]}} tap 按下时的快照
    */
   _armHoldInteract(tap) {
     if (tap.kind === 'minecart') {
@@ -1429,6 +1440,13 @@ export class Player {
       // ☠️ **必须复核那一格仍是烟花方块**：按住期间它可能被换成别的方块，
       // 照快照删会误删无关方块（静默失效）。
       if (!isFireworkBlock(this.world.getBlockId(x, y, z), this.registry)) return;
+      this._digRemove([x, y, z]);
+      return;
+    }
+    if (tap.kind === 'door') {
+      const [x, y, z] = tap.cell;
+      // 同烟花：复核该格仍是门才删（按住期间可能被换掉）
+      if (!isDoorBlock(this.world.getBlockId(x, y, z), this.registry)) return;
       this._digRemove([x, y, z]);
     }
   }
@@ -1671,7 +1689,8 @@ export class Player {
    * 最近一个实体，而两个 predicate 的类型集合互斥）⇒ 写成「先摸后打」会得到
    * 「丧尸站在小动物前面时永远打不到」。**相等距离时按摸优先**（保守取向）。
    * @returns {{kind:'minecart', id:string}|{kind:'pet', id:string}|{kind:'punch', id:string}
-   *          |{kind:'firework', cell:number[]}|{kind:'tnt', cell:number[]}|null}
+   *          |{kind:'firework', cell:number[]}|{kind:'door', cell:number[]}
+   *          |{kind:'tnt', cell:number[]}|null}
    */
   _scanInteractTarget() {
     const cart = this._raycastMinecart();
@@ -1680,6 +1699,8 @@ export class Player {
     if (ent) return ent;
     const fw = this._fireworkCellAtTarget();
     if (fw) return { kind: 'firework', cell: fw };
+    const door = this._doorCellAtTarget();
+    if (door) return { kind: 'door', cell: door };
     const tnt = this._tntCellAtTarget();
     if (tnt) return { kind: 'tnt', cell: tnt };
     return null;
@@ -1710,6 +1731,17 @@ export class Player {
     const cell = this.target.blockPos;
     const id = this.world.getBlockId(cell[0], cell[1], cell[2]);
     return isFireworkBlock(id, this.registry) ? [cell[0], cell[1], cell[2]] : null;
+  }
+
+  /**
+   * 准心所指的那一格是不是门（平开门或活板门）。
+   * @returns {number[]|null} `[x, y, z]`；不是 ⇒ null
+   */
+  _doorCellAtTarget() {
+    if (!this.target) return null;
+    const cell = this.target.blockPos;
+    const id = this.world.getBlockId(cell[0], cell[1], cell[2]);
+    return isDoorBlock(id, this.registry) ? [cell[0], cell[1], cell[2]] : null;
   }
 
   /**
