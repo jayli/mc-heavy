@@ -8,7 +8,8 @@ import { unsupportedNeighbors } from '../voxel/block-support.js';
 import { isTrackBlock } from '../entities/minecarts/minecart-config.js';
 import { RAIL_DIRS, deriveShape, shapeOfMeta, railWriteFor } from '../voxel/rail-shape.js';
 import {
-  isPowerWireBlock, metaWithConn, wireNeighborMask, POWER_WIRE_SHAPE_OFFSETS,
+  isPowerWireBlock, isWallPowerWireBlock, metaWithConn, wireNeighborMask, POWER_WIRE_SHAPE_OFFSETS,
+  wallWireNeighborMask, metaWithWallConn,
 } from '../voxel/power-network.js';
 
 /**
@@ -243,8 +244,9 @@ export class WorldEditor {
     for (const [cx, cy, cz] of cells) {
       const cell = this.world.readCell(cx, cy, cz);
       if (!cell.column || !isPowerWireBlock(cell.id, reg)) continue;
-      const mask = wireNeighborMask(this.world, cx, cy, cz);
-      const nextMeta = metaWithConn(cell.meta, mask);
+      const nextMeta = isWallPowerWireBlock(cell.id, reg)
+        ? metaWithWallConn(cell.meta, wallWireNeighborMask(this.world, cx, cy, cz))
+        : metaWithConn(cell.meta, wireNeighborMask(this.world, cx, cy, cz));
       if (cell.meta === nextMeta) continue;   // no-change
       const write = this.world.setBlock(cx, cy, cz, cell.id, nextMeta);
       report.changes.push({

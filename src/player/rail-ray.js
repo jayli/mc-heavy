@@ -29,7 +29,7 @@
 import { raycastVoxel } from './raycast.js';
 import { PLACE_RAY_MAX_DIST } from './place-ray.js';
 import { isTrackBlock } from '../entities/minecarts/minecart-config.js';
-import { isPowerWireBlock } from '../voxel/power-network.js';
+import { isPowerWireBlock, POWER_WIRE_WALL_NAMES } from '../voxel/power-network.js';
 
 /** 命中面法线 → 该面外侧的格偏移（法线指向玩家侧；落点 = 命中格 + 法线） */
 const NORMAL_DELTA = {
@@ -43,8 +43,9 @@ const NORMAL_DELTA = {
  *
  * 判据（缺一不可）：
  *   ① 遮挡判据 = **只看实心**（`solidTable === 1`）⇒ 轨道/引线/藤蔓/花草/梯子/水一律穿透；
- *   ② 落点 = 命中格 + 命中面法线（即「命中面外侧那一格」，原版 `clickedPos.relative(face)`）；
- *      ⇒ 点顶面 = 命中格正上方；点方块侧面 = 墙脚旁那一格；
+ *   · 水平引线瞄准侧面 ⇒ 改为贴墙引线（`wall: true` + `wallId`，2026-12-17）——落点是命中面外侧格，
+ *     由 `attachmentMeta`（SUPPORT_RULES 'wall'）从同一法线算墙方向 meta。
+ *   · 轨道 / 水平引线瞄准顶面 ⇒ 落点 = 命中格 + 法线，落点下方必须实心支撑。
  *   ③ 落点下方 (x, y-1, z) 必须是实心（`solidTable === 1`）—— 支撑规则（rail）要求；
  *      ⇒ 点侧面但墙脚旁没有地面（悬空）/ 落点下方不是实心 ⇒ 拒放（与原版一致：尘只铺在
  *      有实心支撑的顶面）；
@@ -99,10 +100,21 @@ export function findRailCell(world, registry, origin, dir, id, opts = {}) {
   const delta = NORMAL_DELTA[hitNormal.join(',')];
   if (!delta) return { hit: false };
   const px = hitCell[0] + delta[0], py = hitCell[1] + delta[1], pz = hitCell[2] + delta[2];
+  // ④ 落点是头格 ⇒ 拒放（所有分支共用）
+  if (px === headX && py === headY && pz === headZ) return { hit: false };
+  // ②b 引线 + 命中侧面 ⇒ 改为放置贴墙引线（2026-12-17，用户「顶面放顶面、侧面放侧面」）
+  //     贴墙引线在落点格里、往墙（命中格）方向贴；墙就是命中格本身，不需再判下方支撑；
+  //     墙方向 meta 由 `attachmentMeta`（SUPPORT_RULES 'wall'）从同一法线算出。
+  //     ⚠️ 用 `isPowerWireBlock`（含 wall 形态）而不是 `isFlatPowerWireBlock`：
+  //        入口归一后任何引线 id 都走同一条「按命中面定形态」的规则。
+  if (isPowerWireBlock(id, registry) && hitNormal[1] === 0) {
+    const occupant0 = world.getBlockId(px, py, pz);
+    if (isTrackBlock(occupant0, registry) || isPowerWireBlock(occupant0, registry)) return { hit: false };
+    return { hit: true, placeCell: [px, py, pz], support: [hitCell[0], hitCell[1], hitCell[2]],
+      normal: hitNormal, wall: true, wallId: registry.idOf(POWER_WIRE_WALL_NAMES.off) };
+  }
   // ③ 落点下方必须是实心（轨道/引线支撑规则）
   if (solidTable[world.getBlockId(px, py - 1, pz)] !== 1) return { hit: false };
-  // ④ 落点是头格 ⇒ 拒放
-  if (px === headX && py === headY && pz === headZ) return { hit: false };
   // ⑤ 已有任一种轨道或引线 ⇒ 拒放（不重写；弯轨也算 —— 自动连接会在两名之间切换）
   // 引线（2026-12-16）与轨道都是顶面零厚度薄片，两种不能叠在同一格（互斥）。
   const occupant = world.getBlockId(px, py, pz);

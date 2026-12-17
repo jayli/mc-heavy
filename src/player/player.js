@@ -1810,7 +1810,7 @@ export class Player {
     // 匹配语义上（见 RAIL_DROP_ITEM 文件头）。⚠️ 只改**记录的 id**，世界删除仍用真实 id。
     const removedName = this.registry.nameOf(id);
     // 开关 / 引线开态挖后归一为基础形（2026-12-16）：同 RAIL_DROP_ITEM「挖弯轨掉直轨」口径。
-    const POWER_DROP_ITEM = { power_wire_on: 'power_wire', power_switch_on: 'power_switch' };
+    const POWER_DROP_ITEM = { power_wire_on: 'power_wire', power_switch_on: 'power_switch', power_wire_wall_on: 'power_wire_wall' };
     const dropName = RAIL_DROP_ITEM[removedName] ?? POWER_DROP_ITEM[removedName];
     const recordId = dropName ? this.registry.idOf(dropName) : id;
     this.lastRemovedBlock = recordRemovedBlock(x, y, z, recordId, this.world.getBlockMeta(x, y, z));
@@ -2007,6 +2007,8 @@ export class Player {
       const a = findRailCell(this.world, this.registry,
         [cp.x, cp.y, cp.z], [_forward.x, _forward.y, _forward.z], id);
       if (!a.hit) return false;
+      // 瞄准侧面 + 水平引线 ⇒ 放贴墙引线（2026-12-17）：meta 由 attachmentMeta('wall') 从同一法线算。
+      if (a.wall) return this._placeSingle(a.placeCell[0], a.placeCell[1], a.placeCell[2], a.wallId, a.normal);
       return this._placeSingle(a.placeCell[0], a.placeCell[1], a.placeCell[2], id, a.normal);
     }
     // 命中一律优先：直接放命中面前，不看沿途候选。

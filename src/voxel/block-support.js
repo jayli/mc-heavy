@@ -67,6 +67,9 @@ export const SUPPORT_RULES = Object.freeze({
   // 引线（2026-12-16）：贴顶面零厚度薄片，与轨道**同一支撑规则**（下方实心即可，玻璃算）。
   power_wire: 'rail',
   power_wire_on: 'rail',
+  // 贴墙引线（2026-12-17）：竖直贴侧面，墙只要实心（同梯子 `wall` 语义）。
+  power_wire_wall: 'wall',
+  power_wire_wall_on: 'wall',
 });
 
 /** 植物可扎根的地表（草/土族 + 耕地） */

@@ -16,7 +16,8 @@ import { ChunkColumn } from '../voxel/chunk-column.js';
 import { WorldData } from '../voxel/world-data.js';
 import {
   WIRE_STATE, POWER_WIRE_SHIFT, POWER_WIRE_NAMES, POWER_SWITCH_NAMES,
-  isPowerWireBlock, isPowerSwitchBlock,
+  WALL_WIRE_CONN, wallWireDirOfMeta, wallWireMaskOfMeta, metaWithWallConn, wallWireNeighborMask,
+  isPowerWireBlock, isFlatPowerWireBlock, isWallPowerWireBlock, isPowerSwitchBlock,
   connOfMeta, metaWithConn, wireNeighborMask,
   computeNetwork, isDrivenTarget,
 } from '../voxel/power-network.js';
@@ -326,4 +327,74 @@ test('computeNetwork: 垂直爬台阶通电方向（非导电阶只能向上，�
   net = computeNetwork(f.world, f.registry, 5, 4, 5);
   assertEqual(net.wires.length, 1, '下层线正上方导电块 ⇒ 斜向不连通');
   assertEqual(net.poweredWires.length, 0, '下层线不通电');
+});
+
+// ---------------------------------------------------------------- 贴墙引线（2026-12-17）
+
+test('贴墙引线: isWallPowerWireBlock / isFlatPowerWireBlock 区分两类', () => {
+  const f = makeFixture();
+  const R = f.registry;
+  assertTrue(isFlatPowerWireBlock(R.idOf('power_wire'), R));
+  assertTrue(isFlatPowerWireBlock(R.idOf('power_wire_on'), R));
+  assertTrue(!isFlatPowerWireBlock(R.idOf('power_wire_wall'), R));
+  assertTrue(isWallPowerWireBlock(R.idOf('power_wire_wall'), R));
+  assertTrue(isWallPowerWireBlock(R.idOf('power_wire_wall_on'), R));
+  assertTrue(!isWallPowerWireBlock(R.idOf('power_wire'), R));
+  assertTrue(isPowerWireBlock(R.idOf('power_wire_wall'), R), 'isPowerWireBlock 包含两类');
+});
+
+test('贴墙引线: 墙方向 meta 往返 + 墙面四向连接掩码', () => {
+  const f = makeFixture();
+  const R = f.registry;
+  const wallId = R.idOf('power_wire_wall');
+  // 墙在 −x（法线 −1,0,0 ⇒ meta=1）：切向正方向 = −z
+  const meta = 1; // 低 2 位墙方向
+  f.world.setBlock(5, 4, 5, wallId, meta);
+  assertEqual(wallWireDirOfMeta(f.world.getBlockMeta(5, 4, 5)), 1, '墙方向 = 1');
+  // 上方贴墙引线（同墙方向）⇒ up 位
+  f.world.setBlock(5, 5, 5, wallId, meta);
+  assertEqual(wallWireNeighborMask(f.world, 5, 4, 5) & WALL_WIRE_CONN.up, WALL_WIRE_CONN.up, '上方同墙线 ⇒ up');
+  assertEqual(wallWireNeighborMask(f.world, 5, 5, 5) & WALL_WIRE_CONN.down, WALL_WIRE_CONN.down, '下方同墙线 ⇒ down');
+  // 不同墙方向的邻居不算连
+  f.world.setBlock(4, 4, 5, wallId, 0); // 墙方向 0（+x）
+  assertEqual(wallWireNeighborMask(f.world, 5, 4, 5) & WALL_WIRE_CONN.neg, 0, '不同墙方向不连');
+  // 切向：墙方向 1 的切向是 −z（pos = −z，neg = +z）
+  f.world.setBlock(5, 4, 6, wallId, meta); // z+1 = neg 方向
+  assertEqual(wallWireNeighborMask(f.world, 5, 4, 5) & WALL_WIRE_CONN.neg, WALL_WIRE_CONN.neg, '切向 +z ⇒ neg');
+  f.world.setBlock(5, 4, 4, wallId, meta); // z−1 = pos 方向
+  assertEqual(wallWireNeighborMask(f.world, 5, 4, 5) & WALL_WIRE_CONN.pos, WALL_WIRE_CONN.pos, '切向 −z ⇒ pos');
+  // metaWithWallConn 保留低 2 位墙方向
+  const m2 = metaWithWallConn(meta, WALL_WIRE_CONN.up);
+  assertEqual(m2 & 3, 1, '保留墙方向 bit');
+  assertEqual(wallWireMaskOfMeta(m2), WALL_WIRE_CONN.up, '掩码往返');
+});
+
+test('贴墙引线: 墙内上下连 + 同网；与水平引线六邻互通电', () => {
+  const f = makeFixture();
+  const R = f.registry;
+  const wallId = R.idOf('power_wire_wall');
+  const flatId = R.idOf('power_wire');
+  const swOn = R.idOf(POWER_SWITCH_NAMES.on);
+  // 墙在 −x：贴墙引线 (5,4,5) 与 (5,5,5) 上下相连
+  f.world.setBlock(5, 4, 5, wallId, 1);
+  f.world.setBlock(5, 5, 5, wallId, 1);
+  let net = computeNetwork(f.world, R, 5, 4, 5);
+  assertEqual(net.wires.length, 2, '墙上上下两格同网');
+  // 水平引线贴在墙上方的地面（六邻相邻）：(5,5,6) 是水平线（与 (5,5,5) 六邻）
+  f.world.setBlock(5, 5, 6, flatId);
+  f.world.setBlock(4, 5, 6, swOn);   // 水平线西侧开开关
+  net = computeNetwork(f.world, R, 5, 4, 5);
+  assertEqual(net.wires.length, 3, '贴墙两格 + 水平线一格同网');
+  assertEqual(net.poweredWires.length, 3, '水平线通电 ⇒ 倒传给贴墙两格（六邻互通）');
+});
+
+test('贴墙引线: 开关六邻贴墙线也能供电', () => {
+  const f = makeFixture();
+  const R = f.registry;
+  const wallId = R.idOf('power_wire_wall');
+  f.world.setBlock(5, 4, 5, wallId, 1);
+  f.world.setBlock(6, 4, 5, R.idOf(POWER_SWITCH_NAMES.on), 0);
+  const net = computeNetwork(f.world, R, 5, 4, 5);
+  assertEqual(net.poweredWires.length, 1, '六邻开关供电');
+  assertEqual(net.powered, true);
 });

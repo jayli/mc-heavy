@@ -109,6 +109,8 @@ export const FLAT_BLOCKS = [
   'potted_flowering_azalea_bush', 'potted_red_tulip',
   // 引线（2026-12-16）：零厚度水平片 ⇒ 平面图标（同轨道）。开关是 box 走等轴测，不在此。
   'power_wire',
+  // 贴墙引线（2026-12-17）：零厚度竖直贴墙片 ⇒ 也用平面图标。
+  'power_wire_wall',
 ];
 
 /** 平面路径方块名 → 手工图标 tile（其余走 faces-data 的 face 0） */

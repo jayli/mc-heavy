@@ -1,7 +1,7 @@
 // src/mesh/mesher.js — 逐面网格化（§4.3，DR-15）
 // Worker/主线程同构：本文件不得 import three。
 import { getFaceTile } from '../voxel/faces-data.js';
-import { POWER_WIRE_SHIFT, WIRE_STATE } from '../voxel/power-network.js';
+import { POWER_WIRE_SHIFT, WIRE_STATE, WALL_WIRE_CONN } from '../voxel/power-network.js';
 import { SECTION_SIZE, WATER_SURFACE_SINK } from '../voxel/constants.js';
 import { DEBUG_FLAGS } from '../core/debug-config.js';
 
@@ -780,16 +780,66 @@ function powerWireQuads(mask) {
 
 const POWER_WIRE_QUADS = Array.from({ length: 256 }, (_, m) => powerWireQuads(m));
 
+// ---------------------------------------------------------------------------
+// 贴墙引线（2026-12-17，用户「导电线还是不能放置到方块的侧面」）
+//
+// 竖直贴墙薄片（像梯子一样贴墙，但带中心片 + 墙平面内四向臂）：
+//   meta 低 2 位 = 墙方向下标（WALL_DIRS：0=+x 1=−x 2=+z 3=−z，同梯子）；
+//   meta bit2~5 = 4 位墙面连接掩码（WALL_WIRE_CONN：up/down/pos/neg）。
+// 64 档 = 4 方向 × 16 掩码，索引 = (dir << 4) | mask。
+// 贴墙平面距墙 1/16（同梯子 `off = 1/16`）。
+// （墙在 +x 时平面 x=15/16；墙在 −x 时 x=1/16；墙在 +z 时 z=15/16；墙在 −z 时 z=1/16）
+const WALL_WIRE_T0 = 4 / 16;
+const WALL_WIRE_T1 = 12 / 16;
+
+/** 墙方向 + 切向坐标 t（0..1，指向 WALL_WIRE_POS_DIR）+ 高度 y → 格内坐标。 */
+function wallWirePoint(dir, t, y) {
+  switch (dir) {
+    case 0: return [15 / 16, y, t];        // 墙在 +x，切向 +z
+    case 1: return [1 / 16, y, 1 - t];     // 墙在 −x，切向 −z
+    case 2: return [t, y, 15 / 16];        // 墙在 +z，切向 +x
+    default: return [1 - t, y, 1 / 16];    // 墙在 −z，切向 −x
+  }
+}
+
+/** 贴墙平面内一个矩形 quad（t∈[t0,t1], y∈[y0,y1]）。 */
+function wallPowerQuad(dir, t0, t1, y0, y1) {
+  const pts = [[t0, y0], [t1, y0], [t1, y1], [t0, y1]];
+  return {
+    v: pts.map(([t, y]) => wallWirePoint(dir, t, y)),
+    face: 0,
+    ds: true,
+    uv: pts.map(([t, y]) => [t, 1 - y]),
+  };
+}
+
+function wallPowerWireQuads(dir, mask) {
+  const quads = [];
+  quads.push(wallPowerQuad(dir, WALL_WIRE_T0, WALL_WIRE_T1, WALL_WIRE_T0, WALL_WIRE_T1));
+  if (mask & WALL_WIRE_CONN.up) quads.push(wallPowerQuad(dir, 0, 1, WALL_WIRE_T1, 1));
+  if (mask & WALL_WIRE_CONN.down) quads.push(wallPowerQuad(dir, 0, 1, 0, WALL_WIRE_T0));
+  if (mask & WALL_WIRE_CONN.pos) quads.push(wallPowerQuad(dir, WALL_WIRE_T1, 1, 0, 1));
+  if (mask & WALL_WIRE_CONN.neg) quads.push(wallPowerQuad(dir, 0, WALL_WIRE_T0, 0, 1));
+  return quads;
+}
+
+const WALL_WIRE_QUADS = Array.from({ length: 64 }, (_, i) => {
+  const dir = (i >> 4) & 3;
+  const mask = i & 0xF;
+  return wallPowerWireQuads(dir, mask);
+});
+
 /** 连接掩码族几何 → 掩码缓存（buildSectionMesh 消费；模板默认档只是图标/碰撞兑底）。 */
 export const CONN_QUADS = Object.freeze({
   fence: FENCE_QUADS, wall: WALL_QUADS, bars: BARS_QUADS, pane: PANE_QUADS,
-  power_wire: POWER_WIRE_QUADS,
+  power_wire: POWER_WIRE_QUADS, power_wire_wall: WALL_WIRE_QUADS,
 });
 
 TEMPLATES.wall = WALL_QUADS[0];
 TEMPLATES.bars = BARS_QUADS[0];
 TEMPLATES.pane = PANE_QUADS[0];
 TEMPLATES.power_wire = POWER_WIRE_QUADS[0];
+TEMPLATES.power_wire_wall = WALL_WIRE_QUADS[0];
 
 // ---------------------------------------------------------------------------
 // 开关（2026-12-16 用户第二轮修订）—— **立体凸出的把手**（不是贴在面上的贴图）
@@ -1381,7 +1431,10 @@ export function buildSectionMesh(view, registry, atlasMeta, _cx, _sy, _cz) {
         // 火把：meta=0 立地（中心细柱）/ meta≠0 贴墙（22.5° 斜插档，见 TEMPLATES.wall_torch）。
         // 门 / 活板门 / 灯笼 / 链的档位选择统一走 `templateKeyFor`（与碰撞盒同一份规则）。
         const template = CONN_QUADS[geom]
-          ? CONN_QUADS[geom][geom === 'power_wire' ? (rawMeta & 0xFF) : ((rawMeta >> 2) & 0xF)]
+          ? CONN_QUADS[geom][
+              geom === 'power_wire' ? (rawMeta & 0xFF)
+                : geom === 'power_wire_wall' ? (((rawMeta & 3) << 4) | ((rawMeta >> 2) & 0xF))
+                  : ((rawMeta >> 2) & 0xF)]
           : TEMPLATES[templateKeyFor(geom, rawMeta)];
         if (template) {
           const selfLight = light[viewIdx(vx, vy, vz)];

@@ -202,7 +202,10 @@ import { shallowTarnSurfaceYAt } from '../gen/structures/shallow-water-terrain.j
 import { tarnSurfaceYAt } from '../gen/structures/tarn-terrain.js';
 import { WORLD_MAX_Y, WORLD_MIN_Y, SEA_Y, decodeBlockIndex } from '../voxel/constants.js';
 import { RAIL_DIRS, deriveShape, shapeOfMeta, railWriteFor } from '../voxel/rail-shape.js';
-import { isPowerWireBlock, metaWithConn, wireNeighborMask } from '../voxel/power-network.js';
+import {
+  isPowerWireBlock, isWallPowerWireBlock, metaWithConn, wireNeighborMask,
+  wallWireNeighborMask, metaWithWallConn,
+} from '../voxel/power-network.js';
 
 /**
  * 「标记位置」的 localStorage key（v1.92）。
@@ -5511,8 +5514,9 @@ export class Game {
       if (!isPowerWireBlock(column.blocks[i], reg)) continue;
       const { lx, y, lz } = decodeBlockIndex(i);
       const wx = column.cx * 16 + lx, wz = column.cz * 16 + lz;
-      const mask = wireNeighborMask(this.world, wx, y, wz);
-      const nextMeta = metaWithConn(column.meta[i], mask);
+      const nextMeta = isWallPowerWireBlock(column.blocks[i], reg)
+        ? metaWithWallConn(column.meta[i], wallWireNeighborMask(this.world, wx, y, wz))
+        : metaWithConn(column.meta[i], wireNeighborMask(this.world, wx, y, wz));
       if (column.meta[i] === nextMeta) continue;
       pending.push({ i, lx, y, lz, id: column.blocks[i], meta: nextMeta });
     }

@@ -45,10 +45,10 @@ test('新方块声明: 引线四项缺一不可（solid:false / opaque:false / c
   }
 });
 
-test('新方块顺序: 追加在 BLOCKS 末尾且顺序固定 [power_wire, power_wire_on, power_switch, power_switch_on]', () => {
-  assertDeepEqual(BLOCKS.slice(-4).map((b) => b.name),
-    ['power_wire', 'power_wire_on', 'power_switch', 'power_switch_on']);
-  assertEqual(BLOCKS.length, 302, '总方块数 302（298 含巨殿 + 新 4；末尾追加）');
+test('新方块顺序: 追加在 BLOCKS 末尾且顺序固定 [power_wire, power_wire_on, power_switch, power_switch_on, power_wire_wall, power_wire_wall_on]', () => {
+  assertDeepEqual(BLOCKS.slice(-6).map((b) => b.name),
+    ['power_wire', 'power_wire_on', 'power_switch', 'power_switch_on', 'power_wire_wall', 'power_wire_wall_on']);
+  assertEqual(BLOCKS.length, 304, '总方块数 304（302 + 贴墙引线 2；末尾追加）');
 });
 
 test('掩码几何: 256 档齐全；mask=0 只有中心片；SIDE 单臂；四邻全 SIDE 四臂齐全', () => {
@@ -179,6 +179,49 @@ test('开关立体把手: 模板含底座 + 凸出方块的把手 quad（q.tile 
 test('支撑: SUPPORT_RULES 引线两项 = rail；开关不在表中', () => {
   assertEqual(SUPPORT_RULES.power_wire, 'rail');
   assertEqual(SUPPORT_RULES.power_wire_on, 'rail');
+  // 贴墙引线（2026-12-17）：竖直贴侧面，墙只要实心（同梯子 wall 语义）
+  assertEqual(SUPPORT_RULES.power_wire_wall, 'wall');
+  assertEqual(SUPPORT_RULES.power_wire_wall_on, 'wall');
   assertTrue(!Object.prototype.hasOwnProperty.call(SUPPORT_RULES, 'power_switch'));
   assertTrue(!Object.prototype.hasOwnProperty.call(SUPPORT_RULES, 'power_switch_on'));
+});
+
+test('贴墙引线几何: 64 档（4 方向 × 16 掩码）；中心片 + 四向臂贴墙 1/16；双面', () => {
+  assertTrue(Array.isArray(CONN_QUADS.power_wire_wall), 'CONN_QUADS.power_wire_wall 必须存在');
+  assertEqual(CONN_QUADS.power_wire_wall.length, 64, '4 方向 × 16 掩码 = 64 档');
+  assertEqual(TEMPLATES.power_wire_wall, CONN_QUADS.power_wire_wall[0], 'TEMPLATES 兜底档 = 档 0');
+  const bboxOf = (qs) => {
+    const b = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (const q of qs) for (const [x, y, z] of q.v) {
+      b.minX = Math.min(b.minX, x); b.maxX = Math.max(b.maxX, x);
+      b.minY = Math.min(b.minY, y); b.maxY = Math.max(b.maxY, y);
+      b.minZ = Math.min(b.minZ, z); b.maxZ = Math.max(b.maxZ, z);
+    }
+    return b;
+  };
+  // 档 0 = 墙在 +x（dir=0, mask=0）：中心片贴 x=15/16，无臂
+  const q0 = CONN_QUADS.power_wire_wall[0];
+  assertEqual(q0.length, 1, 'dir=0 mask=0 只有中心片 1 个 quad');
+  const b0 = bboxOf(q0);
+  assertEqual(b0.minX, 15 / 16); assertEqual(b0.maxX, 15 / 16);
+  assertEqual(b0.minY, 4 / 16); assertEqual(b0.maxY, 12 / 16);
+  assertEqual(b0.minZ, 4 / 16); assertEqual(b0.maxZ, 12 / 16);
+  // 墙在 −x（dir=1）：中心片贴 x=1/16
+  const b1 = bboxOf(CONN_QUADS.power_wire_wall[(1 << 4) | 0]);
+  assertEqual(b1.minX, 1 / 16); assertEqual(b1.maxX, 1 / 16);
+  // 四掩码齐：up/down/pos/neg 各一个臂（dir=0 时切向 = +z，pos=+z）
+  const idx = (dir, mask) => (dir << 4) | mask;
+  assertEqual(CONN_QUADS.power_wire_wall[idx(0, 1)].length, 2, 'up 臂 + 中心');
+  assertEqual(CONN_QUADS.power_wire_wall[idx(0, 2)].length, 2, 'down 臂 + 中心');
+  assertEqual(CONN_QUADS.power_wire_wall[idx(0, 4)].length, 2, 'pos 臂 + 中心');
+  assertEqual(CONN_QUADS.power_wire_wall[idx(0, 8)].length, 2, 'neg 臂 + 中心');
+  // up 臂 y∈[12/16,1]；down 臂 y∈[0,4/16]
+  assertEqual(bboxOf([CONN_QUADS.power_wire_wall[idx(0, 1)][1]]).minY, 12 / 16, 'up 臂底端 12/16');
+  assertEqual(bboxOf([CONN_QUADS.power_wire_wall[idx(0, 1)][1]]).maxY, 1, 'up 臂顶端 1');
+  assertEqual(bboxOf([CONN_QUADS.power_wire_wall[idx(0, 2)][1]]).minY, 0, 'down 臂底端 0');
+  assertEqual(bboxOf([CONN_QUADS.power_wire_wall[idx(0, 2)][1]]).maxY, 4 / 16, 'down 臂顶端 4/16');
+  // 全部 64 档双面
+  for (let i = 0; i < 64; i++) for (const q of CONN_QUADS.power_wire_wall[i]) {
+    assertEqual(q.ds, true, `档 ${i} quad 必须双面`);
+  }
 });

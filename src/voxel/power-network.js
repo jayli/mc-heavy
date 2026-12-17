@@ -51,6 +51,16 @@ export const POWER_WIRE_SHIFT = Object.freeze({
 /** 引线两个方块名（断电 / 通电）。开 / 关是**两个方块名**（mesher 按名查贴图，不看 meta 位）。 */
 export const POWER_WIRE_NAMES = Object.freeze({ off: 'power_wire', on: 'power_wire_on' });
 
+/**
+ * 贴墙引线两个方块名（断电 / 通电，2026-12-17）。
+ *
+ * 用户 2026-12-17：「导电线还是不能放置到方块的侧面」+ 选「贴墙竖直贴附（墙面上下左右连 + 接水平线）」。
+ * 与水平引线是两个方块族（不共用 meta 布局）：
+ *   · meta 低 2 位 = 墙方向下标（同 `WALL_DIRS`：0=+x 1=−x 2=+z 3=−z，同梯子）；
+ *   · meta bit2~5 = 墙面四向连接掩码（`WALL_WIRE_SHIFT`：up/down/t+ /t−）。
+ */
+export const POWER_WIRE_WALL_NAMES = Object.freeze({ off: 'power_wire_wall', on: 'power_wire_wall_on' });
+
 /** 开关两个方块名（关 / 开）。 */
 export const POWER_SWITCH_NAMES = Object.freeze({ off: 'power_switch', on: 'power_switch_on' });
 
@@ -63,17 +73,17 @@ export const POWER_WIRE_DIRS = Object.freeze([
 ]);
 
 /**
- * 单格变更会影响哪些引线格的掩码（相对偏移，**14 格**）。
- * 推导：引线 w 的掩码依赖 w 的同层邻格 n、w 正上方、以及 n 的上/下方：
+ * 单格变更会影响哪些引线格的掩码（相对偏移，**15 格**）。
+ * 推导（水平引线）：引线 w 的掩码依赖 w 的同层邻格 n、w 正上方、以及 n 的上/下方：
  *   e = w（自身）· e = w+d（同层邻）· e = w+up（正上方）
  *   · e = w+d+up（邻格上方）· e = w+d+down（邻格下方）
- * 反解成「从变更格 e 出发要去重算的线格偏移」。
+ * 贴墙引线（2026-12-17）：w 的掩码依赖 w 自身、w±y、w±x、w±z（六邻）⇒ 需要 `[0,1,0]`。
  */
 export const POWER_WIRE_SHAPE_OFFSETS = Object.freeze([
   Object.freeze([0, 0, 0]),
   Object.freeze([1, 0, 0]), Object.freeze([-1, 0, 0]),
   Object.freeze([0, 0, 1]), Object.freeze([0, 0, -1]),
-  Object.freeze([0, -1, 0]),
+  Object.freeze([0, -1, 0]), Object.freeze([0, 1, 0]),
   ...POWER_WIRE_DIRS.flatMap((d) => [
     Object.freeze([-d.dx, -1, -d.dz]),
     Object.freeze([-d.dx, 1, -d.dz]),
@@ -85,10 +95,22 @@ const SIX_DIRS = Object.freeze([
   [0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 1, 0], [0, -1, 0],
 ]);
 
-/** 该 id 是否是引线（power_wire 或 power_wire_on）。 */
-export function isPowerWireBlock(id, registry) {
+/** 该 id 是否是水平引线（power_wire 或 power_wire_on）。 */
+export function isFlatPowerWireBlock(id, registry) {
   if (!registry || !id) return false;
   return id === registry.idOf(POWER_WIRE_NAMES.off) || id === registry.idOf(POWER_WIRE_NAMES.on);
+}
+
+/** 该 id 是否是贴墙引线（power_wire_wall 或 power_wire_wall_on）。 */
+export function isWallPowerWireBlock(id, registry) {
+  if (!registry || !id) return false;
+  return id === registry.idOf(POWER_WIRE_WALL_NAMES.off)
+    || id === registry.idOf(POWER_WIRE_WALL_NAMES.on);
+}
+
+/** 该 id 是否是任意引线（水平或贴墙）。 */
+export function isPowerWireBlock(id, registry) {
+  return isFlatPowerWireBlock(id, registry) || isWallPowerWireBlock(id, registry);
 }
 
 /** 该 id 是否是开关（power_switch 或 power_switch_on）。 */
@@ -105,6 +127,59 @@ export function connOfMeta(meta) {
 /** 写连接掩码进 meta（8 位全归掩码）。 */
 export function metaWithConn(meta, mask) {
   return mask & 0xFF;
+}
+
+// ---------- 贴墙引线（2026-12-17）掩码与方向 ----------
+
+/**
+ * 贴墙引线的墙面四向连接位（存 meta bit2~5，4 位）。
+ * 方向定义（沿墙面平面）：
+ *   · up/down = 世界 ±y；
+ *   · pos/neg = 墙面切向：墙方向是 ±x（墙在东西侧，平面 YZ）时切向是 ±z（pos=+z）；
+ *     墙方向是 ±z（墙在南北侧，平面 XY）时切向是 ±x（pos=+x）。
+ */
+export const WALL_WIRE_CONN = Object.freeze({
+  up: 1 << 0, down: 1 << 1, pos: 1 << 2, neg: 1 << 3,
+});
+
+/** 贴墙引线连接掩码在 meta 里的位移（低 2 位留给墙方向）。 */
+export const WALL_WIRE_MASK_SHIFT = 2;
+
+/** 贴墙引线 meta → 墙方向下标（`WALL_DIRS`：0=+x 1=−x 2=+z 3=−z）。 */
+export function wallWireDirOfMeta(meta) {
+  return (meta || 0) & 3;
+}
+
+/** 贴墙引线 meta → 4 位连接掩码。 */
+export function wallWireMaskOfMeta(meta) {
+  return ((meta || 0) >> WALL_WIRE_MASK_SHIFT) & 0xF;
+}
+
+/** 写贴墙引线掩码进 meta（保留低 2 位墙方向）。 */
+export function metaWithWallConn(meta, mask) {
+  return ((meta || 0) & 3) | ((mask & 0xF) << WALL_WIRE_MASK_SHIFT);
+}
+
+/** 贴墙引线墙面切向正方向（与 mesher 的 ATTACH_ORIENT.ladder 旋转映射一致）：
+ * meta 0=+x 墙 → +z，1=−x → −z，2=+z → +x，3=−z → −x。 */
+const WALL_WIRE_POS_DIR = Object.freeze([[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0]]);
+
+/**
+ * 贴墙引线的 4 位连接掩码：只连**同墙方向**且在墙面平面内相邻（上下/切向两向）的贴墙引线。
+ * @returns {number} 0..15（`WALL_WIRE_CONN`）
+ */
+export function wallWireNeighborMask(world, x, y, z) {
+  const reg = world.registry;
+  const dir = wallWireDirOfMeta(world.getBlockMeta(x, y, z));
+  const [px, , pz] = WALL_WIRE_POS_DIR[dir];
+  const same = (nx, ny, nz) => isWallPowerWireBlock(world.getBlockId(nx, ny, nz), reg)
+    && wallWireDirOfMeta(world.getBlockMeta(nx, ny, nz)) === dir;
+  let mask = 0;
+  if (same(x, y + 1, z)) mask |= WALL_WIRE_CONN.up;
+  if (same(x, y - 1, z)) mask |= WALL_WIRE_CONN.down;
+  if (same(x + px, y, z + pz)) mask |= WALL_WIRE_CONN.pos;
+  if (same(x - px, y, z - pz)) mask |= WALL_WIRE_CONN.neg;
+  return mask;
 }
 
 /**
@@ -194,7 +269,7 @@ export function computeNetwork(world, registry, seedX, seedY, seedZ) {
   };
   const isCond = (x, y, z) => registry.isRedstoneConductor(readId(x, y, z));
 
-  // ---- ① 收集同网连通分量（对称闭包）：同层 / 斜上 / 斜下 ----
+  // ---- ① 收集同网连通分量（对称闭包）：同层 / 斜上 / 斜下 / 贴墙四邻 / 跨类型六邻 ----
   const wires = [];
   const seen = new Set();
   /** @type {Array<[number,number,number]>} */
@@ -210,9 +285,31 @@ export function computeNetwork(world, registry, seedX, seedY, seedZ) {
     queue.push([nx, ny, nz]);
   };
 
+  /** 读该格墙引线方向；非墙引线返回 −1 */
+  const wallDirOf = (nx, ny, nz) => (isWallPowerWireBlock(world.getBlockId(nx, ny, nz), registry)
+    ? wallWireDirOfMeta(world.getBlockMeta(nx, ny, nz)) : -1);
+
   while (queue.length > 0) {
     const [x, y, z] = queue.pop();
     wires.push([x, y, z]);
+    const isWall = isWallPowerWireBlock(world.getBlockId(x, y, z), registry);
+    if (isWall) {
+      // 贴墙引线：同墙方向的墙面四向（上下 + 切向）
+      const dir = wallWireDirOfMeta(world.getBlockMeta(x, y, z));
+      const [px, , pz] = WALL_WIRE_POS_DIR[dir];
+      const addSameWall = (nx, ny, nz) => { if (wallDirOf(nx, ny, nz) === dir) addWire(nx, ny, nz); };
+      addSameWall(x, y + 1, z);
+      addSameWall(x, y - 1, z);
+      addSameWall(x + px, y, z + pz);
+      addSameWall(x - px, y, z - pz);
+      // 跨类型：六邻的水平引线
+      for (const [dx, dy, dz] of SIX_DIRS) {
+        if (isFlatPowerWireBlock(world.getBlockId(x + dx, y + dy, z + dz), registry)) {
+          addWire(x + dx, y + dy, z + dz);
+        }
+      }
+      continue;
+    }
     const aboveClear = !isCond(x, y + 1, z);          // 本格（下层）正上方非导电
     for (const d of POWER_WIRE_DIRS) {
       const nx = x + d.dx, nz = z + d.dz;
@@ -223,6 +320,10 @@ export function computeNetwork(world, registry, seedX, seedY, seedZ) {
       }
       // 斜下：邻格（本层）非导电 ⇒ 邻格下方（若为线）连通（下层线正上方正是这个邻格）
       if (!isCond(nx, y, nz)) addWire(nx, y - 1, nz);
+    }
+    // 跨类型：六邻的贴墙引线
+    for (const [dx, dy, dz] of SIX_DIRS) {
+      if (wallDirOf(x + dx, y + dy, z + dz) >= 0) addWire(x + dx, y + dy, z + dz);
     }
   }
 
@@ -243,24 +344,48 @@ export function computeNetwork(world, registry, seedX, seedY, seedZ) {
 
   for (let i = 0; i < wires.length; i++) {
     const [x, y, z] = wires[i];
-    const aboveClear = !isCond(x, y + 1, z);
-
-    // 有向读边（原版 getIncomingWireSignal）：R=当前线读 S
-    for (const d of POWER_WIRE_DIRS) {
-      const nx = x + d.dx, nz = z + d.dz;
-      // ① 同层
-      let j = wireIndex.get(keyOf(nx, y, nz));
-      if (j !== undefined) readers[j].push(i);
-      // ② 斜上：邻格导电 + 本格上方非导电 + 邻格上方是线
-      if (aboveClear && isCond(nx, y, nz)) {
-        j = wireIndex.get(keyOf(nx, y + 1, nz));
-        if (j !== undefined) readers[j].push(i);
+    const isWall = isWallPowerWireBlock(world.getBlockId(x, y, z), registry);
+    if (isWall) {
+      // 贴墙引线：同墙方向四邻 + 六邻水平引线，全部双向
+      const dir = wallWireDirOfMeta(world.getBlockMeta(x, y, z));
+      const [px, , pz] = WALL_WIRE_POS_DIR[dir];
+      const linkBidi = (nx, ny, nz) => {
+        const j = wireIndex.get(keyOf(nx, ny, nz));
+        if (j === undefined) return;
+        const otherIsWall = isWallPowerWireBlock(world.getBlockId(nx, ny, nz), registry);
+        if (otherIsWall && wallWireDirOfMeta(world.getBlockMeta(nx, ny, nz)) !== dir) return;
+        readers[j].push(i);
+        readers[i].push(j);
+      };
+      linkBidi(x, y + 1, z);
+      linkBidi(x, y - 1, z);
+      linkBidi(x + px, y, z + pz);
+      linkBidi(x - px, y, z - pz);
+      for (const [dx, dy, dz] of SIX_DIRS) {
+        if (isFlatPowerWireBlock(world.getBlockId(x + dx, y + dy, z + dz), registry)) {
+          linkBidi(x + dx, y + dy, z + dz);
+        }
       }
-      // ③ 斜下：邻格非导电 + 邻格下方是线
-      if (!isCond(nx, y, nz)) {
-        j = wireIndex.get(keyOf(nx, y - 1, nz));
+    } else {
+      // 水平引线：原版有向读边（getIncomingWireSignal）
+      const aboveClear = !isCond(x, y + 1, z);
+      for (const d of POWER_WIRE_DIRS) {
+        const nx = x + d.dx, nz = z + d.dz;
+        // ① 同层
+        let j = wireIndex.get(keyOf(nx, y, nz));
         if (j !== undefined) readers[j].push(i);
+        // ② 斜上：邻格导电 + 本格上方非导电 + 邻格上方是线
+        if (aboveClear && isCond(nx, y, nz)) {
+          j = wireIndex.get(keyOf(nx, y + 1, nz));
+          if (j !== undefined) readers[j].push(i);
+        }
+        // ③ 斜下：邻格非导电 + 邻格下方是线
+        if (!isCond(nx, y, nz)) {
+          j = wireIndex.get(keyOf(nx, y - 1, nz));
+          if (j !== undefined) readers[j].push(i);
+        }
       }
+      // 跨类型：六邻贴墙引线已在墙引线那侧 linkBidi 中双向建边，此处不重复建。
     }
 
     // 六邻：开关 + 末端

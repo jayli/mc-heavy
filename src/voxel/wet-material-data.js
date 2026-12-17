@@ -415,6 +415,8 @@ export const WET_CLASS_DATA = Object.freeze({
   // 开关是圆石底座的实心块 ⇒ STONE（同 cobblestone）。
   power_wire: WET_CLASS.NONE,
   power_wire_on: WET_CLASS.NONE,
+  power_wire_wall: WET_CLASS.NONE,
+  power_wire_wall_on: WET_CLASS.NONE,
   power_switch: WET_CLASS.STONE,
   power_switch_on: WET_CLASS.STONE,
 });

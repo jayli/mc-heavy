@@ -25,8 +25,8 @@
 //
 // Worker 无关：只在主线程运行（依赖 WorldEditor + FireworkSystem，不得被 Worker import）。
 import {
-  computeNetwork, isPowerWireBlock, isPowerSwitchBlock, isDrivenTarget,
-  POWER_WIRE_NAMES, POWER_SWITCH_NAMES, POWER_WIRE_SHAPE_OFFSETS,
+  computeNetwork, isPowerWireBlock, isWallPowerWireBlock, isPowerSwitchBlock, isDrivenTarget,
+  POWER_WIRE_NAMES, POWER_WIRE_WALL_NAMES, POWER_SWITCH_NAMES, POWER_WIRE_SHAPE_OFFSETS,
 } from '../voxel/power-network.js';
 import { decodeBlockIndex } from '../voxel/constants.js';
 
@@ -221,14 +221,19 @@ export class PowerSystem {
     const reg = this.registry;
     const onWireId = reg.idOf(POWER_WIRE_NAMES.on);
     const offWireId = reg.idOf(POWER_WIRE_NAMES.off);
+    const onWallId = reg.idOf(POWER_WIRE_WALL_NAMES.on);
+    const offWallId = reg.idOf(POWER_WIRE_WALL_NAMES.off);
     // 按**每格是否通电**写回 id（垂直爬台阶后网络内不再是单一电平：
     // 非导电阶梯只能向上传，上层线可能未通电）。
     const poweredSet = new Set();
     for (const w of net.poweredWires || []) poweredSet.add(keyOf(w[0], w[1], w[2]));
     // 写引线 id（保留 meta 原样，掩码位不动）：仅当与目标 id 不同
     for (const [wx, wy, wz] of net.wires) {
-      const wantWireId = poweredSet.has(keyOf(wx, wy, wz)) ? onWireId : offWireId;
       const curId = this.world.getBlockId(wx, wy, wz);
+      const isWall = isWallPowerWireBlock(curId, reg);
+      const wantWireId = poweredSet.has(keyOf(wx, wy, wz))
+        ? (isWall ? onWallId : onWireId)
+        : (isWall ? offWallId : offWireId);
       if (curId === wantWireId) continue;
       const meta = this.world.getBlockMeta(wx, wy, wz);
       this.editor.setBlock({ x: wx, y: wy, z: wz, id: wantWireId, meta });

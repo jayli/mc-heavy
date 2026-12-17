@@ -591,4 +591,11 @@ export const BLOCKS = [
   {"name":"power_wire_on","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"power_wire","shadowCast":false},
   {"name":"power_switch","solid":true,"opaque":false,"cullMode":"opaque","orientationModes":0,"geometry":"power_switch_off"},
   {"name":"power_switch_on","solid":true,"opaque":false,"cullMode":"opaque","orientationModes":0,"geometry":"power_switch_on"},
+  // ---- 贴墙引线（2026-12-17，用户「导电线还是不能放置到方块的侧面」）----
+  // 必顶追加在末尾（id 不前移 ⇒ 旧存档不受影响）。
+  // 瞄准方块侧面时放的竖直薄片（像梯子那样贴墙）；meta 低 2 位 = 墙方向（WALL_DIRS），
+  // bit2~5 = 墙面四向连接掩码（WALL_WIRE_CONN）。两个名字（off/on），同水平引线。
+  // 与水平引线同四项：solid:false / opaque:false / cutout / shadowCast:false。
+  {"name":"power_wire_wall","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"power_wire_wall","shadowCast":false},
+  {"name":"power_wire_wall_on","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"power_wire_wall","shadowCast":false},
 ];

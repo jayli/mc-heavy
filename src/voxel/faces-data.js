@@ -408,6 +408,8 @@ export const FACES_DATA = {
   //   （把手 quad 自带 `q.tile` 部件级贴图覆盖）。底座用 `Cobblestone`，六面同一张。
   power_wire: 'power_wire_off',
   power_wire_on: 'power_wire_on',
+  power_wire_wall: 'power_wire_off',
+  power_wire_wall_on: 'power_wire_on',
   power_switch: 'Cobblestone',
   power_switch_on: 'Cobblestone',
 };

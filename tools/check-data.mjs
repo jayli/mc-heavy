@@ -1545,7 +1545,8 @@ function checkShadowCastContract() {
     'dead_brain_coral_fan', 'fire_coral_fan', 'horn_coral_fan', 'sea_pickle', 'tube_coral',
     'kelp', 'kelp_plant', 'seagrass', 'lilac', 'peony', 'rose_bush',
     // 引线薄片（2026-12-16）：零厚度水平片，同轨道口径。
-    'power_wire', 'power_wire_on',
+    // 贴墙引线（2026-12-17）：零厚度竖直贴墙片，同口径。
+    'power_wire', 'power_wire_on', 'power_wire_wall', 'power_wire_wall_on',
   ]);
 
   // ① 声明侧：shadowCast:false 的集合必须恰好等于期望清单

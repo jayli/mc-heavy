@@ -174,6 +174,36 @@ test('rail-ray: 底面命中但落点下方悬空 ⇒ 拒放', () => {
   assertEqual(r.hit, false, '落点 (6,5,8) 下方是空气 ⇒ 拒放');
 });
 
+test('rail-ray: 水平引线瞄准侧面 ⇒ 落点是贴墙引线（wall=true + wallId，不需下方支撑）', () => {
+  const { world, registry } = makeFixture();
+  const wireId = registry.idOf('power_wire');
+  // 竖墙在 x=9，y=2..4（悬空也无所谓：贴墙引线只要墙本身实心）
+  for (let y = 2; y <= 4; y++) put(world, registry, 9, y, 'stone');
+  const r = findRailCell(world, registry, EYE, [1, 0, 0], wireId);
+  assertTrue(r.hit, '瞄准侧面 ⇒ 可放贴墙引线');
+  assertEqual(r.placeCell.join(','), '8,2,8', '落点 = 命中面外侧那一格（梯子同口径）');
+  assertEqual(r.wall, true, '标记为贴墙引线');
+  assertEqual(r.wallId, registry.idOf('power_wire_wall'), '改为放贴墙引线方块');
+  assertEqual(r.normal.join(','), '-1,0,0', '法线保持命中面法线（attachmentMeta 据此算墙方向 meta）');
+});
+
+test('rail-ray: 水平引线瞄准顶面 ⇒ 仍是水平引线（wall 未置位）', () => {
+  const { world, registry } = makeFixture();
+  put(world, registry, 8, 1, 'stone');
+  const r = findRailCell(world, registry, EYE, [5, -0.62, 0], registry.idOf('power_wire'));
+  assertTrue(r.hit, '顶面可放');
+  assertEqual(r.placeCell.join(','), '8,2,8', '落点 = 命中格正上方（水平引线）');
+  assertEqual(r.wall, undefined, '顶面不走贴墙分支');
+});
+
+test('rail-ray: 贴墙引线落点已有引线 ⇒ 拒放（互斥）', () => {
+  const { world, registry } = makeFixture();
+  for (let y = 2; y <= 4; y++) put(world, registry, 9, y, 'stone');
+  world.setBlock(8, 2, 8, registry.idOf('power_wire_wall'));
+  const r = findRailCell(world, registry, EYE, [1, 0, 0], registry.idOf('power_wire'));
+  assertEqual(r.hit, false, '落点已有引线 ⇒ 拒放');
+});
+
 test('rail-ray: 落点是相机头格 ⇒ 拒放', () => {
   const { world, registry } = makeFixture();
   // 实心格在相机头格正下方：落点就是头格 (3,2,8)
@@ -269,4 +299,29 @@ test('rail-ray 真实路径: 准心对实心墙侧面但墙脚旁悬空 ⇒ 不�
   editor.calls.length = 0;
   const { placed } = aimAndPlace(player, editor, [1, 0, 0]);
   assertEqual(placed.length, 0, '落点下方无支撑 ⇒ 拒放');
+});
+
+test('rail-ray 真实路径: 背包选水平引线瞄准侧面 ⇒ 放下贴墙引线（meta=墙方向 + 墙面掩码）', () => {
+  const { player, editor, world, registry } = makeFixture('power_wire');
+  // 竖墙在 x=9，y=2..4；玩家在 x=3.5 朝 +x 看 ⇒ 命中墙的西侧面（法线 −1,0,0）
+  for (let y = 2; y <= 4; y++) put(world, registry, 9, y, 'stone');
+  editor.calls.length = 0;
+  const { placed } = aimAndPlace(player, editor, [1, 0, 0]);
+  assertTrue(placed.length > 0, '侧面可放贴墙引线');
+  const c = placed[placed.length - 1];
+  assertEqual(c.id, registry.idOf('power_wire_wall'), '放下的是贴墙引线（不是水平线）');
+  assertEqual(c.x, 8, '落点 = 命中面外侧那一格');
+  assertEqual(c.y, 2, 'y = 命中格高度');
+  assertEqual(c.meta & 3, 0, 'meta 低 2 位 = 墙方向（墙在 +x ⇒ 0）');
+});
+
+test('rail-ray 真实路径: 背包选水平引线瞄准顶面 ⇒ 仍是水平引线', () => {
+  const { player, editor, world, registry } = makeFixture('power_wire');
+  put(world, registry, 8, 1, 'stone');
+  editor.calls.length = 0;
+  const { placed } = aimAndPlace(player, editor, [5, -0.62, 0]);
+  assertTrue(placed.length > 0, '顶面可放');
+  const c = placed[placed.length - 1];
+  assertEqual(c.id, registry.idOf('power_wire'), '顶面放水平引线');
+  assertEqual(c.x, 8); assertEqual(c.y, 2);
 });

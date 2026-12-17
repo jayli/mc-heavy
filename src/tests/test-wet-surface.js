@@ -53,7 +53,7 @@ test('wet class: 全部 opaque/cutout 方块都已显式分类（204 项）', ()
   // 末地城 8 项（2026-12-16）：opaque +3（purpur_pillar/magenta_wool/chorus_flower）
   //   + cutout +5（purpur_step/purpur_step_updown/purpur_slab/end_rod/chorus_plant）
   //   ⇒ 196 → 204（玻璃板与品红玻璃走 transparent 通道，不在本集合）
-  assertEqual(target.length, 284, 'opaque + cutout（280 + 开关引线 4）');
+  assertEqual(target.length, 286, 'opaque + cutout（280 + 开关引线 4 + 贴墙引线 2）');
   const missing = target.filter((b) => WET_CLASS_DATA[b.name] === undefined).map((b) => b.name);
   assertEqual(missing.join(','), '', '未分类方块');
   const names = new Set(target.map((b) => b.name));
