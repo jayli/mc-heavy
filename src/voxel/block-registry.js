@@ -55,6 +55,28 @@ export function createRegistry() {
    * ⚠️ **不进指纹**：`fingerprintOfPrefix` 只哈希有序名字串 ⇒ 本表不影响旧存档。
    */
   const wetClassTable = new Uint8Array(MAX_BLOCKS);
+  /**
+   * 红石导电表（2026-12-16，引线爬台阶）：原版 isRedstoneConductor 的派生口径。
+   * 默认导电 = solid + opaque 通道 + 整格 box/cube 几何；玻璃（transparent）、树叶
+   * （cutout）与台阶/半砖/栅栏等非整格几何一律非导电（对齐原版：玻璃不导电、不挡引线）。
+   * 消费方：power-network 的斜向连通判定与取信号规则；mesher 不消费。
+   */
+  const redstoneConductorTable = new Uint8Array(MAX_BLOCKS);
+  /**
+   * 坚固顶面表（2026-12-16，引线爬台阶）：原版 `canSurviveOn` → `isFaceSturdy(UP)`（FULL）。
+   * 顶面铺满整格且顶面在 y=1 的实心方块：完整立方体（box/cube，含玻璃/树叶等）
+   * + 倒置半砖（half_block_updown）+ 倒置台阶（*_step_updown，上半全幅）
+   * + 活板门（原版 TrapDoorBlock 特例）。
+   * ❀ 正向台阶（*_step）与正向半砖（half_block）不在其中 —— 顶面不在 y=1 且不满格，
+   * 与原版一致：尘不能直接放在正向半砖/台阶上（wiki：只能放倒置台阶/倒置半砖）。
+   */
+  const topSturdyTable = new Uint8Array(MAX_BLOCKS);
+  /**
+   * 整面坚固表（2026-12-16）：所有六个面都占满的实心方块（solid + box/cube）。
+   * 用于 getConnectingSide 的 `isFaceSturdy(opposite)`：整块才画 UP 竖片，
+   * 半砖/薄雪等仅顶面坚固的方块画水平臂（SIDE）。
+   */
+  const fullSturdyTable = new Uint8Array(MAX_BLOCKS);
   const geometryNames = []; // index → geometryType 字符串
   let count = 0;
   let frozen = false;
@@ -63,6 +85,7 @@ export function createRegistry() {
     get count() { return count; },
     solidTable, opaqueTable, cullTable, emissiveTable, geometryTable, orientationModesTable, climbTable,
     supportsPlayerTable, indestructibleTable, shadowCastTable, hollowOccluderTable, wetClassTable,
+    redstoneConductorTable, topSturdyTable, fullSturdyTable,
 
     /**
      * @param {string} name
@@ -90,6 +113,16 @@ export function createRegistry() {
       let gi = geometryNames.indexOf(def.geometry ?? 'cube');
       if (gi === -1) { gi = geometryNames.length; geometryNames.push(def.geometry ?? 'cube'); }
       geometryTable[id] = gi;
+      const geomName = def.geometry ?? 'cube';
+      const fullBox = geomName === 'box' || geomName === 'cube';
+      fullSturdyTable[id] = (solidTable[id] === 1 && fullBox) ? 1 : 0;
+      redstoneConductorTable[id] = (solidTable[id] === 1 && opaqueTable[id] === 1
+        && cullTable[id] === CULL_MODES.opaque && fullBox) ? 1 : 0;
+      const fullTopGeom = fullBox
+        || geomName === 'half_block_updown'
+        || geomName === 'trapdoor'
+        || geomName === 'planks_step_updown' || geomName === 'cobblestone_step_updown';
+      topSturdyTable[id] = (solidTable[id] === 1 && fullTopGeom) ? 1 : 0;
       orientationModesTable[id] = def.orientationModes ?? 0;
       indestructibleTable[id] = def.indestructible ? 1 : 0;
       shadowCastTable[id] = (def.shadowCast ?? true) ? 1 : 0;
@@ -221,6 +254,38 @@ export function createRegistry() {
     isPlant(id) {
       return Number.isInteger(id) && id >= 0 && id < MAX_BLOCKS
         ? solidTable[id] === 0 && cullTable[id] === CULL_MODES.cutout
+        : false;
+    },
+    /**
+     * 红石导电块（2026-12-16，引线爬台阶）：原版 isRedstoneConductor 的派生口径。
+     * 判据 = solid + opaque 通道 + 整格 box 几何（玻璃 transparent、树叶 cutout、
+     * 台阶/半砖/栅栏等非 box 几何一律非导电）。未知 id 返回 false。
+     * @param {number} id @returns {boolean}
+     */
+    isRedstoneConductor(id) {
+      return Number.isInteger(id) && id >= 0 && id < MAX_BLOCKS
+        ? redstoneConductorTable[id] === 1
+        : false;
+    },
+    /**
+     * 坚固顶面（2026-12-16，引线爬台阶）：原版 `canSurviveOn` → `isFaceSturdy(UP)`（FULL）的派生。
+     * 完整立方体（含玻璃/树叶）+ 倒置半砖/倒置台阶/活板门；正向半砖与正台阶不在其中。
+     * @param {number} id @returns {boolean}
+     */
+    isTopSturdy(id) {
+      return Number.isInteger(id) && id >= 0 && id < MAX_BLOCKS
+        ? topSturdyTable[id] === 1
+        : false;
+    },
+    /**
+     * 整面坚固（2026-12-16，引线爬台阶）：六面全占满的实心方块（solid + box/cube）。
+     * 对应原版 getConnectingSide 里 `isFaceSturdy(opposite)`：整块才画 UP 竖片，
+     * 半砖/倒置半砖等仅顶面坚固的方块画水平臂（SIDE）。
+     * @param {number} id @returns {boolean}
+     */
+    isFullSturdy(id) {
+      return Number.isInteger(id) && id >= 0 && id < MAX_BLOCKS
+        ? fullSturdyTable[id] === 1
         : false;
     },
   };

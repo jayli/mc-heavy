@@ -1,11 +1,12 @@
-// src/tests/test-power-network.js — 开关引线通电网络：连接掩码 + BFS 网络 + 末端判据（Tier 1，Node 可跑）
+// src/tests/test-power-network.js — 开关引线通电网络：连接掩码 + BFS 网络 + 末端判据 + 垂直爬升（Tier 1，Node 可跑）
 //
 // 设计稿：docs/superpowers/specs/2026-12-16-power-switch-wire-design.md §2 / §4
+// 垂直爬台阶（2026-12-16）：对齐原版 1.21.4 RedStoneWireBlock 的三态连接与斜向取信号。
 //
 // 判据选型：
-//   · 掩码位值必须与 mesher 的 FENCE_CONN 逐位相同（Task 2 断言钉住，本文件只钉自身值）；
-//   · connOfMeta / metaWithConn 往返且**保留低 2 位**（低 2 位是既有 orient 语义）；
-//   · BFS 只走同一 y 层水平四邻（不跨 y）；
+//   · 掩码 = 每水平方向 2 位（0 NONE / 1 SIDE / 2 UP），占 meta 全字节；
+//   · connOfMeta / metaWithConn 往返（8 位掩码）；
+//   · 水平四邻 + 上下斜一格连通（含导电块挡线 / 玻璃不挡线）；
 //   · 任一开关开 ⇒ 整个网络 powered；开关 / 末端只收**六邻**（含上下）。
 import { test } from './runner.js';
 import { assertEqual, assertTrue, assertDeepEqual } from './assert.js';
@@ -14,7 +15,7 @@ import { BLOCKS } from '../voxel/blocks-data.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
 import { WorldData } from '../voxel/world-data.js';
 import {
-  POWER_WIRE_CONN, POWER_WIRE_NAMES, POWER_SWITCH_NAMES,
+  WIRE_STATE, POWER_WIRE_SHIFT, POWER_WIRE_NAMES, POWER_SWITCH_NAMES,
   isPowerWireBlock, isPowerSwitchBlock,
   connOfMeta, metaWithConn, wireNeighborMask,
   computeNetwork, isDrivenTarget,
@@ -32,27 +33,31 @@ function makeFixture() {
 }
 
 const cellKey = (c) => `${c[0]},${c[1]},${c[2]}`;
+const stateOf = (mask, dir) => (mask >> POWER_WIRE_SHIFT[dir]) & 3;
 
-test('POWER_WIRE_CONN 位值 = bit2..5（north/east/south/west）', () => {
-  assertEqual(POWER_WIRE_CONN.north, 1 << 2);
-  assertEqual(POWER_WIRE_CONN.east, 1 << 3);
-  assertEqual(POWER_WIRE_CONN.south, 1 << 4);
-  assertEqual(POWER_WIRE_CONN.west, 1 << 5);
+test('POWER_WIRE_SHIFT：每方向 2 位，north/east/south/west = 0/2/4/6', () => {
+  assertEqual(POWER_WIRE_SHIFT.north, 0);
+  assertEqual(POWER_WIRE_SHIFT.east, 2);
+  assertEqual(POWER_WIRE_SHIFT.south, 4);
+  assertEqual(POWER_WIRE_SHIFT.west, 6);
+  assertEqual(WIRE_STATE.NONE, 0);
+  assertEqual(WIRE_STATE.SIDE, 1);
+  assertEqual(WIRE_STATE.UP, 2);
 });
 
-test('connOfMeta / metaWithConn 往返并保留低 2 位', () => {
-  for (const meta of [0, 1, 2, 3, 0b1011]) {
-    for (let mask = 0; mask <= 15; mask++) {
+test('connOfMeta / metaWithConn：8 位掩码往返', () => {
+  for (const meta of [0, 1, 2, 3, 0xFF]) {
+    for (let mask = 0; mask <= 255; mask++) {
       const out = metaWithConn(meta, mask);
       assertEqual(connOfMeta(out), mask, `meta=${meta} mask=${mask} 往返`);
-      assertEqual(out & 3, meta & 3, `meta=${meta} mask=${mask} 低 2 位保留`);
     }
   }
   assertEqual(connOfMeta(null), 0, 'null meta → 0');
   assertEqual(metaWithConn(undefined, 0), 0, 'undefined meta → 0');
+  assertEqual(connOfMeta(0x1FF), 0xFF, '超 8 位截断');
 });
 
-test('wireNeighborMask: 0/单邻/对向双邻/垂直双邻/四邻；on 态邻居也算连', () => {
+test('wireNeighborMask：同层 0/单邻/对向双邻/转角/四邻；on 态邻居也算连', () => {
   const W = (f, x, y, z, name = 'power_wire') => f.world.setBlock(x, y, z, f.registry.idOf(name));
 
   // 0 邻
@@ -60,40 +65,131 @@ test('wireNeighborMask: 0/单邻/对向双邻/垂直双邻/四邻；on 态邻居
   W(f, 5, 4, 5);
   assertEqual(wireNeighborMask(f.world, 5, 4, 5), 0, '孤立引线 → 掩码 0');
 
-  // 单邻各方向
+  // 单邻各方向（同层 = SIDE=1）
   f = makeFixture(); W(f, 5, 4, 5); W(f, 5, 4, 4);   // 北 = −z
-  assertEqual(wireNeighborMask(f.world, 5, 4, 5), POWER_WIRE_CONN.north >> 2, '北邻');
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'north'), WIRE_STATE.SIDE, '北邻');
   f = makeFixture(); W(f, 5, 4, 5); W(f, 6, 4, 5);   // 东 = +x
-  assertEqual(wireNeighborMask(f.world, 5, 4, 5), POWER_WIRE_CONN.east >> 2, '东邻');
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'east'), WIRE_STATE.SIDE, '东邻');
   f = makeFixture(); W(f, 5, 4, 5); W(f, 5, 4, 6);   // 南 = +z
-  assertEqual(wireNeighborMask(f.world, 5, 4, 5), POWER_WIRE_CONN.south >> 2, '南邻');
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'south'), WIRE_STATE.SIDE, '南邻');
   f = makeFixture(); W(f, 5, 4, 5); W(f, 4, 4, 5);   // 西 = −x
-  assertEqual(wireNeighborMask(f.world, 5, 4, 5), POWER_WIRE_CONN.west >> 2, '西邻');
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'west'), WIRE_STATE.SIDE, '西邻');
 
   // 对向双邻
   f = makeFixture(); W(f, 5, 4, 5); W(f, 6, 4, 5); W(f, 4, 4, 5);
-  assertEqual(wireNeighborMask(f.world, 5, 4, 5), (POWER_WIRE_CONN.east | POWER_WIRE_CONN.west) >> 2, '东西直通');
-  // 垂直双邻（转角）
+  let m = wireNeighborMask(f.world, 5, 4, 5);
+  assertEqual(stateOf(m, 'east'), 1, '东西直通 east');
+  assertEqual(stateOf(m, 'west'), 1, '东西直通 west');
+  assertEqual(stateOf(m, 'north') + stateOf(m, 'south'), 0, '南北无连接');
+  // 转角（北+东）
   f = makeFixture(); W(f, 5, 4, 5); W(f, 5, 4, 4); W(f, 6, 4, 5);
-  assertEqual(wireNeighborMask(f.world, 5, 4, 5), (POWER_WIRE_CONN.north | POWER_WIRE_CONN.east) >> 2, '北+东转角');
+  m = wireNeighborMask(f.world, 5, 4, 5);
+  assertEqual(stateOf(m, 'north'), 1, '北');
+  assertEqual(stateOf(m, 'east'), 1, '东');
   // 四邻
   f = makeFixture(); W(f, 5, 4, 5);
   W(f, 5, 4, 4); W(f, 6, 4, 5); W(f, 5, 4, 6); W(f, 4, 4, 5);
-  assertEqual(wireNeighborMask(f.world, 5, 4, 5), 0b1111, '四邻全连');
+  assertEqual(wireNeighborMask(f.world, 5, 4, 5), 0x55, '四邻全连 = 0x55');
 
-  // 邻居是 power_wire_on 也算连；上下层引线不算水平邻居
+  // 邻居是 power_wire_on 也算连；同列正上方无支撑物时不算水平邻居
   f = makeFixture(); W(f, 5, 4, 5); W(f, 6, 4, 5, POWER_WIRE_NAMES.on); W(f, 5, 5, 5);
-  assertEqual(wireNeighborMask(f.world, 5, 4, 5), POWER_WIRE_CONN.east >> 2, 'on 态邻居算连，同列上层不算');
+  m = wireNeighborMask(f.world, 5, 4, 5);
+  assertEqual(stateOf(m, 'east'), 1, 'on 态邻居算连');
+  assertEqual(stateOf(m, 'north') + stateOf(m, 'south') + stateOf(m, 'west'), 0, '其余方向无');
 });
 
-test('computeNetwork: 不跨 y 层', () => {
+test('wireNeighborMask：斜向 UP/SIDE 三态（爬台阶 / 导电块挡线 / 玻璃不挡）', () => {
+  const R = () => makeFixture();
+  const set = (f, x, y, z, name) => f.world.setBlock(x, y, z, f.registry.idOf(name));
+
+  // ① 斜上爬台阶：本格 (5,4,5) 线，东邻 (6,4,5) 是石台阶？用 stone（导电，会挡）
+  //    ⇒ 用非导电的 glass_block 作「台阶方块」（顶面坚固、非导电，可爬）
+  let f = R();
+  set(f, 5, 4, 5, 'power_wire');
+  set(f, 6, 4, 5, 'glass_block');        // 非导电，整块坚固
+  set(f, 6, 5, 5, 'power_wire');         // 东邻上方有线
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'east'), WIRE_STATE.UP,
+    '非导电整块邻居上方有线 + 本格上方非导电 ⇒ UP');
+  //    上层线那一侧：(6,5,5) 西邻 (5,5,5) 非导电且其下方 (5,4,5) 有线 ⇒ 下坡臂 SIDE
+  assertEqual(stateOf(wireNeighborMask(f.world, 6, 5, 5), 'west'), WIRE_STATE.SIDE,
+    '上层线的西侧：邻格非导电且其下方有线 ⇒ SIDE（下坡臂）');
+
+  // ② 邻格是导电块（石）时（原版）canConnectUp 分支：(6,5,5) 是线且邻格顶面坚固 ⇒ 看邻格朝向本格的一面是否整面坚固：
+  //    stone 整面坚固 ⇒ UP（原版：石阶旁的导电块上爬走 UP，但取信号邻域会因导电块被挡）—— 等等：
+  //    原版 canConnectUp 用的是 !isRedstoneConductor(pos.above)，不看邻格是否导电。
+  //    邻格 stone 顶面坚固 + 其上方有线 ⇒ UP（视觉上石阶旁会画竖片）；导电块只挡「取信号」不挡「画」。
+  f = R();
+  set(f, 5, 4, 5, 'power_wire');
+  set(f, 6, 4, 5, 'stone');
+  set(f, 6, 5, 5, 'power_wire');
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'east'), WIRE_STATE.UP,
+    '邻格（无论导电与否）顶面坚固 + 其上方有线 ⇒ UP 竖片');
+  // 下层线正上方压导电块 ⇒ canConnectUp=false，不能斜上连（即使邻格是非导电整块）
+  f = R();
+  set(f, 5, 4, 5, 'power_wire');
+  set(f, 5, 5, 5, 'stone');               // 下层线正上方导电
+  set(f, 6, 4, 5, 'glass_block');
+  set(f, 6, 5, 5, 'power_wire');
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'east'), WIRE_STATE.NONE,
+    '下层线正上方压导电块 ⇒ canConnectUp=false，不连斜上');
+
+  // ④ 下坡臂：邻格非导电且其下方是线 ⇒ SIDE
+  f = R();
+  set(f, 5, 4, 5, 'power_wire');
+  set(f, 6, 4, 5, 'air');
+  set(f, 6, 3, 5, 'power_wire');          // 东邻下方有线
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'east'), WIRE_STATE.SIDE,
+    '邻格非导电且其下方有线 ⇒ SIDE（下坡臂）');
+
+  // ⑤ 顶面坚固但侧面不满（倒置半砖 half_block_updown）：UP 退化为 SIDE
+  f = R();
+  set(f, 5, 4, 5, 'power_wire');
+  set(f, 6, 4, 5, 'birch_slab_updown');
+  set(f, 6, 5, 5, 'power_wire');
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'east'), WIRE_STATE.SIDE,
+    '倒置半砖（顶面坚固但侧面不满）⇒ 水平臂 SIDE 而非 UP');
+
+  // ⑥ 正向半砖（顶面不在 y=1，非坚固顶面）：不连
+  f = R();
+  set(f, 5, 4, 5, 'power_wire');
+  set(f, 6, 4, 5, 'birch_slab');
+  set(f, 6, 5, 5, 'power_wire');
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'east'), WIRE_STATE.NONE,
+    '正向半砖顶面不在 y=1 ⇒ 不连');
+
+  // ⑦ 台阶（non-full top）不是可爬面：不连
+  f = R();
+  set(f, 5, 4, 5, 'power_wire');
+  set(f, 6, 4, 5, 'stone_brick_step');
+  set(f, 6, 5, 5, 'power_wire');
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'east'), WIRE_STATE.NONE,
+    '台阶（非整块顶面）不能爬 ⇒ NONE');
+});
+
+test('computeNetwork: 同层不跨 y（无斜邻条件时）', () => {
   const f = makeFixture();
   const wire = f.registry.idOf(POWER_WIRE_NAMES.off);
   f.world.setBlock(5, 4, 5, wire);
-  f.world.setBlock(5, 5, 5, wire);
+  f.world.setBlock(5, 5, 5, wire);   // 同列正上方线（直接上下，不算斜邻）
   const net = computeNetwork(f.world, f.registry, 5, 4, 5);
-  assertEqual(net.wires.length, 1, '只含同层那一格');
+  assertEqual(net.wires.length, 1, '直接上下无水平偏移不算连通');
   assertDeepEqual(net.wires[0], [5, 4, 5]);
+});
+
+test('computeNetwork: 斜向一格连通（石阶上爬）且导电块挡线判定同取信号邻域', () => {
+  const f = makeFixture();
+  const wire = f.registry.idOf(POWER_WIRE_NAMES.off);
+  // 下层线 (5,4,5)，上层线 (6,5,5)：中间 (6,4,5) 是 stone（导电块）= 「石阶」
+  // 本格上方 (5,5,5) 空气 ⇒ 原版取信号邻域允许斜上连通
+  f.world.setBlock(5, 4, 5, wire);
+  f.world.setBlock(6, 4, 5, f.registry.idOf('stone'));
+  f.world.setBlock(6, 5, 5, wire);
+  const net = computeNetwork(f.world, f.registry, 5, 4, 5);
+  assertEqual(net.wires.length, 2, '斜向一格连通：两格都在同一网（石阶上爬）');
+  // 下层线正上方压 stone（导电块）⇒ 挡住斜上连通
+  f.world.setBlock(5, 5, 5, f.registry.idOf('stone'));
+  const net2 = computeNetwork(f.world, f.registry, 5, 4, 5);
+  assertEqual(net2.wires.length, 1, '下层线正上方导电块挡断斜向连通');
 });
 
 test('computeNetwork: 链式连通 + 任一开关开 ⇒ 整网 powered；另一网络关开关 ⇒ false', () => {
@@ -186,4 +282,48 @@ test('computeNetwork: 触及未加载 column ⇒ incomplete=true（跨列加载�
   f.world.add(colB);
   const net2 = computeNetwork(f.world, f.registry, 15, 4, 5);
   assertEqual(net2.incomplete, false, '邻列加载后完整');
+});
+
+test('computeNetwork: 垂直爬台阶通电方向（非导电阶只能向上，导电阶双向，压顶导电块断）', () => {
+  const R = () => makeFixture();
+  const wireId = () => R().registry.idOf(POWER_WIRE_NAMES.off);
+  void wireId;
+
+  // ① 非导电阶（glass_block）：下层线给开关，上层线只能被下层供电
+  let f = R();
+  const wire = f.registry.idOf(POWER_WIRE_NAMES.off);
+  const swOn = f.registry.idOf(POWER_SWITCH_NAMES.on);
+  f.world.setBlock(5, 4, 5, wire);          // 下层线
+  f.world.setBlock(6, 4, 5, f.registry.idOf('glass_block'));  // 非导电台阶块
+  f.world.setBlock(6, 5, 5, wire);          // 上层线
+  f.world.setBlock(4, 4, 5, swOn);          // 下层线西邻开开关
+  let net = computeNetwork(f.world, f.registry, 5, 4, 5);
+  assertEqual(net.wires.length, 2, '非导电阶：两格同网（连通分量）');
+  assertEqual(net.poweredWires.length, 2, '非导电阶：下层通 ⇒ 上层也通（非导电只能向上传）');
+  // 开关改到上层线旁：只有上层通，下层不通
+  f.world.setBlock(4, 4, 5, 0);
+  f.world.setBlock(7, 5, 5, swOn);          // 上层线东邻开开关
+  net = computeNetwork(f.world, f.registry, 5, 4, 5);
+  assertEqual(net.poweredWires.length, 1, '非导电阶：开关在上层 ⇒ 只上层通（不能向下传）');
+  assertDeepEqual(net.poweredWires[0], [6, 5, 5], '通电的是上层线');
+
+  // ② 导电台阶（stone）：双向传导
+  f = R();
+  f.world.setBlock(5, 4, 5, wire);
+  f.world.setBlock(6, 4, 5, f.registry.idOf('stone'));
+  f.world.setBlock(6, 5, 5, wire);
+  f.world.setBlock(7, 5, 5, swOn);          // 上层线东邻开开关
+  net = computeNetwork(f.world, f.registry, 5, 4, 5);
+  assertEqual(net.poweredWires.length, 2, '导电台阶（stone）：上层通 ⇒ 下层也通（双向传）');
+
+  // ③ 下层线正上方压导电块：斜向断电（两侧都不通）
+  f = R();
+  f.world.setBlock(5, 4, 5, wire);
+  f.world.setBlock(5, 5, 5, f.registry.idOf('stone'));   // 下层线正上方导电块
+  f.world.setBlock(6, 4, 5, f.registry.idOf('glass_block'));
+  f.world.setBlock(6, 5, 5, wire);
+  f.world.setBlock(7, 5, 5, swOn);
+  net = computeNetwork(f.world, f.registry, 5, 4, 5);
+  assertEqual(net.wires.length, 1, '下层线正上方导电块 ⇒ 斜向不连通');
+  assertEqual(net.poweredWires.length, 0, '下层线不通电');
 });

@@ -1,21 +1,26 @@
-// src/tests/test-power-wire-shape.js — 开关引线方块声明 / 掩码几何 / faces-data / 支撑（Tier 1，Node 可跑）
+// src/tests/test-power-wire-shape.js — 开关引线方块声明 / 掩码几何（三态 8 位）/ faces-data / 支撑（Tier 1，Node 可跑）
 //
 // 设计稿：docs/superpowers/specs/2026-12-16-power-switch-wire-design.md §1 / §2 / §3 / §7
+// 垂直爬台阶（2026-12-16）：掩码改为每水平方向 2 位（NONE/SIDE/UP），共 8 位 = meta 全字节。
 //
 // 判据选型：
 //   · 引线四项声明缺一不可（solid:false / opaque:false / cutout / orientationModes:0）；
 //   · 4 个新方块追加在 BLOCKS 末尾且顺序固定（id = 注册下标，插中间清旧存档）；
-//   · POWER_WIRE_CONN 与 mesher 的 FENCE_CONN 逐位相等（两个文件各持一份，必须对齐）；
-//   · 掩码几何 16 档：mask=0 只有中心片、单邻只有该侧臂、四邻四臂齐全、y 恒 1/16、双面。
+//   · 掩码几何 256 档：SIDE=水平臂、UP=水平臂+格边竖片、y 恒 1/16（竖片底端）、双面。
 import { test } from './runner.js';
 import { assertEqual, assertTrue, assertDeepEqual } from './assert.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
-import { POWER_WIRE_CONN } from '../voxel/power-network.js';
-import { FENCE_CONN, CONN_QUADS, TEMPLATES } from '../mesh/mesher.js';
+import { POWER_WIRE_SHIFT, WIRE_STATE } from '../voxel/power-network.js';
+import { CONN_QUADS, TEMPLATES } from '../mesh/mesher.js';
 import { FACES_DATA } from '../voxel/faces-data.js';
 import { SUPPORT_RULES } from '../voxel/block-support.js';
 
 const defOf = (name) => BLOCKS.find((b) => b.name === name);
+
+/** 掩码 byte：每方向三态（north=bits0-1 east=2-3 south=4-5 west=6-7） */
+const maskOf = ({ north = 0, east = 0, south = 0, west = 0 }) =>
+  (north << POWER_WIRE_SHIFT.north) | (east << POWER_WIRE_SHIFT.east)
+  | (south << POWER_WIRE_SHIFT.south) | (west << POWER_WIRE_SHIFT.west);
 
 test('新方块声明: 引线四项缺一不可（solid:false / opaque:false / cutout / orientationModes:0）', () => {
   for (const name of ['power_wire', 'power_wire_on']) {
@@ -46,16 +51,9 @@ test('新方块顺序: 追加在 BLOCKS 末尾且顺序固定 [power_wire, power
   assertEqual(BLOCKS.length, 302, '总方块数 302（298 含巨殿 + 新 4；末尾追加）');
 });
 
-test('位值一致: POWER_WIRE_CONN 与 mesher 的 FENCE_CONN 逐位相等', () => {
-  assertEqual(POWER_WIRE_CONN.north, FENCE_CONN.north);
-  assertEqual(POWER_WIRE_CONN.east, FENCE_CONN.east);
-  assertEqual(POWER_WIRE_CONN.south, FENCE_CONN.south);
-  assertEqual(POWER_WIRE_CONN.west, FENCE_CONN.west);
-});
-
-test('掩码几何: 16 档齐全；mask=0 只有中心片；单邻只有该侧臂；四邻四臂齐全', () => {
+test('掩码几何: 256 档齐全；mask=0 只有中心片；SIDE 单臂；四邻全 SIDE 四臂齐全', () => {
   assertTrue(Array.isArray(CONN_QUADS.power_wire), 'CONN_QUADS.power_wire 必须存在');
-  assertEqual(CONN_QUADS.power_wire.length, 16, '16 档掩码齐全');
+  assertEqual(CONN_QUADS.power_wire.length, 256, '256 档掩码齐全');
   assertEqual(TEMPLATES.power_wire, CONN_QUADS.power_wire[0], 'TEMPLATES.power_wire 是 mask=0 兜底');
 
   const quads = (index) => CONN_QUADS.power_wire[index];
@@ -77,17 +75,15 @@ test('掩码几何: 16 档齐全；mask=0 只有中心片；单邻只有该侧�
   assertEqual(b0.minZ, 4 / 16); assertEqual(b0.maxZ, 12 / 16);
   assertEqual(b0.minY, 1 / 16); assertEqual(b0.maxY, 1 / 16);
 
-  // 单邻各档：中心 + 该侧臂（共 2 quad）
-  // 数组下标 = 掩码值（north=1 / east=2 / south=4 / west=8，对应 bit2~5 的 4/8/16/32）
-  for (const [key, check, label] of [
-    [1, (b) => b.minZ === 0 && b.maxZ === 4 / 16, '北'],
-    [4, (b) => b.minZ === 12 / 16 && b.maxZ === 1, '南'],
-    [8, (b) => b.minX === 0 && b.maxX === 4 / 16, '西'],
-    [2, (b) => b.minX === 12 / 16 && b.maxX === 1, '东'],
+  // SIDE 单邻各档：中心 + 该侧水平臂（共 2 quad）
+  for (const [mask, check, label] of [
+    [maskOf({ north: WIRE_STATE.SIDE }), (b) => b.minZ === 0 && b.maxZ === 4 / 16, '北'],
+    [maskOf({ south: WIRE_STATE.SIDE }), (b) => b.minZ === 12 / 16 && b.maxZ === 1, '南'],
+    [maskOf({ west: WIRE_STATE.SIDE }), (b) => b.minX === 0 && b.maxX === 4 / 16, '西'],
+    [maskOf({ east: WIRE_STATE.SIDE }), (b) => b.minX === 12 / 16 && b.maxX === 1, '东'],
   ]) {
-    const qs = quads(key);
-    assertEqual(qs.length, 2, `${label}单邻 2 个 quad（中心 + 该侧臂）`);
-    // 去掉中心片后剩下的那个 quad 的 bbox 落在该侧半格
+    const qs = quads(mask);
+    assertEqual(qs.length, 2, `${label}SIDE 单邻 2 个 quad（中心 + 水平臂）`);
     const armQs = qs.slice(1);
     const ab = bboxOf(armQs);
     assertTrue(check(ab), `${label}臂 bbox 落在该侧（${JSON.stringify(ab)}）`);
@@ -95,31 +91,44 @@ test('掩码几何: 16 档齐全；mask=0 只有中心片；单邻只有该侧�
     assertEqual(ab.maxY, 1 / 16, `${label}臂 y 恒 1/16`);
   }
 
-  // 四邻全连：5 quad（中心 + 四臂），每臂在对应侧
-  const q4 = quads(0b1111);
-  assertEqual(q4.length, 5, '四邻全连 5 个 quad');
+  // UP 单邻各档：中心 + 水平臂 + 格边竖片（共 3 quad）；竖片 y∈[1/16,1]
+  for (const [mask, label, edgeCheck] of [
+    [maskOf({ north: WIRE_STATE.UP }), '北', (b) => b.minZ < 0.02 && b.maxZ < 0.06],
+    [maskOf({ south: WIRE_STATE.UP }), '南', (b) => b.minZ > 0.94 && b.maxZ <= 1],
+    [maskOf({ west: WIRE_STATE.UP }), '西', (b) => b.minX < 0.02 && b.maxX < 0.06],
+    [maskOf({ east: WIRE_STATE.UP }), '东', (b) => b.minX > 0.94 && b.maxX <= 1],
+  ]) {
+    const qs = quads(mask);
+    assertEqual(qs.length, 3, `${label}UP 单邻 3 个 quad（中心 + 水平臂 + 竖片）`);
+    const vq = qs[2];
+    const vb = bboxOf([vq]);
+    assertEqual(vb.minY, 0, `${label}竖片底端 y=0（原版 redstone_dust_up y∈[0,16]）`);
+    assertEqual(vb.maxY, 1, `${label}竖片顶端 y=1`);
+    assertTrue(edgeCheck(vb), `${label}竖片贴格边（${JSON.stringify(vb)}）`);
+    assertEqual(vq.ds, true, `${label}竖片必须双面`);
+  }
+
+  // 四邻全 SIDE：5 quad（中心 + 四臂），每臂在对应侧
+  const m4 = maskOf({ north: 1, east: 1, south: 1, west: 1 });
+  const q4 = quads(m4);
+  assertEqual(q4.length, 5, '四邻全 SIDE 5 个 quad');
   const b4 = bboxOf(q4);
   assertEqual(b4.minX, 0); assertEqual(b4.maxX, 1);
   assertEqual(b4.minZ, 0); assertEqual(b4.maxZ, 1);
   assertEqual(b4.minY, 1 / 16); assertEqual(b4.maxY, 1 / 16);
 
-  // 所有档都双面（ds:true），且 y 恒 1/16
-  for (let m = 0; m < 16; m++) {
-    for (const q of quads(m)) {
-      assertEqual(q.ds, true, `mask=${m} quad 必须 ds:true 双面`);
-      for (const [, y] of q.v) assertEqual(y, 1 / 16, `mask=${m} 顶点 y 必须 1/16`);
-    }
+  // 全部 256 档都双面（ds:true）
+  for (let m = 0; m < 256; m++) {
+    for (const q of quads(m)) assertEqual(q.ds, true, `mask=${m} quad 必须 ds:true 双面`);
   }
 });
 
 test('掩码几何: 每臂带 uv（线列映射到臂中轴）', () => {
-  // 北臂（index=1）：uv = (x, 1−z)，x 铺满整格 ⇒ u 实测 0..1（**覆盖**中心线列，不是被限制在 [0.25,0.75] 内）；
-  // 断言取 min(u) <= 0.26 && max(u) >= 0.74（覆盖中心线列即可，不钉死两端）。
-  const arm = CONN_QUADS.power_wire[1].slice(1)[0];
+  // 北臂（north=SIDE）：uv = (x, 1−z)，x 铺满整格 ⇒ u 实测 0..1
+  const arm = CONN_QUADS.power_wire[maskOf({ north: WIRE_STATE.SIDE })].slice(1)[0];
   assertTrue(Array.isArray(arm.uv) && arm.uv.length === 4, '臂 quad 必须显式带 uv（4 顶点）');
   const us = arm.uv.map((p) => p[0]), vs = arm.uv.map((p) => p[1]);
   assertTrue(Math.min(...us) <= 0.26 && Math.max(...us) >= 0.74, `臂 u 覆盖中心线列（实测 ${Math.min(...us)}..${Math.max(...us)}）`);
-  // 北臂采样贴图外带（v 在 0.75..1，避开中心圆点区）—— 线列在外带逐行有像素（不贯穿，见设计 §3）
   assertTrue(Math.min(...vs) >= 0.74 && Math.max(...vs) <= 1.001, `北臂 v 占贴图外带 0.75..1（实测 ${Math.min(...vs)}..${Math.max(...vs)}）`);
 });
 

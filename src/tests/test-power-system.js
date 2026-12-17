@@ -293,3 +293,29 @@ test('scanColumnInputs: 最后加载的列只有 TNT 编辑时也要重新结算
   assertEqual(f.power.pendingTntDetonations.length, 1, '加载后第一次拨开必须触发 TNT（记忆须在加载结算时种下）');
   assertEqual(f.world.getBlockId(15, 4, 5), f.registry.idOf(POWER_WIRE_NAMES.on), '引线变 on');
 });
+
+test('垂直爬台阶：非导电阶上引线只被下层供电，上层开关不向下传', () => {
+  const f = makeFixture();
+  const wire = f.registry.idOf(POWER_WIRE_NAMES.off);
+  const onId = f.registry.idOf(POWER_WIRE_NAMES.on);
+  const offId = wire;
+  // 下层线 (5,4,5)，玻璃块 (6,4,5)（非导电台阶），上层线 (6,5,5)
+  for (const [x, y, z] of [[5, 4, 5], [6, 5, 5], [5, 3, 5], [6, 4, 5], [7, 5, 5], [4, 4, 5], [5, 4, 4]]) {
+    f.world.setBlock(x, y, z, 0);
+  }
+  f.floor(5, 4, 5); f.floor(6, 5, 5); f.floor(4, 4, 5); f.floor(7, 5, 5);
+  f.world.setBlock(6, 4, 5, f.registry.idOf('glass_block'));
+  f.editor.setBlock({ x: 5, y: 4, z: 5, id: wire });
+  f.editor.setBlock({ x: 6, y: 5, z: 5, id: wire });
+  // 下层线西邻放开关并打开 ⇒ 两条线都 on
+  f.floor(4, 4, 5); f.W(4, 4, 5, POWER_SWITCH_NAMES.off);
+  f.power.toggleSwitch(4, 4, 5);
+  assertEqual(f.world.getBlockId(5, 4, 5), onId, '下层线 on');
+  assertEqual(f.world.getBlockId(6, 5, 5), onId, '非导电阶：下层通 ⇒ 上层也 on');
+  // 关掉下层开关、在上层线东邻放开关打开 ⇒ 只有上层 on，下层 off
+  f.power.toggleSwitch(4, 4, 5);
+  f.floor(7, 5, 5); f.W(7, 5, 5, POWER_SWITCH_NAMES.off);
+  f.power.toggleSwitch(7, 5, 5);
+  assertEqual(f.world.getBlockId(6, 5, 5), onId, '上层线 on（开关在上层）');
+  assertEqual(f.world.getBlockId(5, 4, 5), offId, '非导电阶不向下传：下层线保持 off');
+});

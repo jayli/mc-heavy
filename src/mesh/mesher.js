@@ -1,6 +1,7 @@
 // src/mesh/mesher.js — 逐面网格化（§4.3，DR-15）
 // Worker/主线程同构：本文件不得 import three。
 import { getFaceTile } from '../voxel/faces-data.js';
+import { POWER_WIRE_SHIFT, WIRE_STATE } from '../voxel/power-network.js';
 import { SECTION_SIZE, WATER_SURFACE_SINK } from '../voxel/constants.js';
 import { DEBUG_FLAGS } from '../core/debug-config.js';
 
@@ -692,18 +693,18 @@ function paneQuads(mask) {
 const PANE_QUADS = Array.from({ length: 16 }, (_, m) => paneQuads(m << 2));
 
 // ---------------------------------------------------------------------------
-// 引线（开关引线网络，2026-12-16）—— 连接掩码族的**水平薄片**版
+// 引线（开关引线网络，2026-12-16）—— 连接掩码族的**水平薄片**版 + 上下爬台阶竖片
 //
 // 设计稿：docs/superpowers/specs/2026-12-16-power-switch-wire-design.md §3
 //
-// ☠️ 与 fence/wall/bars 共用**同一套掩码位**（FENCE_CONN 的 bit2~5：north/east/south/west），
-//   但几何不同：栅栏类是立体柱+臂，引线是**贴顶面 y=1/16 的零厚度水平片**（ds:true 双面）。
-// 形状 = 中心方片（x,z∈[4/16,12/16]）+ 掩码置位的各侧臂（从格边到中心片边缘，
-// **不与中心片重叠** —— 同 y 同面重叠会叠绘）。
-// ⚠️ **顶点序照 `FACE_VERTICES[2]`（+Y）**：(x,z) 序 (0,1),(1,1),(1,0),(0,0)，
-//   与 rail 模板同一口径（见上方 rail 注释）。
-// ⚠️ **uv 显式给出（q.uv）**：南北臂用 u=x / v 在贴图外带（线列居中），东西臂转置
-//   （u=v_along? 见下方实现）—— 贴图是 16×16 竖线（列 6..10 不透明），转角靠换带不换图。
+// ☠️ 掩码格式（2026-12-16 垂直爬升改）：**每水平方向 2 位**（0 NONE / 1 SIDE / 2 UP），
+//   共 8 位 = meta 全字节（`POWER_WIRE_SHIFT` 来自 power-network.js，唯一权威）。
+//   与 fence/wall/bars 的 4 位掩码（bit2~5）**不同**，原 16 档 4 位方案已废。
+// 形状：
+//   · 中心方片（x,z∈[4/16,12/16]）贴顶面 y=1/16；
+//   · SIDE = 该侧水平臂（从格边到中心片边缘）；
+//   · UP   = 该侧**竖片**（从中心片边缘直上到方块顶面）、与另一层线对接。
+// ⚠️ 顶点序照 `FACE_VERTICES[2]`（+Y）与前次实现一致。
 const POWER_WIRE_Y = 1 / 16;
 const POWER_WIRE_CENTER_LO = 4 / 16;
 const POWER_WIRE_CENTER_HI = 12 / 16;
@@ -720,10 +721,30 @@ function flatPowerQuad(x0, z0, x1, z1, uvOf) {
   };
 }
 
+/** 竖直爬坡片（face 按方向定；ds 双面）。对齐原版 `redstone_dust_up` y∈[0,1]。 */
+function verticalPowerQuad(p0, p1, face) {
+  // p0/p1 给出平面的两个底角 (x,z)；顶点序：底0 底1 顶1 顶0
+  return {
+    v: [
+      [p0[0], 0, p0[1]],
+      [p1[0], 0, p1[1]],
+      [p1[0], 1, p1[1]],
+      [p0[0], 1, p0[1]],
+    ],
+    face,
+    ds: true,
+    uv: [[0, 1], [1, 1], [1, 0], [0, 0]],
+  };
+}
+
 /**
- * 按连接掩码造引线 quad。
- * @param {number} mask 掩码值（bit2~5，同 FENCE_CONN）
- * @returns {Array} quad 列表（中心片 + 掩码置位各臂）
+ * 按 8 位三态掩码造引线 quad。
+ * @param {number} mask 0..255（每方向 2 位，`POWER_WIRE_SHIFT`）
+ *
+ * 形状对齐原版 `blocks_states.json` 的 `redstone_wire` multipart：
+ *   · SIDE = 水平臂（`redstone_dust_side`）＋中心片；
+ *   · UP   = 水平臂 **＋** 格边竖片（`redstone_dust_up`，全高贴格边 0.25/16 处）
+ *            —— UP 态原版 multipart 同时应用 `side` 与 `up` 两个模型。
  */
 function powerWireQuads(mask) {
   const quads = [];
@@ -731,28 +752,33 @@ function powerWireQuads(mask) {
   quads.push(flatPowerQuad(POWER_WIRE_CENTER_LO, POWER_WIRE_CENTER_LO,
     POWER_WIRE_CENTER_HI, POWER_WIRE_CENTER_HI,
     (x, z) => [x, 1 - z]));
-  // 南北臂：线沿 z，纹理竖线本就读作南北向 ⇒ u=x、v=1-z（贴图外带 [0.75,1] / [0,0.25]）
-  if (mask & FENCE_CONN.north) {
-    quads.push(flatPowerQuad(0, 0, 1, POWER_WIRE_CENTER_LO,
-      (x, z) => [x, 1 - z]));
+  const stateOf = (shift) => (mask >> shift) & 3;
+  // 南北向
+  for (const [shift, side, face] of [[POWER_WIRE_SHIFT.north, 'north', 5], [POWER_WIRE_SHIFT.south, 'south', 4]]) {
+    const st = stateOf(shift);
+    if (st === 0) continue;
+    if (side === 'north') quads.push(flatPowerQuad(0, 0, 1, POWER_WIRE_CENTER_LO, (x, z) => [x, 1 - z]));
+    else quads.push(flatPowerQuad(0, POWER_WIRE_CENTER_HI, 1, 1, (x, z) => [x, 1 - z]));
+    if (st === WIRE_STATE.UP) {
+      const z = side === 'north' ? 0.25 / 16 : 1 - 0.25 / 16;
+      quads.push(verticalPowerQuad([0, z], [1, z], face));
+    }
   }
-  if (mask & FENCE_CONN.south) {
-    quads.push(flatPowerQuad(0, POWER_WIRE_CENTER_HI, 1, 1,
-      (x, z) => [x, 1 - z]));
-  }
-  // 东西臂：线沿 x，纹理需要转 90° ⇒ u=z（跨整格宽→贴图竖线落在 z 中心）、v=x（沿臂长）
-  if (mask & FENCE_CONN.west) {
-    quads.push(flatPowerQuad(0, 0, POWER_WIRE_CENTER_LO, 1,
-      (x, z) => [z, x]));
-  }
-  if (mask & FENCE_CONN.east) {
-    quads.push(flatPowerQuad(POWER_WIRE_CENTER_HI, 0, 1, 1,
-      (x, z) => [z, x]));
+  // 东西向
+  for (const [shift, side, face] of [[POWER_WIRE_SHIFT.west, 'west', 1], [POWER_WIRE_SHIFT.east, 'east', 0]]) {
+    const st = stateOf(shift);
+    if (st === 0) continue;
+    if (side === 'west') quads.push(flatPowerQuad(0, 0, POWER_WIRE_CENTER_LO, 1, (x, z) => [z, x]));
+    else quads.push(flatPowerQuad(POWER_WIRE_CENTER_HI, 0, 1, 1, (x, z) => [z, x]));
+    if (st === WIRE_STATE.UP) {
+      const x = side === 'west' ? 0.25 / 16 : 1 - 0.25 / 16;
+      quads.push(verticalPowerQuad([x, 0], [x, 1], face));
+    }
   }
   return quads;
 }
 
-const POWER_WIRE_QUADS = Array.from({ length: 16 }, (_, m) => powerWireQuads(m << 2));
+const POWER_WIRE_QUADS = Array.from({ length: 256 }, (_, m) => powerWireQuads(m));
 
 /** 连接掩码族几何 → 掩码缓存（buildSectionMesh 消费；模板默认档只是图标/碰撞兑底）。 */
 export const CONN_QUADS = Object.freeze({
@@ -1355,7 +1381,7 @@ export function buildSectionMesh(view, registry, atlasMeta, _cx, _sy, _cz) {
         // 火把：meta=0 立地（中心细柱）/ meta≠0 贴墙（22.5° 斜插档，见 TEMPLATES.wall_torch）。
         // 门 / 活板门 / 灯笼 / 链的档位选择统一走 `templateKeyFor`（与碰撞盒同一份规则）。
         const template = CONN_QUADS[geom]
-          ? CONN_QUADS[geom][(rawMeta >> 2) & 0xF]
+          ? CONN_QUADS[geom][geom === 'power_wire' ? (rawMeta & 0xFF) : ((rawMeta >> 2) & 0xF)]
           : TEMPLATES[templateKeyFor(geom, rawMeta)];
         if (template) {
           const selfLight = light[viewIdx(vx, vy, vz)];

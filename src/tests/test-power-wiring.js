@@ -20,8 +20,15 @@ import { Game } from '../core/game.js';
 import { blockIndex } from '../voxel/constants.js';
 import { findRailCell } from '../player/rail-ray.js';
 import {
-  POWER_WIRE_CONN, POWER_WIRE_NAMES, connOfMeta,
+  POWER_WIRE_SHIFT, WIRE_STATE, POWER_WIRE_NAMES, connOfMeta,
 } from '../voxel/power-network.js';
+
+/** 掩码值：每方向三态（默认 SIDE=1）。 */
+const sideMask = (dirs) => {
+  let m = 0;
+  for (const d of dirs) m |= WIRE_STATE.SIDE << POWER_WIRE_SHIFT[d];
+  return m;
+};
 
 function makeFixture() {
   const registry = createRegistry();
@@ -46,8 +53,8 @@ test('world-editor: 放引线后邻居掩码重算（东西并排 ⇒ 两端都�
   f.floor(2, 4, 5); f.floor(3, 4, 5);
   f.editor.setBlock({ x: 2, y: 4, z: 5, id: f.registry.idOf(POWER_WIRE_NAMES.off) });
   f.editor.setBlock({ x: 3, y: 4, z: 5, id: f.registry.idOf(POWER_WIRE_NAMES.off) });
-  assertEqual(connOfMeta(f.world.getBlockMeta(2, 4, 5)), POWER_WIRE_CONN.east >> 2, '左端掩码 = 东');
-  assertEqual(connOfMeta(f.world.getBlockMeta(3, 4, 5)), POWER_WIRE_CONN.west >> 2, '右端掩码 = 西');
+  assertEqual(connOfMeta(f.world.getBlockMeta(2, 4, 5)), sideMask(['east']), '左端掩码 = 东');
+  assertEqual(connOfMeta(f.world.getBlockMeta(3, 4, 5)), sideMask(['west']), '右端掩码 = 西');
 });
 
 test('world-editor: 挖中间格后两端掩码归零（连接已断必须重算）', () => {
@@ -55,7 +62,7 @@ test('world-editor: 挖中间格后两端掩码归零（连接已断必须重算
   f.floor(2, 4, 5); f.floor(3, 4, 5); f.floor(4, 4, 5);
   for (const x of [2, 3, 4]) f.editor.setBlock({ x, y: 4, z: 5, id: f.registry.idOf(POWER_WIRE_NAMES.off) });
   assertEqual(connOfMeta(f.world.getBlockMeta(3, 4, 5)),
-    (POWER_WIRE_CONN.east | POWER_WIRE_CONN.west) >> 2, '前提：中间格东西连');
+    sideMask(['east', 'west']), '前提：中间格东西连');
   f.editor.setBlock({ x: 3, y: 4, z: 5, id: 0 });
   assertEqual(connOfMeta(f.world.getBlockMeta(2, 4, 5)), 0, '左端掩码归零');
   assertEqual(connOfMeta(f.world.getBlockMeta(4, 4, 5)), 0, '右端掩码归零');
@@ -66,7 +73,7 @@ test('world-editor: T 形（上中下三格 + 东格）中间格掩码 = 三向�
   const wires = [[2, 5], [3, 5], [4, 5], [3, 6]];   // 东西三格 + (3,4,6) 南向
   for (const [x, z] of wires) { f.floor(x, 4, z); f.editor.setBlock({ x, y: 4, z, id: f.registry.idOf(POWER_WIRE_NAMES.off) }); }
   const m = connOfMeta(f.world.getBlockMeta(3, 4, 5));
-  assertEqual(m, (POWER_WIRE_CONN.west | POWER_WIRE_CONN.east | POWER_WIRE_CONN.south) >> 2,
+  assertEqual(m, sideMask(['west', 'east', 'south']),
     '中间格：西 + 东 + 南');
 });
 
@@ -178,6 +185,6 @@ test('Game._fixPowerWireMasksInColumn: column ready 按邻居重算引线掩码�
   const idx = blockIndex(15, 4, 5);
   colA.set(15, 4, 5, wire, 0);
   game._fixPowerWireMasksInColumn('0,0', colA);
-  const mask = (colA.meta[idx] >> 2) & 0xF;
-  assertEqual(mask, POWER_WIRE_CONN.east >> 2, '东邻引线 ⇒ 掩码 = east(2)');
+  const mask = colA.meta[idx] & 0xFF;
+  assertEqual(mask, sideMask(['east']), '东邻引线 ⇒ 东侧 SIDE');
 });

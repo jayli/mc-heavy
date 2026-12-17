@@ -3,10 +3,10 @@
 // 设计稿：docs/superpowers/specs/2026-12-16-power-switch-wire-design.md §5
 //
 // ## 职责（唯一权威）
-//   · 订阅 `editor` 的 `block-changed`：只把引线 / 开关 / 末端（TNT、烟花方块）变更
-//     记入 `_dirty`（含四水平邻，保证网络能覆盖）。
-//   · `resolveDirty()`：对 `_dirty` 里的引线做 BFS（`computeNetwork`），写回引线
-//     off/on id（仅当不同，**保留 meta 掩码位**），处理末端：level 型（烟花方块）
+//   · 订阅 `editor` 的 `block-changed`：把引线 / 开关 / 末端（TNT、烟花方块）变更、及其
+//     六邻与 14 格爬台阶斜邻内有电力相关方块的变更（如石头放/挖会改引线爬升）记入 `_dirty`。
+//   · `resolveDirty()`：对 `_dirty` 里的引线做 BFS（`computeNetwork`），按 `poweredWires`
+//     逐格写回引线 off/on id（仅当不同，**保留 meta 掩码位**），处理末端：level 型（烟花方块）
 //     随电平 turnOn / turnOff；edge 型（TNT）只在**上升沿**入队 `pendingTntDetonations`。
 //   · `toggleSwitch()`：换开关方块名（off↔on），把相关格入 dirty 后同步结算。
 //   · `scanColumnInputs()`：column ready 时扫 edits 里的引线 / 开关入 dirty 并结算。
@@ -26,7 +26,7 @@
 // Worker 无关：只在主线程运行（依赖 WorldEditor + FireworkSystem，不得被 Worker import）。
 import {
   computeNetwork, isPowerWireBlock, isPowerSwitchBlock, isDrivenTarget,
-  POWER_WIRE_NAMES, POWER_SWITCH_NAMES,
+  POWER_WIRE_NAMES, POWER_SWITCH_NAMES, POWER_WIRE_SHAPE_OFFSETS,
 } from '../voxel/power-network.js';
 import { decodeBlockIndex } from '../voxel/constants.js';
 
@@ -76,7 +76,9 @@ export class PowerSystem {
   /** @returns {number} 已记记忆的末端数（诊断 / 测试） */
   get networkCount() { return this._lastPowered.size; }
 
-  /** 该 id 是否是电力相关方块（引线 / 开关 / 末端）。 */
+  /**
+   * 该 id 是否是电力相关方块（引线 / 开关 / 末端）。
+   */
   _isRelevant(id) {
     if (!id) return false;
     if (isPowerWireBlock(id, this.registry) || isPowerSwitchBlock(id, this.registry)) return true;
@@ -84,15 +86,35 @@ export class PowerSystem {
   }
 
   /**
-   * 订阅回调：只看电力相关方块变更，把该格与水平四邻入 dirty。
+   * 该格变更是否可能影响电网络：自己相关，或其 6 邻里存在相关方块。
+   * 引线爬台阶（2026-12-16）：导电块（如石头）的放/挖会改变引线的斜向连通
+   * （本格上方导电块挡住爬升）⇒ 非相关方块也得入 dirty。
+   */
+  _changeMatters(c) {
+    if (this._isRelevant(c.oldId) || this._isRelevant(c.newId)) return true;
+    for (const [dx, dy, dz] of SIX_DIRS) {
+      if (this._isRelevant(this.world.getBlockId(c.x + dx, c.y + dy, c.z + dz))) return true;
+    }
+    // 垂直爬台阶（2026-12-16）：引线掩码还依赖上下层对角格（如本格上方导电块挡爬升）
+    for (const [dx, dy, dz] of POWER_WIRE_SHAPE_OFFSETS) {
+      if (isPowerWireBlock(this.world.getBlockId(c.x + dx, c.y + dy, c.z + dz), this.registry)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 订阅回调：只看电力相关方块变更（或其邻域有相关方块），把该格与邻域入 dirty。
    * @param {{type: 'block-changed', changes: Array<{x:number,y:number,z:number,oldId:number,newId:number}>}} event
    */
   _onChanged(event) {
     if (this._applying) return;
     for (const c of event.changes) {
-      if (!this._isRelevant(c.oldId) && !this._isRelevant(c.newId)) continue;
+      if (!this._changeMatters(c)) continue;
       this._dirty.add(keyOf(c.x, c.y, c.z));
       for (const [dx, dy, dz] of SIX_DIRS) this._dirty.add(keyOf(c.x + dx, c.y + dy, c.z + dz));
+      for (const [dx, dy, dz] of POWER_WIRE_SHAPE_OFFSETS) {
+        this._dirty.add(keyOf(c.x + dx, c.y + dy, c.z + dz));
+      }
     }
   }
 
@@ -154,13 +176,20 @@ export class PowerSystem {
         const visited = new Set();
         for (const k of pending) {
           const [x, y, z] = parseKey(k);
-          // 该格本身是引线 → 以它为 seed；否则看它六邻有没有引线（开关 / 末端变更路径，含上下）
+          // 该格本身是引线 → 以它为 seed；否则看六邻（含上下）+ 斜向邻（垂直爬台阶时
+          // 变更格可能是引线的斜邻/下级）有没有引线。
           let seed = null;
           if (isPowerWireBlock(this.world.getBlockId(x, y, z), this.registry)) seed = [x, y, z];
           else {
             for (const [dx, dy, dz] of SIX_DIRS) {
               const nid = this.world.getBlockId(x + dx, y + dy, z + dz);
               if (isPowerWireBlock(nid, this.registry)) { seed = [x + dx, y + dy, z + dz]; break; }
+            }
+            if (!seed) {
+              for (const [dx, dy, dz] of POWER_WIRE_SHAPE_OFFSETS) {
+                const nid = this.world.getBlockId(x + dx, y + dy, z + dz);
+                if (isPowerWireBlock(nid, this.registry)) { seed = [x + dx, y + dy, z + dz]; break; }
+              }
             }
           }
           if (!seed) continue;
@@ -192,28 +221,33 @@ export class PowerSystem {
     const reg = this.registry;
     const onWireId = reg.idOf(POWER_WIRE_NAMES.on);
     const offWireId = reg.idOf(POWER_WIRE_NAMES.off);
-    const wantWireId = net.powered ? onWireId : offWireId;
+    // 按**每格是否通电**写回 id（垂直爬台阶后网络内不再是单一电平：
+    // 非导电阶梯只能向上传，上层线可能未通电）。
+    const poweredSet = new Set();
+    for (const w of net.poweredWires || []) poweredSet.add(keyOf(w[0], w[1], w[2]));
     // 写引线 id（保留 meta 原样，掩码位不动）：仅当与目标 id 不同
     for (const [wx, wy, wz] of net.wires) {
+      const wantWireId = poweredSet.has(keyOf(wx, wy, wz)) ? onWireId : offWireId;
       const curId = this.world.getBlockId(wx, wy, wz);
       if (curId === wantWireId) continue;
       const meta = this.world.getBlockMeta(wx, wy, wz);
       this.editor.setBlock({ x: wx, y: wy, z: wz, id: wantWireId, meta });
     }
-    // 处理末端
+    // 处理末端（targets[i].powered = 六邻中至少一条通电线）
     for (const t of net.targets) {
       const tk = keyOf(t.x, t.y, t.z);
+      const tp = t.powered ?? net.powered;
       if (t.kind === 'level') {
         // 烟花方块：电平驱动
-        if (net.powered) this.fireworks?.turnOn(t.x, t.y, t.z);
+        if (tp) this.fireworks?.turnOn(t.x, t.y, t.z);
         else this.fireworks?.turnOff(t.x, t.y, t.z);
       } else if (t.kind === 'edge') {
         // TNT：只上升沿入队；无记忆项时只记状态不触发
         if (this._lastPowered.has(tk)) {
           const was = this._lastPowered.get(tk);
-          if (net.powered && !was) this.pendingTntDetonations.push([t.x, t.y, t.z]);
+          if (tp && !was) this.pendingTntDetonations.push([t.x, t.y, t.z]);
         }
-        this._lastPowered.set(tk, net.powered);
+        this._lastPowered.set(tk, tp);
       }
     }
   }

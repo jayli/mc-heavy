@@ -1,16 +1,19 @@
-// src/tests/test-rail-ray.js — 轨道穿透非实心方块，落在第一个实心方块的**顶面**（2026-12-04）
+// src/tests/test-rail-ray.js — 轨道/引线沿视线找命中面，按命中面落格（2026-12-04；2026-12-17 改跟面）
 //
-// 用户原话：「和梯子一样，十字准心对准轨道方块的空白位置，穿过了轨道方块……一直达到十字准心
-// 对准的实心方块，在那个实心方块上面放置轨道方块，这个逻辑从梯子中移植到轨道里。」
+// 用户原话（2026-12-04）：「和梯子一样，十字准心对准轨道方块的空白位置，穿过了轨道方块……
+// 一直达到十字准心对准的实心方块，在那个实心方块上面放置轨道方块，这个逻辑从梯子中移植到轨道里。」
+// 用户原话（2026-12-17）：「导电线还是不能放置到方块的侧面」→ 按原版「跟面走」（落点 = 命中面外侧格）。
 //
 // **根因**：主射线判据「非空气且非水即命中」⇒ 铺长轨时视线掠过**已铺好的轨道**就当场命中，
 // `_placeNearest` 取 `target.prevPos` 把新轨道放到那格轨道的**上方**（悬空 ⇒ 支撑规则掉落）。
 //
 // ⚠️ **与梯子 attach-ray 的关键差异**：梯子要**侧面**（`attachmentMeta` 拒顶/底面），
-//   轨道要**顶面** ⇒ 语义相反，不能复用同一个函数；但**共用同一条 DDA**（红线 6）。
+//   轨道/引线按命中面跟面走（顶面 / 侧面 / 底面均可，只要落点下方是实心）——
+//   但**共用同一条 DDA**（红线 6）。
 //
 // 判据分两层（缺一层都有静默盲区）：
-//   ① 纯函数 `findRailCell`：穿透一切非实心，止于第一个实心格的顶面；
+//   ① 纯函数 `findRailCell`：穿透一切非实心，止于第一个实心格的命中面，落点 = 命中格 + 法线，
+//      落点下方必须是实心；
 //   ② **玩家真实路径** `placeBlock()`：target 由真实 DDA 算出（不手塞），走背包选中槽。
 //
 // ☠️ 「穿透」必须用**沿途真有轨道**的布局验证：空世界里「落在实心顶面」是恒真的
@@ -132,20 +135,43 @@ test('rail-ray: 藤蔓/花草也穿透（与梯子同口径）', () => {
   assertEqual(r.placeCell.join(','), '9,2,8');
 });
 
-test('rail-ray: 侧面命中不算 —— 轨道只能铺顶面', () => {
+test('rail-ray: 侧面命中 —— 落点是墙脚旁那一格（落点下方有实心支撑时）', () => {
   const { world, registry } = makeFixture();
-  // 一堵竖直墙在 x=9，y=2..4；平视 ⇒ 命中它的侧面
+  // 一堵竖直墙在 x=9，y=2..4；底部有地面 y=1（x=8 也铺实心，墙脚旁有支撑）
+  for (let x = 7; x <= 9; x++) put(world, registry, x, 1, 'stone');
   for (let y = 2; y <= 4; y++) put(world, registry, 9, y, 'stone');
+  // 平视 ⇒ 命中墙的 -X 面（法线 -1,0,0）；落点 = (9,2,8) + (-1,0,0) = (8,2,8)，下方 (8,1,8) 有 stone
   const r = findRailCell(world, registry, EYE, [1, 0, 0], registry.idOf('sand_train_track'));
-  assertEqual(r.hit, false, '侧面无处铺轨 ⇒ 整次右键作罢');
+  assertTrue(r.hit, '点侧面但墙脚旁有地面 ⇒ 可以放（跟面走）');
+  assertEqual(r.placeCell.join(','), '8,2,8', '落点 = 命中面外侧那一格');
+  assertEqual(r.normal.join(','), '-1,0,0', '法线保持命中面法线');
 });
 
-test('rail-ray: 底面命中不算', () => {
+test('rail-ray: 侧面命中但墙脚旁悬空 ⇒ 拒放（落点下方无支撑）', () => {
   const { world, registry } = makeFixture();
-  put(world, registry, 6, 5, 'stone');
-  // 朝上看，命中 (6,5,8) 的底面
-  const r = findRailCell(world, registry, EYE, [2.5, 2.4, 0], registry.idOf('sand_train_track'));
-  assertEqual(r.hit, false, '底面无处铺轨');
+  // 墙浮在 y=2..4，y=1 和 x=8 的 y=1 都无支撑
+  for (let y = 2; y <= 4; y++) put(world, registry, 9, y, 'stone');
+  const r = findRailCell(world, registry, EYE, [1, 0, 0], registry.idOf('sand_train_track'));
+  assertEqual(r.hit, false, '落点 (8,2,8) 下方是空气 ⇒ 拒放（支撑规则要求实心）');
+});
+
+test('rail-ray: 底面命中且落点下方有支撑 ⇒ 可以放（跟面走）', () => {
+  const { world, registry } = makeFixture();
+  // 悬挑块 (6,6,8)，其下方 (6,4,8) 给实心支撑；眼斜上打得到 (6,6,8) 底面（法线 0,-1,0）
+  // 落点 = (6,5,8)，下方 (6,4,8) 实心 ⇒ 可以放
+  put(world, registry, 6, 6, 'stone');
+  put(world, registry, 6, 4, 'stone');
+  const r = findRailCell(world, registry, EYE, [3, 3, 0], registry.idOf('sand_train_track'));
+  assertTrue(r.hit, '底面命中也跟面走（落点在命中格下方）');
+  assertEqual(r.placeCell.join(','), '6,5,8', '落点 = 命中格 + 法线 (0,-1,0)');
+  assertEqual(r.normal.join(','), '0,-1,0', '法线保持底面');
+});
+
+test('rail-ray: 底面命中但落点下方悬空 ⇒ 拒放', () => {
+  const { world, registry } = makeFixture();
+  put(world, registry, 6, 6, 'stone');
+  const r = findRailCell(world, registry, EYE, [3, 3, 0], registry.idOf('sand_train_track'));
+  assertEqual(r.hit, false, '落点 (6,5,8) 下方是空气 ⇒ 拒放');
 });
 
 test('rail-ray: 落点是相机头格 ⇒ 拒放', () => {
@@ -224,10 +250,23 @@ test('rail-ray 真实路径: 准心掠过已铺轨道 ⇒ 新轨道落在远处�
   assertTrue(world.isSolid(c.x, c.y - 1, c.z), '落点下方必须是实心支撑');
 });
 
-test('rail-ray 真实路径: 准心对实心墙侧面 ⇒ 不铺轨（整次右键作罢）', () => {
+test('rail-ray 真实路径: 准心对实心墙侧面且墙脚旁有地面 ⇒ 落在墙脚旁那一格', () => {
+  const { player, editor, world, registry } = makeFixture();
+  for (let x = 7; x <= 9; x++) put(world, registry, x, 1, 'stone');
+  for (let y = 2; y <= 4; y++) put(world, registry, 9, y, 'stone');
+  editor.calls.length = 0;
+  const { placed } = aimAndPlace(player, editor, [1, 0, 0]);
+  assertTrue(placed.length > 0, '侧面跟面走：墙脚旁有支撑则放得下');
+  const c = placed[placed.length - 1];
+  assertEqual(c.x, 8, '落点 = 命中面外侧那一格');
+  assertEqual(c.z, 8, 'z 不变');
+  assertEqual(c.y, 2, 'y = 命中格高度');
+});
+
+test('rail-ray 真实路径: 准心对实心墙侧面但墙脚旁悬空 ⇒ 不铺轨', () => {
   const { player, editor, world, registry } = makeFixture();
   for (let y = 2; y <= 4; y++) put(world, registry, 9, y, 'stone');
   editor.calls.length = 0;
   const { placed } = aimAndPlace(player, editor, [1, 0, 0]);
-  assertEqual(placed.length, 0, '侧面不得铺轨');
+  assertEqual(placed.length, 0, '落点下方无支撑 ⇒ 拒放');
 });

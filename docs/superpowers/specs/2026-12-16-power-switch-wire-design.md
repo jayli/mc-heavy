@@ -13,9 +13,13 @@
 ## 非目标
 
 - 不做原版完整红石逻辑（中继器 / 比较器 / 信号衰减 / 逻辑门）。
-- 不做垂直引线与爬坡（只沿同一水平面的四邻传播）。
 - 不改矿车实体（不是方块、没有格位，不进电网）。
 - 不改 TNT 爆炸、烟花发射节拍、火把 / 梯子 / 轨道的既有行为。
+
+> 2026-12-16 第二轮（用户：「原版的我的世界里引线是可以上下台阶的吗？」→ 「做吧，按原版规则实现引线爬台阶与上下传信号」）：
+> 原首版把「不做垂直引线与爬坡」列为非目标；现已按原版 1.21.4 `RedStoneWireBlock` 规则补齐
+> （连接掩码改为每方向 2 位三态 NONE/SIDE/UP，共 8 位占 meta 全字节；斜向一格连通 + 有向取信号；
+> UP 竖片几何）。详见文末「垂直爬台阶补（2026-12-16 第二轮，对齐原版 1.21.4）」节（下文 §2 / §3 描述的是首版水平四邻实现，已被该节取代）。
 
 ## 方案选择
 
@@ -152,6 +156,29 @@ isDrivenTarget(name) → 'level' | 'edge' | null
 - **像素（Tier 4）**：引线 off 暗红 vs on 亮红在 GPU 上可区分（变化像素 + 变化像素的 R 均值抬升）；开关 off vs on 可区分（变化像素的**红度 R−G** 抬升）（复用 `rail-render.spec.mjs` 的冻结五动态源手法）。
 - **最小充分检查**：`npm run check`；Node 档单测 `node tools/run-unit-node.mjs --only=test-power-network.js,test-power-wire-shape.js,test-power-system.js,test-power-wiring.js,test-inventory.js,test-orientation.js,test-stone-bricks.js,test-bush-grass.js,test-wet-surface.js,test-firework-system.js,test-block-support.js`（实测 11 文件 / 188 例）；浏览器档单测（`test-power-switch-tap.js` / `test-inventory-ui.js` / `test-rail-ray.js` / `test-block-registry.js`）用浏览器 harness 跑（`?only=<文件名,…>` 指定这几个文件，或整页 `npm test`。⚠️ `tests/unit-fast.spec.mjs` 走 `?only=light`，**跑不到** `test-power-switch-tap.js` / `test-rail-ray.js` —— 它们不在 `UNIT_LIGHT_BROWSER`；worktree 下 `MC_PORT=<自己的端口>` 并核对端口 cwd）；像素 spec `npx playwright test tests/power-wire-render.spec.mjs`。
 
+## 垂直爬台阶补（2026-12-16 第二轮，对齐原版 1.21.4）
+
+**用户**：「原版的我的世界里引线是可以上下台阶的吗？」→ 「做吧，按原版规则实现引线爬台阶与上下传信号」。
+
+**依据**：Mojang 官方 1.21.4 映射（server.txt）反汇编 `RedStoneWireBlock.getConnectingSide` 与
+`RedstoneWireEvaluator.getIncomingWireSignal`：
+- 掩码改为**每水平方向 2 位三态**（`WIRE_STATE`：0 NONE / 1 SIDE / 2 UP）占 meta 全字节（`POWER_WIRE_SHIFT`
+  north=0/east=2/south=4/west=6）；`orientationModes:0` 所以低 2 位不再保留。
+- `wireNeighborMask`：`canConnectUp = !正上方导电块`；canConnectUp 且邻格顶面坚固（`registry.isTopSturdy`）
+  且邻格上方是线 → 邻格整面坚固（`isFullSturdy`）→ UP 竖片，否则 SIDE；同层线 → SIDE；
+  邻格非导电且其下方是线 → SIDE。
+- 连通分量：同层水平四邻 + 斜上（本格正上方非导电）/ 斜下（邻格非导电）。
+- **通电方向不对称**（`computeNetwork` 返回 `poweredWires`）：从开态开关六邻线出发，沿有向读边 BFS——
+  同层；邻格导电 + 本格上方非导电 + 邻格上方线（爬升）；邻格非导电 + 邻格下方线（只向上不向下）。
+  `PowerSystem._applyNetwork` 按 `poweredWires` 逐格写 on/off；`targets[i].powered` 表示六邻中有通电线。
+- 注册表新增派生表：`redstoneConductorTable`（solid+opaque 通道+整格 box）、
+  `topSturdyTable`（整格 box + 倒置半砖/倒置台阶/活板门）、`fullSturdyTable`（solid+整格 box）。
+- 几何：`CONN_QUADS.power_wire` 256 档（8 位）；UP = 水平臂 + 格边竖片（y∈[0,1]，原版 `redstone_dust_up`）。
+- 传播：`POWER_WIRE_SHAPE_OFFSETS` 14 格（含上下层对角）；`PowerSystem._changeMatters` 与 dirty 同步扩到 14 格，
+  且非相关方块（如石头）变更若邻域有引线也入 dirty（导电块放/挖会改变爬升）。
+
+**验证**：新增垂直三态单测（爬台阶 UP/SIDE、导电块挡线、半砖/台阶不爬、非导电只向上、导电双向、压顶导电块断）。
+
 ## 待确认
 
-无阻塞项。引线形状按原版 dot + 四向臂的简化版（不画原版那 8 种非直线形态以外的附属细节），若观感有偏好可在实玩后调贴图亮度。
+无阻塞项。引线形状按原版 dot + 四向臂 + UP 竖片的简化版（不画原版那 8 种非直线形态以外的附属细节），若观感有偏好可在实玩后调贴图亮度。

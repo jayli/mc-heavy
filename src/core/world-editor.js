@@ -8,7 +8,7 @@ import { unsupportedNeighbors } from '../voxel/block-support.js';
 import { isTrackBlock } from '../entities/minecarts/minecart-config.js';
 import { RAIL_DIRS, deriveShape, shapeOfMeta, railWriteFor } from '../voxel/rail-shape.js';
 import {
-  isPowerWireBlock, metaWithConn, wireNeighborMask,
+  isPowerWireBlock, metaWithConn, wireNeighborMask, POWER_WIRE_SHAPE_OFFSETS,
 } from '../voxel/power-network.js';
 
 /**
@@ -236,9 +236,10 @@ export class WorldEditor {
    */
   _propagatePowerWireShape(x, y, z, newId, report) {
     const reg = this.world.registry;
-    const cells = [];
-    if (isPowerWireBlock(newId, reg)) cells.push([x, y, z]);
-    for (const d of RAIL_DIRS) cells.push([x + d.dx, y, z + d.dz]);
+    // 掩码依赖同层邻格、上下层对角（见 POWER_WIRE_SHAPE_OFFSETS，14 格）。
+    // ☠️ 不能只查同层四邻：新放的引线会让**下层邻格**的斜向 UP 位、以及**上层邻格**的
+    //   下坡 SIDE 位变化（2026-12-16 垂直爬升补）。
+    const cells = POWER_WIRE_SHAPE_OFFSETS.map(([dx, dy, dz]) => [x + dx, y + dy, z + dz]);
     for (const [cx, cy, cz] of cells) {
       const cell = this.world.readCell(cx, cy, cz);
       if (!cell.column || !isPowerWireBlock(cell.id, reg)) continue;
