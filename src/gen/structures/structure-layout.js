@@ -35,7 +35,9 @@ import { computeMysticalSiteAnchor, mysticalSiteOverlapsRegion } from './mystica
 import { mysticalSiteGeometry } from './mystical-site-terrain.js';
 import { computeHedgeMazeAnchor, hedgeMazeOverlapsRegion } from './hedge-maze.js';
 import { hedgeMazeGeometry } from './hedge-maze-terrain.js';
-import { computeDesertMesaAnchor, desertMesaOverlapsRegion, filterSkyIslandsForMesa } from './desert-mesa.js';
+import { computeDesertMesaAnchor, desertMesaOverlapsRegion, filterSkyIslandsForMesa,
+  frozenMountainSuppressedByDesertMesa, snowLandSuppressedByDesertMesa,
+} from './desert-mesa.js';
 import { computeCornerGuardAnchor, cornerGuardOverlapsRegion } from './corner-guard.js';
 import { cornerGuardGeometry } from './corner-guard-terrain.js';
 import {
@@ -54,7 +56,7 @@ import { ENCLAVE_SHORE_NOISE_AMP } from './enclave-config.js';
  *   pyramidRaw: {centerX:number, centerZ:number},
  *   pyramid: ({cx:number, cz:number}|null),
  *   frozenMountain: ({cx:number, cz:number}|null),
- *   snowLand: {cx:number, cz:number},
+ *   snowLand: ({cx:number, cz:number}|null),
  *   plainLand: ({cx:number, cz:number, baseHeight:number}|null),
  *   island: ({cx:number, cz:number}|null),
  *   city: (Object|null),
@@ -211,6 +213,15 @@ export function computeRegionLayout(regionX, regionZ, seed) {
     || !!jfSuppress?.pyramid;
   const suppressFrozenMountain = !!suppress?.frozenMountain || !!baSuppress?.frozenMountain
     || !!rcSuppress?.frozenMountain || !!jfSuppress?.frozenMountain;
+  // 沙漠恶地高山的雪地让路（2026-12-17，用户「恶地的生成不要跟雪山重叠」）。
+  // ☠️ **判据唯一权威在 `desert-mesa.js`**（逐格精确判 zone 与占地圆的公共格）——
+  //    旧 `blockersAt` 的 5 点采样判据本身是坏的（实测命中 0 格），已由避让改为压制。
+  //    实测 16 seed：纯避让会把恶地产率从 15/16 打到 9/16；压制后 16/16 有解、零重叠。
+  // ⚠️ **本行不依赖 `desertMesa`（本 region 是否携带）**：冰封山 / 雪原盒可跨 region 溢出，
+  //    而恶地全世界唯一一处 —— 每个 region 都要问「本 region 的雪地是否碰到那座山」。
+  //    与上面三个地基级结构的并集写法同口径。
+  const suppressFrozenMountainByMesa = frozenMountainSuppressedByDesertMesa(regionX, regionZ, seed);
+  const suppressSnowLandByMesa = snowLandSuppressedByDesertMesa(regionX, regionZ, seed);
   const suppressPlainLand = !!suppress?.plainLand || !!baSuppress?.plainLand || !!rcSuppress?.plainLand
     || !!jfSuppress?.plainLand;
   const suppressIsland = !!suppress?.island || !!baSuppress?.island || !!rcSuppress?.island
@@ -237,7 +248,8 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // 原值仍会被算出来（多花几次纯函数调用），换来的是零回归：非地带 region 的每个字段
   // 与 v1.x 逐位相同，不需要重新标定任何既有断言。
   const pyramid = (tarn || enclave || suppressPyramid) ? null : getPyramidCenterInRegion(regionX, regionZ, seed);
-  const frozenMountain = (tarn || enclave || suppressFrozenMountain) ? null : getFrozenMountainCenterInRegion(regionX, regionZ, seed);
+  const frozenMountain = (tarn || enclave || suppressFrozenMountain || suppressFrozenMountainByMesa)
+    ? null : getFrozenMountainCenterInRegion(regionX, regionZ, seed);
 
   // snowLand 与 mc-lite 一致：未 clamp 的原始中心 + 偏移（可跨 region，由邻区查询吸收）。
   //
@@ -257,9 +269,15 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // 与 region 身份无关；而这里是「**本 region 的雪原中心**是否与某个占地相交」——
   // 雪原盒归属恰好由 `getRegionSeededCenter(regionX, regionZ)` 唯一确定，故可以就地判。
   // 两个判据不互推，各自独立生效（两个都真时任一个都会让它不生成，幂等）。
+  //
+  // ## 沙漠恶地高山的雪压（2026-12-17）
+  // 与上面三个**同处置（置 null）**：消费者语义是「这座雪原不存在」，地图 / Boss 定位 /
+  // 植被都要一起消失。但 `minimap-regions.js` / `boss-map.js` **不读 layout**，
+  // 它们各自调 `snowLandSuppressedByDesertMesa` 过滤（与 `snowLandSuppressedByTarn` 同一条教训）。
   const snowSuppressedHere = snowLandSuppressedByBurningArena(regionX, regionZ, seed) ||
                              snowLandSuppressedByRuinedCitadel(regionX, regionZ, seed) ||
-                             snowLandSuppressedByJungleFortress(regionX, regionZ, seed);
+                             snowLandSuppressedByJungleFortress(regionX, regionZ, seed) ||
+                             suppressSnowLandByMesa;
   const snowLand = snowSuppressedHere ? null : {
     cx: raw.centerX + LANDMARK_OFFSET.SNOW_LAND_X,
     cz: raw.centerZ + LANDMARK_OFFSET.SNOW_LAND_Z,

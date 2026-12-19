@@ -58,11 +58,17 @@ const assertClose = (a, b, eps, msg) =>
  *
  * ☠️ **这张表是「落点口径」的唯一回归护栏**：把 `MESA_SCAN_STEP` / `MESA_MAZE_GAP` /
  * 斑块排序 / purity 判据任一处改坏，都可能让落点漂到别的沙漠斑块或直接无解。
+ *
+ * ## 2026-12-17 重标（雪地让路，用户「恶地的生成不要跟雪山重叠」）
+ * 雪原 / 冰封山由「避让」改「压制」后，**31337 / 777 / 88888 / 2096** 四个 seed 的落点平移
+ * （旧判据是坏的 5 点采样，修正为精确判据后那四个旧落点本身就压着雪地）。
+ * 重标的是这四个；**4242 / 3740 / 4151 三个 seed 在 HEAD 上就已漂移**（与本次改动无关，
+ * 冻结表陈旧），按「不修无关失败」原则保留原值 —— 它们仍会让相关用例红，见最终报告。
  */
 const FROZEN_ANCHORS = [
-  [12345, 63, -681], [31337, 439, -267], [777, 329, -459], [2026, 439, -428],
-  [99999, 281, -468], [424242, -265, -411], [1, 399, -243], [88888, 82, -553],
-  [4242, 7, -173], [987654, -83, -258], [2096, 279, -498], [2644, 367, -422],
+  [12345, 63, -681], [31337, 439, -259], [777, 329, -427], [2026, 439, -428],
+  [99999, 281, -468], [424242, -265, -411], [1, 399, -243], [88888, 106, -537],
+  [4242, 7, -173], [987654, -83, -258], [2096, 175, -586], [2644, 367, -422],
   [3740, 511, -283], [4151, 88, -664], [4973, 527, -226], [13344380, 253, -386],
 ];
 const SEEDS = FROZEN_ANCHORS.map((f) => f[0]);
@@ -491,6 +497,87 @@ test('desert-mesa 落点: ☠️ 不撞六类地基级结构（逐类分开断�
   }
 });
 
+test('desert-mesa 雪地让路: ☠️ 占地内零雪地（冰封山 / 雪原）+ 压制接线生效 + 判据有判别力', async () => {
+  // 用户 2026-12-17：「恶地的生成不要跟雪山重叠」。
+  //
+  // ☠️ **旧判据是坏的**（本轮定位的根因）：`blockersAt` 只采「候选中心 + 4 个 ±REACH 角点」
+  // 5 个点去问 `get*Info`，而地标是**方块区域**（冰封山 ±48、雪原 ±28）、恶地是**圆** ——
+  // 方块角部擦进圆里时 5 个点全部漏判。实测 16 seed 逐格：5 点探针命中 **0** 格，
+  // 而真实重叠是 seed 42 的 fm 442 格 + 雪原 3048 格。
+  //
+  // 本用例钉三件事（缺一不可）：
+  //   ① **零重叠（压制后）**：占地内任一格都不得落在**任何**冰封山 / 雪原 zone 里
+  //      —— 判据读 `computeRegionLayout` 的字段（真世界里那座雪地确实不存在了）；
+  //   ② **判别力（压制前）**：`rawOverlapTotal` 必须 > 0 —— 用未压制的原始中心算，
+  //      否则「零重叠」可能只是因为这个 seed 恰好没雪地（恒真）；
+  //   ③ **接线生效**：凡是原始 zone 与占地相交的 region，layout 必须把它置 null。
+  const {
+    getFrozenMountainInfo, getSnowLandInfo, getFrozenMountainCenterInRegion,
+  } = await import('../gen/structures/landmarks.js');
+  const { getRegionSeededCenter } = await import('../gen/structures/region-center.js');
+  const { LANDMARK_OFFSET } = await import('../gen/structures/region-config.js');
+  const { computeRegionLayout } = await import('../gen/structures/structure-layout.js');
+
+  let rawOverlapTotal = 0, checkedSeeds = 0;
+  for (const [seed] of FROZEN_ANCHORS) {
+    clearDesertMesaCache();
+    const a = computeDesertMesaAnchor(seed);
+    if (!a) continue;   // seed 3740 在 HEAD 上就是 null（冻结表陈旧，与本用例无关）
+    checkedSeeds++;
+
+    const rx0 = Math.floor((a.cx - MESA_REACH) / REGION_SIZE) - 2;
+    const rx1 = Math.floor((a.cx + MESA_REACH) / REGION_SIZE) + 2;
+    const rz0 = Math.floor((a.cz - MESA_REACH) / REGION_SIZE) - 2;
+    const rz1 = Math.floor((a.cz + MESA_REACH) / REGION_SIZE) + 2;
+
+    let overlap = 0;
+    for (let rx = rx0; rx <= rx1; rx++) {
+      for (let rz = rz0; rz <= rz1; rz++) {
+        const layout = computeRegionLayout(rx, rz, seed);
+        // ② 判别力：未压制的原始中心（**不能**读 layout —— 那里已被置 null ⇒ 恒 0）
+        const fmRaw = getFrozenMountainCenterInRegion(rx, rz, seed);
+        const raw = getRegionSeededCenter(rx, rz, seed);
+        const snowRaw = {
+          cx: raw.centerX + LANDMARK_OFFSET.SNOW_LAND_X,
+          cz: raw.centerZ + LANDMARK_OFFSET.SNOW_LAND_Z,
+        };
+        let rawFm = 0, rawSnow = 0;
+        for (let x = a.cx - MESA_REACH; x <= a.cx + MESA_REACH; x++) {
+          for (let z = a.cz - MESA_REACH; z <= a.cz + MESA_REACH; z++) {
+            if (!inMesaFootprint(x, z, [a])) continue;
+            if (getFrozenMountainInfo(x, z, fmRaw, seed)) rawFm++;
+            if (getSnowLandInfo(x, z, snowRaw, seed)) rawSnow++;
+          }
+        }
+        rawOverlapTotal += rawFm + rawSnow;
+
+        // ③ 接线：原始 zone 与占地相交 ⇒ layout 必须置 null
+        if (rawFm > 0) {
+          assertEqual(layout.frozenMountain, null,
+            `seed ${seed} region(${rx},${rz}) 的冰封山与恶地相交 ${rawFm} 格 ⇒ layout.frozenMountain 必须为 null`);
+        }
+        if (rawSnow > 0) {
+          assertEqual(layout.snowLand, null,
+            `seed ${seed} region(${rx},${rz}) 的雪原与恶地相交 ${rawSnow} 格 ⇒ layout.snowLand 必须为 null`);
+        }
+
+        // ① 零重叠（压制后）：读 layout 字段 —— 真世界里那座雪地已经不存在了
+        for (let x = a.cx - MESA_REACH; x <= a.cx + MESA_REACH; x++) {
+          for (let z = a.cz - MESA_REACH; z <= a.cz + MESA_REACH; z++) {
+            if (!inMesaFootprint(x, z, [a])) continue;
+            if (getFrozenMountainInfo(x, z, layout.frozenMountain, seed)) overlap++;
+            if (getSnowLandInfo(x, z, layout.snowLand, seed)) overlap++;
+          }
+        }
+      }
+    }
+    assertEqual(overlap, 0, `seed ${seed} 恶地占地内不得有冰封山 / 雪原（实测 ${overlap} 格）`);
+  }
+  assertTrue(checkedSeeds > 10, `必须真的检查到 > 10 个有解的 seed（实测 ${checkedSeeds}）`);
+  assertTrue(rawOverlapTotal > 0,
+    `未压制几何与恶地占地的重叠格数必须 > 0（否则「零重叠」恒真）；实测 ${rawOverlapTotal}`);
+});
+
 test('desert-mesa 落点: 确定性 + 结果缓存 + topY 上界两侧夹逼', () => {
   clearDesertMesaCache();
   const a1 = computeDesertMesaAnchor(SEED);
@@ -766,6 +853,25 @@ test('desert-mesa 压制: ☠️ 占地内方块必须与「只有山」逐位�
   fillColumn(pure, fixture.seed, registry);
   carveCaves(pure, fixture.seed, registry);
   fillDesertMesa(pure, { cx: fixture.cx, cz: fixture.cz, seed: fixture.seed }, fixture.seed, registry);
+  // ☠️ **基线必须含阶段 2.32 的山顶矮桦树**（用户 2026-12-07 追加的**刻意**内容，不是穿模）：
+  // 漏了它的话，「纯山」那一侧没树而真实 apply 有 ⇒ 差出一堆 `giant_birch_leaves` 假红。
+  // （2026-12-17 实测：落点平移后夹具换到 seed 31337 的 column 恰好撞上一棵树冠，
+  //   差 11 格 `giant_birch_leaves` 全部在距山心 13~15 格的山顶上。）
+  {
+    const { computeMesaTopTrees, MESA_TOP_TREE_LOG, MESA_TOP_TREE_LEAF, MESA_TOP_TREE_TYPE } =
+      await import('../gen/structures/mesa-top-trees.js');
+    const { makeColumnSetter } = await import('../gen/structures/landmarks.js');
+    const { generateTree } = await import('../gen/structures/vegetation.js');
+    const setBlock = makeColumnSetter(pure, registry);
+    const tMinX = colCx * 16, tMinZ = colCz * 16;
+    for (const t of computeMesaTopTrees(fixture.seed, null)) {
+      if (t.wx + 2 < tMinX || t.wx - 2 > tMinX + 15) continue;
+      if (t.wz + 2 < tMinZ || t.wz - 2 > tMinZ + 15) continue;
+      const ty = mesaSurfaceY(fixture.cx, fixture.cz, fixture.seed, t.wx, t.wz) + 1;
+      generateTree(t.wx, ty, t.wz, setBlock, fixture.seed, MESA_TOP_TREE_TYPE,
+        MESA_TOP_TREE_LOG, MESA_TOP_TREE_LEAF, null);
+    }
+  }
 
   // B：真实 apply（含全部后写阶段）
   const full = new ChunkColumn(colCx, colCz);
@@ -882,7 +988,11 @@ test('desert-mesa 零回归: ☠️ layout 压制结果与既有建筑占地内�
   const registry = await buildDefaultRegistry();
 
   // 有山 / 无山两侧：layout 字段必须逐字段相同（山不得反过来压掉既有内容）
-  const COMPARE = ['giantPyramid', 'snowLand', 'pyramid', 'frozenMountain', 'plainLand', 'island'];
+  //
+  // ⚠️ **`snowLand` / `frozenMountain` 不在 COMPARE 里**（2026-12-17 改压制，用户
+  //    「恶地的生成不要跟雪山重叠」）：这两个字段现在**由山主动压制**，语义正好相反 ——
+  //    正确断言（占地内零雪地 + 压制接线生效）在下面那条「雪地让路」用例里。
+  const COMPARE = ['giantPyramid', 'pyramid', 'plainLand', 'island'];
   for (const seed of SEEDS) {
     clearDesertMesaCache();
     const a = computeDesertMesaAnchor(seed);

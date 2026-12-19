@@ -62,6 +62,7 @@ import {
 import {
   computeArenaAnchor, inArenaFootprint, ARENA_SUMMON_FEET_DY,
 } from '../../gen/structures/arena.js';
+import { snowLandSuppressedByDesertMesa } from '../../gen/structures/desert-mesa.js';
 
 /**
  * 可召唤 Boss 的地图种类（**唯一权威**：名册、单测、文档都从这里派生）。
@@ -135,6 +136,10 @@ function snowMapAt(wx, wz, seed) {
     for (let drz = -1; drz <= 1; drz++) {
       const rx = prx + drx, rz = prz + drz;
       if (snowLandSuppressedByTarn(rx, rz, seed)) continue;
+      // ⚠️ **同理必须跳过被恶地高山让路的雪原**（2026-12-17，用户「恶地的生成不要跟雪山重叠」）：
+      // 那种雪原世界里根本不存在（`structure-layout.js` 已置 null），召出的 Boss 会站在沙漠里。
+      // 本文件**不读 layout** ⇒ 必须自己调同一个判据（红线 1）。
+      if (snowLandSuppressedByDesertMesa(rx, rz, seed)) continue;
       const raw = getRegionSeededCenter(rx, rz, seed);
       const cx = raw.centerX + LANDMARK_OFFSET.SNOW_LAND_X;
       const cz = raw.centerZ + LANDMARK_OFFSET.SNOW_LAND_Z;

@@ -34,6 +34,7 @@ import {
 } from '../gen/structures/tarn-zone.js';
 import { computeEnclaveZone } from '../gen/structures/enclave-zone.js';
 import { inEnclaveRadius } from '../gen/structures/enclave-config.js';
+import { snowLandSuppressedByDesertMesa } from '../gen/structures/desert-mesa.js';
 import { getRegionSeededCenter } from '../gen/structures/region-center.js';
 import {
   REGION_SIZE, LANDMARK_OFFSET, CENTER_OFFSET, SNOW_LAND_SIZE, TRANSITION_SIZE,
@@ -210,7 +211,10 @@ export function minimapRegionContext(seed, cx, cz, city = null) {
       // ⚠️ **被高台地带让路掉（压进某个地带圆）的雪原整座不生成** —— 判据必须复用
       // `snowLandSuppressedByTarn`（`apply.js` 阶段 1 的跳过门用的就是它）。不判会把
       // 「世界里根本没有的雪原」画在地图上：形态是地图上有一片雪白色块、飞过去却是普通草地。
+      // ⚠️ **同理必须跳过被恶地高山让路的雪原**（2026-12-17，用户「恶地的生成不要跟雪山重叠」）：
+      // `structure-layout.js` 已把它置 null，但本文件**不读 layout** ⇒ 必须自己调同一个判据。
       if (snowLandSuppressedByTarn(rx, rz, seed)) continue;
+      if (snowLandSuppressedByDesertMesa(rx, rz, seed)) continue;
       snows.push({
         cx: scx, cz: scz, half: SNOW_HALF_EXTENT,
         minX: scx - SNOW_HALF_EXTENT, maxX: scx + SNOW_HALF_EXTENT,

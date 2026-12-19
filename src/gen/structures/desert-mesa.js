@@ -15,7 +15,7 @@
 // ⇒ 搜索窗 / 斑块连通分量 / 排序与 `hedge-maze.js` **完全同口径**（它也是 City 北方第一块沙漠），
 //    只是占地大得多（REACH=82 vs 迷宫半宽 26），且要求与迷宫净距 > REACH + 迷宫半宽 + MESA_MAZE_GAP。
 //
-// ## 为什么空岛是「压制」而其余是「避让」
+// ## 为什么空岛 / 雪原 / 冰封山是「压制」而其余是「避让」
 // 实测（16 seed × 全部斑块，`/tmp/mesa-probe/options2.mjs`）：
 //   · 全套避让（含空岛）⇒ 严格第一块斑块只有 **12/16** 有解；
 //   · **空岛改压制** ⇒ **16/16** 全部落在第一块斑块（用户口径要求）。
@@ -25,6 +25,20 @@
 // （顶面绝对 y 实测 40~45，空岛底 y ≥ 40）。
 // 其余（巨型金字塔 / 高台地带 / 浅水高台 / 大竞技场 / 废弃堡垒 / 围场 / 丛林要塞 / 妖巢 /
 // 祭坛 / 地标）**仍全部避让** —— 压制它们会让既有地标「召不出来」（spec §2 的反目标）。
+//
+// ### 雪原 / 冰封山：2026-12-17 由「避让」改「压制」
+// 用户原话：「恶地的生成不要跟雪山重叠」。
+// ☠️ **旧判据本身是坏的**：`blockersAt` 只用「候选中心 + 4 个 ±REACH 角点」**5 个点**去问
+// `get*Info`。地标是**方块区域**（冰封山 ±48、雪原 ±28）、恶地是半径 82 的**圆** —— 方块角部
+// 擦进圆里时那 5 个点一个都不在地标内。实测（16 seed 逐格）：5 点探针命中 **0** 格，
+// 而真实重叠是 seed 42 的 fm 442 格 + 雪原 3048 格（其中雪原**核心区 1675 格**直接压在山顶）。
+// 换成精确的「圆 × 真实 zone」逐格判据后零重叠，但**纯避让会把产率从 15/16 打到 9/16**
+// （7 个 seed 的恶地直接消失，违反「必须存在」口径）。
+// ⇒ 用户 2026-12-17 裁定：**恶地优先、雪地让路**（循环地标压一座零内容损失，恶地只有一处）。
+// 压制判据的唯一权威 = 本文件的 `frozenMountainSuppressedByDesertMesa` /
+// `snowLandSuppressedByDesertMesa`（三个消费方见那两个函数的注释）。
+// ⚠️ **平地 / 海岛仍走旧的 5 点避让**（用户 2026-12-17 裁定「只修雪地两类」；
+//    实测平地压进恶地 2 个 seed / 208~719 格，**已知残留**）。
 //
 // ## 为什么不动 `generateHeight`
 // 本仓既有的山（冰封山峰 / 巨型金字塔）从来不改高度场 —— 实测 seed 12345 冰封山窗口 121×121 里
@@ -40,6 +54,7 @@ import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constan
 import { blobNoise } from './tarn-terrain.js';
 import { getCityBoundsForSeed } from './city-layout.js';
 import { REGION_SIZE, LANDMARK_OFFSET } from './region-config.js';
+import { LANDMARK_CLEARANCE } from './landmark-circles.js';
 import { computeHedgeMazeAnchor } from './hedge-maze.js';
 import { HEDGE_MAZE_LOCAL_MAX } from './hedge-maze-data.js';
 import { computeGiantPyramidAnchor, PYRAMID_HALF } from './giant-pyramid.js';
@@ -546,6 +561,12 @@ function hitsCity(wx, wz, city) {
  * ☠️ **空岛刻意不在这里** —— 它走「压制」（见文件头）：实测全避让时严格第一块斑块只有
  * 12/16 有解，压制空岛后 16/16。压制由 `structure-layout.js` 的 `suppressSkyIslands` 同手法实现。
  *
+ * ☠️ **雪原 / 冰封山也不在这里**（2026-12-17 由避让改压制，用户「恶地的生成不要跟雪山重叠」）：
+ * 旧的 5 点采样判据本身是坏的（方块 zone 的角部擦入圆时 5 点全部漏判，实测命中 0 格），
+ * 而改成精确判据后**纯避让会把产率从 15/16 打到 9/16**。故改为恶地优先、雪地让路，
+ * 压制判据的唯一权威 = `frozenMountainSuppressedByDesertMesa` / `snowLandSuppressedByDesertMesa`。
+ * 下面那段循环**只留平地 / 海岛**（用户裁定「只修雪地两类」，平地的漏判是已知残留）。
+ *
  * @returns {Set<string>} 原因集合；空集 = 合法
  */
 function blockersAt(wx, wz, seed, ctx) {
@@ -590,16 +611,13 @@ function blockersAt(wx, wz, seed, ctx) {
         const z = computeEnclaveZone(seed);
         if (z && Math.hypot(z.cx - wx, z.cz - wz) <= z.radius + MESA_REACH) out.add('enclave');
       }
-      // 阶段 1 地形整形类地标（雪原 / 冰封山 / 平地 / 海岛）——
+      // 阶段 1 地形整形类地标 —— **只剩平地 / 海岛**（雪原 / 冰封山已改压制，见本函数注释）。
       // ☠️ **不能 import `structure-layout.js`**（它 import 本文件 ⇒ 循环依赖）。
       //    改用与它同源的纯几何重建（`getRegionSeededCenter` + `LANDMARK_OFFSET`），
       //    再交给 `landmarks.js` 的真实 `get*Info` 判 zone（红线 1：不自写 zone 判据）。
       //    与 `hedge-maze.js` 的 `terraformBlockerAt` 同一手法。
-      const c = getRegionSeededCenter(rx, rz, seed);
-      const snow = {
-        cx: c.centerX + LANDMARK_OFFSET.SNOW_LAND_X, cz: c.centerZ + LANDMARK_OFFSET.SNOW_LAND_Z,
-      };
-      const fm = getFrozenMountainCenterInRegion(rx, rz, seed);
+      // ⚠️ **这里的 5 点采样对平地 / 海岛同样会漏判**（实测平地压进恶地 2 个 seed / 208~719 格）。
+      //    用户 2026-12-17 裁定「只修雪地两类」⇒ 已知残留，不得顺手改（会改落点）。
       const pl = getPlainLandCenterInRegion(rx, rz, seed);
       const plainLand = isPlainLandValid(pl.cx, pl.cz, seed) ? pl : null;
       const ic = getIslandCenterInRegion(rx, rz, seed);
@@ -609,8 +627,6 @@ function blockersAt(wx, wz, seed, ctx) {
         [-MESA_REACH, -MESA_REACH], [MESA_REACH, -MESA_REACH],
         [-MESA_REACH, MESA_REACH], [MESA_REACH, MESA_REACH]]) {
         const px = wx + dx, pz = wz + dz;
-        if (getSnowLandInfo(px, pz, snow, seed)) out.add('snowLand');
-        if (getFrozenMountainInfo(px, pz, fm, seed)) out.add('frozenMountain');
         if (plainLand && getPlainLandInfo(px, pz, plainLand)) out.add('plainLand');
         if (island && getIslandInfo(px, pz, island, seed)) out.add('island');
       }
@@ -744,6 +760,97 @@ export function computeDesertMesaAnchor(seed) {
     }));
   }
   return stash(null);
+}
+
+/**
+ * 某个地标 zone（方块包围盒）与恶地占地圆是否相交 —— **逐格精确判定**。
+ *
+ * ☠️ **不能用「候选中心 + 4 个 ±REACH 角点」5 点采样**（旧实现的真缺陷，2026-12-17 定位）：
+ * 地标是**方块区域**（冰封山 ±48、雪原 ±28）、恶地是半径 82 的**圆** —— 方块角部擦进圆里时
+ * 那 5 个点一个都不在地标内。实测 16 seed 逐格：5 点探针命中 **0** 格，
+ * 而真实重叠是 seed 42 的 fm 442 格 + 雪原 3048 格（雪原核心区 1675 格直接压在山顶）。
+ *
+ * 判据：先过「圆 ↔ 包围盒」的廉价门（不相交直接返回 false，零分配），
+ * 通过后在**两者的交集矩形内逐格**调真实的 `get*Info`（红线 1：不自写 zone 判据）。
+ * 交集矩形最大 96×96 = 9216 格，仅在真的可能相交时才付这笔钱。
+ *
+ * @param {{cx:number, cz:number}|null} box 地标中心
+ * @param {number} half 包围盒半宽（`LANDMARK_CLEARANCE` 的对应项）
+ * @param {(x:number, z:number, box:object, seed:number) => unknown} infoFn `get*Info`
+ * @param {number} wx @param {number} wz 恶地锚点
+ * @param {number} seed
+ * @returns {boolean} 两者有任一公共格 ⇒ true
+ */
+function zoneHitsMesa(box, half, infoFn, wx, wz, seed) {
+  if (!box) return false;
+  const gx = Math.max(0, Math.abs(wx - box.cx) - half);
+  const gz = Math.max(0, Math.abs(wz - box.cz) - half);
+  if (gx * gx + gz * gz > MESA_REACH * MESA_REACH) return false;   // 廉价门
+  const ix0 = Math.max(wx - MESA_REACH, box.cx - half), ix1 = Math.min(wx + MESA_REACH, box.cx + half);
+  const iz0 = Math.max(wz - MESA_REACH, box.cz - half), iz1 = Math.min(wz + MESA_REACH, box.cz + half);
+  for (let px = ix0; px <= ix1; px++) {
+    for (let pz = iz0; pz <= iz1; pz++) {
+      if ((px - wx) * (px - wx) + (pz - wz) * (pz - wz) > MESA_REACH * MESA_REACH) continue;
+      if (infoFn(px, pz, box, seed)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 本 region 的**冰封山**是否被恶地高山让路（2026-12-17，用户「恶地的生成不要跟雪山重叠」）。
+ *
+ * ## 为什么是压制而不是避让
+ * 实测 16 seed：把雪地当**避让**项（精确判据）会把恶地产率从 15/16 打到 **9/16**
+ * —— 7 个 seed 的恶地直接消失，违反用户「就生成这一处、必须存在」的口径。
+ * 而**压制**（恶地优先、雪地让路）⇒ **16/16 有解、零重叠**。
+ * 循环地标压一座零内容损失（冰封山每 region 一座、无限重复），恶地全世界只有一处。
+ * 仓库既有先例：大竞技场 / 废弃堡垒 / 丛林要塞 / 山地飞地对雪原与地标都是同一手法。
+ *
+ * ## 三个消费方（单一权威，红线 1）
+ *   ① `structure-layout.js` 把 `layout.frozenMountain` 置 null（世界生成 / 植被 / 地图都不再看到它）；
+ *   ② `apply.js` 阶段 1 的 `getFrozenMountainInfo(null)` 自带 null 守卫 ⇒ 整座不生成；
+ *   ③ 单测直接驱动。
+ *
+ * ⚠️ **判据是「冰封山 zone 与占地圆有公共格」而不是「中心在圆内」** ——
+ * 同 `snowLandSuppressedByTarn` 的实测教训：中心判据会漏掉角部擦入。
+ *
+ * @param {number} regionX @param {number} regionZ @param {number} seed
+ * @returns {boolean} true = 本 region 的冰封山要整座让路
+ */
+export function frozenMountainSuppressedByDesertMesa(regionX, regionZ, seed) {
+  const a = computeDesertMesaAnchor(seed);
+  if (!a) return false;
+  const fm = getFrozenMountainCenterInRegion(regionX, regionZ, seed);
+  return zoneHitsMesa(fm, LANDMARK_CLEARANCE.frozenMountain, getFrozenMountainInfo, a.cx, a.cz, seed);
+}
+
+/**
+ * 本 region 的**雪原**是否被恶地高山让路（2026-12-17，与冰封山同一裁定）。
+ *
+ * ## 三个消费方（单一权威，红线 1）
+ *   ① `structure-layout.js` 把 `layout.snowLand` 置 null（与 `snowLandSuppressedByBurningArena`
+ *      同一处置 —— 消费者语义是「这座雪原不存在」，地图与 Boss 定位都要一起消失）；
+ *   ② `apply.js` 阶段 1 的 `snowBlocked` 门 + `pointContext` 的 `getSnowLandInfo(null)`；
+ *   ③ `minimap-regions.js` / `boss-map.js` 各自调本函数过滤（那两个消费者不读 layout，
+ *      不判会把「世界里根本没有的雪原」画在地图上 —— 与 `snowLandSuppressedByTarn` 同一条教训）。
+ *
+ * ⚠️ **雪原中心未钳制、可跨 region 溢出**（`getRegionSeededCenter + LANDMARK_OFFSET`）⇒
+ * 本函数按**本 region 的雪原盒**判，而不是「锚点所在 region 的雪原」。
+ * 旧 `blockersAt` 只扫「占地外接方形碰到的 region」⇒ 实测 seed 5 的重叠雪原来自**扫描范围外**的 region。
+ *
+ * @param {number} regionX @param {number} regionZ @param {number} seed
+ * @returns {boolean} true = 本 region 的雪原要整座让路
+ */
+export function snowLandSuppressedByDesertMesa(regionX, regionZ, seed) {
+  const a = computeDesertMesaAnchor(seed);
+  if (!a) return false;
+  const raw = getRegionSeededCenter(regionX, regionZ, seed);
+  const snow = {
+    cx: raw.centerX + LANDMARK_OFFSET.SNOW_LAND_X,
+    cz: raw.centerZ + LANDMARK_OFFSET.SNOW_LAND_Z,
+  };
+  return zoneHitsMesa(snow, LANDMARK_CLEARANCE.snowLand, getSnowLandInfo, a.cx, a.cz, seed);
 }
 
 /**
