@@ -23,6 +23,8 @@ import { PadControls } from '../ui/pad-controls.js';
 import {
   PAD_GEOM, PAD_KEYS, PAD_DPAD, PAD_ACTIONS, PAD_ROOT_ID, PAD_JUMP_LABEL,
 } from '../ui/pad-controls-config.js';
+// 徒手三连挥敲击音的 id 与音量唯一权威（2026-12-20）。three-free 纯数据。
+import { ARM_DIG_SWING_SOUND, SOUND_VOLUMES } from '../render/audio-config.js';
 
 const EYE_HEIGHT = 1.62;
 
@@ -301,6 +303,188 @@ test('Player.primaryDown：手臂按住三连挥 ⇒ 真的挖掉（与鼠标左
 });
 
 // --- 2026-12-11：徒手三连挥裂痕叠加接线（两档 + 松手/删块清除） ---
+
+/**
+ * 记录播放请求的假 audioManager（`play(id, volume)` 两参，与真实形状同）。
+ * fixture 不注入 audioManager ⇒ 用例自己钉一个只记录的替身。
+ * ⚠️ **`unlock()` 必须有**：`primaryDown` 第一行就是 `void this.audioManager.unlock()`
+ * —— 缺了它会在按下那一刻 TypeError（假红）。
+ */
+function fakeAudio() {
+  const played = [];
+  return {
+    played,
+    play(id, volume) { played.push([id, volume]); return true; },
+    unlock() { return Promise.resolve(true); },
+  };
+}
+
+/**
+ * 徒手三连挥的**每一挥敲击音**（用户 2026-12-20：「前两次挥动没有音效，请加上一个音效，
+ * 只有瞄准一个方块挥动手臂，当存在某个方块正在被删除（还没有删除），挥动一次伴随一次音效」）。
+ *
+ * ⚠️ 判据必须走玩家真实入口 `primaryDown → _armDigUpdate`（与鼠标 / Pad 同一条），
+ * 不能直调 `_playArmDigSwingSound()`（那是内部方法，绕过了「哪几挥会起挥」的判定）。
+ */
+test('Player 敲击音：瞄准方块按住三连挥 ⇒ 每挥一声，一整轮恰好 3 声 single-touch', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  aimFrom(f, [0, -0.35, 1]);
+  const audio = fakeAudio();
+  player.audioManager = audio;
+  player.primaryDown({});
+  // 按下那一刻（第 1 挥同步起）必须已经响了一声
+  assertEqual(audio.played.length, 1, '第 1 挥起挥时必须响一声');
+  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);   // 0.7s > 0.6s 整轮
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '前提：按住三连挥真的挖掉了');
+  // ☠️ **必须恰好 3 声**：挂在 `completed` 上会退化成「整轮只响一声」；
+  // 无条件挂在 `swingStarted` 上（不判方块）则是 3 声但挖空气也会响（见下一条）。
+  const touches = audio.played.filter((p) => p[0] === 'single-touch');
+  assertEqual(touches.length, 3, '一整轮必须恰好 3 声（每挥一次一声）');
+  assertEqual(touches[0][1], SOUND_VOLUMES[ARM_DIG_SWING_SOUND],
+    '音量取自唯一权威表（不在触发点写字面量）');
+  // 第 3 挥挥完那一帧方块被删 → 另有一声 `delete`（不是敲击音）
+  assertEqual(audio.played.filter((p) => p[0] === 'delete').length, 1,
+    '删掉那一下仍由 `_digRemove()` 播 delete（不得被敲击音顶掉）');
+  player.dispose();
+});
+
+test('Player 敲击音：单击只挥一次 ⇒ 恰好 1 声（单击不累计）', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  aimFrom(f, [0, -0.35, 1]);
+  const audio = fakeAudio();
+  player.audioManager = audio;
+  player.primaryDown({});
+  for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);   // 0.1s < 0.25s 周期
+  player.primaryUp();
+  player._armDigUpdate(0.4);   // 推进超过一整轮，确认没有延迟出声
+  assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 1,
+    '单击必须恰好 1 声（与「恰好挥 1 次」同口径）');
+  assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '前提：单击不删方块');
+  player.dispose();
+});
+
+test('Player 敲击音：挖空气 / 瞄着基岩 ⇒ 零声（用户裁定「只有瞄准一个方块」）', () => {
+  // ① 挖空气：朝天上瞄（射线不命中任何方块）
+  {
+    const f = makeFixture();
+    const { player } = f;
+    aimFrom(f, [0, 1, 0.001]);
+    assertEqual(player.target, null, '前提：朝天上瞄不命中任何方块');
+    const audio = fakeAudio();
+    player.audioManager = audio;
+    player.primaryDown({});
+    for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+    assertEqual(audio.played.length, 0, '对空气挥手一声不响');
+    player.primaryUp();
+    player.dispose();
+  }
+  // ② 基岩（不可破坏）：它在被删不了 ⇒ 不算「正在被删除」
+  {
+    const f = makeFixture();
+    const { player, world, reg } = f;
+    world.setBlock(8, f.floorY, 11, reg.idOf('bedrock'));
+    aimFrom(f, [0, -0.35, 1]);
+    const audio = fakeAudio();
+    player.audioManager = audio;
+    player.primaryDown({});
+    for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+    assertEqual(audio.played.length, 0, '瞄着不可破坏方块一声不响');
+    player.primaryUp();
+    player.dispose();
+  }
+});
+
+test('Player 敲击音：异形方块（台阶 / 花草）照常响 —— 不得复用裂痕的「完整六面体」判据', () => {
+  // ☠️ 裂痕按 2026-12-15 用户裁定只给完整六面体显示；若敲击音照抄那个判据，
+  // 「挖一朵花全程无声」而三连挥照样能删掉它（静默失效）。
+  for (const name of ['planks_step', 'flower']) {
+    const f = makeFixture();
+    const { player, world, reg } = f;
+    world.setBlock(8, f.floorY, 11, reg.idOf(name));
+    const hit = aimFrom(f, [0, -0.35, 1]);
+    assertNotNull(hit, `前提：射线须命中 ${name}`);
+    const audio = fakeAudio();
+    player.audioManager = audio;
+    player.primaryDown({});
+    for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+    assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 3,
+      `${name} 同样会被三连挥删掉 ⇒ 必须响 3 声`);
+    player.primaryUp();
+    player.dispose();
+  }
+});
+
+test('Player 敲击音：按住三连挥矿车（拾取，不是删方块）⇒ 零声', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  player.minecarts = fakeMinecarts();
+  aimFrom(f, [0, -0.35, 1]);
+  const audio = fakeAudio();
+  player.audioManager = audio;
+  player.primaryDown({});
+  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);   // 0.7s > 0.6s 整轮
+  assertEqual(player.minecarts.log.length, 1, '前提：按满三挥确实拾取了');
+  assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 0,
+    '拾取矿车不是删方块 ⇒ 敲击音一声不响');
+  player.primaryUp();
+  player.dispose();
+});
+
+test('Player 敲击音：按住三连挥烟花方块（拆除）⇒ 照常响 3 声', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('firework_block'));
+  player._onToggleFirework = () => true;
+  aimFrom(f, [0, -0.35, 1]);
+  const audio = fakeAudio();
+  player.audioManager = audio;
+  player.primaryDown({});
+  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '前提：按满三挥真的拆掉了');
+  assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 3,
+    '拆除延迟判定目标也是删方块 ⇒ 必须响 3 声');
+  player.primaryUp();
+  player.dispose();
+});
+
+test('Player 敲击音：按下即生效的交互（引爆 TNT / 打实体）⇒ 零声（不走三连挥）', () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('tnt'));
+  aimFrom(f, [0, -0.35, 1]);
+  const audio = fakeAudio();
+  player.audioManager = audio;
+  const ignited = [];
+  player._onIgniteTnt = (x, y, z) => { ignited.push([x, y, z]); return true; };
+  player.primaryDown({});
+  assertEqual(ignited.length, 1, '前提：单击立即引爆');
+  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+  assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 0,
+    '引爆 TNT 不是删方块 ⇒ 敲击音一声不响');
+  player.primaryUp();
+  player.dispose();
+});
+
+test('Player 敲击音：镐子单击（立即删）⇒ 零声（敲击音只属徒手三连挥）', async () => {
+  const f = makeFixture();
+  const { player, world, reg } = f;
+  world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
+  aimFrom(f, [0, -0.35, 1]);
+  await player.selectWeapon('pickaxe');
+  const audio = fakeAudio();
+  player.audioManager = audio;
+  player.primaryDown({});
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '前提：镐子单击立即删');
+  assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 0,
+    '镐子不经过三连挥 ⇒ 无敲击音');
+  player.primaryUp();
+  player.dispose();
+});
 
 /** 记录裂痕叠加最后状态的假渲染器：`last = null` 或 `{cell, stage}` */
 function fakeCrackFx() {

@@ -827,3 +827,59 @@ const CYCLE_ORDER = [ARM, PICKAXE, PISTOL, MAG7, MINIGUN, SWORD, CARBINE];
 - `src/tests/test-pad-controls-config.js`：`PAD_KEYS` ≡ Z/X/C/V 且无 `ControlLeft`
 - `tests/pad-controls.spec.mjs`：12 个按钮
 
+## 10. 修订（2026-12-20 用户裁定：每一挥的敲击音）
+
+> **用户 2026-12-20**：「玩家在用手臂徒手消除方块的时候，会连续挥动三次才删除，
+> 前两次挥动没有音效，请加上一个音效，只有瞄准一个方块挥动手臂，
+> 当存在某个方块正在被删除（还没有删除），挥动一次伴随一次音效：
+> assets/sounds/single-touch.mp3」
+
+### 10.1 裁定
+
+| 议题 | 裁定 |
+|---|---|
+| 素材 | `assets/sounds/single-touch.mp3`（用户放入，零烘焙、零转码） |
+| 节奏 | **每起一挥播一次**（一整轮三挥 = 3 声），不是「整轮只响一声」 |
+| 触发条件 | 只播给**正在被删的方块**（准心真有可破坏方块 / 延迟判定目标真会被拆） |
+
+### 10.2 实现要点
+
+| 位置 | 改什么 |
+|---|---|
+| `audio-config.js` | 新增 `ARM_DIG_SWING_SOUND = 'single-touch'`（唯一权威）+ 进 `SOUND_IDS` + `SOUND_VOLUMES` 取 0.6（实测均值 −31.9 dB / 峰值 −13.0 dB，与 `delete` 的 −33.0 / −13.5 同档） |
+| `player.js` `_armDigUpdate` | `swingStarted` 分支调 `_playArmDigSwingSound()` |
+| `player.js` `_playArmDigSwingSound` | 判 `_armDigSwingHitsBlock()` 才播；音量取 `SOUND_VOLUMES` |
+| `player.js` `_armDigSwingHitsBlock` | 敲击音的**唯一判据**：延迟判定目标走 `_armHoldRemoveCell()`；普通挖块看准心格非空气 ∧ 可破坏 |
+| `player.js` `_armHoldRemoveCell` | 从 `_armHoldInteract` 抽出的**唯一复核权威**（真拆与敲击音共用，避免两份复核漂移） |
+
+### 10.3 四条硬约束
+
+☠️ **挂在 `swingStarted`（起挥）而不是 `completed`**：第 3 挥起挥时方块还没删
+（它在挥完那一帧才被 `_digRemove()` 删掉并响 `delete`）—— 挂在 `completed` 上就退化成
+「整轮只响一声」，而用户要的是「每挥一次一声」。
+
+☠️ **不得复用裂痕的判据**（`_syncArmDigCrack`）：裂痕按 2026-12-15 用户裁定只给
+**完整六面体**显示，而台阶 / 栏杆 / 花草同样会被三连挥删掉 —— 照裂痕判据会让
+「挖一朵花全程无声」（方块照样被删，静默失效）。
+
+☠️ **不得与 `ARM_HIT_SOUND`（touch.mp3）合并成一个 id**：两件事（挖方块 / 击中实体）
+各有权威，写成同一个 id 的形态是两者听不出区别，而「响了几个音」的计数判据照样全绿。
+
+☠️ **对准矿车 / 挖空气 / 瞄基岩 / 引爆 TNT ⇒ 零声**：矿车按住是**拾取**不是删方块；
+TNT 与实体交互在 `_armDigBegin` 里已 return，根本不进三连挥。
+
+### 10.4 判据
+
+- `src/tests/test-arm-dig.js`（Node 可跑）：素材契约 —— 在 `SOUND_IDS` 里、文件名 `.mp3`、
+  正音量、单声道、与 `ARM_HIT_SOUND` 不同 id
+- `src/tests/test-pad-controls.js`（浏览器档，真实 Player 入口）：一整轮恰好 3 声 / 单击恰好 1 声 /
+  挖空气·基岩零声 / 异形方块照常 3 声 / 矿车零声 / 烟花拆除 3 声 / TNT 零声 / 镐子零声
+
+### 10.5 负向验证（注入后必须真 FAIL，已实测）
+
+| # | 注入 | 期望红（实测） |
+|---|---|---|
+| A | 摘 `_armDigUpdate` 里的 `_playArmDigSwingSound()` | 4 条「该响」判据 |
+| B | `_playArmDigSwingSound` 不判 `_armDigSwingHitsBlock()` | 2 条「不该响」判据（挖空气/基岩、矿车） |
+| C | 从 `SOUND_IDS` 摘掉 `ARM_DIG_SWING_SOUND` | Node 契约用例 |
+

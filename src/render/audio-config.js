@@ -72,6 +72,37 @@ export const FIREWORK_BURST_SOUND = 'firework-boom';
 export const ARM_HIT_SOUND = 'touch';
 
 /**
+ * **徒手三连挥挖方块时每一挥的敲击音** id（用户 2026-12-20）。
+ *
+ * 用户原话：「玩家在用手臂徒手消除方块的时候，会连续挥动三次才删除，前两次挥动没有音效，
+ * 请加上一个音效，只有瞄准一个方块挥动手臂，当存在某个方块正在被删除（还没有删除），
+ * 挥动一次伴随一次音效：assets/sounds/single-touch.mp3」。
+ *
+ * ## 与 `ARM_HIT_SOUND`（touch.mp3）的分工
+ *
+ * 两件不同的事，各持一份权威（不得合并成一个 id）：
+ *   · `touch.mp3` = **击中实体**（摸小动物 / 打丧尸·苦力怕·soldier）；
+ *   · 本条 = **在挖一个方块**的每一挥（方块还没被删掉的那几挥）。
+ *
+ * ## 触发口径（用户 2026-12-20 裁定）
+ *
+ * 「挥动一次伴随一次音效」⇒ **每起一挥播一次**（一整轮三挥 = 3 声），而不是
+ * 「整轮只响一声」。第 3 挥挥完那一帧方块被删除，那一下由 `_digRemove()` 播 `delete`
+ * —— 两者相隔 0.1s（单次挥动时长），不叠在一起。
+ *
+ * ☠️ **只播给「准心真有可破坏方块」的那几挥**（用户：「只有瞄准一个方块挥动手臂」）：
+ *   · 挖空气 / 瞄着基岩（不可破坏）⇒ 不响（否则「按住左键对着空气挥手」会连发敲击音）；
+ *   · 摸动物 / 打实体 / 引爆 TNT ⇒ 不响（那三条在 `_armDigBegin` 里已 return，根本不进三连挥）；
+ *   · 对准矿车 ⇒ 不响（按住三挥是**拾取**，不是删方块）。
+ *
+ * ⚠️ **必须进 `SOUND_IDS`**：漏了 ⇒ `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出
+ * （静默无声，而页面照常能玩）。
+ * ⚠️ **文件名带连字符**（`single-touch.mp3`）—— 与 `firework-fire` 同款命名，
+ * 这是用户提供的文件名，不得为了统一改成下划线（改了就是 404 被 `preload` 的 catch 吞成静默）。
+ */
+export const ARM_DIG_SWING_SOUND = 'single-touch';
+
+/**
  * 预加载的效果音 id（与 `weapon-catalog` 的 sound 字段一致）。
  * M7 追加 `put` —— 放置成功的音效（mc-lite `src/assets/sound/put.mp3`）。
  * M8 追加 `explosion`（音量 0.4，出处 `PlayerInteraction.js:673`）与
@@ -182,6 +213,11 @@ export const ARM_HIT_SOUND = 'touch';
   // ⚠️ 漏这一行 = `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出（静默无声）。
   // 唯一权威见上面的 `ARM_HIT_SOUND`。
   ARM_HIT_SOUND,
+  // 徒手三连挥挖方块的每一挥敲击音（用户 2026-12-20：「前两次挥动没有音效，请加上一个音效……
+  // 挥动一次伴随一次音效：assets/sounds/single-touch.mp3」）。文件由用户放入 `assets/sounds/`，
+  // **零烘焙、零转码**。⚠️ 漏这一行 = `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出。
+  // 唯一权威见上面的 `ARM_DIG_SWING_SOUND`。
+  ARM_DIG_SWING_SOUND,
   // v3.30 KV-9 卡宾枪与雨天音效（烘焙产物，配方来自 bj-shooting-game 的 Web Audio 合成器）。
   // ⚠️ **清单派生自 `CARBINE_AUDIO_IDS`**（红线 1）—— 手写 12 个 id 会在新增配方时漏改。
   ...CARBINE_AUDIO_IDS]);
@@ -346,6 +382,18 @@ export const SOUND_VOLUMES = Object.freeze({
    * ⚠️ 调音量只改这一个数，不动触发点（红线 1）。
    */
   [ARM_HIT_SOUND]: 0.45,
+  /**
+   * 徒手三连挥挖方块的每一挥敲击音（`single-touch.mp3`，用户 2026-12-20）。
+   *
+   * ⚠️ **取值按实测响度对齐**（ffmpeg volumedetect）：
+   *   `single-touch.mp3` 均值 **−31.9 dB** / 峰值 **−13.0 dB** / 长 **0.101s**；
+   *   同为「挖块反馈」的 `delete.mp3` 是均值 **−33.0 dB** / 峰值 **−13.5 dB** 而音量取 **0.6**
+   *   ⇒ 两者几乎同档（本素材只响 1.1 dB），直接取 **0.6**，与「删掉那一下」听感一致。
+   * ☠️ **不能照 `touch`(0.45) 抄**：那是「击中实体」的音（均值 −21.9 dB，比本素材响 10 dB）
+   *   —— 抄它会把「在挖方块」和「打中丧尸」压成同一个响度，丢掉两件事的区分。
+   * ⚠️ 调音量只改这一个数，不动触发点（红线 1）。
+   */
+  [ARM_DIG_SWING_SOUND]: 0.6,
 });
 
 /**

@@ -12,6 +12,12 @@ import {
   createArmDig, armDigStart, armDigAdvance, armDigReset, armDigCrackStage,
 } from '../player/weapons/arm-dig.js';
 import { ARM_SWING_DURATION } from '../render/view-arm-data.js';
+// 徒手三连挥每一挥的敲击音（用户 2026-12-20）：素材契约在本文件里钉 ——
+// audio-config.js 是 three-free 纯数据，Node 可 import（与 test-firework-wiring.js 同手法）。
+import {
+  ARM_DIG_SWING_SOUND, ARM_HIT_SOUND,
+  SOUND_IDS, SOUND_VOLUMES, SOUND_VOICE_LIMITS, DEFAULT_SOUND_VOICES, soundFileName,
+} from '../render/audio-config.js';
 
 const DT = 1 / 60;
 
@@ -162,4 +168,34 @@ test('arm-dig: 裂痕档位按「已挥完次数」派生 —— 0 / 1 轻 / 2 �
   // 第 3 挥期间仍是重裂痕（2 是显示的最大档），completed 后由调用方清裂痕
   for (let i = 0; i < 10; i++) armDigAdvance(s, DT);
   assertEqual(armDigCrackStage(s), 2, '第 3 挥期间保持重裂痕');
+});
+
+// ---------- 2026-12-20：每一挥的敲击音素材契约（用户裁定） ----------
+
+test('arm-dig 音效契约：single-touch 在预载清单里、文件名 / 音量齐全、单声道', () => {
+  // 用户 2026-12-20：「挥动一次伴随一次音效：assets/sounds/single-touch.mp3」。
+  // ☠️ 四个失效形态全是**静默**的（页面照常能玩、只有一句 console.warn）：
+  //   ① 漏进 `SOUND_IDS` ⇒ `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出；
+  //   ② 文件名拼错（这个 id 是**连字符**，与全仓下划线命名不同）⇒ 404 被 catch 吞；
+  //   ③ 漏 `SOUND_VOLUMES` ⇒ 触发点只能写字面量（红线 1）；
+  //   ④ 误配多声道 —— 本音是**单次挥动反馈**，不应像士兵连射那样开池。
+  // ⚠️ 本用例必须落在 **Node 可跑**的档位：`check:data` 只遍历 `SOUND_IDS` 里的 id，
+  //   漏进清单它拓不到（烟花那条同类用例的注释已记过这个盲区）。
+  assertEqual(ARM_DIG_SWING_SOUND, 'single-touch', '必须是用户指定的 single-touch.mp3');
+  assertTrue(SOUND_IDS.includes(ARM_DIG_SWING_SOUND),
+    'single-touch 必须在预载清单里（否则静默无声）');
+  assertEqual(soundFileName(ARM_DIG_SWING_SOUND), 'single-touch.mp3',
+    '必须是 .mp3（漏扩展名覆盖表 / 拼错 = 404 静默）；且不得进 overrides');
+  assertTrue(SOUND_VOLUMES[ARM_DIG_SWING_SOUND] > 0,
+    `必须有正音量（实测 ${SOUND_VOLUMES[ARM_DIG_SWING_SOUND]}）—— 0/缺失 = 听不见`);
+  assertEqual(SOUND_VOICE_LIMITS[ARM_DIG_SWING_SOUND] ?? DEFAULT_SOUND_VOICES, 1,
+    '必须单声道（单次挥动反馈）');
+});
+
+test('arm-dig 音效：敲击音与「击中实体」音是两个不同的 id（两件事各有权威）', () => {
+  // ☠️ 写成同一个 id 的形态是「在挖方块」与「打中丧尸」听不出区别 ——
+  // 而所有「响了几个音」的计数判据照样全绿。
+  assertTrue(ARM_DIG_SWING_SOUND !== ARM_HIT_SOUND,
+    '挖方块的敲击音不得复用击中实体的 touch.mp3');
+  assertEqual(ARM_HIT_SOUND, 'touch', '击中实体的音仍是 touch.mp3（不得顺手改）');
 });

@@ -22,6 +22,8 @@ import { WeaponController } from './weapons/weapon-controller.js';
 import { WEAPON_IDS, WEAPONS } from './weapons/weapon-catalog.js';
 // 手臂三连挥状态机（2026-12-09 用户裁定：删方块须按住连挥三次）。three-free，零 IO。
 import { createArmDig, armDigStart, armDigAdvance, armDigReset, armDigCrackStage } from './weapons/arm-dig.js';
+// 徒手三连挥每一挥的敲击音（用户 2026-12-20）+ 音量唯一权威表。three-free 纯数据模块。
+import { ARM_DIG_SWING_SOUND, SOUND_VOLUMES } from '../render/audio-config.js';
 import { NEST_ALIAS_BLOCK } from '../entities/zombie-nests/nest-config.js';
 import { TURRET_ALIAS_BLOCK, defaultTurretRotation } from '../entities/turrets/turret-config.js';
 import { MINECART_ITEM, MINECART_TYPE, MINECART, isTrackBlock } from '../entities/minecarts/minecart-config.js';
@@ -1300,6 +1302,10 @@ export class Player {
    * ## 2026-12-10 节奏修订
    * ☠️ `completed` 帧必须传 `{ swing: false }`：第 3 挥的动画已在它的起点由状态机起过，
    * `digBlock()` 开头那次无条件 `swing()` 会让它**再挥一次**（修订前实测整轮 5 次而非 3 次）。
+   *
+   * ## 2026-12-20：每挥一次的敲击音（用户裁定）
+   * 「挥动一次伴随一次音效」⇒ 每**起**一挥播一次（一整轮 3 声），且只播给
+   * 「正在被删的方块」—— 判据见 `_armDigSwingHitsBlock()`。
    */
   _armDigUpdate(dt) {
     const s = this._armDig;
@@ -1308,6 +1314,7 @@ export class Player {
     if (r.swingStarted) {
       if (this.viewArm) this.viewArm.swing();
       if (this.pickaxeView) this.pickaxeView.swing();
+      this._playArmDigSwingSound();
     }
     if (r.completed) {
       // 第 3 挥挥完 ⇒ 方块删除，裂痕同时清除
@@ -1322,6 +1329,49 @@ export class Player {
       return;
     }
     this._syncArmDigCrack();
+  }
+
+  /**
+   * 徒手三连挥的**每一挥敲击音**（用户 2026-12-20：「前两次挥动没有音效，请加上一个音效，
+   * 只有瞄准一个方块挥动手臂，当存在某个方块正在被删除（还没有删除），挥动一次伴随一次音效」）。
+   *
+   * ☠️ **必须挂在 `swingStarted`（起挥）而不是 `completed`**：用户要的是「每挥一次一声」
+   * —— 第 3 挥起挥时方块还没删（它在挥完那一帧才被 `_digRemove()` 删掉并响 `delete`）。
+   * 挂在 `completed` 上就退化成「整轮只响一声」。
+   * ☠️ **必须判「正在被删的方块」**（`_armDigSwingHitsBlock`）：对着空气 / 基岩 / 矿车挥手
+   * 一声不响，否则「按住左键对空气挥手」会连发敲击音。
+   * ⚠️ 音量取 `SOUND_VOLUMES` 唯一权威表，不在触发点写字面量（红线 1）。
+   */
+  _playArmDigSwingSound() {
+    if (!this.audioManager || !this._armDigSwingHitsBlock()) return;
+    try {
+      this.audioManager.play(ARM_DIG_SWING_SOUND, SOUND_VOLUMES[ARM_DIG_SWING_SOUND]);
+    } catch (err) {
+      console.warn('[audio] single-touch play failed:', err);
+    }
+  }
+
+  /**
+   * 这一挥是不是打在「正在被删的方块」上（敲击音的唯一判据）。
+   *
+   * 两个分支，对应 `_armDigUpdate` 的 `completed` 帧真正会删的那一格：
+   *   · **延迟判定目标**（`_armTap` 非 null）⇒ 走 `_armHoldRemoveCell()`：
+   *     矿车按住是**拾取**（不删方块）⇒ false；开关 / 烟花 / 门按住是**拆除** ⇒ 复核通过才 true。
+   *   · **普通挖块** ⇒ 准心那一格必须是**非空气且可破坏**的方块
+   *     （基岩等 `isIndestructible` ⇒ false）。
+   *
+   * ☠️ **不得复用裂痕的判据**（`_syncArmDigCrack`）：裂痕按 2026-12-15 用户裁定只给
+   * **完整六面体**显示，而台阶 / 栏杆 / 花草同样会被三连挥删掉 —— 照裂痕判据会让
+   * 「挖一朵花全程无声」。
+   * @returns {boolean}
+   */
+  _armDigSwingHitsBlock() {
+    const tap = this._armTap;
+    if (tap) return this._armHoldRemoveCell(tap) !== null;
+    const cell = this.target?.blockPos;
+    if (!cell) return false;
+    const id = this.world.getBlockId(cell[0], cell[1], cell[2]);
+    return !!id && !this.registry.isIndestructible(id);
   }
 
   /**
@@ -1438,6 +1488,28 @@ export class Player {
   }
 
   /**
+   * 延迟判定目标在「按满三挥」时会被拆掉的那一格（`null` = 这一轮什么都不删）。
+   *
+   * ☠️ **必须复核那一格仍是那一类方块**：按住期间它可能被换成别的方块，
+   * 照快照删会误删无关方块（静默失效）。本方法是**唯一权威** ——
+   * `_armHoldInteract`（真拆）与 `_armDigSwingHitsBlock`（敲击音）共用它，
+   * 写两份复核就是红线 1 的第二份权威（改一处忘另一处 ⇒ 响了敲击音却什么都没删）。
+   * @param {{kind:'minecart', id:string}|{kind:'power-switch'|'firework'|'door', cell:number[]}} tap
+   * @returns {number[]|null} `[x, y, z]`
+   */
+  _armHoldRemoveCell(tap) {
+    // 矿车按住 = 拾取（despawn + 清索引），不删任何方块
+    if (tap.kind === 'minecart') return null;
+    const [x, y, z] = tap.cell;
+    const id = this.world.getBlockId(x, y, z);
+    const still = tap.kind === 'power-switch' ? isPowerSwitchBlock(id, this.registry)
+      : tap.kind === 'firework' ? isFireworkBlock(id, this.registry)
+        : tap.kind === 'door' ? isDoorBlock(id, this.registry)
+          : false;
+    return still ? [x, y, z] : null;
+  }
+
+  /**
    * 徒手**按满三挥**时对延迟判定对象做的动作（与单击互动互斥）。
    * @param {{kind:'minecart', id:string}|{kind:'firework', cell:number[]}|{kind:'door', cell:number[]}} tap 按下时的快照
    */
@@ -1447,27 +1519,8 @@ export class Player {
       this.minecarts?.pickUp(tap.id);
       return;
     }
-    if (tap.kind === 'power-switch') {
-      const [x, y, z] = tap.cell;
-      // 复核那一格仍是开关（按住期间可能被换掉）
-      if (!isPowerSwitchBlock(this.world.getBlockId(x, y, z), this.registry)) return;
-      this._digRemove([x, y, z]);
-      return;
-    }
-    if (tap.kind === 'firework') {
-      const [x, y, z] = tap.cell;
-      // ☠️ **必须复核那一格仍是烟花方块**：按住期间它可能被换成别的方块，
-      // 照快照删会误删无关方块（静默失效）。
-      if (!isFireworkBlock(this.world.getBlockId(x, y, z), this.registry)) return;
-      this._digRemove([x, y, z]);
-      return;
-    }
-    if (tap.kind === 'door') {
-      const [x, y, z] = tap.cell;
-      // 同烟花：复核该格仍是门才删（按住期间可能被换掉）
-      if (!isDoorBlock(this.world.getBlockId(x, y, z), this.registry)) return;
-      this._digRemove([x, y, z]);
-    }
+    const cell = this._armHoldRemoveCell(tap);
+    if (cell) this._digRemove(cell);
   }
 
   /**
