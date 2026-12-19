@@ -4,7 +4,7 @@
 // 每次只有当前一把枪存在；模型缓存只保存只读模板（由 WeaponModelLoader 持有），装备时 clone。
 // 加特林视图节点在应用绕局部 x 轴的枪管旋转前设 rotation.order='YXZ'（避免万向锁）。
 import * as THREE from 'three';
-import { WEAPONS, WEAPON_IDS } from '../player/weapons/weapon-catalog.js';
+import { WEAPONS, WEAPON_IDS, SWORD_SWING_SECONDS } from '../player/weapons/weapon-catalog.js';
 import { VIEW_BOB } from './view-bob-config.js';
 
 /**
@@ -145,9 +145,10 @@ export class ViewWeapon {
   onShot(effect) {
     if (effect.type === 'melee' || effect.type === 'melee-hit') {
       this._swingElapsed = 0;
-      // 时长唯一权威 = catalog 的 `swingSeconds`（缺省 0.225 只作纵深防御，
-      // 正常路径下近战武器必定带这个字段）
-      this._swingDuration = WEAPONS[this.selectedId]?.swingSeconds ?? 0.225;
+      // 时长唯一权威 = catalog 的 `swingSeconds`（缺省回落 `SWORD_SWING_SECONDS` 同一份
+      // 常量作纵深防御 —— **不写第二个字面量**：写 0.225 的形态会在调时长时静默漂移成
+      // 「动画与判据不同长」，正是 2026-12-12 修掉的缺陷根源）
+      this._swingDuration = WEAPONS[this.selectedId]?.swingSeconds ?? SWORD_SWING_SECONDS;
       return;
     }
     this._recoil = effect.recoil;

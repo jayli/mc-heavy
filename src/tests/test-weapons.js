@@ -6,7 +6,7 @@ import { assertEqual, assertFalse, assertTrue, assertDeepEqual } from './assert.
 import { WEAPON_HITTABLE_TYPES, ARM_PUNCH } from '../entities/entity-types.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import {
-  WEAPON_IDS, WEAPONS, MAX_ACTIVE_TRACERS,
+  WEAPON_IDS, WEAPONS, MAX_ACTIVE_TRACERS, SWORD_SWING_SECONDS,
 } from '../player/weapons/weapon-catalog.js';
 import { isWeaponDestructible, isMag7Candidate, isGunPassThrough } from '../player/weapons/weapon-target-policy.js';
 import { collectMag7Changes } from '../player/weapons/mag7-pattern.js';
@@ -841,7 +841,13 @@ test('weapon catalog: 剑的近战冻结数值（伤害/射程/冷却/音效/击
   assertTrue(sword.melee === true, '剑必须标记 melee（controller 据此走 _fireMelee）');
   assertEqual(sword.entityDamage, 50);
   assertEqual(sword.entityRange, 3);
-  assertEqual(sword.cooldown, 0.5);
+  // ⚠️ 2026-12-12：冷却**不再**是独立的 0.5 —— 用户实玩报「剑体已回位却还要等几十毫秒才能
+  // 再砍」。根因：0.5 − 0.225 = 0.275s 的空档里点击被 `_tryFire` 的 `cooldown > 0` 静默吞掉。
+  // 现口径：冷却派生自动画时长（`SWORD_SWING_SECONDS`），动画回位那一帧即可再挥。
+  assertEqual(sword.cooldown, SWORD_SWING_SECONDS,
+    '剑冷却必须派生自 SWORD_SWING_SECONDS（不得写第二个字面量 —— 红线 1）');
+  assertEqual(sword.cooldown, sword.swingSeconds,
+    '冷却必须与动画时长相等：不等就是「动画回位了冷却还在烧」的空档');
   assertEqual(sword.sound, 'player_swing', '挥砍音');
   assertEqual(sword.hitSound, 'emp_activated', '砍中音');
   // 用户 2026-11-06 手改 0.4 → 0.9（更大的推离感）
@@ -854,6 +860,54 @@ test('weapon catalog: 剑的近战冻结数值（伤害/射程/冷却/音效/击
   // 生命 100 口径：丧尸两刀致死
   assertEqual(Math.ceil(100 / sword.entityDamage), 2);
   assertTrue(Object.isFrozen(sword));
+});
+
+/**
+ * 2026-12-12 回归：剑「动画回位 → 下一次点击真能挥出去」**不得有死区帧**。
+ *
+ * 用户实玩报障：「等剑体完全恢复原位后……可以马上点击鼠标执行下一次挥砍了。
+ * 现在是我连续点击鼠标总感觉剑的挥砍结束后还要等个 10 几或者几十毫秒才能挥砍下一次」，
+ * 并要求「参照镐子……镐子每次挥砍完了结束后点击鼠标左键马上就可以进行下一次的挥砍」。
+ *
+ * 镐子无此空档的原因：它走 `Player.digBlock()` → `pickaxeView.swing()`，**全链路无冷却门**。
+ * 剑则多一道 `cooldown`；本用例钉的就是「这道门不得长于动画」。
+ *
+ * ⚠️ **判据不能只写 `cooldown === swingSeconds`**：那是数据层关系式，
+ * 拓不到「两条浮点累加序列不同导致差一帧」的实现细节（controller 减法 vs view 加法）。
+ * 故必须**逐帧推进真实状态机**，动画一结束就尝试点击，断言当帧就能挥出去。
+ */
+test('剑: 挥砍动画回位的那一帧即可再挥（无死区帧，含随机 dt 抖动）', () => {
+  const { controller, aim } = makeControllerFixture();
+  controller.select('sword');
+  const sword = WEAPONS[WEAPON_IDS.SWORD];
+  // 用真实的减法累加（`carbineCooldownNext` 钳 0）模拟冷却流逝；
+  // 动画结束由 `swingSeconds` 累加到 1 判（与 `view-weapon.js` 的加法累加同口径）。
+  let lcg = 12345;
+  const rnd = () => { lcg = (lcg * 1664525 + 1013904223) >>> 0; return lcg / 4294967296; };
+  for (let round = 0; round < 200; round++) {
+    // 每轮从**空闲态**开始（上一轮末尾已挥出一刀，冷却还在烧）——
+    // 否则第 2 轮的首刀会被上一轮的冷却吞掉，测的就不是「动画 vs 冷却」了。
+    controller.cooldown = 0;
+    const fx = controller.pointerDown(aim);
+    assertEqual(fx.length, 1, `第 ${round} 轮首刀必须挥出去`);
+    let animElapsed = 0;
+    let firedAgain = false;
+    for (let n = 0; n < 2000 && !firedAgain; n++) {
+      // 真实帧时间抖动：60fps 基准 ±30%
+      const dt = (1 / 60) * (0.7 + rnd() * 0.6);
+      controller.update(dt, aim);
+      animElapsed = Math.min(sword.swingSeconds, animElapsed + dt);
+      // 动画回位那一帧（与 view-weapon `swingProgress >= 1` 同口径）就点击
+      if (animElapsed >= sword.swingSeconds) {
+        const again = controller.pointerDown(aim);
+        assertEqual(again.length, 1,
+          `动画回位当帧点击必须挥出去（第 ${round} 轮，已推进 ${n} 帧）—— `
+          + '冷却长于动画 = 用户报障的「还要等几十毫秒」');
+        firedAgain = true;
+      }
+    }
+    assertTrue(firedAgain, '动画必须在有限帧内回位');
+  }
 });
 
 test('weapon catalog: 剑的第一人称摆放冻结值（v3.64 实测定标口径）', () => {
