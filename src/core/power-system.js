@@ -120,6 +120,8 @@ export class PowerSystem {
 
   /**
    * 拨动开关：换方块名（power_switch ↔ power_switch_on），同步结算。
+   * ⚠️ 保留原 meta 朝向（与引线写回同口径）：写死 0 会把放置期写下的朝向抹掉，
+   *    重放/拨动后把手会回正，违反「把手随方块旋转」（2026-12-19）。
    * @returns {boolean|null} 新状态（true=开）；非开关 → null（零写入）
    */
   toggleSwitch(x, y, z) {
@@ -128,7 +130,8 @@ export class PowerSystem {
     const name = this.registry.nameOf(id);
     const nextName = name === POWER_SWITCH_NAMES.on ? POWER_SWITCH_NAMES.off : POWER_SWITCH_NAMES.on;
     const nextId = this.registry.idOf(nextName);
-    this.editor.setBlock({ x, y, z, id: nextId, meta: 0 });
+    const meta = this.world.getBlockMeta(x, y, z);
+    this.editor.setBlock({ x, y, z, id: nextId, meta });
     this._dirty.add(keyOf(x, y, z));
     for (const [dx, dy, dz] of SIX_DIRS) this._dirty.add(keyOf(x + dx, y + dy, z + dz));
     this.resolveDirty();

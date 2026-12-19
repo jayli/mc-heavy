@@ -589,6 +589,9 @@ export const BLOCKS = [
   // ☠️ 引线 shadowCast:false（零厚度薄片投影是硬边，同轨道）。
   {"name":"power_wire","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"power_wire","shadowCast":false},
   {"name":"power_wire_on","solid":false,"opaque":false,"cullMode":"cutout","orientationModes":0,"geometry":"power_wire","shadowCast":false},
-  {"name":"power_switch","solid":true,"opaque":false,"cullMode":"opaque","orientationModes":0,"geometry":"power_switch_off"},
-  {"name":"power_switch_on","solid":true,"opaque":false,"cullMode":"opaque","orientationModes":0,"geometry":"power_switch_on"},
+  // ☠️ 开关的 orientationModes 必须是 4：立体把手是有方向的（基准朝 +Z），
+  //    开 4 才能让原位挖放写低 2 位 orient，把手跟着方块重放旋转（2026-12-19 用户要求）。
+  //    底座是裸 box 没关系，orient 转的是整个模板（底座 + 把手）。
+  {"name":"power_switch","solid":true,"opaque":false,"cullMode":"opaque","orientationModes":4,"geometry":"power_switch_off"},
+  {"name":"power_switch_on","solid":true,"opaque":false,"cullMode":"opaque","orientationModes":4,"geometry":"power_switch_on"},
 ];

@@ -65,7 +65,9 @@ test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转
   //    形态由 **meta 的 shape 位**表达（rail-shape.js，邻居自动推导），
   //    与栅栏同口径：设 4 会让放置期写低 2 位 ⇒ 与 shape 位打架。
   //    ⇒ 启用 52 → 50，不参与 139 → 141。**这是裁定的预期代价，不是放宽阈值。**
-  assertEqual(enabled.length, 89, '启用朝向的方块数（既有 54 + 宫殿 35：台阶 21 + 门 6 + 活板门 6 + 栅栏/花/藤/花盆等）');
+  // ⚠️ 2026-12-19：power_switch / power_switch_on 开启朝向（用户要求把手随方块重放旋转）
+  //    ⇒ 启用 89 → 91，不参与 211。引线两项仍为 0（掩码占 meta 全字节）。
+  assertEqual(enabled.length, 91, '启用朝向的方块数（既有 89 + 开关 2）');
   // ⚠️ 飞地植被（2026-12-02）：fern/poppy/dandelion 三项都是 orientationModes=0
   //    （照既有 native_sapling_* / native_brown_mushroom 口径：cross 植物不由玩家朝向派生）
   //    ⇒ 启用 51 不变，不参与 131 → 134。
@@ -82,9 +84,12 @@ test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转
   //    其余 5 个（石砖墙/铁栏杆走 meta bit2~5 掩码；树叶/海晶灯/灯笼是 box 或无朝向）
   //    orientationModes=0 ⇒ 不参与 142 → 147。
   //    ⚠️ 同日删掉 lantern（它 orientationModes=0）⇒ 不参与 147 → 146，启用 52 不变。
-  assertEqual(disabled.length, 213, '恒 EAST 的方块数（209 + 开关引线 4）');
+  assertEqual(disabled.length, 211, '恒 EAST 的方块数（207 既有 + 开关引线 2）');
   // 抽查：chest 启用、stone 不参与旋转、M2-7 新增的两个 sky 方块不参与旋转
   assertTrue(reg.orientationModesTable[reg.idOf('chest')] > 0, 'chest 启用朝向');
+  assertEqual(reg.orientationModesTable[reg.idOf('power_switch')], 4, 'power_switch 启用朝向（把手随 meta 旋转）');
+  assertEqual(reg.orientationModesTable[reg.idOf('power_switch_on')], 4, 'power_switch_on 启用朝向');
+  assertEqual(reg.orientationModesTable[reg.idOf('power_wire')], 0, 'power_wire 不参与旋转（掩码占 meta 全字节）');
   assertEqual(reg.orientationModesTable[reg.idOf('stone')], 0, 'stone 不参与旋转');
   assertEqual(reg.orientationModesTable[reg.idOf('sky_stone')], 0, 'sky_stone 不参与旋转');
   assertEqual(reg.orientationModesTable[reg.idOf('sky_grass')], 0, 'sky_grass 不参与旋转');
@@ -215,6 +220,20 @@ test('orientation: 记忆值 0 仍算有记忆（沿用 0，不被 falsy 判空�
   assertEqual(getPlacementOrientation(50, 10, 50, chest, reg.orientationModesTable, null, memory), 0);
   // 且分支③不改写记忆
   assertEqual(memory.size, 1);
+});
+
+test('orientation: power_switch 原位挖放四次 → 1→2→3→0 循环（开关把手随重放旋转）', () => {
+  const reg = makeRegistry();
+  const sw = reg.idOf('power_switch');
+  const memory = new Map();
+  const seq = [];
+  let orientation = 0; // 首次放置 meta=0
+  for (let i = 0; i < 4; i++) {
+    const removed = { x: 10, y: 5, z: 10, id: sw, orientation };
+    orientation = getPlacementOrientation(10, 5, 10, sw, reg.orientationModesTable, removed, memory);
+    seq.push(orientation);
+  }
+  assertEqual(seq.join(','), '1,2,3,0', '四次原位挖放朝向序列');
 });
 
 // --- world.getBlockMeta：O(1) 直查，越界/缺列返回 0 ---

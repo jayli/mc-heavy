@@ -77,6 +77,15 @@ test('toggleSwitch: 换方块名（off↔on）并返回新状态；非开关 nul
   assertEqual(f.setBlockCalls.length, calls, '非开关零写入');
 });
 
+test('toggleSwitch: 保留开关的 meta 朝向（关→开→关不把 meta 清零）', () => {
+  const f = makeFixture();
+  f.W(5, 4, 5, POWER_SWITCH_NAMES.off, 2);
+  f.power.toggleSwitch(5, 4, 5);
+  assertEqual(f.world.getBlockMeta(5, 4, 5), 2, 'off→on 后朝向 meta=2 必须保留');
+  f.power.toggleSwitch(5, 4, 5);
+  assertEqual(f.world.getBlockMeta(5, 4, 5), 2, 'on→off 后朝向 meta=2 必须保留');
+});
+
 test('resolveDirty: 开关开 ⇒ 全部引线格变 power_wire_on（只换 id、meta 不变）', () => {
   const f = makeFixture();
   const wireCells = [[2, 5], [3, 5], [4, 5], [4, 4], [4, 3]];

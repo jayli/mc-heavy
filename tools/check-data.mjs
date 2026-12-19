@@ -5845,6 +5845,8 @@ function checkPowerTextures() {
       }
       if (def.opaque !== false) fail(`${blockName}: 非 box 几何必须显式 opaque:false`);
       if (def.geometry !== name) fail(`${blockName}: geometry 应为带立体把手的模板 ${name}（实得 ${JSON.stringify(def.geometry)}）`);
+      // 开关把手有方向（基准朝 +Z），必须启用朝向才能随原位重放旋转（2026-12-19）
+      if (def.orientationModes !== 4) fail(`${blockName}: orientationModes 应为 4（把手随 meta 旋转），实得 ${def.orientationModes}`);
     }
     if (!tiles.has(name)) fail(`atlas 缺 tile "${name}"（跑 npm run atlas）`);
     summary.push(`${name} ${got.map((v) => v.toFixed(0)).join('/')}`);

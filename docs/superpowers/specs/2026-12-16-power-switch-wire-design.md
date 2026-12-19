@@ -37,11 +37,12 @@
 |---|---|---|
 | `power_wire` | 引线（断电） | `solid:false, opaque:false, cullMode:'cutout', orientationModes:0, geometry:'power_wire', shadowCast:false` |
 | `power_wire_on` | 引线（通电） | 同上 |
-| `power_switch` | 开关（关） | `solid:true, cullMode:'opaque', orientationModes:0, geometry:'box'` |
-| `power_switch_on` | 开关（开） | 同上 |
+| `power_switch` | 开关（关） | `solid:true, opaque:false, cullMode:'opaque', orientationModes:4, geometry:'power_switch_off'` |
+| `power_switch_on` | 开关（开） | 同上（`geometry:'power_switch_on'`） |
 
 - 引线 = 贴顶面 1/16 格的零厚度水平片（同轨道）：`solid:false` 可穿过、`opaque:false` 非 box 不得参与面剔除 / AO / blocklight / 炮塔 LOS、`cullMode:'cutout'` 让 alphaTest 0.3 生效、`orientationModes:0` 因为连接掩码存在 meta bit2~5（同栅栏）。`shadowCast:false`（零厚度薄片投影是硬边，同轨道；`check-data` 的 `EXPECTED_NO_CAST` 要同步加这两项）。
 - 开关 = 整格方块，可站。
+- **2026-12-19 修订（用户要求）**：`power_switch` / `power_switch_on` 的 `orientationModes` 由 `0` 改为 `4` —— 立体把手是有方向的（基准朝 +Z），开启朝向才能让原位挖放写低 2 位 `orient`，把手随方块重放旋转；`PowerSystem.toggleSwitch()` 换方块名时必须保留原 `meta`（写死 0 会把朝向抹掉）。
 - **开 / 关为什么用两个方块名**：mesher 按 `blockName` 查 `FACES_DATA` 贴图（`getFaceTile(blockName, face)`），不看 meta 位选贴图。要区分贴图只能换方块名。引线同理。
 - 背包：四个都按 `buildItemNames` 派生；再把 `power_wire_on`、`power_switch_on` 加入 `HIDDEN_FROM_INVENTORY`（玩家只从背包拿到 `power_wire` / `power_switch`）。HIDDEN 7 → 9 项，物品集合 204 → 206。
 - 挖除物品归一：挖 `power_wire_on` 的 `lastRemovedBlock.id` 记 `power_wire`、挖 `power_switch_on` 记 `power_switch`（同 `RAIL_DROP_ITEM` 的手法，让原位重放匹配）。

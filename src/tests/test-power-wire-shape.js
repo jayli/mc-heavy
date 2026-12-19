@@ -38,7 +38,7 @@ test('新方块声明: 引线四项缺一不可（solid:false / opaque:false / c
     assertTrue(!!d, `${name} 必须已声明`);
     assertEqual(d.solid, true, `${name} 必须实心（可站）`);
     assertEqual(d.cullMode, 'opaque', `${name} 走 opaque 通道`);
-    assertEqual(d.orientationModes, 0, `${name} orientationModes 必须 0`);
+    assertEqual(d.orientationModes, 4, `${name} orientationModes 必须 4（把手随 meta 朝向旋转）`);
     // 2026-12-16 用户第二轮：把手 = 立体凸出几何（非 box 模板，见 mesher.powerSwitchQuads）
     assertEqual(d.geometry, geom, `${name} geometry 应为带立体把手的模板 ${geom}`);
     assertEqual(d.opaque, false, `${name} 非 box 几何必须显式 opaque:false`);
@@ -204,6 +204,54 @@ test('开关立体把手: 模板含底座 + 凸出方块的把手 quad（q.tile 
   };
   assertTrue(tipY(handleOff) > 0.55, `关态把手朝上（tipY=${tipY(handleOff).toFixed(3)} > 轴心 0.55）`);
   assertTrue(tipY(handleOn) < 0.55, `开态把手朝下（tipY=${tipY(handleOn).toFixed(3)} < 轴心 0.55）`);
+});
+
+test('开关立体把手: 真实 mesher 下凸出方向随 meta 低 2 位旋转（0→+Z / 1→+X / 2→−Z / 3→−X）', async () => {
+  // 判据走真实 buildSectionMesh 发射路径（不是只读 TEMPLATES）：模板对但「档位选择」或
+  // 「meta→orient 映射」错时，模板断言仍会全绿而世界里的把手朝向错。
+  const { buildSectionMesh } = await import('../mesh/mesher.js');
+  const { createRegistry } = await import('../voxel/block-registry.js');
+  const { ChunkColumn } = await import('../voxel/chunk-column.js');
+  const { WorldData } = await import('../voxel/world-data.js');
+  const { blockIndex, WORLD_MIN_Y } = await import('../voxel/constants.js');
+  const reg = createRegistry();
+  for (const b of BLOCKS) reg.register(b.name, b);
+  reg.freeze();
+  const atlasMeta = {
+    Cobblestone: { u0: 0.0, v0: 0.0, u1: 0.01, v1: 0.01 },
+    power_switch_off: { u0: 0.1, v0: 0.0, u1: 0.11, v1: 0.01 },
+    power_switch_on: { u0: 0.2, v0: 0.0, u1: 0.21, v1: 0.01 },
+  };
+  const y = WORLD_MIN_Y + 8;
+  const meshBBox = (name, meta) => {
+    const world = new WorldData(reg);
+    const col = new ChunkColumn(0, 0);
+    col.state = 'ready';
+    world.add(col);
+    world.setBlock(8, y, 8, reg.idOf(name), meta);
+    const tr = buildSectionMesh(world.getSectionView(0, 0, 0), reg, atlasMeta, 0, 0, 0).opaque;
+    const b = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (let i = 0; i < tr.vertexCount; i++) {
+      const px = tr.positions[i * 3] - 8, py = tr.positions[i * 3 + 1] - (y - WORLD_MIN_Y), pz = tr.positions[i * 3 + 2] - 8;
+      b.minX = Math.min(b.minX, px); b.maxX = Math.max(b.maxX, px);
+      b.minY = Math.min(b.minY, py); b.maxY = Math.max(b.maxY, py);
+      b.minZ = Math.min(b.minZ, pz); b.maxZ = Math.max(b.maxZ, pz);
+    }
+    return b;
+  };
+  // orient 0 → 把手 +Z 凸出；1 → +X（rotateOffset o=1: +Z→+X）；2 → −Z；3 → −X
+  const cases = [
+    [0, (b) => b.maxZ > 1],
+    [1, (b) => b.maxX > 1],
+    [2, (b) => b.minZ < 0],
+    [3, (b) => b.minX < 0],
+  ];
+  for (const [meta, check] of cases) {
+    const off = meshBBox('power_switch', meta);
+    const on = meshBBox('power_switch_on', meta);
+    assertTrue(check(off), `关态 meta=${meta} 把手方向不符（bbox=${JSON.stringify(off)}）`);
+    assertTrue(check(on), `开态 meta=${meta} 把手方向不符（bbox=${JSON.stringify(on)}）`);
+  }
 });
 
 test('支撑: SUPPORT_RULES 引线两项 = rail；开关不在表中', () => {
