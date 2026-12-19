@@ -12,6 +12,7 @@ import { assertEqual, assertTrue, assertDeepEqual } from './assert.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
 import { POWER_WIRE_SHIFT, WIRE_STATE } from '../voxel/power-network.js';
 import { CONN_QUADS, TEMPLATES } from '../mesh/mesher.js';
+import { ISO_PART_OUTLINE, renderIsoIcon } from '../mesh/iso-icon.js';
 import { FACES_DATA } from '../voxel/faces-data.js';
 import { SUPPORT_RULES } from '../voxel/block-support.js';
 
@@ -251,6 +252,83 @@ test('开关立体把手: 真实 mesher 下凸出方向随 meta 低 2 位旋转�
     const on = meshBBox('power_switch_on', meta);
     assertTrue(check(off), `关态 meta=${meta} 把手方向不符（bbox=${JSON.stringify(off)}）`);
     assertTrue(check(on), `开态 meta=${meta} 把手方向不符（bbox=${JSON.stringify(on)}）`);
+  }
+});
+
+test('开关图标: 把手 quad 必须带 iconOutline（背包图标里把手要有轮廓，否则淹没在圆石噪声里）', () => {
+  // 2026-12-19 用户报告「背包里看不出把手」的根因：把手几何**确实**在图标里（实测 40px 档
+  // 占 15/999 像素），但把手贴图经 shade 后 (125,125,135) 与圆石底座噪声 (97,97,97) 同色阶。
+  // 加粗几何实测无效（15→31px 但色差不变）⇒ 缺的是对比，改为图标层描边。
+  // 本断言钉「标记在模板上」+「渲染层真的画出了轮廓色」。
+  for (const [geom, tile] of [['power_switch_off', 'power_switch_off'], ['power_switch_on', 'power_switch_on']]) {
+    const tpl = TEMPLATES[geom];
+    const handle = tpl.filter((q) => q.tile === tile);
+    assertTrue(handle.length > 0, `${geom} 必须有 q.tile=${tile} 的把手 quad`);
+    assertTrue(handle.every((q) => q.iconOutline === true),
+      `${geom} 的把手 quad 必须全部带 iconOutline:true（实测 ${handle.filter((q) => q.iconOutline === true).length}/${handle.length}）`);
+    // 底座不得带标记（描边只属于把手部件）
+    assertTrue(tpl.filter((q) => !q.tile).every((q) => q.iconOutline === undefined),
+      `${geom} 的底座 quad 不得带 iconOutline`);
+  }
+
+  // 渲染层：带标记 → 出现轮廓色像素；去标记 → 0 个（对照侧 = 同一模板抹掉标记）
+  // ⚠️ 判据不能用「atlas 里有深色像素」—— 实测 121 个图标（黑羊毛/黑混凝土等）天然有
+  //   <40 的深色像素，22 个甚至恰好撞上轮廓色 ±3 ⇒ atlas 层判据无判别力。
+  //   故用「同一模板带/去标记」的渲染差，恒色贴图排除贴图内容干扰。
+  const [cr, cg, cb] = ISO_PART_OUTLINE.color;
+  const outlinePixels = (quads, size) => {
+    const d = renderIsoIcon(quads, size, () => [150, 150, 160, 255], 1.12, { alphaMode: 'opaque', samples: 4 });
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      if (Math.abs(d[i] - cr) <= 2 && Math.abs(d[i + 1] - cg) <= 2 && Math.abs(d[i + 2] - cb) <= 2) n++;
+    }
+    return n;
+  };
+  const marked = TEMPLATES.power_switch_off;
+  const unmarked = marked.map((q) => ({ ...q, iconOutline: false }));
+  for (const size of [40, 32]) {
+    const on = outlinePixels(marked, size);
+    const off = outlinePixels(unmarked, size);
+    assertEqual(off, 0, `去标记对照侧必须 0 轮廓像素（${size}px）——否则判据无判别力`);
+    assertTrue(on >= 8, `${size}px 图标把手轮廓像素 ${on} ≥ 8（实测 40px=12 / 32px=15）`);
+  }
+});
+
+test('开关图标: iconOutline 不得影响世界网格（仅图标层消费）', async () => {
+  // 描边是**图标层**的事：`buildSectionMesh` 不读 `iconOutline` ⇒ 世界网格逐位不变。
+  // 判据走真实发射路径（同上一条测试的手法），逐位比对位置与 UV。
+  const { buildSectionMesh } = await import('../mesh/mesher.js');
+  const { createRegistry } = await import('../voxel/block-registry.js');
+  const { ChunkColumn } = await import('../voxel/chunk-column.js');
+  const { WorldData } = await import('../voxel/world-data.js');
+  const { WORLD_MIN_Y } = await import('../voxel/constants.js');
+  const reg = createRegistry();
+  for (const b of BLOCKS) reg.register(b.name, b);
+  reg.freeze();
+  const atlasMeta = {
+    Cobblestone: { u0: 0.0, v0: 0.0, u1: 0.01, v1: 0.01 },
+    power_switch_off: { u0: 0.1, v0: 0.0, u1: 0.11, v1: 0.01 },
+    power_switch_on: { u0: 0.2, v0: 0.0, u1: 0.21, v1: 0.01 },
+  };
+  const y = WORLD_MIN_Y + 8;
+  const meshOf = (name) => {
+    const world = new WorldData(reg);
+    const col = new ChunkColumn(0, 0);
+    col.state = 'ready';
+    world.add(col);
+    world.setBlock(8, y, 8, reg.idOf(name), 0);
+    return buildSectionMesh(world.getSectionView(0, 0, 0), reg, atlasMeta, 0, 0, 0).opaque;
+  };
+  for (const [name, geom] of [['power_switch', 'power_switch_off'], ['power_switch_on', 'power_switch_on']]) {
+    const orig = TEMPLATES[geom];
+    const withMark = meshOf(name);
+    TEMPLATES[geom] = orig.map((q) => ({ ...q, iconOutline: false }));
+    const without = meshOf(name);
+    TEMPLATES[geom] = orig; // 还原（负向验证后必须恢复真值）
+    assertEqual(withMark.vertexCount, without.vertexCount, `${name} 顶点数不变`);
+    assertDeepEqual([...withMark.positions], [...without.positions], `${name} 顶点位置逐位不变`);
+    assertDeepEqual([...withMark.uvs], [...without.uvs], `${name} UV 逐位不变`);
   }
 });
 

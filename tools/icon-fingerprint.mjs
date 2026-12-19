@@ -190,9 +190,12 @@ export function fingerprint(name, def, flat) {
   parts.push(`quads:${quads.length}`);
   // 顶点序列进指纹：几何改了（哪怕 quad 数不变）也能抓到
   // quad 级 tile 覆盖（q.tile）也进指纹：把手贴图名 + 内容哈希（改贴图必过期）
+  // quad 级 `iconOutline`（2026-12-19）也进指纹：加上/去掉图标描边标记必须重烘，
+  //   否则“标记改了忘重烘”= 静默过期（玩家看到的还是无把手轮廓的旧图标）。
   for (const q of quads) {
     parts.push(`f${q.face}:`
       + (q.tile ? `tile:${q.tile}#${texHash(q.tile)};` : '')
+      + (q.iconOutline ? 'outline;' : '')
       + q.v.map((p) => p.join(',')).join('|'));
   }
   // 三个可见面的贴图名 + 内容哈希（逐面采样 → 任一面改贴图都会让图标过期）

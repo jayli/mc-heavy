@@ -842,7 +842,13 @@ function powerSwitchQuads(handleAngleDeg, handleTile) {
     // 左爪 / 右爪（U 形开口朝 +Z）
     ...boxQuads(5 / 16, py - h, 1.30, 7 / 16, py + h, 1.42),
     ...boxQuads(9 / 16, py - h, 1.30, 11 / 16, py + h, 1.42),
-  ].map((q) => ({ ...q, tile: handleTile }));
+    // ☠️ `iconOutline: true`（2026-12-19 用户报告：背包里看不出把手）是**仅图标层**的标记：
+    //   `iso-icon.js` 据此给把手加 1px 深色轮廓 + 提亮（`ISO_PART_OUTLINE`）。
+    //   实测根因：把手在 40px 图标里只占 15/999 像素，且贴图经 shade 后与圆石底座同色阶
+    //   —— 加粗几何实测无效（仍同色），缺的是对比。
+    //   `buildSectionMesh` **不读** 这个字段 ⇒ 世界网格 / 碰撞 / AO 逐位不变。
+    //   形状仍只有这一份权威（图标只消费标记，不另写几何）。
+  ].map((q) => ({ ...q, tile: handleTile, iconOutline: true }));
   return [...boxQuads(0, 0, 0, 1, 1, 1), ...rotateAboutX(handleLocal, handleAngleDeg, py, pz)];
 }
 

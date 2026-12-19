@@ -53,6 +53,39 @@ export const ISO_SHADE = { 0: 0.75, 2: 1.0, 4: 0.55 };
 export const ISO_ALPHA_TEST = 0.3;
 
 /**
+ * 图标里**需要描边的部件**（quad 带 `iconOutline: true`，目前只有开关的立体把手）的渲染参数。
+ *
+ * ## 为什么需要它（2026-12-19 用户报告：背包里的开关看不出把手）
+ *
+ * 实测根因（40px 快捷栏档）：把手几何**确实**在图标里（30 个 quad 中 24 个是把手），但
+ *   - 尺寸：杆身只有 2/16 宽 ⇒ 屏幕上约 2px，整个把手仅占 **15 / 999 个形状内像素（1.5%）**；
+ *   - 对比：把手贴图均值 (165,165,178) 经 +Z 面 shade 0.55 后落到 (125,125,135)，而圆石底座
+ *     噪声均值 (97,97,97) —— **同色阶**，把手淹没在底座纹理里。
+ *
+ * **加粗几何实测无效**（杆身 2/16 → 4/16、头 6/16 → 8/16：把手像素 15 → 31，但色差不变，
+ * 40px 下依旧看不出形状）⇒ 缺的是**对比**不是尺寸。故在**图标层**给部件加一圈 1px 深色轮廓
+ * + 提亮部件本体。
+ *
+ * ## 为什么只改图标层（不动世界渲染、不动把手贴图）
+ *
+ * 用户只报告背包图标；世界里把手是立体凸出几何 + 真实光照，本来就看得清。
+ * `iconOutline` 是 mesher 几何上的一条**仅图标消费**的标记（`buildSectionMesh` 不读它），
+ * 世界网格与碰撞逐位不变。**不是第二份几何权威**：形状仍只有 mesher 一份，这里只消费标记。
+ *
+ * `boost` 逐样本乘在 `shade` 之后（保持三面明暗的立体感，只整体提亮）；
+ * `color` 是轮廓环颜色，画在**非部件**像素上（含形状外，部件凸出方块时轮廓才完整）。
+ *
+ * **`boost` 取值实测标定**（40px / 32px 两档都看过图）：
+ *   - 1.3：把手均值 (142,142,153)，仍与底座亮斑难分（不够）；
+ *   - **1.6**：把手均值 (173,173,184) / (164,164,175)，三面明暗分层仍在，一眼可辨 ← 取此；
+ *   - 2.0：把手均值 (202,202,212)，三面全被冲成近纯白，**丢立体感**（过亮）。
+ */
+export const ISO_PART_OUTLINE = Object.freeze({
+  boost: 1.6,
+  color: Object.freeze([18, 18, 26]),
+});
+
+/**
  * 图标渲染算法版本（进输入指纹）。
  *
  * **为什么需要它**：指纹只覆盖“烘焙读了什么”（几何 + 贴图内容），覆盖不到“怎么铺”。
@@ -60,7 +93,7 @@ export const ISO_ALPHA_TEST = 0.3;
  * 图标全部逐像素变化）—— 若指纹不变，“改了算法忘重烘”就是静默过期（玩家看到旧图标）。
  * 改任何影响输出的渲染细节（投影/插值/阴影系数/超采样）都要 bump 它。
  */
-export const ISO_RENDER_VERSION = 'v1.29';
+export const ISO_RENDER_VERSION = 'v1.30';
 
 /**
  * alpha 处理模（与世界渲染的三条通道一一对应，不是另立的 UI 规则）：
@@ -102,7 +135,8 @@ export function isoPolygons(quads) {
     }
     // `uv` 透传：模板自带自定义 UV 的（吊灯绳/灯体棱柱）优先于按面查表
     // `tile` 透传（2026-12-16）：quad 级贴图覆盖（开关立体把手用，同 mesher 的 `q.tile`）
-    polys.push({ v, face: q.face, depth: depth / q.v.length, dv, uv: q.uv, tile: q.tile });
+    // `iconOutline` 透传（2026-12-19）：图标里需要描边的部件（仅图标层消费，见 renderIsoIcon）
+    polys.push({ v, face: q.face, depth: depth / q.v.length, dv, uv: q.uv, tile: q.tile, outline: q.iconOutline === true });
   }
   polys.sort((a, b) => b.depth - a.depth); // 远的先画 → 近的覆盖
   return polys;
@@ -277,6 +311,19 @@ export function renderIsoIcon(quads, size, sampleTex, spanPad = 1.12, opts = {})
   ];
   const { owner, bary } = scanFill(polys, ss, toPx);
 
+  // 部件描边掩码（超采样分辨率；环宽 `samples` 个样本 = 显示尺寸下正好 1px）。
+  // 环 = 「膨胀后的部件」减「部件自己」⇒ 画在非部件像素上（含形状外的空白），
+  // 部件凸出方块时轮廓才是完整的闭环绕。
+  const hasPart = polys.some((p) => p.outline);
+  const partMask = hasPart ? new Uint8Array(ss * ss) : null;
+  const ringMask = hasPart ? new Uint8Array(ss * ss) : null;
+  if (hasPart) {
+    for (let idx = 0; idx < ss * ss; idx++) {
+      if (owner[idx] >= 0 && polys[owner[idx]].outline) partMask[idx] = 1;
+    }
+    dilateMask(partMask, ringMask, ss, samples);
+  }
+
   // 中间缓冲（超采样分辨率）：RGB 已乘 shade，A = **逐样本的有效不透明度**。
   // ⚠️ “几何覆盖”与“贴图 alpha”是两件事，必须分开：旧实现直接把贴图 alpha 写进 A，
   // 于是 opaque 模式（世界 alphaTest=0，应完全忽略贴图 alpha）下 `Glass.png` 的透明
@@ -285,9 +332,17 @@ export function renderIsoIcon(quads, size, sampleTex, spanPad = 1.12, opts = {})
   const pre = new Uint8ClampedArray(ss * ss * 4);
   for (let idx = 0; idx < ss * ss; idx++) {
     const pi = owner[idx];
+    const o = idx << 2;
+    // 轮廓环：非部件但紧邻部件 → 整像素涂成轮廓色（不采样贴图、不受 alphaMode 影响）。
+    if (ringMask !== null && ringMask[idx] && !partMask[idx]) {
+      pre[o] = ISO_PART_OUTLINE.color[0];
+      pre[o + 1] = ISO_PART_OUTLINE.color[1];
+      pre[o + 2] = ISO_PART_OUTLINE.color[2];
+      pre[o + 3] = 255;
+      continue;
+    }
     if (pi < 0) continue; // 形状外 → 全 0（轮廓可见）
     const p = polys[pi];
-    const o = idx << 2;
     // UV：quad 自带 uv 优先（cubeQuads 与吊灯棱柱等自定义 UV），否则按面查 mesher 的表
     // （13 个 TEMPLATES 条目不带 uv —— 实测核实，故查表分支必须保留）
     const uvs = p.uv ?? FACE_UVS[p.face];
@@ -300,7 +355,8 @@ export function renderIsoIcon(quads, size, sampleTex, spanPad = 1.12, opts = {})
       }
     }
     const texel = sampleTex(u, v, p.face, p.tile);
-    const shade = ISO_SHADE[p.face];
+    // 部件本体整体提亮（乘在 shade 之后 ⇒ 三面明暗的立体感仍在，只整体抬亮度）。
+    const shade = ISO_SHADE[p.face] * (partMask !== null && partMask[idx] ? ISO_PART_OUTLINE.boost : 1);
     // 第四分量缺省 = 不透明（向后兼容三元素回调）
     const texAlpha = (texel[3] === undefined ? 255 : texel[3]) / 255;
     const aEff = alphaMode === 'opaque' ? 1
@@ -343,6 +399,39 @@ export function renderIsoIcon(quads, size, sampleTex, spanPad = 1.12, opts = {})
     }
   }
   return out;
+}
+
+/**
+ * 二值掩码的方形膨胀：`out` = 「`src` 向 8 邻域膨胀 `r` 步」（含 `src` 自己）。
+ *
+ * **半径用 `samples`（超采样倍数）而不是 1**：环是在超采样画布上画的，降采样后正好
+ * 合拢成**显示尺寸下 1px** 的轮廓 —— 与“描边 1px”的意图一致，且不随超采样倍数变化。
+ *
+ * 实现用「逐轮 1 步膨胀」而非任意半径的偏移枚举：环宽小（≤ 8），逐轮可读且无越界分支。
+ * @param {Uint8Array} src 输入掩码（1 = 部件）
+ * @param {Uint8Array} out 输出（调用方分配好的 `ss*ss` 全 0 缓冲）
+ * @param {number} ss 画布边长
+ * @param {number} r 膨胀步数
+ */
+function dilateMask(src, out, ss, r) {
+  let cur = Uint8Array.from(src);
+  for (let step = 0; step < r; step++) {
+    const next = Uint8Array.from(cur);
+    for (let y = 0; y < ss; y++) {
+      for (let x = 0; x < ss; x++) {
+        const i = y * ss + x;
+        if (cur[i]) continue;
+        if ((x > 0 && cur[i - 1]) || (x < ss - 1 && cur[i + 1])
+          || (y > 0 && cur[i - ss]) || (y < ss - 1 && cur[i + ss])
+          || (x > 0 && y > 0 && cur[i - ss - 1]) || (x < ss - 1 && y > 0 && cur[i - ss + 1])
+          || (x > 0 && y < ss - 1 && cur[i + ss - 1]) || (x < ss - 1 && y < ss - 1 && cur[i + ss + 1])) {
+          next[i] = 1;
+        }
+      }
+    }
+    cur = next;
+  }
+  out.set(cur);
 }
 
 /**
