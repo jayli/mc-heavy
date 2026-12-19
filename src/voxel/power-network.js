@@ -7,12 +7,17 @@
 // Worker 同构层（红线 8）：**无 DOM、无 three、不走 Worker**（`npm run check:arch` 守）。
 // 依赖方向 `voxel ← gen ← mesh ← render` ⇒ 本模块**不 import mesher**。
 //
-// ## 连接掩码（meta 8 位，每水平方向 2 位：0 NONE / 1 SIDE / 2 UP）
+// ## 连接掩码（meta 8 位，每水平方向 2 位：0 NONE / 1 SIDE / 2 UP / 3 WALL）
 //
-//   对齐原版 RedstoneSide 三态（`getConnectingSide`）：
+//   前三态对齐原版 RedstoneSide 三态（`getConnectingSide`）：
 //     · UP   = 当前线正上方非导电 + 邻格顶面坚固（`isTopSturdy`）+ 邻格上方是线
 //              + 邻格朝向本格的面整面坚固（`isFullSturdy`）—— 爬台阶竖片；
 //     · SIDE = 同层水平臂、下坡臂（邻格非导电且其下方是线）、或「顶面坚固但侧面不满」的斜向臂；
+//   第四态（2026-12-17 贴墙引线）：
+//     · WALL = 用户瞄准实心方块**侧面**放置引线时写下的贴墙态：该格引线在朝墙那一侧
+//              再画一张贴墙竖片（底面 + 侧面同时渲染）。它**不是邻居推导的**，就存在这个 2 位
+//              状态里（值 3 原为空闲）；`wireNeighborMask` 靠第四个参数 `prevMeta` 保留，
+//              只要该方向邻居仍是实心方块就保留、墙拆掉（邻居不再实心）才清掉。
 //   north=bits0-1, east=bits2-3, south=bits4-5, west=bits6-7（`POWER_WIRE_SHIFT`）。
 //   `power_wire` 声明 orientationModes:0 ⇒ 整个 meta 字节都归掩码（低 2 位不保留）。
 //
@@ -34,8 +39,8 @@
 //       `tnt`            → 'edge'（上升沿驱动：断电→通电那一瞬间触发一次）
 //   · 其余方块不是末端。
 
-/** 每水平方向的 2 位状态值（对齐原版 RedstoneSide）。 */
-export const WIRE_STATE = Object.freeze({ NONE: 0, SIDE: 1, UP: 2 });
+/** 每水平方向的 2 位状态值：对齐原版 RedstoneSide 三态 + 贴墙态 WALL（2026-12-17）。 */
+export const WIRE_STATE = Object.freeze({ NONE: 0, SIDE: 1, UP: 2, WALL: 3 });
 
 /**
  * 引线连接掩码的每方向位偏移（2 位/方向，占 meta 全字节）。
@@ -107,6 +112,37 @@ export function metaWithConn(meta, mask) {
   return mask & 0xFF;
 }
 
+/** 读 meta 中某方向（`POWER_WIRE_DIRS[].key`）的 2 位状态。未知方向返回 `WIRE_STATE.NONE`。 */
+export function wireStateOfMeta(meta, dirKey) {
+  const shift = POWER_WIRE_SHIFT[dirKey];
+  if (shift === undefined) return WIRE_STATE.NONE;
+  return ((meta || 0) >> shift) & 3;
+}
+
+/** 写 meta 中某方向的 2 位状态（保留其余方向）。未知方向原样返回（截到 8 位）。 */
+export function wireMetaWithState(meta, dirKey, state) {
+  const m = (meta || 0) & 0xFF;
+  const shift = POWER_WIRE_SHIFT[dirKey];
+  if (shift === undefined) return m;
+  return (m & ~(3 << shift)) | ((state & 3) << shift);
+}
+
+/**
+ * 命中面法线（指向玩家）→ 引线格「贴墙方向」键（`POWER_WIRE_DIRS[].key`）。
+ *
+ * 引线格在命中面外侧 ⇒ 墙在引线格的**反法线**方向（例：法线 +X = 玩家从 +X 侧看墙，
+ * 墙在 −X ⇒ `west`）。非侧面（`ny ≠ 0`）或非法法线 → `null`。
+ */
+export function wireWallDirOfNormal(normal) {
+  if (!normal) return null;
+  const [nx, ny, nz] = normal;
+  if (ny !== 0) return null;
+  for (const d of POWER_WIRE_DIRS) {
+    if (-nx === d.dx && -nz === d.dz) return d.key;
+  }
+  return null;
+}
+
 /**
  * 该格四水平方向的三态连接掩码（**0..255**，每方向 2 位，`WIRE_STATE`）。
  *
@@ -119,16 +155,25 @@ export function metaWithConn(meta, mask) {
  *   ② 否则邻格是线 → SIDE。
  *   ③ 否则邻格非导电且邻格下方是线 → SIDE（下坡臂）。
  *   ④ 其余 → NONE。
+ *   ⑤ `prevMeta` 中该方向是 WALL 且邻格仍是实心方块（`solidTable=1`，与放置命中面同口径）
+ *      → 保留 WALL（优先于以上推导：贴墙态由玩家放置写下，不由邻居推导）。
  *
+ * @param {number} [prevMeta=0] 该格当前 meta（保留 WALL 用；缺省 0 ⇒ 旧口径逐位不变）
  * @returns {number} 0..255
  */
-export function wireNeighborMask(world, x, y, z) {
+export function wireNeighborMask(world, x, y, z, prevMeta = 0) {
   const reg = world.registry;
   const canUp = !reg.isRedstoneConductor(world.getBlockId(x, y + 1, z));
   let mask = 0;
   for (const d of POWER_WIRE_DIRS) {
     const nx = x + d.dx, nz = z + d.dz;
     const nid = world.getBlockId(nx, y, nz);
+    // 贴墙态（WALL）由 meta 保留：邻居仍是实心方块 ⇒ 保留（水平连接 / 掩码重算都不能冲掉它）；
+    // 墙拆掉后邻居不再实心 ⇒ 自然清掉。
+    if ((((prevMeta || 0) >> d.shift) & 3) === WIRE_STATE.WALL && reg.solidTable[nid] === 1) {
+      mask |= WIRE_STATE.WALL << d.shift;
+      continue;
+    }
     let state = WIRE_STATE.NONE;
     if (canUp && reg.isTopSturdy(nid)
       && isPowerWireBlock(world.getBlockId(nx, y + 1, nz), reg)) {

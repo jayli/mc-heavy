@@ -29,7 +29,9 @@
 import { raycastVoxel } from './raycast.js';
 import { PLACE_RAY_MAX_DIST } from './place-ray.js';
 import { isTrackBlock } from '../entities/minecarts/minecart-config.js';
-import { isPowerWireBlock } from '../voxel/power-network.js';
+import {
+  isPowerWireBlock, wireWallDirOfNormal, wireMetaWithState, WIRE_STATE,
+} from '../voxel/power-network.js';
 
 /** 命中面法线 → 该面外侧的格偏移（法线指向玩家侧；落点 = 命中格 + 法线） */
 const NORMAL_DELTA = {
@@ -49,7 +51,11 @@ const NORMAL_DELTA = {
  *      ⇒ 点侧面但墙脚旁没有地面（悬空）/ 落点下方不是实心 ⇒ 拒放（与原版一致：尘只铺在
  *      有实心支撑的顶面）；
  *   ④ 落点是相机所在的头格 ⇒ 拒放；
- *   ⑤ 落点已有**任一种轨道或引线** ⇒ 拒放，不重写；
+ *   ⑤ 落点已有**任一种轨道** ⇒ 拒放，不重写；
+ *   ⑤b 放的是引线且命中**侧面**（2026-12-17 贴墙引线）：落点格已有引线 ⇒ **改它的 meta**
+ *      （在朝墙方向置 `WIRE_STATE.WALL`，保留 id 与原有状态，不动其余方向）；
+ *      落点格为空/花草 ⇒ 放下新引线并直接带 `WALL` 位（底面 + 侧面同时渲染）；
+ *      落点已有轨道 ⇒ 仍拒放。
  *   ⑥ 落点上的草/花/藤蔓**被覆盖**（由 `_placeSingle` → editor 覆盖，与梯子同口径）。
  *
  * ⚠️ **只认第一个实心格**：它不合法就整次右键作罢，**不继续往远处找**
@@ -103,9 +109,26 @@ export function findRailCell(world, registry, origin, dir, id, opts = {}) {
   if (solidTable[world.getBlockId(px, py - 1, pz)] !== 1) return { hit: false };
   // ④ 落点是头格 ⇒ 拒放
   if (px === headX && py === headY && pz === headZ) return { hit: false };
-  // ⑤ 已有任一种轨道或引线 ⇒ 拒放（不重写；弯轨也算 —— 自动连接会在两名之间切换）
-  // 引线（2026-12-16）与轨道都是顶面零厚度薄片，两种不能叠在同一格（互斥）。
   const occupant = world.getBlockId(px, py, pz);
+  // ⑤b 引线 + 命中侧面（2026-12-17 贴墙引线）：不另占格，改写/初始化该格引线的 meta。
+  //    命中格是墙，引线格在墙的外侧；墙方向 = 引线格指向命中格 = wireWallDirOfNormal(hitNormal)
+  //    （wireWallDirOfNormal 收「命中面法线」，内部取反法线）。
+  if (isPowerWireBlock(id, registry) && hitNormal[1] === 0) {
+    const dir = wireWallDirOfNormal(hitNormal);
+    if (!dir) return { hit: false };
+    if (isTrackBlock(occupant, registry)) return { hit: false };
+    if (isPowerWireBlock(occupant, registry)) {
+      // 落点格已有引线（底面/顶面片已存在）⇒ 只把朝墙方向置为 WALL 态，id 与其余状态原样保留。
+      const nextMeta = wireMetaWithState(world.getBlockMeta(px, py, pz), dir, WIRE_STATE.WALL);
+      return { hit: true, placeCell: [px, py, pz], support: [px, py - 1, pz], normal: hitNormal,
+        placeId: occupant, meta: nextMeta };
+    }
+    // 落点为空 / 花草藤蔓 ⇒ 覆盖它，新引线直接带 WALL 位（底面 + 侧面同时渲染）。
+    return { hit: true, placeCell: [px, py, pz], support: [px, py - 1, pz], normal: hitNormal,
+      meta: wireMetaWithState(0, dir, WIRE_STATE.WALL) };
+  }
+  // ⑤ 落点已有任一种轨道或引线 ⇒ 拒放（不重写；弯轨也算 —— 自动连接会在两名之间切换）
+  // 引线（2026-12-16）与轨道都是顶面零厚度薄片，两种不能叠在同一格（互斥）。
   if (isTrackBlock(occupant, registry) || isPowerWireBlock(occupant, registry)) return { hit: false };
   // ⑥ 其余非实心占位物（草/花/藤蔓）由 _placeSingle → editor 覆盖，与梯子同口径。
   return { hit: true, placeCell: [px, py, pz], support: [px, py - 1, pz], normal: hitNormal };

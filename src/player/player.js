@@ -2007,7 +2007,10 @@ export class Player {
       const a = findRailCell(this.world, this.registry,
         [cp.x, cp.y, cp.z], [_forward.x, _forward.y, _forward.z], id);
       if (!a.hit) return false;
-      return this._placeSingle(a.placeCell[0], a.placeCell[1], a.placeCell[2], id, a.normal);
+      // 贴墙引线（2026-12-17）：rail-ray 对引线+命中侧面返回 placeId/meta（改写已有引线 meta 或
+      // 新放带 WALL 位的引线）—— 必须把它们透传给 _placeSingle，否则 getPlacementOrientation 会把 meta 归零。
+      return this._placeSingle(a.placeCell[0], a.placeCell[1], a.placeCell[2],
+        a.placeId ?? id, a.normal, a.meta);
     }
     // 命中一律优先：直接放命中面前，不看沿途候选。
     // ⚠️ 不再判 `hit.dist`：v2.25 的 `typeof hit.dist === 'number'` 守卫是为了让「缺 dist 的手塞
@@ -2038,9 +2041,11 @@ export class Player {
    *        那条路径的落点来自 `findAttachmentCell` 而不是 `this.target`，后者的法线
    *        属于另一个（可能非实心的）命中格 —— 读它会把梯子贴错面。
    *        缺省回落 `this.target.normal`（既有 A 路径 / 打空扫描路径逐位不变）。
+   * @param {number} [metaOverride] 扫描器算好的 meta（贴墙引线：改写已有引线 meta 或带 WALL 位的
+   *        新引线）。给了就直接用它，跳过 attachmentMeta / getPlacementOrientation。
    * @returns {boolean} 是否真的放下了一块
    */
-  _placeSingle(x, y, z, id, faceNormal = undefined) {
+  _placeSingle(x, y, z, id, faceNormal = undefined, metaOverride = undefined) {
     // 不与玩家自身 AABB 重叠（v2.22）。
     //
     // **必须是真实 AABB，不得退回格近似**：旧实现是
@@ -2060,11 +2065,13 @@ export class Player {
     // 它们的朝向由「贴在哪面墙」定，与玩家朝向/上次挖块记忆无关。
     // ⚠️ null = 拒放（火把倒挂 / 梯子贴顶底面），必须在写世界之前早退。
     const normal = faceNormal ?? this.target?.normal;
-    const attach = normal ? attachmentMeta(id, this.registry, normal) : undefined;
+    const attach = metaOverride !== undefined ? undefined
+      : (normal ? attachmentMeta(id, this.registry, normal) : undefined);
     if (attach === null) return false;
-    const meta = attach !== undefined ? attach
-      : getPlacementOrientation(x, y, z, id, this.registry.orientationModesTable,
-        this.lastRemovedBlock, this.placementOrientationMemory);
+    const meta = metaOverride !== undefined ? metaOverride
+      : (attach !== undefined ? attach
+        : getPlacementOrientation(x, y, z, id, this.registry.orientationModesTable,
+          this.lastRemovedBlock, this.placementOrientationMemory));
     // M4-0：改走唯一编辑路径。朝向作为 meta 传入——不得退化为只传 id（M3.2 语义）。
     const report = this.editor.setBlock({ x, y, z, id, meta });
     if (report.changes.length === 0) return false;

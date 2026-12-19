@@ -18,6 +18,7 @@ import {
   WIRE_STATE, POWER_WIRE_SHIFT, POWER_WIRE_NAMES, POWER_SWITCH_NAMES,
   isPowerWireBlock, isPowerSwitchBlock,
   connOfMeta, metaWithConn, wireNeighborMask,
+  wireStateOfMeta, wireMetaWithState, wireWallDirOfNormal,
   computeNetwork, isDrivenTarget,
 } from '../voxel/power-network.js';
 
@@ -326,4 +327,61 @@ test('computeNetwork: 垂直爬台阶通电方向（非导电阶只能向上，�
   net = computeNetwork(f.world, f.registry, 5, 4, 5);
   assertEqual(net.wires.length, 1, '下层线正上方导电块 ⇒ 斜向不连通');
   assertEqual(net.poweredWires.length, 0, '下层线不通电');
+});
+
+// ---------------------------------------------------------------- 贴墙引线（2026-12-17）
+
+test('贴墙引线: WIRE_STATE.WALL = 3；wireStateOfMeta / wireMetaWithState 读写单方向状态', () => {
+  assertEqual(WIRE_STATE.WALL, 3, '第四态占空阀值 3');
+  // 写北方向 WALL，其余方向保留
+  let m = 0;
+  m = wireMetaWithState(m, 'north', WIRE_STATE.WALL);
+  assertEqual(wireStateOfMeta(m, 'north'), WIRE_STATE.WALL, '北 = WALL');
+  assertEqual(wireStateOfMeta(m, 'east'), WIRE_STATE.NONE, '东不受影响');
+  // 再写西 SIDE：北 WALL 保留
+  m = wireMetaWithState(m, 'west', WIRE_STATE.SIDE);
+  assertEqual(wireStateOfMeta(m, 'north'), WIRE_STATE.WALL, '再写别的方向不得冲掉 WALL');
+  assertEqual(wireStateOfMeta(m, 'west'), WIRE_STATE.SIDE, '西 = SIDE');
+  // 未知方向原样返回
+  assertEqual(wireStateOfMeta(m, 'up'), WIRE_STATE.NONE, '未知方向读 NONE');
+  assertEqual(wireMetaWithState(m, 'up', 1), m, '未知方向写不变');
+});
+
+test('贴墙引线: wireWallDirOfNormal 法线→墙方向（反法线）', () => {
+  assertEqual(wireWallDirOfNormal([1, 0, 0]), 'west', '法线 +X（墙在 −X）⇒ west');
+  assertEqual(wireWallDirOfNormal([-1, 0, 0]), 'east', '法线 −X ⇒ east');
+  assertEqual(wireWallDirOfNormal([0, 0, 1]), 'north', '法线 +Z ⇒ north');
+  assertEqual(wireWallDirOfNormal([0, 0, -1]), 'south', '法线 −Z ⇒ south');
+  assertEqual(wireWallDirOfNormal([0, 1, 0]), null, '顶面无贴墙方向');
+  assertEqual(wireWallDirOfNormal([0, -1, 0]), null, '底面无贴墙方向');
+  assertEqual(wireWallDirOfNormal(null), null, 'null 返回 null');
+});
+
+test('wireNeighborMask: prevMeta 的 WALL 态在邻居仍实心时保留；墙拆掉后清掉', () => {
+  const f = makeFixture();
+  const wire = f.registry.idOf('power_wire');
+  const stone = f.registry.idOf('stone');
+  // 引线格 (5,4,5)，东侧 (6,4,5) 是实心墙；meta 东 = WALL（对应玩家从东侧点墙场面）
+  f.world.setBlock(5, 4, 5, wire, wireMetaWithState(0, 'east', WIRE_STATE.WALL));
+  f.world.setBlock(6, 4, 5, stone);
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5, f.world.getBlockMeta(5, 4, 5)), 'east'),
+    WIRE_STATE.WALL, '墙仍在 ⇒ WALL 保留');
+  // 不传 prevMeta（旧口径） ⇒ 不走 WALL 分支
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5), 'east'), WIRE_STATE.NONE,
+    '不传 prevMeta ⇒ WALL 不保留（旧口径逐位不变）');
+  // 墙拆掉（变 air）⇒ WALL 清掉
+  f.world.setBlock(6, 4, 5, 0);
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5, f.world.getBlockMeta(5, 4, 5)), 'east'),
+    WIRE_STATE.NONE, '墙拆掉 ⇒ WALL 清掉');
+});
+
+test('wireNeighborMask: WALL 优先于邻居推导（邻格是线/斜上都不覆盖 WALL）', () => {
+  const f = makeFixture();
+  const wire = f.registry.idOf('power_wire');
+  // 引线格 (5,4,5) 东侧同时是另一格引线 + 它的上方也有引线（会推导为 UP），且东邻是实心
+  f.world.setBlock(5, 4, 5, wire, wireMetaWithState(0, 'east', WIRE_STATE.WALL));
+  f.world.setBlock(6, 4, 5, f.registry.idOf('stone'));
+  f.world.setBlock(6, 5, 5, wire);
+  assertEqual(stateOf(wireNeighborMask(f.world, 5, 4, 5, f.world.getBlockMeta(5, 4, 5)), 'east'),
+    WIRE_STATE.WALL, '即使邻居推导本是 UP，WALL 仍优先');
 });

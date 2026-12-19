@@ -132,6 +132,36 @@ test('掩码几何: 每臂带 uv（线列映射到臂中轴）', () => {
   assertTrue(Math.min(...vs) >= 0.74 && Math.max(...vs) <= 1.001, `北臂 v 占贴图外带 0.75..1（实测 ${Math.min(...vs)}..${Math.max(...vs)}）`);
 });
 
+test('掩码几何: WALL 态与 UP 同几何（水平臂 + 格边竖片）', () => {
+  const quads = (m) => CONN_QUADS.power_wire[m];
+  const bboxOf = (qs) => {
+    const b = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (const q of qs) for (const [x, y, z] of q.v) {
+      b.minX = Math.min(b.minX, x); b.maxX = Math.max(b.maxX, x);
+      b.minY = Math.min(b.minY, y); b.maxY = Math.max(b.maxY, y);
+      b.minZ = Math.min(b.minZ, z); b.maxZ = Math.max(b.maxZ, z);
+    }
+    return b;
+  };
+  // 四方向 WALL 单邻：3 quad（中心 + 水平臂 + 竖片），与 UP 同档
+  for (const [dir, label] of [['north', '北'], ['south', '南'], ['west', '西'], ['east', '东']]) {
+    const qsWall = quads(maskOf({ [dir]: WIRE_STATE.WALL }));
+    const qsUp = quads(maskOf({ [dir]: WIRE_STATE.UP }));
+    assertEqual(qsWall.length, 3, `${label}WALL 单邻 3 个 quad（中心 + 水平臂 + 竖片）`);
+    assertEqual(qsWall.length, qsUp.length, `${label}WALL 与 UP 同几何 quad 数`);
+    const bw = bboxOf(qsWall), bu = bboxOf(qsUp);
+    assertDeepEqual(bw, bu, `${label}WALL bbox 与 UP 逐项一致`);
+    const vq = qsWall[2];
+    assertEqual(vq.ds, true, `${label}WALL 竖片必须双面`);
+    assertEqual(bboxOf([vq]).minY, 0, `${label}WALL 竖片底端 y=0`);
+    assertEqual(bboxOf([vq]).maxY, 1, `${label}WALL 竖片顶端 y=1`);
+  }
+  // 全部含 WALL 态的掩码都双面
+  for (let m = 0; m < 256; m++) {
+    for (const q of quads(m)) assertEqual(q.ds, true, `mask=${m} quad 必须 ds:true 双面`);
+  }
+});
+
 test('faces-data: 引线单 tile；开关 faces-data = Cobblestone（底座），把手走几何模板的 q.tile', () => {
   for (const name of ['power_wire', 'power_wire_on']) {
     assertTrue(!!FACES_DATA[name], `${name} 必须有 faces-data 条目`);

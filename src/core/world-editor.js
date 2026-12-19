@@ -243,7 +243,9 @@ export class WorldEditor {
     for (const [cx, cy, cz] of cells) {
       const cell = this.world.readCell(cx, cy, cz);
       if (!cell.column || !isPowerWireBlock(cell.id, reg)) continue;
-      const mask = wireNeighborMask(this.world, cx, cy, cz);
+      // ☠️ 必须传 cell.meta 作 prevMeta（2026-12-17 贴墙引线）：否则每次邻居变更重算
+      //   都会把玩家写下的 WALL 态冲回 NONE/SIDE。
+      const mask = wireNeighborMask(this.world, cx, cy, cz, cell.meta);
       const nextMeta = metaWithConn(cell.meta, mask);
       if (cell.meta === nextMeta) continue;   // no-change
       const write = this.world.setBlock(cx, cy, cz, cell.id, nextMeta);

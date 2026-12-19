@@ -8,7 +8,7 @@
 // ⚠️ Player 的单击开关 / 三挥拆除在浏览器档（test-power-switch-tap.js）：
 //    Player 构造调 `window.addEventListener`，Node 侧无 DOM（unit-node-shim 刻意不垫）。
 import { test } from './runner.js';
-import { assertEqual } from './assert.js';
+import { assertEqual, assertTrue } from './assert.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
@@ -21,6 +21,7 @@ import { blockIndex } from '../voxel/constants.js';
 import { findRailCell } from '../player/rail-ray.js';
 import {
   POWER_WIRE_SHIFT, WIRE_STATE, POWER_WIRE_NAMES, connOfMeta,
+  wireStateOfMeta, wireMetaWithState,
 } from '../voxel/power-network.js';
 
 /** 掩码值：每方向三态（默认 SIDE=1）。 */
@@ -150,6 +151,81 @@ test('findRailCell: 穿透已铺引线落到下方更远实心顶面', () => {
   const r = findRailCell(f.world, f.registry, [3.5, 5.62, 5.5], [0, -1, 0], wireId);
   // 从 y=5.62 向下：先穿过 (3,5,5) 空、(3,4,5) 引线（非实心穿透）、(3,3,5) 实心顶面 ⇒ 落点 (3,4,5) 已被引线占 ⇒ 拒放
   assertEqual(r.hit, false, '落点 (3,4,5) 被引线占 ⇒ 拒放');
+});
+
+test('findRailCell: 引线+命中侧面，落点已有引线 ⇒ 不拒放，改它 meta 置 WALL（2026-12-17）', () => {
+  const f = makeFixture();
+  const wireId = f.registry.idOf(POWER_WIRE_NAMES.off);
+  const stoneId = f.registry.idOf('stone');
+  // 墙在 x=6，y=3..5；引线已铺在墙脚 (5,4,5)（下方 (5,3,5) 实心支撑）
+  for (let y = 3; y <= 5; y++) f.world.setBlock(6, y, 5, stoneId);
+  for (let y = 3; y <= 4; y++) f.world.setBlock(5, y, 5, stoneId);
+  f.world.setBlock(5, 4, 5, wireId, 0); // 墙脚那一格被引线占着
+  // 从墙西侧 (4.5,4.62,5.5) 朝 +X 平视：命中 (6,4,5) 的西面（法线 −1,0,0）
+  // ⇒ 落点 = 命中格 + 法线 = (5,4,5)（那格已有引线）
+  const r = findRailCell(f.world, f.registry, [4.5, 4.62, 5.5], [1, 0, 0], wireId);
+  assertTrue(r.hit, '点侧面且落点已有引线 ⇒ 不拒放（改写 meta）');
+  assertEqual(r.placeCell.join(','), '5,4,5', '落点 = 命中面外侧那一格（已有引线）');
+  assertEqual(r.placeId, wireId, 'placeId = 已有引线自身（不换 id）');
+  assertEqual(wireStateOfMeta(r.meta, 'east'), WIRE_STATE.WALL, '朝墙方向（东）置 WALL');
+  assertEqual(wireStateOfMeta(f.world.getBlockMeta(5, 4, 5), 'east'), WIRE_STATE.NONE,
+    '前提：改写前该格引线 meta 东方向还是 NONE（证明上面读到的是新 meta）');
+});
+
+test('findRailCell: 引线+命中侧面，落点为空 ⇒ 新引线直接带 WALL 位', () => {
+  const f = makeFixture();
+  const wireId = f.registry.idOf(POWER_WIRE_NAMES.off);
+  const stoneId = f.registry.idOf('stone');
+  for (let y = 3; y <= 5; y++) f.world.setBlock(6, y, 5, stoneId);
+  f.world.setBlock(5, 3, 5, stoneId); // 落点下方支撑
+  // 落点 (5,4,5) 空
+  const r = findRailCell(f.world, f.registry, [4.5, 4.62, 5.5], [1, 0, 0], wireId);
+  assertTrue(r.hit, '点侧面 + 落点空 ⇒ 可放');
+  assertEqual(r.placeCell.join(','), '5,4,5');
+  assertEqual(r.placeId, undefined, '落点空 ⇒ 不换 id（placeId 缺省）');
+  assertEqual(wireStateOfMeta(r.meta, 'east'), WIRE_STATE.WALL, '新引线 meta 自带东向 WALL');
+});
+
+test('findRailCell: 引线+命中侧面但落点已有轨道 ⇒ 仍拒放', () => {
+  const f = makeFixture();
+  const wireId = f.registry.idOf(POWER_WIRE_NAMES.off);
+  const stoneId = f.registry.idOf('stone');
+  for (let y = 3; y <= 5; y++) f.world.setBlock(6, y, 5, stoneId);
+  f.world.setBlock(5, 3, 5, stoneId);
+  f.world.setBlock(5, 4, 5, f.registry.idOf('sand_train_track'));
+  const r = findRailCell(f.world, f.registry, [4.5, 4.62, 5.5], [1, 0, 0], wireId);
+  assertEqual(r.hit, false, '落点已有轨道 ⇒ 拒放（互斥不变）');
+});
+
+test('findRailCell: 轨道+命中侧面仍走旧口径（落点已有引线 ⇒ 拒放）', () => {
+  const f = makeFixture();
+  const trackId = f.registry.idOf('sand_train_track');
+  const stoneId = f.registry.idOf('stone');
+  const wireId = f.registry.idOf(POWER_WIRE_NAMES.off);
+  for (let y = 3; y <= 5; y++) f.world.setBlock(6, y, 5, stoneId);
+  f.world.setBlock(5, 3, 5, stoneId);
+  f.world.setBlock(5, 4, 5, wireId);
+  const r = findRailCell(f.world, f.registry, [4.5, 4.62, 5.5], [1, 0, 0], trackId);
+  assertEqual(r.hit, false, '轨道不走贴墙分支 ⇒ 落点已有引线仍拒放');
+});
+
+test('world-editor: 邻居变更重算掩码时不得冲掉已有 WALL 态（2026-12-17）', () => {
+  const f = makeFixture();
+  const wire = f.registry.idOf(POWER_WIRE_NAMES.off);
+  const stone = f.registry.idOf('stone');
+  f.floor(5, 4, 5);
+  f.world.setBlock(6, 4, 5, stone); // 东侧墙
+  // 引线带东向 WALL 放上去
+  f.editor.setBlock({ x: 5, y: 4, z: 5, id: wire, meta: wireMetaWithState(0, 'east', WIRE_STATE.WALL) });
+  assertEqual(wireStateOfMeta(f.world.getBlockMeta(5, 4, 5), 'east'), WIRE_STATE.WALL,
+    '前提：放下后 WALL 在');
+  // 在它西侧再放一格引线 ⇒ 重算两格掩码
+  f.floor(4, 4, 5);
+  f.editor.setBlock({ x: 4, y: 4, z: 5, id: wire });
+  assertEqual(wireStateOfMeta(f.world.getBlockMeta(5, 4, 5), 'east'), WIRE_STATE.WALL,
+    '邻居变化重算后 WALL 必须保留');
+  assertEqual(wireStateOfMeta(f.world.getBlockMeta(5, 4, 5), 'west'), WIRE_STATE.SIDE,
+    '西侧正常推导出 SIDE（与 WALL 共存）');
 });
 
 test('world-editor: 引线悬空掉落（挖掉下方支撑 ⇒ 支撑传播把引线删掉）', () => {

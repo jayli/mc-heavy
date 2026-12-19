@@ -182,3 +182,16 @@ isDrivenTarget(name) → 'level' | 'edge' | null
 ## 待确认
 
 无阻塞项。引线形状按原版 dot + 四向臂 + UP 竖片的简化版（不画原版那 8 种非直线形态以外的附属细节），若观感有偏好可在实玩后调贴图亮度。
+
+## 贴墙引线补（2026-12-17）
+
+**用户**：「我正在研究修复方块侧面无法放置引线的问题……如果我在紧挨着这个火药引线方块的侧面继续点击（假设侧面也有一个实心方块），在侧面放置引线的话……这个方块已经被一个底面显示引线贴图的方块占据了，所以放置不成功」。
+
+**方案（不新增方块，复用 2 位状态空间的空阀值 3）**：
+- `WIRE_STATE` 增 `WALL = 3`（原 3 为空阀）：该方向表示「贴墙态」—— 引线格在朝墙那一侧多画一张贴墙竖片（底面 + 侧面同时渲染）。
+- `wireNeighborMask(world, x, y, z, prevMeta = 0)` 增第四参：`prevMeta` 该方向是 WALL 且邻格仍为实心（`solidTable=1`）⇒ 保留 WALL（优先于邻居推导）；墙拆掉后邻居不再实心 ⇒ 自动清掉。四个调用方 `world-editor._propagatePowerWireShape` / `game._fixPowerWireMasksInColumn` 都改为传当前 meta 作 `prevMeta`（否则每次邻居重算会冲掉 WALL）。
+- 新增纯函数 `wireStateOfMeta` / `wireMetaWithState`（读写单方向 2 位）/ `wireWallDirOfNormal`（命中面法线取反得到墙方向键）。
+- `rail-ray.findRailCell`：放的是引线且命中**侧面**（`hitNormal[1]===0`）时走贴墙分支——落点格已有引线 ⇒ 不拒放，返回 `placeId=已有 id` + `meta=置 WALL 后的 meta`；落点为空/花草 ⇒ 新引线直接带 WALL 位；落点已有轨道仍拒放。`player.js` `_placeSingle` 增可选 `metaOverride` 透传扫描器算好的 meta。
+- `mesher.powerWireQuads`：`WALL` 态与 `UP` 用同一几何（水平臂 + 格边竖片）。
+- 未改：`computeNetwork`（电连通只读方块 id 与位置，WALL 只是渲染态，邻格本就是墙不是线）；`block-support`（引线支撑仍要求下方实心，这次不要求侧墙也能托住）。
+- **测试**：`test-power-network`（WALL 常量/读写往返/法线→方向/prevMeta 保留与墙拆清除/WALL 优先于推导）；`test-power-wire-shape`（WALL 与 UP 同几何、全 256 档双面）；`test-power-wiring`（findRailCell 侧面 + 落点已有引线/空位/轨道互斥，editor 重算不冲掉 WALL）；`test-rail-ray` 真实玩家路径（瞄墙侧面 + 墙脚已有引线 ⇒ 改 meta 不拒放；空位 ⇒ 新引线带 WALL）。

@@ -745,6 +745,8 @@ function verticalPowerQuad(p0, p1, face) {
  *   · SIDE = 水平臂（`redstone_dust_side`）＋中心片；
  *   · UP   = 水平臂 **＋** 格边竖片（`redstone_dust_up`，全高贴格边 0.25/16 处）
  *            —— UP 态原版 multipart 同时应用 `side` 与 `up` 两个模型。
+ *   · WALL = 贴墙态（2026-12-17，`wireNeighborMask` 从 prevMeta 保留）：与 UP 同几何
+ *            （水平臂＋格边竖片），语义是玩家点方块侧面写下、不是邻居推导。
  */
 function powerWireQuads(mask) {
   const quads = [];
@@ -759,7 +761,7 @@ function powerWireQuads(mask) {
     if (st === 0) continue;
     if (side === 'north') quads.push(flatPowerQuad(0, 0, 1, POWER_WIRE_CENTER_LO, (x, z) => [x, 1 - z]));
     else quads.push(flatPowerQuad(0, POWER_WIRE_CENTER_HI, 1, 1, (x, z) => [x, 1 - z]));
-    if (st === WIRE_STATE.UP) {
+    if (st === WIRE_STATE.UP || st === WIRE_STATE.WALL) {
       const z = side === 'north' ? 0.25 / 16 : 1 - 0.25 / 16;
       quads.push(verticalPowerQuad([0, z], [1, z], face));
     }
@@ -770,7 +772,7 @@ function powerWireQuads(mask) {
     if (st === 0) continue;
     if (side === 'west') quads.push(flatPowerQuad(0, 0, POWER_WIRE_CENTER_LO, 1, (x, z) => [z, x]));
     else quads.push(flatPowerQuad(POWER_WIRE_CENTER_HI, 0, 1, 1, (x, z) => [z, x]));
-    if (st === WIRE_STATE.UP) {
+    if (st === WIRE_STATE.UP || st === WIRE_STATE.WALL) {
       const x = side === 'west' ? 0.25 / 16 : 1 - 0.25 / 16;
       quads.push(verticalPowerQuad([x, 0], [x, 1], face));
     }

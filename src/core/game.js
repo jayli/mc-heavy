@@ -5511,7 +5511,8 @@ export class Game {
       if (!isPowerWireBlock(column.blocks[i], reg)) continue;
       const { lx, y, lz } = decodeBlockIndex(i);
       const wx = column.cx * 16 + lx, wz = column.cz * 16 + lz;
-      const mask = wireNeighborMask(this.world, wx, y, wz);
+      // ☠️ 传 column.meta[i] 作 prevMeta：保留玩家写下的贴墙态（WALL，2026-12-17）。
+      const mask = wireNeighborMask(this.world, wx, y, wz, column.meta[i]);
       const nextMeta = metaWithConn(column.meta[i], mask);
       if (column.meta[i] === nextMeta) continue;
       pending.push({ i, lx, y, lz, id: column.blocks[i], meta: nextMeta });

@@ -30,6 +30,7 @@ import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
 import { raycastVoxel } from '../player/raycast.js';
 import { findRailCell } from '../player/rail-ray.js';
+import { wireStateOfMeta } from '../voxel/power-network.js';
 
 function makeRegistry() {
   const reg = createRegistry();
@@ -269,4 +270,34 @@ test('rail-ray 真实路径: 准心对实心墙侧面但墙脚旁悬空 ⇒ 不�
   editor.calls.length = 0;
   const { placed } = aimAndPlace(player, editor, [1, 0, 0]);
   assertEqual(placed.length, 0, '落点下方无支撑 ⇒ 拒放');
+});
+
+test('rail-ray 真实路径: 背包选引线瞄墙侧面且墙脚已有引线 ⇒ 改该引线 meta（WALL），不拒放', () => {
+  const { player, editor, world, registry } = makeFixture('power_wire');
+  // 墙在 x=9，y=2..4；墙脚旁 (8,2,8) 有 ground，已有引线铺在 (8,2,8)
+  for (let x = 7; x <= 9; x++) put(world, registry, x, 1, 'stone');
+  for (let y = 2; y <= 4; y++) put(world, registry, 9, y, 'stone');
+  const wireId = registry.idOf('power_wire');
+  world.setBlock(8, 2, 8, wireId, 0);
+  editor.calls.length = 0;
+  const { placed } = aimAndPlace(player, editor, [1, 0, 0]);
+  assertTrue(placed.length > 0, '墙脚已有引线时仍可成功（改写 meta）');
+  const c = placed[placed.length - 1];
+  assertEqual(c.id, wireId, '仍是同一个引线方块（不新增方块、不换 id）');
+  assertEqual(c.x, 8, '落点 = 命中面外侧那一格');
+  assertEqual(c.y, 2); assertEqual(c.z, 8);
+  assertEqual(wireStateOfMeta(c.meta, 'east'), 3, 'meta 朝墙方向（东）= WALL(3)');
+});
+
+test('rail-ray 真实路径: 背包选引线瞄墙侧面且落点为空 ⇒ 放带 WALL 位的引线', () => {
+  const { player, editor, world, registry } = makeFixture('power_wire');
+  for (let x = 7; x <= 9; x++) put(world, registry, x, 1, 'stone');
+  for (let y = 2; y <= 4; y++) put(world, registry, 9, y, 'stone');
+  editor.calls.length = 0;
+  const { placed } = aimAndPlace(player, editor, [1, 0, 0]);
+  assertTrue(placed.length > 0, '墙脚空位 + 支撑 ⇒ 可放');
+  const c = placed[placed.length - 1];
+  assertEqual(c.id, registry.idOf('power_wire'), '放的是引线');
+  assertEqual(c.x, 8); assertEqual(c.y, 2); assertEqual(c.z, 8);
+  assertEqual(wireStateOfMeta(c.meta, 'east'), 3, '新引线 meta 自带到墙方向 WALL(3)');
 });
