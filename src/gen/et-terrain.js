@@ -10,11 +10,16 @@
 // `depth = y_clamped_gradient(-64:1.5 → 512:-1.5) + offset(x,z)`
 // ⇒ 顶面 = depth==0 的 y，解一元一次方程即得（报告 §1.2）。
 //
-// ## ⚠️ shift_x / shift_z 是近似实现
+// ## shift_x / shift_z（vanilla 语义）
 //
 // 这两个 DF 是 vanilla 内置（包里没有），语义是域扭曲位移。
-// 本文件用 `minecraft:offset` 噪声 ×4 近似（z 方向加 1000 偏移去相关）。
-// **未逐位核对 vanilla** —— 它影响域扭曲细节，不影响大尺度形态（报告 §8 已记此边界）。
+// `minecraft:offset` 噪声参数包里有（fo=−3, amp=[1,0.7,0.5]），按 vanilla 实现：
+//   ShiftA（shift_x）= noise(x*0.25, 0, z*0.25) * 4
+//   ShiftB（shift_z）= noise(z*0.25, x*0.25, 0) * 4
+// ⚠️ **必须乘 0.25 且对调 z/x 采样轴** —— 2026-12-20 实测：旧实现漏了 `*0.25`
+//    （频率 ×4 ⇒ 飞地 K=0.5 下每 2 世界格一个噪声单元）⇒ 高山表面被拧成碎石。
+//    修正后飞地内孤立凸起千格率 3.94 → 0.19。
+// ⚠️ `shifted_noise` 的采样序是 `x*xs + shift`（先缩放再加位移），不是 `(x+shift)*xs`。
 import { makeNormalNoise } from './et-noise.js';
 import { splineSegment } from './et-spline.js';
 import { ET_DENSITY } from './et-density-data.js';
@@ -95,7 +100,7 @@ function buildWorld(seed) {
         const xs = o.xz_scale, ys = o.y_scale;
         if (t === 'shifted_noise') {
           const sx = compile(o.shift_x), sz = compile(o.shift_z);
-          return (x, y, z) => n((x + sx(x, y, z)) * xs, y * ys, (z + sz(x, y, z)) * xs);
+          return (x, y, z) => n(x * xs + sx(x, y, z), y * ys, z * xs + sz(x, y, z));
         }
         return (x, y, z) => n(x * xs, y * ys, z * xs);
       }
@@ -133,10 +138,11 @@ function buildWorld(seed) {
     }
   }
 
-  // shift_x / shift_z：vanilla 内置，用 offset 噪声近似（见文件头）
+  // shift_x / shift_z：vanilla 内置（见文件头）—— ShiftA 与 ShiftB
+  // 输入先 ×0.25 再采样、输出 ×4；ShiftB 对调 x/z 轴去相关。
   const shiftNoise = getNoise('minecraft:offset');
-  compiled.set('minecraft:shift_x', (x, y, z) => shiftNoise(x, 0, z) * 4);
-  compiled.set('minecraft:shift_z', (x, y, z) => shiftNoise(x, 0, z + 1000) * 4);
+  compiled.set('minecraft:shift_x', (x, y, z) => shiftNoise(x * 0.25, 0, z * 0.25) * 4);
+  compiled.set('minecraft:shift_z', (x, y, z) => shiftNoise(z * 0.25, x * 0.25, 0) * 4);
 
   const world = {
     offset: compile('minecraft:overworld/offset'),

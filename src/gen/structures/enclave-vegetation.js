@@ -26,6 +26,8 @@
 //   · 海床上的树 8173 格、岩石上的树 3885 格。
 // 全部违反原版 `would_survive`（树苗要求 grass/dirt/podzol/mycelium/moss，stone/sand 不行）。
 // 这不是「数值没调好」，是**判据选错了轴**。故本模块只读材质带。
+// ⚠️ 2026-12-20 用户裁定豁免一处：岩石带允许稀疏长树（`ENCLAVE_VEG_STONE_TREE_CHANCE`），
+//    这是观感取舍不是原版语义 —— 其余各带仍严格按材质带。
 //
 // ## 密度口径（全部由原版 placement 推导，实测出处见各行）
 //
@@ -202,6 +204,18 @@ const SNOW_TREES = Object.freeze([
 ]);
 
 /**
+ * 岩石带（stone）稀疏树密度 —— 用户 2026-12-20 裁定：
+ * 「岩石地带可以增加一些树，不要数量太多，但也可以增加一些树生长在岩石上」。
+ *
+ * 原版 `would_survive` 在 stone 上为假（树苗不能种在石头上）⇒ 这不是原版语义，
+ * 而是**用户对飞地观感的显式豁免**（与「岩石带零树」的旧口径冲突时用户说了算）。
+ * 实测飞地 stone 带约 2.4 万格（11 seed 均），本密度 ≈ 23 棵/飞地（是雪顶 0.1/256 的 2.5 倍）。
+ * 树种沿用 `SNOW_TREES`（云杉，针叶林式岩坡的观感）。
+ * ⚠️ 不得调得太高：用户明确「不要数量太多」；且 stone 带多陡坡，太密会出悬空树。
+ */
+export const ENCLAVE_VEG_STONE_TREE_CHANCE = 0.25 / 256;
+
+/**
  * 花混表（原版 `flower_default` = poppy:dandelion = 2:1；`flower_plains` 另有 6 种）。
  *
  * 本仓取 **poppy 2 / dandelion 1 / azure_bluet 1**：前两项是原版 flower_default 的
@@ -217,8 +231,9 @@ const FLOWERS = Object.freeze(['native_poppy', 'native_poppy', 'native_dandelion
  * **0 = 该档不产出**（不是"未配置"）—— 原版 would_survive 语义：
  *   · `sand`（海床，水下）：零植被。原版水下是 seagrass/kelp，本仓无这两种方块，
  *     且飞地海床在海平面下 4 格（`ENCLAVE_SEA_FLOOR_OFFSET`），水草会整株没在水里看不见。
- *   · `stone`（中山带）：零植被。原版 grove 的石头坡面也不长草；
- *     树同样不长（树苗 would_survive 在 stone 上恒 false）。
+ *   · `stone`（中山带）：**仅有稀疏云杉**（用户 2026-12-20 裁定：「岩石地带可以增加
+ *     一些树，不要数量太多」），草/蕨/花/枯丛/蘑菇仍为 0（草在石头长不了，原版 grove 也不长）。
+ *     这是对 `would_survive` 的显式豁免 —— 旧口径「stone 零树」已按用户裁定改。
  *   · `snow_grass`（雪顶）：只有稀疏云杉（原版 trees_snowy 0.1 棵/chunk），无草花
  *     —— 原版 snowy_plains 的 patch_grass_badlands 在雪覆盖下 would_survive 失败。
  */
@@ -232,7 +247,7 @@ export const ENCLAVE_VEG_BANDS = Object.freeze({
     deadBush: 0.0212,  // patch_dead_bush（实测 2.12%）
     mushroom: 0.0002,  // brown_mushroom_normal rarity 1/256 × random_patch（实测 0.02%）
   }),
-  stone: Object.freeze({ tree: 0, grass: 0, fern: 0, flower: 0, deadBush: 0, mushroom: 0 }),
+  stone: Object.freeze({ tree: ENCLAVE_VEG_STONE_TREE_CHANCE, grass: 0, fern: 0, flower: 0, deadBush: 0, mushroom: 0 }),
   snow_grass: Object.freeze({
     tree: 0.1 / 256,   // 原版 trees_snowy：weighted_list[0:9, 1:1] ⇒ 0.1 棵/chunk
     grass: 0, fern: 0, flower: 0, deadBush: 0, mushroom: 0,

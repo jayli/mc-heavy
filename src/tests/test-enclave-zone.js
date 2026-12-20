@@ -84,7 +84,7 @@ test('enclave-config: FLOOR_Y 从 SEA_Y 派生，不是字面量', () => {
   assertEqual(ENCLAVE_FLOOR_Y, SEA_Y - 1, 'FLOOR_Y 必须 === SEA_Y - 1（写死 −3 会让 SEA_Y 改动时静默漂移）');
   assertEqual(ENCLAVE_RADIUS, 300, 'R 冻结 300');
   assertEqual(ENCLAVE_MIN_CITY_DIST, 1200, '距 City 门冻结 1200');
-  assertEqual(ENCLAVE_MIN_SPAN, 60, '落差门冻结 60（20→60：旧门会停在去趋势落差仅 48 的弱山处）');
+  assertEqual(ENCLAVE_MIN_SPAN, 80, '落差门冻结 80（60→80：K=0.7/G=0.7 下同门 60 会选到 1~2 峰孤峰点）');
 });
 
 test('enclave-zone: 10 seed 全部有解', () => {

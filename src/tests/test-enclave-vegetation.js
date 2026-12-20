@@ -99,7 +99,7 @@ test('enclave-veg: 分带判据与 enclaveSurfaceBlock 同源（红线 1）', ()
   assertEqual(seen.size, 4, '四带都应被采样到（sand/grass/stone/snow_grass）');
 });
 
-test('enclave-veg: 树只落在可种植带 —— stone/sand 零树（原版 would_survive）', () => {
+test('enclave-veg: 树只落在允许的带 —— stone 稀疏（用户豁免）、sand 零树', () => {
   const z = computeEnclaveZone(SEED);
   const cnt = { sand: 0, grass: 0, stone: 0, snow_grass: 0 };
   const trees = { sand: 0, grass: 0, stone: 0, snow_grass: 0 };
@@ -114,7 +114,6 @@ test('enclave-veg: 树只落在可种植带 —— stone/sand 零树（原版 wo
       cnt[band]++;
       const roll = enclaveVegAt(wx, wz, SEED, z);
       if (roll.tree) trees[band]++;
-      if (band === 'stone') assertTrue(!roll.tree, `岩石带 (${wx},${wz}) 不得长树`);
       if (band === 'sand') assertTrue(!roll.tree && !roll.plant, `海床 (${wx},${wz}) 不得长树/草`);
     }
   }
@@ -122,12 +121,39 @@ test('enclave-veg: 树只落在可种植带 —— stone/sand 零树（原版 wo
     `岩石/海床样本量不足（${cnt.stone}/${cnt.sand}）⇒ 上面两条断言恒真`);
   assertTrue(trees.grass > 100 && trees.snow_grass > 0,
     `草地与雪顶都必须真有树（实测 ${trees.grass}/${trees.snow_grass}）`);
-  // 密度落在常量附近（相对偏差：草地 ±15%、雪顶 ±60% —— 后者期望只 ~25 棵，泊松噪声大）
-  const gRate = trees.grass / cnt.grass, sRate = trees.snow_grass / cnt.snow_grass;
+  // ☠️ 2026-12-20 用户裁定：「岩石地带可以增加一些树，不要数量太多」⇒
+  //   旧断言「stone 零树」已按新口径改（不是放宽，是判据对象变了）：stone 稀疏有树。
+  assertTrue(trees.stone > 0, `岩石带应稀疏有树（用户 2026-12-20 裁定），实测 ${trees.stone}`);
+  // 密度落在常量附近（相对偏差：草地 ±15%、雪顶/岩石 ±60%）。
+  // ☠️ 2026-12-20：雪顶带样本变小（~1.1 万格，期望仅 ~4 棵）⇒ 单 seed 泊松噪声大
+  //   （实测 7 棵 / 边界）；改用 **4 seed 聚合**口径（~8 万格，期望 ~31 棵）钉密度。
+  //   这是判据取样修正（不是放宽）：聚合实测 0.0414% vs 期望 0.0391%。
+  const gRate = trees.grass / cnt.grass;
   assertTrue(Math.abs(gRate / ENCLAVE_VEG_LOW_TREE_CHANCE - 1) < 0.15,
     `草地实测树密度 ${(100 * gRate).toFixed(3)}% 应 ≈ ${(100 * ENCLAVE_VEG_LOW_TREE_CHANCE).toFixed(3)}%`);
+  const aggSnow = { cells: 0, trees: 0 };
+  const aggStone = { cells: 0, trees: 0 };
+  for (const sd of [12345, 1, 88, 20240101]) {
+    const zz = computeEnclaveZone(sd);
+    for (let dx = -250; dx <= 250; dx++) {
+      for (let dz = -250; dz <= 250; dz++) {
+        const wx = zz.cx + dx, wz = zz.cz + dz;
+        if (!inEnclaveRadius(wx, wz, zz)) continue;
+        const b = enclaveVegBandOf(wx, wz, sd, zz);
+        const hasTree = !!enclaveVegAt(wx, wz, sd, zz).tree;
+        if (b === 'snow_grass') { aggSnow.cells++; if (hasTree) aggSnow.trees++; }
+        if (b === 'stone') { aggStone.cells++; if (hasTree) aggStone.trees++; }
+      }
+    }
+  }
+  assertTrue(aggSnow.cells > 50000 && aggSnow.trees > 10,
+    `聚合雪顶样本不足（${aggSnow.trees}/${aggSnow.cells}）⇒ 密度断言恒真`);
+  const sRate = aggSnow.trees / aggSnow.cells;
   assertTrue(Math.abs(sRate / ENCLAVE_VEG_BANDS.snow_grass.tree - 1) < 0.6,
-    `雪顶实测树密度 ${(100 * sRate).toFixed(4)}% 应 ≈ ${(100 * ENCLAVE_VEG_BANDS.snow_grass.tree).toFixed(4)}%`);
+    `聚合雪顶实测树密度 ${(100 * sRate).toFixed(4)}% 应 ≈ ${(100 * ENCLAVE_VEG_BANDS.snow_grass.tree).toFixed(4)}%`);
+  const stRate = aggStone.trees / aggStone.cells;
+  assertTrue(Math.abs(stRate / ENCLAVE_VEG_BANDS.stone.tree - 1) < 0.6,
+    `聚合岩石带实测树密度 ${(100 * stRate).toFixed(4)}% 应 ≈ ${(100 * ENCLAVE_VEG_BANDS.stone.tree).toFixed(4)}%`);
 });
 
 test('enclave-veg: ☠️ 不得按 biome 映射 —— 雪顶/岩石带零仙人掌（实测反例 4621 格）', async () => {
@@ -230,11 +256,14 @@ test('enclave-veg: 树概率预门可先判（外扩带不得为每格算高度�
 test('enclave-veg: 带表覆盖四种材质且互斥（漏一档会静默无植被）', () => {
   assertDeepEqual(Object.keys(ENCLAVE_VEG_BANDS).sort(),
     ['grass', 'sand', 'snow_grass', 'stone'], '带表必须与 enclaveSurfaceBlock 的四种返回值一一对应');
-  // 海床零植被；岩石只允许树（原版 grove 的 stone 上不长草，树也不长 —— 见上）
+  // 海床零植被；岩石只有稀疏树（用户 2026-12-20 豁免：岩石上可以长少量树）
   assertEqual(ENCLAVE_VEG_BANDS.sand.tree, 0);
   assertEqual(ENCLAVE_VEG_BANDS.sand.grass, 0);
   assertEqual(ENCLAVE_VEG_BANDS.stone.grass, 0);
   assertEqual(ENCLAVE_VEG_BANDS.snow_grass.grass, 0);
+  // ☠️ 岩石树密度必须远低于草地（用户：「不要数量太多」）
+  assertTrue(ENCLAVE_VEG_BANDS.stone.tree > 0 && ENCLAVE_VEG_BANDS.stone.tree < ENCLAVE_VEG_LOW_TREE_CHANCE * 0.1,
+    `岩石带树密度 ${ENCLAVE_VEG_BANDS.stone.tree} 应远低于草地 ${ENCLAVE_VEG_LOW_TREE_CHANCE}（用户「不要数量太多」）`);
 });
 
 test('enclave-veg: 分带边界与 SEA_Y 派生（不得写字面量高度）', () => {

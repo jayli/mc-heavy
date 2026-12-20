@@ -19,14 +19,33 @@
 //    本格高度会把陡坡放大成断崖；最小值聚合会系统性压低坡面）。
 import { etRawY } from '../et-terrain.js';
 import { nativeHeightOf } from '../native-biome.js';
+import { seededRandom } from '../noise.js';
 import { SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y, blockIndex } from '../../voxel/constants.js';
 import {
   ENCLAVE_ET_K, ENCLAVE_ET_GAIN,
   ENCLAVE_SHORE_NOISE_AMP, ENCLAVE_FADE_WIDTH, ENCLAVE_SHORE_JOIN,
   ENCLAVE_SOFT_KNEE, ENCLAVE_HEIGHT_CEIL,
   ENCLAVE_SEA_RING, ENCLAVE_LAND_BASE, ENCLAVE_SEA_FLOOR_OFFSET,
+  ENCLAVE_RELIEF_NOISE_AMP, ENCLAVE_RELIEF_NOISE_SCALE, ENCLAVE_RELIEF_NOISE_SALT,
   enclaveRadiusAt, inEnclaveRadius,
 } from './enclave-config.js';
+
+/**
+ * 二维值噪声 [−1, 1]（双线性 + smoothstep）。
+ * ⚠️ 用 `seededRandom`（同 seed 逐位可复现）而不是随机数——存档不得漂移（红线 2）。
+ * ⚠️ 不 import 任何内置噪声（`et-noise` 是 ET 的，换尺度会与上游口径混淆）。
+ */
+function reliefNoise(wx, wz, seed) {
+  const x = wx / ENCLAVE_RELIEF_NOISE_SCALE, z = wz / ENCLAVE_RELIEF_NOISE_SCALE;
+  const xi = Math.floor(x), zi = Math.floor(z);
+  const u = x - xi, v = z - zi;
+  const su = u * u * (3 - 2 * u), sv = v * v * (3 - 2 * v);
+  const s = seed + ENCLAVE_RELIEF_NOISE_SALT;
+  const a = seededRandom(xi, zi, s), b = seededRandom(xi + 1, zi, s);
+  const c = seededRandom(xi, zi + 1, s), d = seededRandom(xi + 1, zi + 1, s);
+  const top = a + (b - a) * su, bot = c + (d - c) * su;
+  return (top + (bot - top) * sv) * 2 - 1;
+}
 
 /**
  * 飞地的 ET 趋势平面（最小二乘拟合，按 seed+圆心缓存）。
@@ -94,7 +113,11 @@ export function enclaveSurfaceY(wx, wz, seed, zone) {
   // 减去拟合平面（最小二乘）⇒ 保留山脊、去掉倾斜。
   const tr = enclaveTrend(seed, zone);
   const rawEt = etRawY(wx / ENCLAVE_ET_K, wz / ENCLAVE_ET_K, seed);
-  const relief = (rawEt - (tr.a * dx + tr.b * dz + tr.c)) * ENCLAVE_ET_GAIN;
+  // ☠️ 中频起伏（2026-12-20 用户：「山坡就像楼梯一样整齐」）：ET 山体 + 径向衰减带的
+  // 等高线平滑平行 ⇒ 取整后等宽台阶。叠一层 25 格波长 / 8 格振幅的值噪声，让台阶宽度
+  // 与走势出现变化。波长 ≥ 2×振幅 ⇒ 单格高差 ≤ ~0.8（不造碎石）。
+  const relief = (rawEt - (tr.a * dx + tr.b * dz + tr.c)) * ENCLAVE_ET_GAIN
+    + ENCLAVE_RELIEF_NOISE_AMP * reliefNoise(wx, wz, seed);
 
   // ☠️ **海环：陆地半径 = 局部岸线半径 − SEA_RING**（用户：「海的间隔也不见了」）。
   const rLand = rLocal - ENCLAVE_SEA_RING;
