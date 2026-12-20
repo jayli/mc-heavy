@@ -394,3 +394,36 @@ test('native 植被: 接线端到端 —— 真实 GEN 里出现 native_log_spru
   assertTrue(logs > 0, `真实 GEN 必须产出 native_log_spruce（实际 ${logs} 格；为 0 = apply.js 未接 native 判定）`);
   void saps;
 });
+
+test('海岛树：跨 column 锚点也整棵生成（seed 14598538 用户报告的「只有树叶没有树干」）', async () => {
+  // 根因：海岛树锚点相对抽签基点偏移 ±5 格（ISLAND 分支），而触发条件带 `inColumn`
+  // （基点必须在当前 column）⇒ 锚点落在相邻 column 时两边都不写树干，只剩半边树冠。
+  // 修法：以**锚点所在列**触发（反推基点 = 锚点 − 偏移(i)）。
+  const S = 14598538;
+  const reg = makeRegistry();
+  const layoutsFor2 = (cx, cz) => neighborRegionKeys(cx, cz).map((key) => {
+    const [rx, rz] = key.split(',').map(Number);
+    return computeRegionLayout(rx, rz, S);
+  });
+  const gen2 = async (cx, cz) => {
+    const col = new ChunkColumn(cx, cz);
+    fillColumn(col, S, reg);
+    carveCaves(col, S);
+    await applyStructuresToColumn(col, S, reg, layoutsFor2(cx, cz));
+    return col;
+  };
+  const woodId = reg.idOf('wood');
+  const leafId = reg.idOf('leaves');
+  // 锚点 (96,-441) 在 col(6,-28) 局部 (0,7)：树干 y=-1..2（ISLAND_SEA_LEVEL=-2 → baseY=-1）
+  const col6 = await gen2(6, -28);
+  for (let y = -1; y <= 2; y++) {
+    assertEqual(col6.blocks[blockIndex(0, y, 7)], woodId, `海岛树树干 (96,${y},-441) 必须存在`);
+  }
+  // 树冠跨到 col(5,-28)（x=94，局部 lx=14）—— 修前这半边树叶在、树干缺失
+  const col5 = await gen2(5, -28);
+  let leaves = 0;
+  for (let y = -1; y <= 4; y++) {
+    if (col5.blocks[blockIndex(14, y, 7)] === leafId || col5.blocks[blockIndex(15, y, 7)] === leafId) leaves++;
+  }
+  assertTrue(leaves > 0, '跨列树冠半边必须存在');
+});

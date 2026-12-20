@@ -1729,6 +1729,11 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   const EXT = VEGETATION_EXT;
   const minX = column.cx * 16, maxX = column.cx * 16 + 15;
   const minZ = column.cz * 16, maxZ = column.cz * 16 + 15;
+  // 海岛树锚点偏移（只吃 `(i, seed)`，与基点无关）—— 提到循环外，避免每个海岛点重算
+  const ISLAND_TREE_OFFS = [0, 1].map((i) => ({
+    ox: Math.floor(seededRandom(i, i + 10, seed + 200) * 10) - 5,
+    oz: Math.floor(seededRandom(i + 5, i + 15, seed + 201) * 10) - 5,
+  }));
   for (let wx = minX - EXT; wx <= maxX + EXT; wx++) {
     for (let wz = minZ - EXT; wz <= maxZ + EXT; wz++) {
       const inColumn = wx >= minX && wx <= maxX && wz >= minZ && wz <= maxZ;
@@ -1852,19 +1857,29 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
         if (ctx.core && !ctx.belowSea && seededRandom(wx, wz, seed + 11) < 0.001) {
           tree = { type: 'birchTreeWithSnow' }; baseY = ctx.surfaceY + 1;
         }
-      } else if (inColumn && ctx.kind === 'island' && ctx.core) {
-        // 海岛树：基点抽数量，偏移落点（mc-lite 语义）
-        const treeChance = seededRandom(wx, wz, seed + 100);
-        const treeCount = treeChance < 0.0015 ? 2 : treeChance < 0.003 ? 1 : 0;
-        for (let i = 0; i < treeCount; i++) {
-          const ox = Math.floor(seededRandom(i, i + 10, seed + 200) * 10) - 5;
-          const oz = Math.floor(seededRandom(i + 5, i + 15, seed + 201) * 10) - 5;
-          const treeX = wx + ox, treeZ = wz + oz;
-          const tInfo = getIslandInfo(treeX, treeZ, ctx.island, seed);
-          const distTower = Math.max(Math.abs(treeX - ctx.island.cx), Math.abs(treeZ - ctx.island.cz));
-          if (tInfo && tInfo.zone === 'core' && distTower > 5) {
-            generateTree(treeX, ctx.surfaceY + 1, treeZ, setBlock, seed, 'default');
-          }
+      } else if (ctx.kind === 'island' && ctx.core) {
+        // 海岛树（mc-lite 语义）：基点抽数量，偏移落点决定树锚点。
+        //
+        // ☠️ **必须以锚点所在列触发**（不能以基点所在列触发 + `inColumn` 门控）：
+        //   锚点相对基点偏移可达 ±5 格，跨 column 时基点列只会把树冠里恰好落在本列的那几格写出去
+        //   （`makeColumnSetter` 静默裁剪越界），树干落在邻列却无人写 → 用户 2026-12-20 报告的
+        //   「只有树叶没有树干」（seed 14598538 的 (96,-441) 等 3 棵树全是跨列）。
+        //   偏移只吃 `(i, seed)`（不吃基点坐标）⇒ 可由锚点反推基点 = 锚点 − 偏移(i)。
+        for (let i = 0; i < ISLAND_TREE_OFFS.length; i++) {
+          const { ox, oz } = ISLAND_TREE_OFFS[i];
+          const bx = wx - ox, bz = wz - oz;
+          // 轻量预门：基点必须是海岛 core（绝大多数点在这里就掉头，不付 `pointContext` 代价）
+          const bInfo = getIslandInfo(bx, bz, ctx.island, seed);
+          if (!bInfo || bInfo.zone !== 'core') continue;
+          const treeChance = seededRandom(bx, bz, seed + 100);
+          const treeCount = treeChance < 0.0015 ? 2 : treeChance < 0.003 ? 1 : 0;
+          if (treeCount <= i) continue;
+          const distTower = Math.max(Math.abs(wx - ctx.island.cx), Math.abs(wz - ctx.island.cz));
+          if (distTower <= 5) continue;
+          // 纵深防御：基点仍须是 `pointContext` 认定的 island point（与旧口径同义）
+          const bCtx = pointContext(bx, bz, layouts, cityLayout, seed);
+          if (bCtx.kind !== 'island') continue;
+          generateTree(wx, bCtx.surfaceY + 1, wz, setBlock, seed, 'default');
         }
       } else if (ctx.kind === 'enclave') {
         // 山地飞地植被（2026-12-02，用户：「按这些原版参数对齐植被密度…把植被也引入进来」）。
