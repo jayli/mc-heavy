@@ -23,7 +23,7 @@ import { PadControls } from '../ui/pad-controls.js';
 import {
   PAD_GEOM, PAD_KEYS, PAD_DPAD, PAD_ACTIONS, PAD_ROOT_ID, PAD_JUMP_LABEL,
 } from '../ui/pad-controls-config.js';
-// 徒手三连挥敲击音的 id 与音量唯一权威（2026-12-20）。three-free 纯数据。
+// 徒手四连挥敲击音的 id 与音量唯一权威（2026-12-20）。three-free 纯数据。
 import { ARM_DIG_SWING_SOUND, SOUND_VOLUMES } from '../render/audio-config.js';
 
 const EYE_HEIGHT = 1.62;
@@ -286,7 +286,7 @@ test('Player.primaryDown：手臂单击只挥不删，且恰好挥 1 次（2026-
   player.dispose();
 });
 
-test('Player.primaryDown：手臂按住三连挥 ⇒ 真的挖掉（与鼠标左键同一条路径）', () => {
+test('Player.primaryDown：手臂按住四连挥 ⇒ 真的挖掉（与鼠标左键同一条路径）', () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
@@ -295,14 +295,14 @@ test('Player.primaryDown：手臂按住三连挥 ⇒ 真的挖掉（与鼠标左
   let swings = 0;
   player.viewArm = { swing() { swings++; }, dispose() {} };
   player.primaryDown({});
-  // 0.7s > 0.6s（挥 0.1 + 停 0.15，周期 0.25，三挥 = 0.6s）
-  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
-  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '按住三连挥必须真的挖掉它');
-  assertEqual(swings, 3, '一整轮恰好挥 3 次（修订前实测 5 次）');
+  // 1.0s > 0.85s（挥 0.1 + 停 0.15，周期 0.25，四挥 = 0.85s）
+  for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '按住四连挥必须真的挖掉它');
+  assertEqual(swings, 4, '一整轮恰好挥 4 次（修订前实测 5 次）');
   player.dispose();
 });
 
-// --- 2026-12-11：徒手三连挥裂痕叠加接线（两档 + 松手/删块清除） ---
+// --- 2026-12-11：徒手四连挥裂痕叠加接线（两档 + 松手/删块清除） ---
 
 /**
  * 记录播放请求的假 audioManager（`play(id, volume)` 两参，与真实形状同）。
@@ -320,13 +320,13 @@ function fakeAudio() {
 }
 
 /**
- * 徒手三连挥的**每一挥敲击音**（用户 2026-12-20：「前两次挥动没有音效，请加上一个音效，
+ * 徒手四连挥的**每一挥敲击音**（用户 2026-12-20：「前两次挥动没有音效，请加上一个音效，
  * 只有瞄准一个方块挥动手臂，当存在某个方块正在被删除（还没有删除），挥动一次伴随一次音效」）。
  *
  * ⚠️ 判据必须走玩家真实入口 `primaryDown → _armDigUpdate`（与鼠标 / Pad 同一条），
  * 不能直调 `_playArmDigSwingSound()`（那是内部方法，绕过了「哪几挥会起挥」的判定）。
  */
-test('Player 敲击音：瞄准方块按住三连挥 ⇒ 每挥一声，一整轮恰好 3 声 single-touch', () => {
+test('Player 敲击音：瞄准方块按住四连挥 ⇒ 每挥一声，一整轮恰好 4 声 single-touch', () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
@@ -336,15 +336,15 @@ test('Player 敲击音：瞄准方块按住三连挥 ⇒ 每挥一声，一整�
   player.primaryDown({});
   // 按下那一刻（第 1 挥同步起）必须已经响了一声
   assertEqual(audio.played.length, 1, '第 1 挥起挥时必须响一声');
-  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);   // 0.7s > 0.6s 整轮
-  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '前提：按住三连挥真的挖掉了');
-  // ☠️ **必须恰好 3 声**：挂在 `completed` 上会退化成「整轮只响一声」；
-  // 无条件挂在 `swingStarted` 上（不判方块）则是 3 声但挖空气也会响（见下一条）。
+  for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);   // 1.0s > 0.85s 整轮
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '前提：按住四连挥真的挖掉了');
+  // ☠️ **必须恰好 4 声**：挂在 `completed` 上会退化成「整轮只响一声」；
+  // 无条件挂在 `swingStarted` 上（不判方块）则是 4 声但挖空气也会响（见下一条）。
   const touches = audio.played.filter((p) => p[0] === 'single-touch');
-  assertEqual(touches.length, 3, '一整轮必须恰好 3 声（每挥一次一声）');
+  assertEqual(touches.length, 4, '一整轮必须恰好 4 声（每挥一次一声）');
   assertEqual(touches[0][1], SOUND_VOLUMES[ARM_DIG_SWING_SOUND],
     '音量取自唯一权威表（不在触发点写字面量）');
-  // 第 3 挥挥完那一帧方块被删 → 另有一声 `delete`（不是敲击音）
+  // 第 4 挥挥完那一帧方块被删 → 另有一声 `delete`（不是敲击音）
   assertEqual(audio.played.filter((p) => p[0] === 'delete').length, 1,
     '删掉那一下仍由 `_digRemove()` 播 delete（不得被敲击音顶掉）');
   player.dispose();
@@ -377,7 +377,7 @@ test('Player 敲击音：挖空气 / 瞄着基岩 ⇒ 零声（用户裁定「�
     const audio = fakeAudio();
     player.audioManager = audio;
     player.primaryDown({});
-    for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+    for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);
     assertEqual(audio.played.length, 0, '对空气挥手一声不响');
     player.primaryUp();
     player.dispose();
@@ -391,7 +391,7 @@ test('Player 敲击音：挖空气 / 瞄着基岩 ⇒ 零声（用户裁定「�
     const audio = fakeAudio();
     player.audioManager = audio;
     player.primaryDown({});
-    for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+    for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);
     assertEqual(audio.played.length, 0, '瞄着不可破坏方块一声不响');
     player.primaryUp();
     player.dispose();
@@ -400,7 +400,7 @@ test('Player 敲击音：挖空气 / 瞄着基岩 ⇒ 零声（用户裁定「�
 
 test('Player 敲击音：异形方块（台阶 / 花草）照常响 —— 不得复用裂痕的「完整六面体」判据', () => {
   // ☠️ 裂痕按 2026-12-15 用户裁定只给完整六面体显示；若敲击音照抄那个判据，
-  // 「挖一朵花全程无声」而三连挥照样能删掉它（静默失效）。
+  // 「挖一朵花全程无声」而四连挥照样能删掉它（静默失效）。
   for (const name of ['planks_step', 'flower']) {
     const f = makeFixture();
     const { player, world, reg } = f;
@@ -410,15 +410,15 @@ test('Player 敲击音：异形方块（台阶 / 花草）照常响 —— 不�
     const audio = fakeAudio();
     player.audioManager = audio;
     player.primaryDown({});
-    for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
-    assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 3,
-      `${name} 同样会被三连挥删掉 ⇒ 必须响 3 声`);
+    for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);
+    assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 4,
+      `${name} 同样会被四连挥删掉 ⇒ 必须响 4 声`);
     player.primaryUp();
     player.dispose();
   }
 });
 
-test('Player 敲击音：按住三连挥矿车（拾取，不是删方块）⇒ 零声', () => {
+test('Player 敲击音：按住四连挥矿车（拾取，不是删方块）⇒ 零声', () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
@@ -427,15 +427,15 @@ test('Player 敲击音：按住三连挥矿车（拾取，不是删方块）⇒ 
   const audio = fakeAudio();
   player.audioManager = audio;
   player.primaryDown({});
-  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);   // 0.7s > 0.6s 整轮
-  assertEqual(player.minecarts.log.length, 1, '前提：按满三挥确实拾取了');
+  for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);   // 1.0s > 0.85s 整轮
+  assertEqual(player.minecarts.log.length, 1, '前提：按满四挥确实拾取了');
   assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 0,
     '拾取矿车不是删方块 ⇒ 敲击音一声不响');
   player.primaryUp();
   player.dispose();
 });
 
-test('Player 敲击音：按住三连挥烟花方块（拆除）⇒ 照常响 3 声', () => {
+test('Player 敲击音：按住四连挥烟花方块（拆除）⇒ 照常响 4 声', () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   world.setBlock(8, f.floorY, 11, reg.idOf('firework_block'));
@@ -444,15 +444,15 @@ test('Player 敲击音：按住三连挥烟花方块（拆除）⇒ 照常响 3 
   const audio = fakeAudio();
   player.audioManager = audio;
   player.primaryDown({});
-  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
-  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '前提：按满三挥真的拆掉了');
-  assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 3,
-    '拆除延迟判定目标也是删方块 ⇒ 必须响 3 声');
+  for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '前提：按满四挥真的拆掉了');
+  assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 4,
+    '拆除延迟判定目标也是删方块 ⇒ 必须响 4 声');
   player.primaryUp();
   player.dispose();
 });
 
-test('Player 敲击音：按下即生效的交互（引爆 TNT / 打实体）⇒ 零声（不走三连挥）', () => {
+test('Player 敲击音：按下即生效的交互（引爆 TNT / 打实体）⇒ 零声（不走四连挥）', () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   world.setBlock(8, f.floorY, 11, reg.idOf('tnt'));
@@ -463,14 +463,14 @@ test('Player 敲击音：按下即生效的交互（引爆 TNT / 打实体）⇒
   player._onIgniteTnt = (x, y, z) => { ignited.push([x, y, z]); return true; };
   player.primaryDown({});
   assertEqual(ignited.length, 1, '前提：单击立即引爆');
-  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+  for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);
   assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 0,
     '引爆 TNT 不是删方块 ⇒ 敲击音一声不响');
   player.primaryUp();
   player.dispose();
 });
 
-test('Player 敲击音：镐子单击（立即删）⇒ 零声（敲击音只属徒手三连挥）', async () => {
+test('Player 敲击音：镐子单击（立即删）⇒ 零声（敲击音只属徒手四连挥）', async () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
@@ -481,7 +481,7 @@ test('Player 敲击音：镐子单击（立即删）⇒ 零声（敲击音只属
   player.primaryDown({});
   assertEqual(world.getBlockId(8, f.floorY, 11), 0, '前提：镐子单击立即删');
   assertEqual(audio.played.filter((p) => p[0] === 'single-touch').length, 0,
-    '镐子不经过三连挥 ⇒ 无敲击音');
+    '镐子不经过四连挥 ⇒ 无敲击音');
   player.primaryUp();
   player.dispose();
 });
@@ -497,7 +497,7 @@ function fakeCrackFx() {
   };
 }
 
-test('Player 裂痕：第 1 挥完出轻裂痕、第 2 挥完出重裂痕、第 3 挥完清除并删块', () => {
+test('Player 裂痕：第 1 挥不出、第 2 挥出轻裂痕、第 3 挥出重裂痕、第 4 挥清除并删块', () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   world.setBlock(8, f.floorY, 11, reg.idOf('stone'));
@@ -508,18 +508,21 @@ test('Player 裂痕：第 1 挥完出轻裂痕、第 2 挥完出重裂痕、第 
   player.blockCrackFx = crack;
   player.primaryDown({});
   assertEqual(crack.last, null, '刚按下（0 挥完成）无裂痕');
-  // 6 帧 = 0.1s = 第 1 挥挥完
+  // 6 帧 = 0.1s = 第 1 挥挥完 → 仍无裂痕（用户 2026-12-20 裁定）
   for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);
-  assertNotNull(crack.last, '第 1 挥完后必须有裂痕');
-  assertEqual(crack.last.stage, 1, '第 1 挥完 = 轻裂痕');
-  assertEqual(crack.last.cell.join(','), cell.join(','), '裂痕贴在准心命中格');
-  // 再 15 帧 = 0.35s = 第 2 挥挥完
+  assertEqual(crack.last, null, '第 1 挥完后不得出现裂痕');
+  // 再 15 帧 = 0.35s = 第 2 挥挥完 → 轻裂痕
   for (let i = 0; i < 15; i++) player._armDigUpdate(1 / 60);
-  assertEqual(crack.last?.stage, 2, '第 2 挥完 = 重裂痕');
+  assertNotNull(crack.last, '第 2 挥完后必须有裂痕');
+  assertEqual(crack.last.stage, 1, '第 2 挥完 = 轻裂痕');
+  assertEqual(crack.last.cell.join(','), cell.join(','), '裂痕贴在准心命中格');
+  // 再 15 帧 = 0.6s = 第 3 挥挥完 → 重裂痕
+  for (let i = 0; i < 15; i++) player._armDigUpdate(1 / 60);
+  assertEqual(crack.last?.stage, 2, '第 3 挥完 = 重裂痕');
   assertTrue(world.getBlockId(cell[0], cell[1], cell[2]) !== 0, '此时方块还在');
-  // 继续到第 3 挥完成（42 帧 = 0.7s > 0.6s）
-  for (let i = 0; i < 21; i++) player._armDigUpdate(1 / 60);
-  assertEqual(world.getBlockId(cell[0], cell[1], cell[2]), 0, '第 3 挥完方块已删');
+  // 继续到第 4 挥完成（51 帧 = 0.85s，用 15 帧到 0.85s）
+  for (let i = 0; i < 15; i++) player._armDigUpdate(1 / 60);
+  assertEqual(world.getBlockId(cell[0], cell[1], cell[2]), 0, '第 4 挥完方块已删');
   assertEqual(crack.last, null, '删块后裂痕必须清除');
   player.dispose();
 });
@@ -532,11 +535,12 @@ test('Player 裂痕：半途松手立即清除（单击 / 较早松手不留残�
   const crack = fakeCrackFx();
   player.blockCrackFx = crack;
   player.primaryDown({});
-  for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);
+  // 21 帧 = 0.35s = 第 2 挥挥完 → 轻裂痕
+  for (let i = 0; i < 21; i++) player._armDigUpdate(1 / 60);
   assertEqual(crack.last?.stage, 1, '前提：已出轻裂痕');
   player.primaryUp();
   assertEqual(crack.last, null, '松手必须立即清裂痕');
-  assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '未满三挥不删块');
+  assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '未满四挥不删块');
   player.dispose();
 });
 
@@ -548,7 +552,7 @@ test('Player 裂痕：模态 / 切武器清零入口（_armDigReset）同样清�
   const crack = fakeCrackFx();
   player.blockCrackFx = crack;
   player.primaryDown({});
-  for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);
+  for (let i = 0; i < 21; i++) player._armDigUpdate(1 / 60);
   assertNotNull(crack.last, '前提：已出裂痕');
   player._armDigReset();
   assertEqual(crack.last, null, '清零入口必须隐藏裂痕');
@@ -631,7 +635,7 @@ test('Player 裂痕：炮塔顶部建模造型所在锚点格不出裂痕（普�
   const crack = fakeCrackFx();
   player.blockCrackFx = crack;
   player.primaryDown({});
-  for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);
+  for (let i = 0; i < 36; i++) player._armDigUpdate(1 / 60);
   assertEqual(crack.last, null, '炮塔锚点格（顶部建模造型所在）不得显示裂痕');
   // 负向对照：同一格去掉锚点后是普通 obsidian，必须正常显示裂痕（证明判据不是恒清）
   world.setBlock(cell[0], cell[1], cell[2], reg.idOf('obsidian'));
@@ -652,7 +656,7 @@ test('Player.primaryDown：手臂按住不连删（删完第一格后视线落�
   world.setBlock(8, f.floorY, 12, reg.idOf('stone'));
   aimFrom(f, [0, -0.35, 1]);
   player.primaryDown({});
-  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);   // 第一轮（0.7s）：删掉 11
+  for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);   // 第一轮（1.0s）：删掉 11
   assertEqual(world.getBlockId(8, f.floorY, 11), 0, '前提：第一轮删掉了 11');
   // 重算视线（模拟真实帧循环每帧重发 DDA）：现在应打到 12
   const t2 = aimFrom(f, [0, -0.35, 1]);
@@ -670,7 +674,7 @@ test('Player.primaryDown：ctrl 是死键 —— 徒手按着 ctrl 点 ⇒ 不�
   let swings = 0;
   player.viewArm = { swing() { swings++; }, dispose() {} };
   player.primaryDown({ ctrl: true });
-  assertEqual(player._armDig.holding, false, 'ctrl 不得启动三连挥');
+  assertEqual(player._armDig.holding, false, 'ctrl 不得启动四连挥');
   assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, 'ctrl+左键不得挖方块');
   // 也不得延后删（不是「先挥后删」）
   for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);
@@ -700,7 +704,7 @@ test('Player.primaryDown：镐子 ctrl+左键同样完全无反应（ctrl 是死
   await player.selectWeapon('pickaxe');
   player.primaryDown({ ctrl: true });
   assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '镐子 ctrl+左键不得删方块');
-  // 也不得走三连挥（不是「延后删」）
+  // 也不得走四连挥（不是「延后删」）
   for (let i = 0; i < 30; i++) player._armDigUpdate(1 / 60);
   assertTrue(world.getBlockId(8, f.floorY, 11) !== 0, '不得延后删');
   player.primaryUp();
@@ -732,7 +736,7 @@ test('徒手单击矿车 ⇒ 激活（原 ctrl+单击动作）；Shift ⇒ 后�
   player.minecarts = carts;
   aimFrom(f, [0, -0.35, 1]);
   player.primaryDown({ shift: true });
-  // ☠️ **按下不得立即互动**：激活必须在松手那一帧（否则按住三挥也激活了）
+  // ☠️ **按下不得立即互动**：激活必须在松手那一帧（否则按住四挥也激活了）
   assertEqual(carts.log.length, 0, '按下不得立即激活（互动在松手判定）');
   for (let i = 0; i < 6; i++) player._armDigUpdate(1 / 60);   // 单击：远小于一整轮
   player.primaryUp();
@@ -740,22 +744,22 @@ test('徒手单击矿车 ⇒ 激活（原 ctrl+单击动作）；Shift ⇒ 后�
   player.dispose();
 });
 
-test('徒手按住三连挥矿车 ⇒ 拾取（且不激活）', () => {
+test('徒手按住四连挥矿车 ⇒ 拾取（且不激活）', () => {
   const f = makeFixture();
   const { player } = f;
   const carts = fakeMinecarts();
   player.minecarts = carts;
   aimFrom(f, [0, -0.35, 1]);
   player.primaryDown({});
-  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);   // 0.7s > 0.6s 整轮
-  assertDeepEqual(carts.log, [['pickUp', 'car-1']], '按满三挥必须拾取');
+  for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);   // 1.0s > 0.85s 整轮
+  assertDeepEqual(carts.log, [['pickUp', 'car-1']], '按满四挥必须拾取');
   player.primaryUp();
   // ☠️ **松手不得再激活**：completed 帧已把待定互动清掉
-  assertDeepEqual(carts.log, [['pickUp', 'car-1']], '按满三挥后松手不得再激活');
+  assertDeepEqual(carts.log, [['pickUp', 'car-1']], '按满四挥后松手不得再激活');
   player.dispose();
 });
 
-test('徒手单击烟花方块 ⇒ 切换开关；按住三连挥 ⇒ 拆除', () => {
+test('徒手单击烟花方块 ⇒ 切换开关；按住四连挥 ⇒ 拆除', () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   const fwId = reg.idOf('firework_block');
@@ -769,12 +773,12 @@ test('徒手单击烟花方块 ⇒ 切换开关；按住三连挥 ⇒ 拆除', (
   player.primaryUp();
   assertEqual(toggled.length, 1, '单击必须切换开关');
   assertEqual(world.getBlockId(8, f.floorY, 11), fwId, '单击不得拆掉它');
-  // ② 按住三连挥 ⇒ 拆除（不再切换）
+  // ② 按住四连挥 ⇒ 拆除（不再切换）
   player.primaryDown({});
-  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+  for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);
   player.primaryUp();
-  assertEqual(toggled.length, 1, '按满三挥不得再切换');
-  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '按满三挥必须真的拆掉');
+  assertEqual(toggled.length, 1, '按满四挥不得再切换');
+  assertEqual(world.getBlockId(8, f.floorY, 11), 0, '按满四挥必须真的拆掉');
   player.dispose();
 });
 
@@ -794,7 +798,7 @@ test('徒手按下后清零（模态/切武器走同一个入口）⇒ 待定的
   player.dispose();
 });
 
-test('Player.primaryDown：手臂单击命中 TNT ⇒ 立即引爆 + 恰好挥 1 次（交互分支不走三连挥）', () => {
+test('Player.primaryDown：手臂单击命中 TNT ⇒ 立即引爆 + 恰好挥 1 次（交互分支不走四连挥）', () => {
   const f = makeFixture();
   const { player, world, reg } = f;
   world.setBlock(8, f.floorY, 11, reg.idOf('tnt'));
@@ -806,8 +810,8 @@ test('Player.primaryDown：手臂单击命中 TNT ⇒ 立即引爆 + 恰好挥 1
   const ignited = [];
   player._onIgniteTnt = (x, y, z) => { ignited.push([x, y, z]); return true; };
   player.primaryDown({});
-  // ☠️ **不得启动三连挥**（否则打/引爆也要按住三下 —— 用户 2026-12-09 裁定 R4）
-  assertEqual(player._armDig.holding, false, '命中交互时不得启动三连挥');
+  // ☠️ **不得启动四连挥**（否则打/引爆也要按住四下 —— 用户 2026-12-09 裁定 R4）
+  assertEqual(player._armDig.holding, false, '命中交互时不得启动四连挥');
   assertEqual(ignited.length, 1, '单击必须立即引爆');
   // ☠️ 交互分支的挥动**恰好一次**（本轮改过 `_armDigBegin` 的顺序：先判交互再补挥）
   assertEqual(swings, 1, '交互分支必须恰好挥 1 次');
@@ -857,9 +861,9 @@ test('Pad 接线：按住「挖」真的挖掉方块，点「放」真的放下�
     assertNotNull(hit, '前提：射线须命中');
     const [hx, hy, hz] = hit.blockPos;
     // ☠️ **2026-12-10 节奏修订后必须按住**：tap（按下即抬起）只挥一次、不删方块
-    // （用户裁定「单击左键就挥一次」）。按住 0.7s > 0.6s 才删。
+    // （用户裁定「单击左键就挥一次」）。按住 1.0s > 0.85s 才删。
     pointer(btn('dig'), 'pointerdown');
-    for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+    for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);
     pointer(btn('dig'), 'pointerup');
     assertEqual(world.getBlockId(hx, hy, hz), 0, '按住「挖」必须真的把那格变空气');
 

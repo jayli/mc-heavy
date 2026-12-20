@@ -560,7 +560,7 @@ test('全部现有武器都能击伤士兵', async ({ page }) => {
        * ⚠️ **必须按玩家真实朝向放士兵**（探针实测）：本仓 yaw=π 时前向是 **+Z**
        * （`aimForward=[0,0,1]`），我原本写死 z−2 把士兵放到了玩家**背后** ⇒ 射线打不到，
        * 看起来像「武器接线漏了」，实则夹具方向错。
-       * 正解：读 `_buildAim().forward` 沿它放 2 格（剑射程 3 内）。
+       * 正解：读 `_buildAim().forward` 沿它放 2 格（剑射程 6 内）。
        */
       const e = g.entities.get(id);
       const p = g.player.physics.pos;

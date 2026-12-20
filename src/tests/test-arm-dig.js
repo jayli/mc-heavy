@@ -1,5 +1,9 @@
-// src/tests/test-arm-dig.js — 手臂三连挥挖掘状态机（2026-12-09 用户裁定 / 2026-12-10 节奏修订）
+// src/tests/test-arm-dig.js — 手臂四连挥挖掘状态机（2026-12-09 用户裁定 / 2026-12-10 节奏修订 / 2026-12-20 四连挥）
 // three-free 纯函数，Node 可跑。判据见设计稿 §5.1 与修订 §8。
+//
+// ## 2026-12-20 四连挥（用户裁定）
+//   · `ARM_DIG_SWINGS` 3 → **4**：第 1 挥不出裂痕、第 2 挥轻裂痕、第 3 挥重裂痕、第 4 挥挥完删除；
+//   · 节奏不变（挥 0.1s + 停 0.15s，周期 0.25s）⇒ 一整轮 0.85s（原 0.6s）。
 //
 // ## 2026-12-10 修订（用户实玩：「单击左键就挥一次」「两次挥动之间要有间隔」）
 //   · 两次挥动之间**有停顿**（`ARM_DIG_GAP_SECONDS` = 0.15s），周期 = 挥 + 停；
@@ -12,7 +16,7 @@ import {
   createArmDig, armDigStart, armDigAdvance, armDigReset, armDigCrackStage,
 } from '../player/weapons/arm-dig.js';
 import { ARM_SWING_DURATION } from '../render/view-arm-data.js';
-// 徒手三连挥每一挥的敲击音（用户 2026-12-20）：素材契约在本文件里钉 ——
+// 徒手四连挥每一挥的敲击音（用户 2026-12-20）：素材契约在本文件里钉 ——
 // audio-config.js 是 three-free 纯数据，Node 可 import（与 test-firework-wiring.js 同手法）。
 import {
   ARM_DIG_SWING_SOUND, ARM_HIT_SOUND,
@@ -47,22 +51,22 @@ function simulateHold(holdSeconds, { totalSeconds = 1.5 } = {}) {
   return { starts, completed, completedAt, startTimes, state: s };
 }
 
-test('arm-dig: 常量 —— 三次；单次时长派生自 ARM_SWING_DURATION；停顿 0.15s；周期派生（红线 1）', () => {
-  assertEqual(ARM_DIG_SWINGS, 3, '用户裁定连挥三次');
+test('arm-dig: 常量 —— 四次；单次时长派生自 ARM_SWING_DURATION；停顿 0.15s；周期派生（红线 1）', () => {
+  assertEqual(ARM_DIG_SWINGS, 4, '用户 2026-12-20 裁定：四连挥');
   assertEqual(ARM_DIG_SWING_SECONDS, ARM_SWING_DURATION, '不得写第二份 0.1');
   assertEqual(ARM_DIG_GAP_SECONDS, 0.15, '用户 2026-12-10 裁定：两次挥动之间停 0.15s');
   assertEqual(ARM_DIG_CYCLE_SECONDS, ARM_DIG_SWING_SECONDS + ARM_DIG_GAP_SECONDS,
     '周期必须派生（不得写第二份 0.25）');
 });
 
-test('arm-dig: 按住 ⇒ 起第 2/3 挥，第 3 挥**挥完**的瞬间 completed', () => {
+test('arm-dig: 按住 ⇒ 起第 2/3/4 挥，第 4 挥**挥完**的瞬间 completed', () => {
   const r = simulateHold(2);   // 按住 2s，跨过整轮
-  assertEqual(r.starts, 3, '一整轮恰好起 3 次挥动');
-  assertTrue(r.completed, '第 3 挥挥完必须 completed');
-  // ☠️ 删除必须落在「第 3 挥挥完」而不是「第 3 挥起点」：`(N-1)·CYCLE + SWING`
+  assertEqual(r.starts, 4, '一整轮恰好起 4 次挥动');
+  assertTrue(r.completed, '第 4 挥挥完必须 completed');
+  // ☠️ 删除必须落在「第 4 挥挥完」而不是「第 4 挥起点」：`(N-1)·CYCLE + SWING`
   const expected = (ARM_DIG_SWINGS - 1) * ARM_DIG_CYCLE_SECONDS + ARM_DIG_SWING_SECONDS;
   assertTrue(Math.abs(r.completedAt - expected) <= DT + 1e-9,
-    `completed 时刻必须 = 第 3 挥挥完（${expected}s），实测 ${r.completedAt}`);
+    `completed 时刻必须 = 第 4 挥挥完（${expected}s），实测 ${r.completedAt}`);
 });
 
 test('arm-dig: completed 后 holding=false —— 按住不放不开第二轮（用户否决连删）', () => {
@@ -96,12 +100,12 @@ test('arm-dig: 半途松手清零（起挥数与挥完数都要清），再按�
   armDigStart(s);
   let completed = false;
   for (let i = 0; i < 180 && !completed; i++) completed = armDigAdvance(s, DT).completed;
-  assertTrue(completed, '重新按满 3 次才 completed');
+  assertTrue(completed, '重新按满 4 次才 completed');
 });
 
-test('arm-dig: 帧率无关 —— dt=0.6 一步到位与细推进结果一致', () => {
+test('arm-dig: 帧率无关 —— dt=0.9 一步到位与细推进结果一致', () => {
   const a = createArmDig(); armDigStart(a);
-  const ra = armDigAdvance(a, 0.6);
+  const ra = armDigAdvance(a, 0.9);
   const b = createArmDig(); armDigStart(b);
   let rb = null;
   for (let i = 0; i < 180; i++) { const r = armDigAdvance(b, DT); if (r.completed) { rb = r; break; } }
@@ -127,7 +131,7 @@ test('arm-dig: 单击（按住 30~230ms）恰好起 1 次挥动 —— 用户 20
 
 test('arm-dig: 相邻两次挥动的起点间隔恒 = 周期（挥 0.1s + 停 0.15s）', () => {
   const r = simulateHold(2);
-  assertEqual(r.startTimes.length, 3, '前提：整轮 3 次');
+  assertEqual(r.startTimes.length, 4, '前提：整轮 4 次');
   for (let i = 1; i < r.startTimes.length; i++) {
     const gap = r.startTimes[i] - r.startTimes[i - 1];
     assertTrue(Math.abs(gap - ARM_DIG_CYCLE_SECONDS) <= DT + 1e-9,
@@ -135,7 +139,7 @@ test('arm-dig: 相邻两次挥动的起点间隔恒 = 周期（挥 0.1s + 停 0.
   }
 });
 
-test('arm-dig: completed 帧必须 swingStarted=false —— 整轮恰好 3 次，不得出现第 4 次', () => {
+test('arm-dig: completed 帧必须 swingStarted=false —— 整轮恰好 4 次，不得出现第 5 次', () => {
   const s = createArmDig();
   armDigStart(s);
   let starts = 0, completedFrameStarted = null;
@@ -145,29 +149,33 @@ test('arm-dig: completed 帧必须 swingStarted=false —— 整轮恰好 3 次�
     if (r.swingStarted) starts++;
     if (r.completed) completedFrameStarted = r.swingStarted;
   }
-  assertEqual(starts, 3, '整轮恰好起 3 次挥动');
-  assertFalse(completedFrameStarted, 'completed 帧不得再起挥动（否则整轮出现第 4 次）');
-  assertEqual(s.swingsStarted, ARM_DIG_SWINGS, '状态里的起挥计数必须封顶在 3');
+  assertEqual(starts, 4, '整轮恰好起 4 次挥动');
+  assertFalse(completedFrameStarted, 'completed 帧不得再起挥动（否则整轮出现第 5 次）');
+  assertEqual(s.swingsStarted, ARM_DIG_SWINGS, '状态里的起挥计数必须封顶在 4');
 });
 
-// ---------- 2026-12-11：裂痕档位（用户裁定只两档） ----------
+// ---------- 2026-12-20：四连挥的裂痕档位 ----------
 
-test('arm-dig: 裂痕档位按「已挥完次数」派生 —— 0 / 1 轻 / 2 重，起挥未挥完不出裂痕', () => {
+test('arm-dig: 裂痕档位按「已挥完次数」派生 —— 第 1 挥不出、第 2 挥轻、第 3 挥重，起挥未挥完不出裂痕', () => {
   const s = createArmDig();
   assertEqual(armDigCrackStage(s), 0, '初始无裂痕');
   armDigStart(s);
   assertEqual(armDigCrackStage(s), 0, 'start 后（第 1 挥刚起、尚未挥完）无裂痕');
-  // 第 1 挥挥完（0.1s，60fps 下 6 帧）→ 轻裂痕
+  // 第 1 挥挥完（0.1s，60fps 下 6 帧）→ 仍无裂痕（用户 2026-12-20 裁定）
   for (let i = 0; i < 6; i++) armDigAdvance(s, DT);
   assertEqual(s.swingsDone, 1, '前提：第 1 挥已挥完');
-  assertEqual(armDigCrackStage(s), 1, '第 1 挥完 → 轻裂痕');
-  // 第 2 挥挥完（t=0.35s，再 15 帧）→ 重裂痕
+  assertEqual(armDigCrackStage(s), 0, '第 1 挥完 → 不出裂痕');
+  // 第 2 挥挥完（t=0.35s，再 15 帧）→ 轻裂痕
   for (let i = 0; i < 15; i++) armDigAdvance(s, DT);
   assertEqual(s.swingsDone, 2, '前提：第 2 挥已挥完');
-  assertEqual(armDigCrackStage(s), 2, '第 2 挥完 → 重裂痕');
-  // 第 3 挥期间仍是重裂痕（2 是显示的最大档），completed 后由调用方清裂痕
+  assertEqual(armDigCrackStage(s), 1, '第 2 挥完 → 轻裂痕');
+  // 第 3 挥挥完（t=0.6s，再 15 帧）→ 重裂痕
+  for (let i = 0; i < 15; i++) armDigAdvance(s, DT);
+  assertEqual(s.swingsDone, 3, '前提：第 3 挥已挥完');
+  assertEqual(armDigCrackStage(s), 2, '第 3 挥完 → 重裂痕');
+  // 第 4 挥期间仍是重裂痕（2 是显示的最大档），completed 后由调用方清裂痕
   for (let i = 0; i < 10; i++) armDigAdvance(s, DT);
-  assertEqual(armDigCrackStage(s), 2, '第 3 挥期间保持重裂痕');
+  assertEqual(armDigCrackStage(s), 2, '第 4 挥期间保持重裂痕');
 });
 
 // ---------- 2026-12-20：每一挥的敲击音素材契约（用户裁定） ----------

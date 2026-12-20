@@ -1,4 +1,4 @@
-// src/tests/test-block-crack.js — 徒手三连挥裂痕叠加（Tier 1：纯函数 + 池状态）
+// src/tests/test-block-crack.js — 徒手四连挥裂痕叠加（Tier 1：纯函数 + 池状态）
 //
 // 覆盖「改坏了肉眼看不出来」的部分：档位 → 贴图映射、叠加网格的位置/缩放/材质参数、
 // 换档换贴图、空闲不可见（draw call 基线）与 dispose 摘节点。

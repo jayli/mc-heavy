@@ -840,7 +840,7 @@ test('weapon catalog: 剑的近战冻结数值（伤害/射程/冷却/音效/击
   const sword = WEAPONS[WEAPON_IDS.SWORD];
   assertTrue(sword.melee === true, '剑必须标记 melee（controller 据此走 _fireMelee）');
   assertEqual(sword.entityDamage, 50);
-  assertEqual(sword.entityRange, 3);
+  assertEqual(sword.entityRange, 6, '用户 2026-12-20：剑射程在 3 的基础上增加一倍');
   // ⚠️ 2026-12-12：冷却**不再**是独立的 0.5 —— 用户实玩报「剑体已回位却还要等几十毫秒才能
   // 再砍」。根因：0.5 − 0.225 = 0.275s 的空档里点击被 `_tryFire` 的 `cooldown > 0` 静默吞掉。
   // 现口径：冷却派生自动画时长（`SWORD_SWING_SECONDS`），动画回位那一帧即可再挥。
@@ -1016,9 +1016,9 @@ test('WeaponController: 剑挥空 —— 不扣血不击退，发 melee 事件�
   assertEqual(fired[0].hitSound, undefined, '挥空不响砍中音');
 });
 
-test('WeaponController: 剑超射程（>3 格）不命中，且被方块遮挡时也不命中', () => {
-  // ① 实体 5 格 > entityRange 3 → raycast 的 maxDist 裁剪掉
-  const far = makeEntityControllerFixture({ entityDist: 5, blockDist: Infinity });
+test('WeaponController: 剑超射程（>6 格）不命中，且被方块遮挡时也不命中', () => {
+  // ① 实体 7 格 > entityRange 6 → raycast 的 maxDist 裁剪掉
+  const far = makeEntityControllerFixture({ entityDist: 7, blockDist: Infinity });
   far.controller.select('sword');
   const firedFar = far.controller.fireOnce(far.aim);
   assertEqual(far.damageCalls.length, 0, '超射程不得扣血');

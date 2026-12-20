@@ -586,7 +586,7 @@ test.describe('近战剑（v2.65）', () => {
     await installHelpers(page);
     const result = await page.evaluate(async () => {
       const g = window.__MC_GAME__;
-      const pos = window.__ST__.legalSpawnNear(2); // 2 格内（剑射程 3）
+      const pos = window.__ST__.legalSpawnNear(2); // 2 格内（剑射程 6）
       const id = g.zombies.spawn(pos, { source: 'test' });
       const before = g.zombies.get(id);
       const beforeHealth = before.health;
@@ -730,13 +730,13 @@ test.describe('近战剑（v2.65）', () => {
     expect(result.hitDelta, '挥空不响砍中音').toBe(0);
   });
 
-  test('剑超射程（>3 格）不命中', async ({ page }) => {
+  test('剑超射程（>6 格）不命中', async ({ page }) => {
     await page.goto('/?vd=4');
     await waitWorldReady(page);
     await installHelpers(page);
     const result = await page.evaluate(async () => {
       const g = window.__MC_GAME__;
-      const pos = window.__ST__.legalSpawnNear(6); // 6 格 > 剑射程 3
+      const pos = window.__ST__.legalSpawnNear(7); // 7 格 > 剑射程 6
       const id = g.zombies.spawn(pos, { source: 'test' });
       const beforeHealth = g.zombies.get(id).health;
       window.__ST__.aimAt(pos);
@@ -799,9 +799,8 @@ test.describe('近战剑（v2.65）', () => {
   /**
    * Boss（焰魔）：从玩家真实入口砍到它 —— 扣血 + 击退 + 红闪。
    *
-   * 走 `g.summonBoss()`（与 B 键同路径）召出焰魔，再把玩家传送到它身旁（剑射程 3 内），
-   * 瞼准后挥砍。焰魔站定环 5 格 > 剑射程 3，故必须把玩家主动送进环内才砍得到
-   *（这正是近战 vs 远程 Boss 的风险回报设计）。
+   * 走 `g.summonBoss()`（与 B 键同路径）召出焰魔，再把玩家传送到它身旁（剑射程 6 内）,
+   * 瞼准后挥砍。焰魔站定环 5 格 < 剑射程 6，故站定也能砍到（原射程 3 时需主动贴近）。
    */
   test('Boss（焰魔）：剑砍中 → 扣血 + 击退 + 红闪', async ({ page }) => {
     test.setTimeout(180_000);
@@ -837,7 +836,7 @@ test.describe('近战剑（v2.65）', () => {
       if (ignises.length === 0) return { summoned: false };
       const e = ignises[0];
       const id = e.id;
-      // 把玩家传送到焰魔身旁（剑射程 3 内）：水平 2 格、同高
+      // 把玩家传送到焰魔身旁（剑射程 6 内）：水平 2 格、同高
       const [bx, by, bz] = e.state.position;
       g.player.spawn(bx + 2, by + 1, bz);
       await new Promise((r) => setTimeout(r, 500)); // 等落地稳定
@@ -975,7 +974,7 @@ test.describe('近战剑（v2.65）', () => {
   /**
    * Boss（飞龙）：剑砍中 → 扣血 + 击退。
    *
-   * ⚠️ 飞龙盘旋在 y≈30、俯冲最低 ≈12，正常玩法里很少进剑的 3 格射程 —— 故本用例
+   * ⚠️ 飞龙盘旋在 y≈30、俯冲最低 ≈12，正常玩法里很少进剑的 6 格射程 —— 故本用例
    * 直接把飞龙 position 摆到玩家面前（服务层摆位，不走玩法 AI），验证「剑确实能伤到
    * 飞龙」这条接线路径（`Game.knockbackEntity` → `DragonService.knockback`）。
    */

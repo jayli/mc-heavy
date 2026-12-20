@@ -621,7 +621,7 @@ test.describe('末影守卫 E2E', () => {
       if (!e) return { summoned: false };
       const id = e.id;
       const [gx, gy, gz] = g.entities.get(id).state.position;
-      // 玩家站到守卫正前方 2 格、同高（剑射程 3 内）
+      // 玩家站到守卫正前方 2 格、同高（剑射程 6 内）
       g.player.spawn(gx, gy + 1, gz - 2);
       await new Promise((r) => setTimeout(r, 500));
       // 瞄准守卫身体中心（脚底 + 1.6）

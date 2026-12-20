@@ -1,10 +1,10 @@
 import { test, expect } from 'playwright/test';
 
-// tests/pickaxe.spec.mjs — 镐子（手持工具）与手臂三连挥挖掘的集成验收（2026-12-09）。
+// tests/pickaxe.spec.mjs — 镐子（手持工具）与手臂四连挥挖掘的集成验收（2026-12-09）。
 //
 // 经 `window.__MC_GAME__` 公开 API 驱动，无头环境无真实键鼠。
 //
-// ☠️ **必须走玩家真实入口**（M7 教训）：三连挥的判据经 `player.primaryDown` / `primaryUp` /
+// ☠️ **必须走玩家真实入口**（M7 教训）：四连挥的判据经 `player.primaryDown` / `primaryUp` /
 // `player._armDigUpdate(dt)`（与 `player.update` 走同一个方法），**不得**直调 `digBlock()`
 // —— 那是 API 路径，恒立即删 ⇒ 判据恒真。
 //
@@ -37,7 +37,7 @@ async function aimAtStone(page) {
   });
 }
 
-/** 推进三连挥 N 帧（与 `player.update` 同一个方法） */
+/** 推进四连挥 N 帧（与 `player.update` 同一个方法） */
 async function advanceArmDig(page, frames) {
   return page.evaluate((n) => {
     const g = window.__MC_GAME__;
@@ -96,7 +96,7 @@ async function layCartNearPlayer(page) {
   });
 }
 
-test.describe('镐子与手臂三连挥', () => {
+test.describe('镐子与手臂四连挥', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/?vd=4&seed=12345&stats=0');
     await waitWorldReady(page);
@@ -156,7 +156,7 @@ test.describe('镐子与手臂三连挥', () => {
       g.player.primaryUp();
       return { after, before, swingRightAfter, swingLater };
     }, cell);
-    expect(r.after, '镐子单击必须立即删（不走三连挥）').toBe(0);
+    expect(r.after, '镐子单击必须立即删（不走四连挥）').toBe(0);
     expect(r.swingRightAfter, '挥动必须当场从 0 起（短命特效：同步取样）').toBe(0);
     // ☠️ **真实帧循环必须推进它** —— C1（`update` 从未被调）会让这条红
     expect(r.swingLater, '真实帧循环必须推进镐子挥动（否则 update 从未被调）').toBeGreaterThan(0);
@@ -378,7 +378,7 @@ test.describe('镐子与手臂三连挥', () => {
       const pos0 = [...e.state.position];
       const trackBefore = g.world.getBlockId(cell[0], cell[1], cell[2]);
       g.player.primaryDown({ ctrl: true });
-      // 也不得延后走三连挥
+      // 也不得延后走四连挥
       for (let i = 0; i < 30; i++) g.player._armDigUpdate(1 / 60);
       g.player.primaryUp();
       // ⚠️ **必须跑几帧再读** —— 注入「摘掉 ctrl 早退」后 `activate` 生效，
@@ -453,7 +453,7 @@ test.describe('镐子与手臂三连挥', () => {
     expect(r.still, '镐子单击必须把它挖掉').toBe(0);
   });
 
-  test('判据 10c：徒手单击烟花方块 ⇒ 切换开关且不删；按住三连挥 ⇒ 拆除', async ({ page }) => {
+  test('判据 10c：徒手单击烟花方块 ⇒ 切换开关且不删；按住四连挥 ⇒ 拆除', async ({ page }) => {
     const cell = await aimAtStone(page);
     const r = await page.evaluate(async (c) => {
       const g = window.__MC_GAME__;
@@ -473,9 +473,9 @@ test.describe('镐子与手臂三连挥', () => {
       const mid = g.world.getBlockId(c.x, c.y, c.z);
       g.player.primaryUp();
       const afterTap = g.world.getBlockId(c.x, c.y, c.z);
-      // ② 按住三连挥
+      // ② 按住四连挥
       g.player.primaryDown({});
-      for (let i = 0; i < 42; i++) g.player._armDigUpdate(1 / 60);
+      for (let i = 0; i < 60; i++) g.player._armDigUpdate(1 / 60);
       g.player.primaryUp();
       g.fireworks.toggle = orig;
       return { toggled, mid, afterTap, afterHold: g.world.getBlockId(c.x, c.y, c.z), fw };
@@ -484,7 +484,7 @@ test.describe('镐子与手臂三连挥', () => {
     expect(r.mid, '按下那一刻不得切换（互动在松手判定）').toBe(r.fw);
     expect(r.toggled, '单击必须恰好切换一次').toBe(1);
     expect(r.afterTap, '单击不得删烟花方块').toBe(r.fw);
-    expect(r.afterHold, '按满三挥必须拆掉它').toBe(0);
+    expect(r.afterHold, '按满四挥必须拆掉它').toBe(0);
   });
 
   test('判据 11：镐子单击打三个 Boss ⇒ 各自血量真的 −1', async ({ page }) => {
@@ -563,7 +563,7 @@ test.describe('镐子与手臂三连挥', () => {
     expect(r.block, '单击不得删方块（用户裁定）').not.toBe(0);
   });
 
-  test('判据 13：手臂按住 0.6s ⇒ 删一格，且期间挥动恰好 3 次、间隔 0.25s', async ({ page }) => {
+  test('判据 13：手臂按住 0.9s ⇒ 删一格，且期间挥动恰好 4 次、间隔 0.25s', async ({ page }) => {
     const cell = await aimAtStone(page);
     const r = await page.evaluate(async (c) => {
       const g = window.__MC_GAME__;
@@ -578,7 +578,7 @@ test.describe('镐子与手臂三连挥', () => {
       // ☠️ **第 1 挥在 `primaryDown` 里同步起**（零步长推进），不在循环内
       // ⇒ 用 `-1` 记它的帧位，否则只剩 1 个间隔可验（实测 startFrames = [14, 29]）。
       const startFrames = [-1];
-      for (let i = 0; i < 48; i++) {
+      for (let i = 0; i < 60; i++) {
         const before = starts;
         g.player._armDigUpdate(1 / 60);
         g.viewArm.update(1 / 60, {});
@@ -588,9 +588,9 @@ test.describe('镐子与手臂三连挥', () => {
       g.player.primaryUp();
       return { starts, deletedAt, startFrames, block: g.world.getBlockId(c.x, c.y, c.z) };
     }, cell);
-    expect(r.block, '按住三连挥必须真的删掉').toBe(0);
+    expect(r.block, '按住四连挥必须真的删掉').toBe(0);
     // ☠️ 修订前实测：一整轮是 **5** 次（`digBlock` 开头那次让第 3 挥挥了两次）
-    expect(r.starts, '一整轮恰好起 3 次挥动').toBe(3);
+    expect(r.starts, '一整轮恰好起 4 次挥动').toBe(4);
     // 相邻挥动起点间隔 = 周期 0.25s = 15 帧（60fps），允许 ±1 帧的量化
     const gaps = r.startFrames.slice(1).map((f, i) => f - r.startFrames[i]);
     for (const gap of gaps) {
@@ -610,8 +610,8 @@ test.describe('镐子与手臂三连挥', () => {
       const stone = g.registry.idOf('stone');
       g.editor.setBlock({ x: c.x, y: c.y, z: c.z + 1, id: stone });
       g.player.primaryDown({});
-      for (let i = 0; i < 42; i++) {
-        g.player._armDigUpdate(1 / 60);   // 第一轮（0.7s > 0.6s）：删第一格
+      for (let i = 0; i < 60; i++) {
+        g.player._armDigUpdate(1 / 60);   // 第一轮（1.0s > 0.85s）：删第一格
         g.viewArm.update(1 / 60, {});
       }
       const first = g.world.getBlockId(c.x, c.y, c.z);

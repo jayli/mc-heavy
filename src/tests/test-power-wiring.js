@@ -5,7 +5,7 @@
 //   ② Game._updatePower 消费 pendingTntDetonations 调 explodeTnt；
 //   ③ findRailCell 的引线 / 轨道互斥（两种顶面薄片不能叠在同一格）。
 //
-// ⚠️ Player 的单击开关 / 三挥拆除在浏览器档（test-power-switch-tap.js）：
+// ⚠️ Player 的单击开关 / 四挥拆除在浏览器档（test-power-switch-tap.js）：
 //    Player 构造调 `window.addEventListener`，Node 侧无 DOM（unit-node-shim 刻意不垫）。
 import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';

@@ -8,7 +8,7 @@ import { RAIL_DROP_ITEM } from '../voxel/rail-shape.js';
 // 烟花方块（2026-12-06）：徒手单击切换开关态的判据（2026-12-10 起，原 ctrl+左键）。
 import { isFireworkBlock } from '../voxel/firework-state.js';
 import { isPowerSwitchBlock } from '../voxel/power-network.js';
-// 门 / 活板门（2026-12-16）：徒手单击开关合（meta bit2），按满三挥拆除。
+// 门 / 活板门（2026-12-16）：徒手单击开关合（meta bit2），按满四挥拆除。
 import { isDoorBlock, toggleDoor } from '../voxel/door-state.js';
 import { PlayerPhysics } from './physics.js';
 import { StepLift } from './step-lift.js';
@@ -20,9 +20,9 @@ import { attachmentMeta, SUPPORT_RULES } from '../voxel/block-support.js';
 import { PLAYER_MAX_HEALTH } from './health.js';
 import { WeaponController } from './weapons/weapon-controller.js';
 import { WEAPON_IDS, WEAPONS } from './weapons/weapon-catalog.js';
-// 手臂三连挥状态机（2026-12-09 用户裁定：删方块须按住连挥三次）。three-free，零 IO。
+// 手臂四连挥状态机（2026-12-09 用户裁定 3 次 → 2026-12-20 改 4 次：删方块须按住连挥四次）。three-free，零 IO。
 import { createArmDig, armDigStart, armDigAdvance, armDigReset, armDigCrackStage } from './weapons/arm-dig.js';
-// 徒手三连挥每一挥的敲击音（用户 2026-12-20）+ 音量唯一权威表。three-free 纯数据模块。
+// 徒手四连挥每一挥的敲击音（用户 2026-12-20）+ 音量唯一权威表。three-free 纯数据模块。
 import { ARM_DIG_SWING_SOUND, SOUND_VOLUMES } from '../render/audio-config.js';
 import { NEST_ALIAS_BLOCK } from '../entities/zombie-nests/nest-config.js';
 import { TURRET_ALIAS_BLOCK, defaultTurretRotation } from '../entities/turrets/turret-config.js';
@@ -245,9 +245,9 @@ export class Player {
      */
     this.blockDigFx = weaponRuntime?.blockDigFx ?? null;
     /**
-     * 徒手三连挥裂痕叠加（2026-12-11，Game 注入）。形状 = `{ show(cell, stage), clear() }`。
-     * `stage`: 1 = 轻裂痕（第 1 挥完），2 = 重裂痕（第 2 挥完）；`clear` = 松手 / 切武器 /
-     * 模态 / 第 3 挥完成。缺省 null ⇒ fixture 单独构造时不显示裂痕、不报错。
+     * 徒手四连挥裂痕叠加（2026-12-11，Game 注入）。形状 = `{ show(cell, stage), clear() }`。
+     * `stage`: 1 = 轻裂痕（第 2 挥完），2 = 重裂痕（第 3 挥完）；`clear` = 松手 / 切武器 /
+     * 模态 / 第 4 挥完成。缺省 null ⇒ fixture 单独构造时不显示裂痕、不报错。
      * @type {{show: Function, clear: Function}|null}
      */
     this.blockCrackFx = weaponRuntime?.blockCrackFx ?? null;
@@ -311,12 +311,12 @@ export class Player {
      */
     this.pickaxeView = weaponRuntime?.pickaxeView ?? null;
     /**
-     * 手臂三连挥状态机（2026-12-09 用户裁定：删除方块须按住连挥三次）。
+     * 手臂四连挥状态机（2026-12-09 用户裁定 3 次 → 2026-12-20 改 4 次：删除方块须按住连挥四次）。
      * ⚠️ **玩法状态放在 Player 而不是 ViewArm**：`ViewArm` 在 fixture 里常为 null，
-     * 放渲染层的形态是「无视图模型时三连挥静默失效」。
+     * 放渲染层的形态是「无视图模型时四连挥静默失效」。
      */
     this._armDig = createArmDig();
-    /** `primaryDown` 传入的修饰键快照 —— 第 3 次挥完那一帧 / 单击松手那一帧用（不得重新读事件） */
+    /** `primaryDown` 传入的修饰键快照 —— 第 4 次挥完那一帧 / 单击松手那一帧用（不得重新读事件） */
     this._armDigMods = {};
     /**
      * 徒手按下时命中「**延迟判定**」互动的快照（2026-12-10 用户裁定：ctrl+单击整体迁到徒手单击）。
@@ -424,7 +424,7 @@ export class Player {
       // 无守卫则面板开着按 R 会切武器并播 gun_load 音效。
       if (this._isModal()) {
         this.keys.clear();
-        // ☠️☠️ **模态期间必须清三连挥**（2026-12-09 第二轮补充）：
+        // ☠️☠️ **模态期间必须清四连挥**（2026-12-09 第二轮补充）：
         // 面板打开时主循环跳过 `player.update` ⇒ `_armDigUpdate` 不跑 ⇒ `holding` 冻在 true；
         // 且 `primaryUp` 的 `mouseup` 被 pointer-lock / 模态守卫拦 ⇒ **松开没清零**。
         // 形态：关背包后手臂仍 holding，再按一下只补 1 次就删。
@@ -623,7 +623,7 @@ export class Player {
     this.target = r.hit ? r : null;
     // 武器专用射线（2026-11-25）：只在「三把枪 + 破坏开关关」时多发一条，判据放行装饰性非实心方块。
     this.weaponTarget = this._castWeaponTarget([cp.x, cp.y, cp.z], [dir.x, dir.y, dir.z]);
-    // 手臂三连挥推进（2026-12-09）。⚠️ **位置**：必须在 `this.target` 算好之后（`digBlock`
+    // 手臂四连挥推进（2026-12-09）。⚠️ **位置**：必须在 `this.target` 算好之后（`digBlock`
     // 内部读它）且在 `viewArm.update` 之前。
     this._armDigUpdate(dt);
     if (this.target) {
@@ -1082,7 +1082,7 @@ export class Player {
      * 而玩家已经拿着加特林了）。切枪即清是上游 `reset()` 的语义。
      */
     this.carbineFx?.clear();
-    // 切武器清三连挥（否则「按住挥 2 次 → 切枪 → 切回手臂」会残留进度 ⇒ 单击就删）
+    // 切武器清四连挥（否则「按住挥 2 次 → 切枪 → 切回手臂」会残留进度 ⇒ 单击就删）
     // ☠️ 同时清待定的单击互动（`_armTap`）：按下矿车后切到枪再切回来，松手不得激活那辆车。
     this._armDigReset();
     /**
@@ -1207,7 +1207,7 @@ export class Player {
    *（那道守卫不得移除）。Pad 侧直接调本方法 ⇒ **不绕守卫、也不写第二份挖/射逻辑**
    *（红线 1）。鼠标路径只是换了个调用点，判据与顺序逐字未动。
    *
-   * 徒手 ⇒ `_armDigBegin(mods)`（交互立即生效 / 互动延迟到松手 / 挖块按住三连挥）；
+   * 徒手 ⇒ `_armDigBegin(mods)`（交互立即生效 / 互动延迟到松手 / 挖块按住四连挥）；
    * 镐子 ⇒ `digBlock(mods)`；持枪 ⇒ `weaponController.pointerDown(aim)`
    *（手枪/加特林按住连射由 `triggerHeld` 驱动，MAG7 单发）。
    *
@@ -1219,7 +1219,7 @@ export class Player {
   primaryDown(mods = {}) {
     if (this.audioManager) void this.audioManager.unlock();
     // ☠️☠️ **ctrl 必须在这里早退**（用户 2026-12-10 裁定「ctrl 完全无反应」）——
-    // 早退放在最前面，徒手 / 镐子 / 持枪三档**一视同仁**：既不启动三连挥，也不开枪。
+    // 早退放在最前面，徒手 / 镐子 / 持枪三档**一视同仁**：既不启动四连挥，也不开枪。
     // ⚠️ **早退前必须清掉上一次按下遗留的待定状态**：mouseup 被 pointer-lock / 模态守卫
     // 拦掉时 `_armTap` 会停在非 null，而 ctrl 按下**不走 `_armDigBegin`**（那里才清它）
     // ⇒ 随后那个 `primaryUp` 会把陈旧的互动打在早已移开的对象上。
@@ -1247,11 +1247,11 @@ export class Player {
    * 徒手按下：分三类分流（2026-12-10 起）。
    *
    * ① **按下即生效**（用户 2026-12-09 裁定 R4，保持不变）：摸小动物 / 打实体 / **引爆 TNT**
-   *    —— 命中即补挥一次并 return，不启动三连挥。
+   *    —— 命中即补挥一次并 return，不启动四连挥。
    * ② **延迟判定**（本次迁移的原 ctrl 动作）：**矿车** / **烟花方块**
-   *    —— 按下先起挥并记 `_armTap` 快照；**松手且未满三挥 = 单击 = 互动**
-   *    （激活矿车，Shift 后退 / 切换烟花开关）；**按满三挥 = 拾取矿车 / 拆除烟花方块**。
-   * ③ 都没命中 ⇒ 普通挖块（按住三连挥才真删，单击只挥不删）。
+   *    —— 按下先起挥并记 `_armTap` 快照；**松手且未满四挥 = 单击 = 互动**
+   *    （激活矿车，Shift 后退 / 切换烟花开关）；**按满四挥 = 拾取矿车 / 拆除烟花方块**。
+   * ③ 都没命中 ⇒ 普通挖块（按住四连挥才真删，单击只挥不删）。
    *
    * ☠️ **优先级保持既有顺序**：矿车 > 实体（摸/打）> 烟花 > TNT。
    * ☠️ **本方法不得自己调 `viewArm.swing()`**（除「按下即生效」那三条补挥一次）：
@@ -1265,7 +1265,7 @@ export class Player {
     // 扫描一次（唯一权威的优先级链），按「命中哪一类」决定本次按下的形态。
     const hit = this._scanInteractTarget();
     // ① 延迟判定（原 ctrl 动作）：矿车 / 烟花方块 / 门（平开门·活板门）
-    //    —— 按下先起挥并记快照；松手 = 互动，按满三挥 = 拾取 / 拆除。
+    //    —— 按下先起挥并记快照；松手 = 互动，按满四挥 = 拾取 / 拆除。
     //    ⚠️ **烟花必须要求回调已注入**：缺省时（fixture）若也延迟，单击会既不切也不挖。
     //    ⚠️ **门必须要求 editor 已注入**：没有唯一写入口时回落普通挖块（否则单击零效果）。
     if (hit && (hit.kind === 'minecart'
@@ -1286,7 +1286,7 @@ export class Player {
       this.igniteTnt(hit.cell[0], hit.cell[1], hit.cell[2]);
       return;
     }
-    // ④ 都没命中（或烟花方块但回调缺省）⇒ 普通挖块：按住三连挥才真删
+    // ④ 都没命中（或烟花方块但回调缺省）⇒ 普通挖块：按住四连挥才真删
     this._armDigMods = mods;
     armDigStart(this._armDig);
     // ☠️ **零步长推进是接线的一部分**：漏掉它 = 按下后白等一个周期才起第 1 挥。
@@ -1294,17 +1294,17 @@ export class Player {
   }
 
   /**
-   * 每帧推进三连挥（`update` 调）。满三次 ⇒ 用**快照 mods** 调 digBlock。
+   * 每帧推进四连挥（`update` 调）。满四次 ⇒ 用**快照 mods** 调 digBlock。
    *
    * ⚠️ **驱动入口而非绕过路径**：单测直接调本方法（不调 `player.update(dt)`）——
    * 后者会跑真实物理（玩家下坠/走动），`this.target` 每帧重算，视线可能离开目标格。
    *
    * ## 2026-12-10 节奏修订
-   * ☠️ `completed` 帧必须传 `{ swing: false }`：第 3 挥的动画已在它的起点由状态机起过，
+   * ☠️ `completed` 帧必须传 `{ swing: false }`：第 4 挥的动画已在它的起点由状态机起过，
    * `digBlock()` 开头那次无条件 `swing()` 会让它**再挥一次**（修订前实测整轮 5 次而非 3 次）。
    *
    * ## 2026-12-20：每挥一次的敲击音（用户裁定）
-   * 「挥动一次伴随一次音效」⇒ 每**起**一挥播一次（一整轮 3 声），且只播给
+   * 「挥动一次伴随一次音效」⇒ 每**起**一挥播一次（一整轮 4 声），且只播给
    * 「正在被删的方块」—— 判据见 `_armDigSwingHitsBlock()`。
    */
   _armDigUpdate(dt) {
@@ -1317,9 +1317,9 @@ export class Player {
       this._playArmDigSwingSound();
     }
     if (r.completed) {
-      // 第 3 挥挥完 ⇒ 方块删除，裂痕同时清除
+      // 第 4 挥挥完 ⇒ 方块删除，裂痕同时清除
       this.blockCrackFx?.clear();
-      // 按满三挥：命中延迟判定的对象 ⇒ 走「按住」那一半（拾取矿车 / 拆除烟花方块）；
+      // 按满四挥：命中延迟判定的对象 ⇒ 走「按住」那一半（拾取矿车 / 拆除烟花方块）；
       // 否则照旧走 `digBlock()`（它用**当前**的 `this.target` —— 0.6s 内准心可能已移开）。
       const tap = this._armTap;
       this._armTap = null;
@@ -1332,11 +1332,11 @@ export class Player {
   }
 
   /**
-   * 徒手三连挥的**每一挥敲击音**（用户 2026-12-20：「前两次挥动没有音效，请加上一个音效，
+   * 徒手四连挥的**每一挥敲击音**（用户 2026-12-20：「前两次挥动没有音效，请加上一个音效，
    * 只有瞄准一个方块挥动手臂，当存在某个方块正在被删除（还没有删除），挥动一次伴随一次音效」）。
    *
    * ☠️ **必须挂在 `swingStarted`（起挥）而不是 `completed`**：用户要的是「每挥一次一声」
-   * —— 第 3 挥起挥时方块还没删（它在挥完那一帧才被 `_digRemove()` 删掉并响 `delete`）。
+   * —— 第 4 挥起挥时方块还没删（它在挥完那一帧才被 `_digRemove()` 删掉并响 `delete`）。
    * 挂在 `completed` 上就退化成「整轮只响一声」。
    * ☠️ **必须判「正在被删的方块」**（`_armDigSwingHitsBlock`）：对着空气 / 基岩 / 矿车挥手
    * 一声不响，否则「按住左键对空气挥手」会连发敲击音。
@@ -1361,7 +1361,7 @@ export class Player {
    *     （基岩等 `isIndestructible` ⇒ false）。
    *
    * ☠️ **不得复用裂痕的判据**（`_syncArmDigCrack`）：裂痕按 2026-12-15 用户裁定只给
-   * **完整六面体**显示，而台阶 / 栏杆 / 花草同样会被三连挥删掉 —— 照裂痕判据会让
+   * **完整六面体**显示，而台阶 / 栏杆 / 花草同样会被四连挥删掉 —— 照裂痕判据会让
    * 「挖一朵花全程无声」。
    * @returns {boolean}
    */
@@ -1375,9 +1375,9 @@ export class Player {
   }
 
   /**
-   * 把三连挥进度同步到目标方块的裂痕叠加（每帧调，幂等）。
+   * 把四连挥进度同步到目标方块的裂痕叠加（每帧调，幂等）。
    *
-   * ☠️ 以下情形一律清裂痕（不显示）：未满 1 挥、没有目标、目标是空气 / 不可破坏方块、
+   * ☠️ 以下情形一律清裂痕（不显示）：未满 2 挥、没有目标、目标是空气 / 不可破坏方块、
    * **非完整六面体**（2026-12-15 用户裁定：台阶/栏杆/花草/藤蔓等异形几何，以及
    * 矿车/炮塔/巢穴 alias 这类非单格方块占位物，都不出裂痕 —— 判据在
    * `registry.isFullCube`，alias 走 `CREATIVE_SPECIALS` 同一份清单）、
@@ -1411,7 +1411,7 @@ export class Player {
   }
 
   /**
-   * 清零手臂三连挥（装配层在**打开/关闭模态面板**时调）。
+   * 清零手臂四连挥（装配层在**打开/关闭模态面板**时调）。
    *
    * ☠️ **为什么要在 `pushModal`/`popModal` 上调**（2026-12-09 最终 review I1）：
    * 面板是**点击**开关的，而 `exitPointerLock` 让 `mouseup` 收不到 ⇒ `primaryUp` 不跑；
@@ -1444,22 +1444,22 @@ export class Player {
    * 与 `primaryDown` 成对，两条输入路径共用。
    */
   primaryUp() {
-    // 未满三次即松手 ⇒ 清零、零删除（用户裁定「单击只挥不删」）
+    // 未满四次即松手 ⇒ 清零、零删除（用户裁定「单击只挥不删」）
     const tap = this._armTap;
     const mods = this._armDigMods;
     armDigReset(this._armDig);
     this._armDigMods = {};
     this._armTap = null;
-    // 松手即隐藏裂痕（未满三挥的进度清零）
+    // 松手即隐藏裂痕（未满四挥的进度清零）
     this.blockCrackFx?.clear();
     // ☠️ **单击互动在松手这一帧触发**（用户 2026-12-10 裁定：ctrl+单击迁到徒手单击）——
-    // 按满三挥的那一帧 `_armDigUpdate` 已把 `_armTap` 清成 null ⇒ 不会既互动又拾取。
+    // 按满四挥的那一帧 `_armDigUpdate` 已把 `_armTap` 清成 null ⇒ 不会既互动又拾取。
     if (tap) this._armTapInteract(tap, mods);
     this.weaponController.pointerUp(this._buildAim());
   }
 
   /**
-   * 徒手**单击**（松手且未满三挥）触发的互动 —— 原 ctrl+单击的两个动作 + 门开关合。
+   * 徒手**单击**（松手且未满四挥）触发的互动 —— 原 ctrl+单击的两个动作 + 门开关合。
    * @param {{kind:'minecart', id:string}|{kind:'firework', cell:number[]}|{kind:'door', cell:number[]}} tap 按下时的快照
    * @param {{shift?: boolean}} [mods] 按下时的修饰键快照（shift = 矿车后退）
    */
@@ -1488,7 +1488,7 @@ export class Player {
   }
 
   /**
-   * 延迟判定目标在「按满三挥」时会被拆掉的那一格（`null` = 这一轮什么都不删）。
+   * 延迟判定目标在「按满四挥」时会被拆掉的那一格（`null` = 这一轮什么都不删）。
    *
    * ☠️ **必须复核那一格仍是那一类方块**：按住期间它可能被换成别的方块，
    * 照快照删会误删无关方块（静默失效）。本方法是**唯一权威** ——
@@ -1510,7 +1510,7 @@ export class Player {
   }
 
   /**
-   * 徒手**按满三挥**时对延迟判定对象做的动作（与单击互动互斥）。
+   * 徒手**按满四挥**时对延迟判定对象做的动作（与单击互动互斥）。
    * @param {{kind:'minecart', id:string}|{kind:'firework', cell:number[]}|{kind:'door', cell:number[]}} tap 按下时的快照
    */
   _armHoldInteract(tap) {
@@ -1688,7 +1688,7 @@ export class Player {
   }
 
   /**
-   * 挖块（镐子左键 / 手臂三连挥 `completed` 帧 / 测试 API 直调）。
+   * 挖块（镐子左键 / 手臂四连挥 `completed` 帧 / 测试 API 直调）。
    *
    * ## 2026-12-10：ctrl 分支已整体废弃（用户裁定）
    * 原 `mods.ctrl` 的两个动作（激活矿车 / 开关烟花）已迁到**徒手单击**
@@ -1845,7 +1845,7 @@ export class Player {
    *
    * ⚠️ **`recordRemovedBlock` / `editor.setBlock` / `delete` 音 / `spawnDigBurst` 四行
    * 只能在这里** —— 留在 `_digInteract` 里会让手臂单击就删（违反用户裁定 R3）。
-   * @param {number[]} [cell] 显式指定要删的格（徒手按满三挥拆烟花方块时传按下时的快照）；
+   * @param {number[]} [cell] 显式指定要删的格（徒手按满四挥拆烟花方块时传按下时的快照）；
    *        缺省读**当前** `this.target`（既有口径，逐字不变）
    */
   _digRemove(cell = null) {
@@ -2253,7 +2253,7 @@ export class Player {
     if (this.viewWeapon) this.viewWeapon.dispose();
     if (this.viewArm) this.viewArm.dispose();
     if (this.pickaxeView) this.pickaxeView.dispose();
-    // 三连挥 + 待定单击互动清零（与模态门同一理由：dispose 后状态不得残留）
+    // 四连挥 + 待定单击互动清零（与模态门同一理由：dispose 后状态不得残留）
     this._armDigReset();
     if (this.tracerRenderer) this.tracerRenderer.dispose();
   }

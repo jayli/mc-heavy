@@ -276,7 +276,7 @@ test('Pad 真实触摸：点跳按钮玩家真的跳起来（y 上升后落回�
   }
 });
 
-test('Pad 真实触摸：单击「挖」不删、按住三连挥才删、点「放」真的放下一块', async ({ browser }) => {
+test('Pad 真实触摸：单击「挖」不删、按住四连挥才删、点「放」真的放下一块', async ({ browser }) => {
   test.setTimeout(240_000);
   const { ctx, page } = await touchContext(browser);
   try {
@@ -320,13 +320,13 @@ test('Pad 真实触摸：单击「挖」不删、按住三连挥才删、点「�
     expect(afterTap, '单击「挖」不得删方块（只挥一次）').toBeGreaterThan(0);
     expect(tapSwings.late, '单击后不得再补第 2 次挥动').toBe(0);
 
-    // **按住 700ms（> 0.6s：挥 0.1 + 停 0.15，周期 0.25 × 3）** ⇒ 真的挖掉
-    // （与鼠标同一条 `primaryDown` 路径）。☠️ 400ms 在 2026-12-10 修订后不够一整轮。
-    await holdTouch(page, 'mc-pad-dig', 700);
+    // **按住 1000ms（> 0.85s：挥 0.1 + 停 0.15，周期 0.25 × 4）** ⇒ 真的挖掉
+    // （与鼠标同一条 `primaryDown` 路径）。☠️ 400ms 在四连挥周期（0.85s）下不够一整轮。
+    await holdTouch(page, 'mc-pad-dig', 1000);
     await page.waitForTimeout(300);
     const dug = await page.evaluate(({ bx, by, bz }) =>
       window.__MC_GAME__.world.getBlockId(bx, by, bz), setup);
-    expect(dug, '按住三连挥必须把那格真的变空气').toBe(0);
+    expect(dug, '按住四连挥必须把那格真的变空气').toBe(0);
 
     // 放：重新瞄地面（挖掉那块后视线会打到更远处），取真实 prevPos 作落点
     const place = await page.evaluate(() => {

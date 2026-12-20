@@ -96,10 +96,10 @@ function tap(player, frames = 6) {
   player.primaryUp();
 }
 
-/** 徒手按满三连挥（不松手，完整一轮 0.6s+） */
+/** 徒手按满四连挥（不松手，完整一轮 0.85s+） */
 function holdFull(player) {
   player.primaryDown({});
-  for (let i = 0; i < 42; i++) player._armDigUpdate(1 / 60);
+  for (let i = 0; i < 60; i++) player._armDigUpdate(1 / 60);
   player.primaryUp();
 }
 
@@ -124,13 +124,13 @@ test('徒手单击门：关 → 开 → 关（原版方块仍在、只写 meta b
   player.dispose();
 });
 
-test('徒手按满三连挥门：拆除（不再切换开关）', () => {
+test('徒手按满四连挥门：拆除（不再切换开关）', () => {
   const f = makeFixture();
   const { player, world, reg, floorY } = f;
   world.setBlock(8, floorY, 11, reg.idOf('oak_door'), 0);
   aimFrom(f, [0, -0.35, 1]);
   holdFull(player);
-  assertEqual(world.getBlockId(8, floorY, 11), 0, '按满三挥必须拆掉门');
+  assertEqual(world.getBlockId(8, floorY, 11), 0, '按满四挥必须拆掉门');
   assertEqual(world.getBlockMeta(8, floorY, 11), 0, '拆除后 meta 清空');
   player.dispose();
 });
@@ -152,7 +152,7 @@ test('两格高平开门：点任意一半 → 上下两格一起开 / 一起关
   player.dispose();
 });
 
-test('活板门：单击切换开合，按满三挥拆除', () => {
+test('活板门：单击切换开合，按满四挥拆除', () => {
   const f = makeFixture();
   const { player, world, reg, floorY } = f;
   const id = reg.idOf('birch_trapdoor');
@@ -165,7 +165,7 @@ test('活板门：单击切换开合，按满三挥拆除', () => {
   assertEqual(meta, 8 | 4, 'half=top（bit3）保留 + open 位');
   assertEqual(world.getBlockId(8, floorY, 11), id, '仍是同一门方块');
   holdFull(player);
-  assertEqual(world.getBlockId(8, floorY, 11), 0, '按满三挥拆除');
+  assertEqual(world.getBlockId(8, floorY, 11), 0, '按满四挥拆除');
   player.dispose();
 });
 

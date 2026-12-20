@@ -253,7 +253,7 @@ export const WEAPONS = freeze({
    * ① **徒手单击的互动**（激活矿车 / 后退 / 开关烟花）—— 2026-12-10 用户裁定：
    *    ctrl+单击已废弃并整体迁到**徒手单击**，「仅徒手」⇒ 镐子单击对准矿车仍**拾取**、
    *    对准烟花方块仍**挖掉**，不激活 / 不切换。
-   * ② **三连挥** —— 镐子是「点一下删一下」。
+   * ② **四连挥** —— 镐子是「点一下删一下」。
    * ③ **手臂的 touch 清单** —— 镐子能 touch 三个 Boss，清单是 `PICKAXE_HITTABLE_TYPES`。
    *
    * ⚠️ **TNT 引爆不是互动**（无修饰键命中即引爆）⇒ 镐子照常继承。
@@ -449,19 +449,18 @@ export const WEAPONS = freeze({
      */
     swingPivot: [0, -0.9375, 0.29958],
     /**
-     * ## `entityRange = 3` 的可达性（实测定，不是拍脑袋）
+     * ## `entityRange = 6` 的可达性（2026-12-20 用户裁定：射程在 3 的基础上增加一倍）
      *
-     * 三类敌人都够得着：
+     * 三类敌人都够得着，且都留了余量：
      *   · 丧尸贴身追击，玩家能到 ≈0.6 格（半宽 0.3 + 0.3）；
      *   · 焰魔**站定环 4.25~5.0 格**（`IGNIS_AI.standoffRange`，用户裁定「不动如山」），
-     *     但玩家可主动贴近到 ≈1.36 格（被身体盒挡住，E2E 实测值）⇒ 3 格内能砍到。
-     *     代价是先挨几下（焰魔 `hitRange` 6.5）—— 近战 vs 远程 Boss 的风险回报；
-     *   · 飞龙俯冲（`diveOffset`）与飞跃（`flyoverDistance` 6）时会进到 3 格内。
+     *     6 格 > 环上界 5.0 ⇒ 站定不动也能砍到（原射程 3 时需主动贴近到 ≈1.36 格）；
+     *   · 飞龙俯冲（`diveOffset`）与飞跃（`flyoverDistance` 6）时会进到 6 格内。
      * ⚠️ **改这个值前先核对焰魔的 `standoffRange`**：若剑射程 < 焰魔站定环下界，
      * 形态是「焰魔站在环上砍你、你永远砍不到它」，而数据层看不出因果。
      */
     // 近战：无 muzzleOffset / localStart / tracer / automatic / scan（枪专属字段）
-    entityDamage: 50, entityRange: 3, melee: true,
+    entityDamage: 50, entityRange: 6, melee: true,
     hitSound: 'emp_activated', hitVolume: 0.6,
     /**
      * 视图模型挥砍动画时长（秒）。**唯一权威**：文件头 `SWORD_SWING_SECONDS`

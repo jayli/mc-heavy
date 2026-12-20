@@ -432,8 +432,8 @@ export class Game {
       console.warn('[game] 焰魔法阵贴图加载失败，本轮不装配法阵层：', e);
       return null;
     });
-    // 2026-12-11：徒手三连挥的两档裂痕叠加（原版 destroy_stage 透明裂痕图）。
-    // 同上容错口径：加载失败不阻断启动 —— 裂痕只是观感，三连挥挖掘照常。
+    // 2026-12-11：徒手四连挥的两档裂痕叠加（原版 destroy_stage 透明裂痕图）。
+    // 同上容错口径：加载失败不阻断启动 —— 裂痕只是观感，四连挥挖掘照常。
     this._blockCrackTextures = await loadBlockCrackTextures().catch((e) => {
       console.warn('[game] 方块裂痕贴图加载失败，本轮不装配裂痕叠加：', e);
       return null;
@@ -1365,7 +1365,7 @@ export class Game {
       // 方块名来自 registry —— 「块 id → 名字」的唯一权威（红线 1）
       blockNameOf: (id) => this.registry.nameOf(id),
     });
-    // 2026-12-11：徒手三连挥裂痕叠加（两档，空闲 visible=false → 0 draw call）。
+    // 2026-12-11：徒手四连挥裂痕叠加（两档，空闲 visible=false → 0 draw call）。
     // 贴图缺失时跳过装配（置 null）—— 注入的回调一律 `?.` 调用，不阻断玩法。
     this.blockCrackOverlay = this._blockCrackTextures
       ? new BlockCrackOverlay({ scene: this.scene, textures: this._blockCrackTextures })
@@ -1570,7 +1570,7 @@ export class Game {
           spawnDigBurst: (pos, color, nowMs) => this.blockHitFx.spawnDigBurst(pos, color, nowMs),
           colorResolver: blockColorResolver,
         },
-        // 2026-12-11：徒手三连挥的裂痕叠加（两档，Game 装配、Player 推进）
+        // 2026-12-11：徒手四连挥的裂痕叠加（两档，Game 装配、Player 推进）
         blockCrackFx: {
           show: (cell, stage) => this.blockCrackOverlay?.show(cell, stage),
           clear: () => this.blockCrackOverlay?.clear(),
@@ -2540,7 +2540,7 @@ export class Game {
   /**
    * 打开一个模态面板（幂等：同一 owner 重复 push 不叠层）。
    *
-   * ☠️☠️ **必须在这里清手臂三连挥**（2026-12-09 最终 review I1）：
+   * ☠️☠️ **必须在这里清手臂四连挥**（2026-12-09 最终 review I1）：
    * 面板是**点击打开 / 点击关闭**的，而打开时 `exitPointerLock` 让 `mouseup` 收不到
    * ⇒ `primaryUp` 不跑；主循环又因 `uiModal` 跳过 `player.update` ⇒ `_armDigUpdate` 冻结。
    * 若清零只挂在 `Player` 的 `keydown` 守卫上，**全程零 keydown 的真实路径**上

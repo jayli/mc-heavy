@@ -673,8 +673,8 @@ test('乘坐中撞上他车：两车各自停住，乘客不被甩下车（2026-
 // （memory：接线类测试必须从真实入口进入）。
 //
 // ## 2026-12-10：ctrl+单击已废弃（用户裁定）
-// 激活矿车从 `digBlock({ctrl:true})` 迁到**徒手单击**（松手且未满三挥）；
-// **按住三连挥 = 拾取**。ctrl 变成死键。
+// 激活矿车从 `digBlock({ctrl:true})` 迁到**徒手单击**（松手且未满四挥）；
+// **按住四连挥 = 拾取**。ctrl 变成死键。
 //
 // 根因（实测，2026-12-04）：轨道改成贴顶面零厚度薄片后**车与轨道同格**，且沿途每格都是轨道薄片。
 //   DDA 默认判据「非空气且非水即命中」**不看 solid** ⇒ 薄片仍挡交互射线，
@@ -735,7 +735,7 @@ test('徒手单击对准矿车 ⇒ 矿车启动（走 primaryDown/primaryUp 真�
   expect(r.before).toBe('idle');
   // ① 交互射线必须命中车（不被沿途薄片挡住）
   expect(r.rayHit, '徒手单击的实体射线必须命中矿车').toBe(s.id);
-  // ② 互动在**松手**那一帧生效（按下不得立即激活，否则按住三挥会既激活又拾取）
+  // ② 互动在**松手**那一帧生效（按下不得立即激活，否则按住四挥会既激活又拾取）
   expect(r.mid, '按下那一刻不得激活（互动是延迟判定）').toBe('idle');
   // ③ 车必须真的启动
   expect(r.after, '矿车必须进入 forward').toBe('forward');
@@ -761,7 +761,7 @@ test('徒手单击启动不得误挖沿途轨道（回归：未命中会落回 d
   expect(r.afterId, '单击命中车时不得挖掉任何方块').toBe(r.beforeId);
 });
 
-test('徒手按住三连挥对准矿车 ⇒ 拾取（且不激活）', async ({ page }) => {
+test('徒手按住四连挥对准矿车 ⇒ 拾取（且不激活）', async ({ page }) => {
   await boot(page);
   const s = await setupTapActivate(page);
   expect(s).not.toBeNull();
@@ -769,12 +769,12 @@ test('徒手按住三连挥对准矿车 ⇒ 拾取（且不激活）', async ({ 
   const r = await page.evaluate(({ id }) => {
     const g = window.__MC_GAME__;
     g.player.primaryDown({});
-    // 0.7s > 0.6s（挥 0.1 + 停 0.15，周期 0.25 × 3）⇒ 按满一整轮
-    for (let i = 0; i < 42; i++) g.player._armDigUpdate(1 / 60);
+    // 1.0s > 0.85s（挥 0.1 + 停 0.15，周期 0.25 × 4）⇒ 按满一整轮
+    for (let i = 0; i < 60; i++) g.player._armDigUpdate(1 / 60);
     g.player.primaryUp();
     return { stillThere: g.entities.get(id) !== null, cars: g.minecarts.cars().length };
   }, s);
-  expect(r.stillThere, '按满三挥必须拾取矿车').toBe(false);
+  expect(r.stillThere, '按满四挥必须拾取矿车').toBe(false);
   expect(r.cars, '拾取后车数归零').toBe(0);
 });
 

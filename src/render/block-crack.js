@@ -1,4 +1,4 @@
-// src/render/block-crack.js — 徒手三连挥的方块裂痕叠加（用户 2026-12-11 裁定：两档 + 叠加 mesh）
+// src/render/block-crack.js — 徒手四连挥的方块裂痕叠加（用户 2026-12-11 裁定：两档 + 叠加 mesh）
 //
 // 用户诉求：「增加一个徒手打碎砖块动作的裂痕状态……打一下和打两下不断裂痕严重，
 // 直到打碎砖块」。素材来自 `~/jaylli/mc/minecraft-assets-1` 的
@@ -13,9 +13,10 @@
 // 回归锚点：`test-block-crack.js` 读真实 PNG 断言不透明像素亮度 ≤ `CRACK_MAX_LUMA`。
 //
 // 档位（唯一权威在 `player/weapons/arm-dig.js` 的 `armDigCrackStage`）：
-//   · 第 1 挥挥完 → 轻裂痕（destroy_stage_4）
-//   · 第 2 挥挥完 → 重裂痕（destroy_stage_8）
-//   · 第 3 挥挥完 → 方块删除，裂痕清除（本模块不负责删方块）
+//   · 第 1 挥挥完 → 不出裂痕（用户 2026-12-20 裁定）
+//   · 第 2 挥挥完 → 轻裂痕（destroy_stage_4）
+//   · 第 3 挥挥完 → 重裂痕（destroy_stage_8）
+//   · 第 4 挥挥完 → 方块删除，裂痕清除（本模块不负责删方块）
 //
 // 2026-12-15 用户裁定：裂痕只给**完整六面体**方块（`registry.isFullCube`）。台阶、栏杆、
 // 花草/藤蔓等异形几何、矿车/炮塔 alias 占位物、炮塔顶部建模造型所在锚点格一律不显示 ——
