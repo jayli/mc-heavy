@@ -112,8 +112,11 @@ export const ARM_DIG_SWING_SOUND = 'single-touch';
  *   `AudioManager.initializeAudio` 的预载清单）：
  *   `delete` — 挖掉方块的音效（mc-lite 侧文件名为 `delete_get.mp3`，本仓入库去掉 `_get` 后缀）；
  *   `rain` — 雨声（**循环**，仅在 `weather.intensity > 0` 时播）；
- *   `running_land` / `running_wet` — 跑动脚步声（**循环**，陆地/水中两套，
- *      mc-lite `PlayerInteraction.js:891-915` 的 `playSound(..., 0.2|0.25, true)`）；
+ *   `running_land` / `running_wet` / `running-on-hard-block` — 跑动脚步声（**循环**，
+ *      软质陆地 / 水中与雨天湿地 / 硬质地表三套，音量与取舍见 `player/footstep-surface.js`
+ *      的 `FOOTSTEP_LOOPS`；陆地与水源自 mc-lite `PlayerInteraction.js:891-915` 的
+ *      `playSound(..., 0.2|0.25, true)`；硬质素材 `running-on-hard-block.mp3` 由用户
+ *      2026-12-21 提供、**零烘焙、零转码**）；
  *      ⚠️ **v3.37 起水中那路是本仓烘焙产物 `running_wet.wav`**（不再是 mc-lite 带来的
  *      `running_water.mp3`）：用户提供的踩湿泥素材按 `running_land` 实测步频（0.27991s/步）
  *      重排成 8 步 2.239s 的无缝循环，见 `footstep-water-recipe.js`。
@@ -156,6 +159,12 @@ export const ARM_DIG_SWING_SOUND = 'single-touch';
  * 不是「能否循环」（BGM 是单槽 + 开关意图 + 跨手势对齐，循环效果音是事件驱动的短生命）。
  */export const SOUND_IDS = Object.freeze(['gun_load', 'gun_fire', 'mag7_fire', 'minigun_fire',
   'put', 'explosion', 'turret_gun_fire', 'delete', 'rain', 'running_land', 'running_wet',
+  // v3.103：硬质地表（石头/木头/金属/冰）跑动音效（用户 2026-12-21 提供素材，零烘焙）。
+  // ⚠️ **文件名带连字符**（`running-on-hard-block.mp3`）—— 与 `firework-fire` /
+  // `single-touch` 同款：这是用户提供的文件名，不得改为下划线（改了就是 404 被
+  // preload 的 catch 吞成静默无声）。`soundFileName(id)` 按 id 派生 ⇒ 不另立映射表。
+  // ⚠️ 漏这一行 = 不预载 ⇒ `playLoop` 只记意图、一点声不出。
+  'running-on-hard-block',
   'z_die',
   // v2.64：Boss 战与击杀音效（.ogg，见 SOUND_EXT_OVERRIDES）
   'ignis_die', 'ignis_attack_swing', 'ignis_burn', 'ignis_hurt', 'ignis_jump',

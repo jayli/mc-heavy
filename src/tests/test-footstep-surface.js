@@ -1,25 +1,30 @@
-// src/tests/test-footstep-surface.js — 跑动脚步声「按地表选哪一路」的契约（Tier 1，v3.38）
+// src/tests/test-footstep-surface.js — 跑动脚步声「按地表选哪一路」的契约（Tier 1，v3.38；v3.103 加硬质档）
 //
 // 用户 2026-11-24：「开启雨天光影的时候，当玩家进入被雨淋的湿地的时候，跑动时的脚步声用
 // running_wet.wav……当回到非被淋雨的区域时，才用回 running_land.mp3；当未开启雨天光影的
 // 时候，玩家跑动时的音效始终都是 running_land.mp3」。
 //
-// 本文件钉两层：
-//   ① `player/footstep-surface.js` 的**纯函数契约**（三档优先级、音量表、互斥 id）；
+// 用户 2026-12-21：「新增一种在木头和石头这类方块上跑步的音效，因为这类材质较硬，所以
+// 音效不应当和在草地沙块等软材质上的音效一样」—— 素材 `running-on-hard-block.mp3`。
+//
+// 本文件钉三层：
+//   ① `player/footstep-surface.js` 的**纯函数契约**（四档优先级、音量表、互斥 id、硬质判据）；
 //   ② `render/rain-shelter.js` 的 `rainWetGround`（判据本体：头顶无屋顶 ∧ 材质会湿）——
 //      它是脚步声与湿地面着色器**共用的同一份权威**，故放在同一份 spec 里一起钉住，
-//      避免「函数改了判据而只有渲染那条路径红」。
+//      避免「函数改了判据而只有渲染那条路径红」；
+//   ③ `footstepHardGround` 的两点取样（亚体素碰撞后站在半砖/薄雪层上仍取到支撑块本身）。
 //
 // ⚠️ 判据一律跑**真实 registry**（`blocks-data.js` 的声明），不写名字白名单：
 //   与 `test-rain-shelter.js` 同一口径（红线 1）。
 import { test } from './runner.js';
-import { assertEqual, assertTrue, assertFalse } from './assert.js';
+import { assertEqual, assertTrue, assertFalse, assertDeepEqual } from './assert.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
 import { WET_CLASS, WET_CLASS_DATA } from '../voxel/wet-material-data.js';
 import { WORLD_MIN_Y } from '../voxel/constants.js';
 import {
-  FOOTSTEP_SURFACE, FOOTSTEP_LOOPS, footstepSurfaceOf, otherFootstepId,
+  FOOTSTEP_SURFACE, FOOTSTEP_LOOPS, FOOTSTEP_LOOP_IDS, HARD_FOOTSTEP_CLASSES,
+  footstepSurfaceOf, otherFootstepIds, isHardFootstepBlock, footstepHardGround,
 } from '../player/footstep-surface.js';
 import { rainWetGround, blocksRain } from '../render/rain-shelter.js';
 import { SOUND_IDS } from '../render/audio-config.js';
@@ -40,17 +45,21 @@ function fakeWorld(cells) {
 }
 function put(cells, x, y, z, name) { cells.set(`${x},${y},${z}`, id(name)); }
 
-// ---------- ① 三档优先级 ----------
+// ---------- ① 四档优先级 ----------
 
-test('footstep-surface: 三档优先级 —— 入水 > 雨天湿地 > 陆地', () => {
-  assertEqual(footstepSurfaceOf({ inWater: true, onRainWetGround: true }),
-    FOOTSTEP_SURFACE.WATER, '在水里且脚下会湿：水优先（人已经在水里）');
-  assertEqual(footstepSurfaceOf({ inWater: true, onRainWetGround: false }),
+test('footstep-surface: 四档优先级 —— 入水 > 雨天湿地 > 硬质 > 软质陆地', () => {
+  assertEqual(footstepSurfaceOf({ inWater: true, onRainWetGround: true, onHardGround: true }),
+    FOOTSTEP_SURFACE.WATER, '在水里且脚下会湿且硬质：水优先（人已经在水里）');
+  assertEqual(footstepSurfaceOf({ inWater: false, onRainWetGround: true, onHardGround: true }),
+    FOOTSTEP_SURFACE.WET, '不在水里但雨天湿地：湿档优先于硬质（用户 2026-11-24 裁定）');
+  assertEqual(footstepSurfaceOf({ inWater: false, onRainWetGround: false, onHardGround: true }),
+    FOOTSTEP_SURFACE.HARD, '不在水里、非湿地、硬质地表：硬质档');
+  assertEqual(footstepSurfaceOf({ inWater: true, onRainWetGround: false, onHardGround: false }),
     FOOTSTEP_SURFACE.WATER, '在水里：恒水档');
-  assertEqual(footstepSurfaceOf({ inWater: false, onRainWetGround: true }),
+  assertEqual(footstepSurfaceOf({ inWater: false, onRainWetGround: true, onHardGround: false }),
     FOOTSTEP_SURFACE.WET, '不在水里且踩在被雨淋的湿地：湿档');
-  assertEqual(footstepSurfaceOf({ inWater: false, onRainWetGround: false }),
-    FOOTSTEP_SURFACE.LAND, '其余：陆地档');
+  assertEqual(footstepSurfaceOf({ inWater: false, onRainWetGround: false, onHardGround: false }),
+    FOOTSTEP_SURFACE.LAND, '其余：软质陆地档');
 });
 
 test('footstep-surface: 缺省实参 / 非布尔真值一律回落陆地档（安全失败）', () => {
@@ -61,11 +70,13 @@ test('footstep-surface: 缺省实参 / 非布尔真值一律回落陆地档（�
     '非布尔真值不得当成「在湿地上」');
   assertEqual(footstepSurfaceOf({ inWater: 'yes' }), FOOTSTEP_SURFACE.LAND,
     '非布尔真值不得当成「在水里」');
+  assertEqual(footstepSurfaceOf({ onHardGround: 1 }), FOOTSTEP_SURFACE.LAND,
+    '非布尔真值不得当成「硬质地表」');
 });
 
 // ---------- ② 音量/id 表 ----------
 
-test('footstep-surface: 三个 id 都在预载清单里（漏了 = 静默无声）', () => {
+test('footstep-surface: 全部 id 都在预载清单里（漏了 = 静默无声）', () => {
   for (const key of Object.keys(FOOTSTEP_LOOPS)) {
     const loop = FOOTSTEP_LOOPS[key];
     assertTrue(SOUND_IDS.includes(loop.id), `${key} 的 id ${loop.id} 必须在 SOUND_IDS 里`);
@@ -73,25 +84,105 @@ test('footstep-surface: 三个 id 都在预载清单里（漏了 = 静默无声�
   }
 });
 
-test('footstep-surface: 湿地与陆地同档 0.2，入水 0.25（用户 2026-11-24 裁定）', () => {
+test('footstep-surface: 湿地与陆地同档 0.2，入水 0.25，硬质 0.36（响度对齐）', () => {
   assertEqual(FOOTSTEP_LOOPS.land.id, 'running_land');
   assertEqual(FOOTSTEP_LOOPS.wet.id, 'running_wet');
   assertEqual(FOOTSTEP_LOOPS.water.id, 'running_wet');
+  assertEqual(FOOTSTEP_LOOPS.hard.id, 'running-on-hard-block');
   // ⚠️ 湿地取 0.2 的理由：running_wet.wav 的 RMS 已对齐 running_land
   // ⇒ 同档时过屋檐只换音色、不跳音量（0.25 会多约 2dB 的台阶）。
   assertEqual(FOOTSTEP_LOOPS.wet.volume, 0.2, '湿地音量与陆地同档');
   assertEqual(FOOTSTEP_LOOPS.land.volume, 0.2);
   assertEqual(FOOTSTEP_LOOPS.water.volume, 0.25, '入水仍 0.25（v3.37 口径不变）');
+  // ⚠️ 硬质 0.36 推导：running-on-hard-block 素材实测单声道 RMS 0.00999，
+  // running_land 降混单声道 0.01780 ⇒ 0.2 × 0.01780 / 0.00999 ≈ 0.356 → 0.36。
+  assertEqual(FOOTSTEP_LOOPS.hard.volume, 0.36, '硬质按素材响度对齐取 0.36');
 });
 
-test('footstep-surface: 互斥 id —— 湿/水共用 running_wet，故停的永远是 running_land', () => {
-  assertEqual(otherFootstepId(FOOTSTEP_SURFACE.WET), 'running_land');
-  assertEqual(otherFootstepId(FOOTSTEP_SURFACE.WATER), 'running_land');
-  assertEqual(otherFootstepId(FOOTSTEP_SURFACE.LAND), 'running_wet');
-  assertEqual(otherFootstepId('bogus'), null, '非法档位返回 null（调用方不得只凭它停播）');
+test('footstep-surface: 互斥 id 列表 —— 三路素材互斥，湿/水共用 running_wet', () => {
+  assertDeepEqual(otherFootstepIds(FOOTSTEP_SURFACE.WET).sort(), ['running-on-hard-block', 'running_land']);
+  assertDeepEqual(otherFootstepIds(FOOTSTEP_SURFACE.WATER).sort(), ['running-on-hard-block', 'running_land']);
+  assertDeepEqual(otherFootstepIds(FOOTSTEP_SURFACE.HARD).sort(), ['running_land', 'running_wet']);
+  assertDeepEqual(otherFootstepIds(FOOTSTEP_SURFACE.LAND).sort(), ['running-on-hard-block', 'running_wet']);
+  assertDeepEqual(otherFootstepIds('bogus'), [], '非法档位返回空数组（调用方不得只凭它停播）');
+  // 去重后的循环 id 清单 = 三个不同素材（停下时要全部停）
+  assertDeepEqual([...FOOTSTEP_LOOP_IDS].sort(),
+    ['running-on-hard-block', 'running_land', 'running_wet']);
 });
 
-// ---------- ③ 判据本体：rainWetGround ----------
+// ---------- ③ 硬质判据：读 wetClassTable，不是名字白名单 ----------
+
+test('footstep-hard: 材质分类表驱动 —— STONE/POLISHED/WOOD/METAL/ICE 硬，SOIL/FABRIC/PLANT/NONE 软', () => {
+  const CLASSES = [WET_CLASS.NONE, WET_CLASS.POLISHED, WET_CLASS.STONE, WET_CLASS.WOOD,
+    WET_CLASS.METAL, WET_CLASS.ICE, WET_CLASS.FABRIC, WET_CLASS.PLANT, WET_CLASS.SOIL];
+  const byClass = new Map(CLASSES.map((c) => [c, []]));
+  for (const b of BLOCKS) {
+    const bid = id(b.name);
+    byClass.get(REG.wetClassTable[bid])?.push(b.name);
+  }
+  // 代表方块逐个钉住（真实 blocks-data 声明，不造名字）
+  for (const n of ['stone', 'cobblestone', 'stone_bricks', 'smooth_stone', 'planks', 'oak_planks',
+    'wood', 'birch_log', 'iron', 'iron_bars', 'ice', 'marble', 'terracotta']) {
+    assertTrue(isHardFootstepBlock(id(n), REG), `${n} 必须是硬质地表`);
+  }
+  for (const n of ['grass', 'dirt', 'sand', 'snow', 'grass_block', 'short_grass', 'leaves',
+    'pink_wool', 'hay_bale', 'cloud', 'glass_block', 'glowstone', 'lava']) {
+    if (id(n) === undefined) continue;   // 名字不在库里（如 grass_block）跳过
+    assertFalse(isHardFootstepBlock(id(n), REG), `${n} 不得算硬质地表`);
+  }
+  // 判据 = 分类表成员，不是名字白名单：全集逐个对齐
+  for (const b of BLOCKS) {
+    const bid = id(b.name);
+    const expect = HARD_FOOTSTEP_CLASSES.includes(REG.wetClassTable[bid]);
+    assertEqual(isHardFootstepBlock(bid, REG), expect, `${b.name} 的硬质判定与材质分类表不一致`);
+  }
+  // 空气 / 非法 id / 未知方块安全失败
+  assertFalse(isHardFootstepBlock(0, REG), '空气不是硬质');
+  assertFalse(isHardFootstepBlock(-1, REG), '负 id 不是硬质');
+  assertFalse(isHardFootstepBlock(id('__no_such_block__'), REG), '未知名字返回 undefined ⇒ false');
+});
+
+test('footstep-hard: 站在整格顶面（y=21.0）取下面那一格，抬脚也仍命中', () => {
+  const cells = new Map();
+  put(cells, 4, 20, 4, 'stone');
+  assertTrue(footstepHardGround(fakeWorld(cells), REG, 4.5, 21, 4.5), '顶面站立必须命中支撑块');
+  assertTrue(footstepHardGround(fakeWorld(cells), REG, 4.5, 21.42, 4.5), '抬脚 0.42 格仍算站在该块上');
+  const soft = new Map();
+  put(soft, 4, 20, 4, 'grass');
+  assertFalse(footstepHardGround(fakeWorld(soft), REG, 4.5, 21, 4.5), '草方块是软质');
+  assertFalse(footstepHardGround(fakeWorld(new Map()), REG, 4.5, 21, 4.5), '空中不硬');
+});
+
+test('footstep-hard: 站在半砖/薄雪层上（脚底 = blockY+0.5 / +0.125）取支撑块本身', () => {
+  // 石砖台阶 → 硬（材质类 STONE）
+  for (const base of ['glowstone', 'cloud', 'glass_block']) {
+    const cells = new Map();
+    put(cells, 4, 19, 4, base);
+    put(cells, 4, 20, 4, 'stone_brick_step');
+    assertTrue(footstepHardGround(fakeWorld(cells), REG, 4.5, 20.5, 4.5),
+      `${base} 上的石砖台阶：脚底 20.5 时支撑块是台阶自己，必须算硬`);
+  }
+  // 沙半砖 → 软（SOIL），即使基底是石头也不得误判成硬
+  {
+    const cells = new Map();
+    put(cells, 4, 19, 4, 'glowstone');
+    put(cells, 4, 20, 4, 'sand_slab');
+    assertFalse(footstepHardGround(fakeWorld(cells), REG, 4.5, 20.5, 4.5),
+      '基底 glowstone(NONE) + 沙半砖(SOIL) ⇒ 两点都非硬 ⇒ false');
+  }
+  // 薄雪层 → 软（SOIL）
+  {
+    const cells = new Map();
+    put(cells, 4, 19, 4, 'glowstone');
+    put(cells, 4, 20, 4, 'native_snow_layer');
+    assertFalse(footstepHardGround(fakeWorld(cells), REG, 4.5, 20.125, 4.5), '薄雪层不算硬质地表');
+  }
+  // 异常参数安全失败
+  assertFalse(footstepHardGround(null, REG, 0, 0, 0), 'world=null ⇒ false');
+  assertFalse(footstepHardGround({ getBlockId: () => id('stone') }, null, 0, 0, 0), 'registry=null ⇒ false');
+});
+
+// ---------- ④ 判据本体：rainWetGround ----------
 
 test('rain-wet-ground: 露天草地是湿地', () => {
   const cells = new Map();
@@ -155,8 +246,7 @@ test('rain-wet-ground: 空气 / 悬空 / 世界底以下不是湿地', () => {
   assertFalse(rainWetGround(fakeWorld(new Map()), REG, 4.5, 21, 4.5), '空中没有支撑块');
   const cells = new Map();
   put(cells, 4, WORLD_MIN_Y - 2, 4, 'stone');
-  assertFalse(rainWetGround(fakeWorld(cells), REG, 4.5, WORLD_MIN_Y + 5, 4.5),
-    '下方 7 格内无支撑块 ⇒ 非湿地');
+  assertFalse(rainWetGround(fakeWorld(cells), REG, 4.5, WORLD_MIN_Y + 5, 4.5), '下方 7 格内无支撑块 ⇒ 非湿地');
 });
 
 test('rain-wet-ground: 脚底恰在方块顶面（y=21.0）时取的是下面那一格', () => {
@@ -176,7 +266,7 @@ test('rain-wet-ground: 会湿的材质覆盖了湿地面着色器的全部非 NO
   assertEqual(inRegistry, declared, 'registry 的 wetClassTable 必须与 wet-material-data 一一对应');
   assertTrue(declared > 100, `非 NONE 类应覆盖绝大多数建材，实际 ${declared}`);
 });
-// ---------- ④ 亚体素碰撞后的支撑格取法（2026-11-30）----------
+// ---------- ⑤ 亚体素碰撞后的支撑格取法（2026-11-30）----------
 //
 // ☠️ **为什么必须有这组**（本轮实测，30 组材质组合中 6 组翻转）：
 //   亚体素碰撞后玩家站在半砖/薄雪层上时 `pos.y = blockY + 0.5 / + 0.125`，

@@ -30,7 +30,7 @@ import { MINECART_ITEM, MINECART_TYPE, MINECART, isTrackBlock } from '../entitie
 import { PASSIVE_TYPE, PASSIVE } from '../entities/passive/passive-config.js';
 // 徒手击打（2026-12-09 用户：手臂打丧尸/苦力怕/soldier）。纯常量模块，不是 service。
 import { ARM_HITTABLE_TYPES, ARM_PUNCH, PICKAXE_HITTABLE_TYPES } from '../entities/entity-types.js';
-import { footstepSurfaceOf, FOOTSTEP_LOOPS, otherFootstepId } from './footstep-surface.js';
+import { footstepSurfaceOf, footstepHardGround, FOOTSTEP_LOOPS, FOOTSTEP_LOOP_IDS, otherFootstepIds } from './footstep-surface.js';
 // Pad 触屏操控层（2026-12-04）：视角增量与鼠标同源灵敏度。
 // 它是 three-free / DOM-free 的纯数据模块，不会把 UI 依赖传染进 player。
 import { padLookDelta } from '../ui/pad-controls-config.js';
@@ -662,17 +662,20 @@ export class Player {
   }
 
   /**
-   * 跑动脚步声（v2.51，用户 2026-11-04：「跑步的声音」；v3.38 加雨天湿地档）。
+   * 跑动脚步声（v2.51，用户 2026-11-04：「跑步的声音」；v3.38 加雨天湿地档；v3.103 加硬质档）。
    *
-   * 三档地表，选哪一路由 `footstep-surface.js` 的 `footstepSurfaceOf()` 决定（唯一权威）：
+   * 四档地表，选哪一路由 `footstep-surface.js` 的 `footstepSurfaceOf()` 决定（唯一权威）：
    *   · `water` 入水（`physics.inWater`）→ `running_wet` 0.25；
    *   · `wet` 雨天被雨淋着的湿地 → `running_wet` **0.2**（v3.38，用户 2026-11-24）；
-   *   · `land` 其余 → `running_land` 0.2。
-   * 音量与「入水换音效」的语义照搬 mc-lite `PlayerInteraction.js:911-915`。
+   *   · `hard` 硬质地表（石头/木头/金属/冰）→ `running-on-hard-block` 0.36（v3.103，
+   *     用户 2026-12-21：「木头和石头这类方块上跑步的音效」）；
+   *   · `land` 其余软质地表 → `running_land` 0.2。
+   * 音量与「入水换音效」的语义照搬 mc-lite `PlayerInteraction.js:911-915`；
+   * 硬质档音量按实测响度对齐 `running_land`（推导见 `FOOTSTEP_LOOPS`）。
    *
    * 判据用 `viewBob.walking`（v2.54；单一权威在 `ViewBob.shouldBob`，按水中阻力折算）
-   * + `physics.inWater` + 注入的 `_isRainWetGround()`，停下或上台阶时两路一起停
-   * （`stopLoop` 幂等，重复调用无成本）。
+   * + `physics.inWater` + 注入的 `_isRainWetGround()` + 本模块的 `footstepHardGround()`，
+   * 停下或上台阶时各路一起停（`stopLoop` 幂等，重复调用无成本）。
    *
    * ⚠️ **不得改回读 `viewBob.active`**：`active` 是镜头判据（强制 `drag: 1`），水中恒 false
    * → 脚步声永不播（v2.51~v2.53 的实际缺陷，实测 0/120 帧）。用户裁定 2026-11-05：
@@ -680,7 +683,7 @@ export class Player {
    *
    * ⚠️ **v3.38：`water` 与 `wet` 共用 `running_wet` 这个 id**（同一素材、不同音量）⇒
    * 「停另一路」不能靠 id 互斥（`playLoop` 同名只改音量、不会重建），
-   * 必须只停 `otherFootstepId()` 给出的那一条。
+   * 必须按 `otherFootstepIds()` 给的列表逐个停（v3.103 起是三路互斥）。
    *
    * ⚠️ **乘坐矿车时不播** —— 玩家没有自主移动，播放会变成“车开着我却一直在跑”。
    */
@@ -689,25 +692,30 @@ export class Player {
     if (!am) return;
     const walking = this.viewBob.walking && !this.ridingMinecartId;
     if (!walking) {
-      am.stopLoop('running_land');
-      am.stopLoop('running_wet');
+      for (const id of FOOTSTEP_LOOP_IDS) am.stopLoop(id);
       return;
     }
     /**
-     * `_isRainWetGround` 缺省 null（fixture）⇒ `onRainWetGround` 为 false ⇒ `land`。
+     * `_isRainWetGround` 缺省 null（fixture）⇒ `onRainWetGround` 为 false ⇒ 落到硬/软判定。
      * 谓词抛错不得弄崩帧循环：本函数在每帧的 `update()` 里调，一次异常就是黑屏。
      */
     let wetGround = false;
     if (typeof this._isRainWetGround === 'function') {
       try { wetGround = this._isRainWetGround() === true; } catch { wetGround = false; }
     }
+    // 硬质地表：脚下方块材质（判据本体在 footstep-surface.js，读 registry.wetClassTable）
+    let hardGround = false;
+    try {
+      const p = this.physics.pos;
+      hardGround = footstepHardGround(this.world, this.registry, p.x, p.y, p.z);
+    } catch { hardGround = false; }
     const surface = footstepSurfaceOf({
       inWater: this.physics.inWater === true,
       onRainWetGround: wetGround,
+      onHardGround: hardGround,
     });
     const loop = FOOTSTEP_LOOPS[surface];
-    const other = otherFootstepId(surface);
-    if (other) am.stopLoop(other);
+    for (const other of otherFootstepIds(surface)) am.stopLoop(other);
     am.playLoop(loop.id, loop.volume);
   }
 

@@ -276,10 +276,13 @@ test('雨天湿地：开雨天档后跑动换 running_wet，盖屋顶/关档后�
     const frame = () => new Promise((res) => requestAnimationFrame(res));
 
     /**
-     * 造一条**长露天石廊**（会湿的材质）并清空头顶。
+     * 造一条**长露天草廊**（会湿的**软质**材质）并清空头顶。
      * ⚠️ 实测教训：第一版只铺 5×5 石台，按 W 跑 40 帧就走出去了（玩家 8 格/秒，
      * 40 帧≈15 格），后面几个窗口实际在自然地形上跑 —— 第五个窗口撞进林地时
      * `walking` 只剩 2 帧（前置判据当红抓到）。走廊必须比「每窗口跑动距离 × 窗口数」长。
+     * ⚠️ v3.103 起地面必须是**软质**（grass）：本条测的是「干地 ↔ 雨天湿地」两档，
+     * 而石头现在是硬质档（`footstep-surface.js`），会盖过 `land` —— 用石头铺路会让
+     * 「未开档恒 land」这条旧断言变成在测「石头该不该响 land」。
      * 长度方向沿 +X（`_applyInput` 对 KeyW 的方向由 yaw 决定，这里改为直接按 X 轴推速度，
      * 让走廊方向确定）。
      */
@@ -290,12 +293,12 @@ test('雨天湿地：开雨天档后跑动换 running_wet，盖屋顶/关档后�
       if (g.world.getBlockId(px, y, pz) !== 0) { groundY = y; break; }
     }
     const feetY = groundY + 1;
-    const stone = g.registry.idOf('stone');
+    const stone = g.registry.idOf('grass');   // 软质且会湿（见上面 ⚠️）
     const bricks = g.registry.idOf('stone_bricks');
     const CORRIDOR = 72;             // 走廊长度（格，沿 +X）
     const HALF_Z = 3;
     for (let dx = -6; dx <= CORRIDOR; dx++) for (let dz = -HALF_Z; dz <= HALF_Z; dz++) {
-      // 清空头顶 8 格（保证露天），再铺一层石台
+      // 清空头顶 8 格（保证露天），再铺一层软质地面
       for (let y = feetY; y <= feetY + 8; y++) g.editor.setBlock({ x: px + dx, y, z: pz + dz, id: 0 });
       g.editor.setBlock({ x: px + dx, y: feetY - 1, z: pz + dz, id: stone });
     }
@@ -401,7 +404,7 @@ test('雨天湿地：开雨天档后跑动换 running_wet，盖屋顶/关档后�
   // ① 未开档 ⇒ 恒 land，wet 一帧都不许有
   expect(r.before.land, '未开档：跑动必须播 running_land').toBeGreaterThan(30);
   expect(r.before.wet, '未开档：running_wet 一帧都不许播').toBe(0);
-  // ② 开档 + 露天草地/石台 ⇒ 换 wet，音量 0.2，land 一帧不许有
+  // ② 开档 + 露天草地 ⇒ 换 wet，音量 0.2，land 一帧不许有
   expect(r.on.wet, '开档 + 露天：必须播 running_wet').toBeGreaterThan(30);
   expect(r.on.wetAt02, '湿地那一路的意图音量必须是 0.2（与陆地同档）').toBe(r.on.wet);
   expect(r.on.wetAt025, '湿地不得用入水那档的 0.25').toBe(0);
@@ -432,6 +435,120 @@ test('雨天湿地：开雨天档后跑动换 running_wet，盖屋顶/关档后�
   expect(r.stillOpen, '前置：起点露天时谓词为 true').toBe(true);
   expect(r.stillRoofed, '原地盖屋顶（不跨格）后谓词必须当场变 false').toBe(false);
   expect(r.stillBack, '拆掉屋顶后谓词必须回到 true').toBe(true);
+});
+
+test('硬质地表：石头/木板跑动播 running-on-hard-block，草地仍 running_land，互斥且停止即停', async ({ page }) => {
+  test.setTimeout(180_000);
+  /**
+   * v3.103（用户 2026-12-21）：「新增一种在木头和石头这类方块上跑步的音效，因为这类材质较硬，
+   * 所以音效不应当在和草地沙块等软材质上的音效一样」—— 素材 `running-on-hard-block.mp3`。
+   *
+   * 三个窗口同一路径跑（只变脚下材质，单变量）：
+   *   ① 石台 → hard，land 不得在播；
+   *   ② 同一条平台上把石台换成草方块 → 回 land，hard 不得在播；
+   *   ③ 换回石头（并盖成木台阶 → 仍 hard 的第二种材质）；
+   *   ④ 停下后两路都收掉。
+   *
+   * ⚠️ 判据读 `debugLoops()` 的 playing / target，不读常量（「两个分支都合法但选错那一路」
+   * 类缺陷只有读实际状态机才拓得到）。
+   * ⚠️ 必须造露天直走廊：雨天档默认关（`?weather=clear`）→ wet 恒不触发；
+   * 但若走廊头顶有树叶或凹坑，birth 地形可能把玩家卡住（`walking` 前置断言会兑）。
+   */
+  await boot(page, '&weather=clear');
+  // 硬质素材必须已解码（漏预载 ⇒ playLoop 只记意图不出声）
+  await page.waitForFunction(() => window.__MC_GAME__.audioManager._buffers.has('running-on-hard-block'),
+    null, { timeout: 30_000 });
+
+  const r = await page.evaluate(async () => {
+    const g = window.__MC_GAME__;
+    const pl = g.player;
+    const frame = () => new Promise((res) => requestAnimationFrame(res));
+    const px = Math.floor(pl.physics.pos.x);
+    const pz = Math.floor(pl.physics.pos.z);
+    let groundY = -1;
+    for (let y = Math.floor(pl.physics.pos.y); y > Math.floor(pl.physics.pos.y) - 12; y--) {
+      if (g.world.getBlockId(px, y, pz) !== 0) { groundY = y; break; }
+    }
+    const feetY = groundY + 1;
+    const stone = g.registry.idOf('stone');
+    const grass = g.registry.idOf('grass');
+    const planks = g.registry.idOf('oak_planks');
+    const CORRIDOR = 64;
+    const HALF_Z = 3;
+    /** 铺一条 64 格长的平台（沿 +X；yaw = −π/2 时 KeyW 朝 +X），头顶清空 8 格 */
+    const lay = (blockId) => {
+      for (let dx = -6; dx <= CORRIDOR; dx++) for (let dz = -HALF_Z; dz <= HALF_Z; dz++) {
+        for (let y = feetY; y <= feetY + 8; y++) g.editor.setBlock({ x: px + dx, y, z: pz + dz, id: 0 });
+        g.editor.setBlock({ x: px + dx, y: feetY - 1, z: pz + dz, id: blockId });
+      }
+    };
+    const resetPos = async () => {
+      pl.keys.delete('KeyW');
+      pl.physics.pos.x = px + 0.5;
+      pl.physics.pos.y = feetY;
+      pl.physics.pos.z = pz + 0.5;
+      pl.physics.vel.x = 0; pl.physics.vel.y = 0; pl.physics.vel.z = 0;
+      pl.yaw = -Math.PI / 2;
+      for (let i = 0; i < 4; i++) await frame();
+    };
+    const sample = async (label, frames = 40) => {
+      await resetPos();
+      pl.keys.add('KeyW');
+      const st = { label, frames: 0, hard: 0, land: 0, hardTarget: null, landTarget: null,
+        walking: 0, inWater: 0, underRoof: null };
+      for (let i = 0; i < frames; i++) {
+        await frame();
+        st.frames++;
+        if (pl.viewBob.walking) st.walking++;
+        if (pl.physics.inWater) st.inWater++;
+        const loops = g.audioManager.debugLoops();
+        if (loops['running-on-hard-block']?.playing) {
+          st.hard++; st.hardTarget = loops['running-on-hard-block'].target;
+        }
+        if (loops.running_land?.playing) { st.land++; st.landTarget = loops.running_land.target; }
+      }
+      pl.keys.delete('KeyW');
+      for (let i = 0; i < 10; i++) await frame();
+      st.afterStop = {
+        hard: g.audioManager.debugLoops()['running-on-hard-block'] ?? null,
+        land: g.audioManager.debugLoops().running_land ?? null,
+        wet: g.audioManager.debugLoops().running_wet ?? null,
+      };
+      return st;
+    };
+
+    lay(stone);
+    const onStone = await sample('stone');
+    lay(grass);
+    const onGrass = await sample('grass');
+    lay(planks);
+    const onPlanks = await sample('oak_planks');
+
+    return { feetY, stone, grass, planks, onStone, onGrass, onPlanks };
+  });
+  console.log('HARD FOOTSTEP:', JSON.stringify(r));
+
+  // 前置：三个窗口都真的跑起来了
+  for (const k of ['onStone', 'onGrass', 'onPlanks']) {
+    expect(r[k].walking, `前置（${k}）：按 W 期间必须真的进入跑动判据`).toBeGreaterThan(30);
+    expect(r[k].inWater, `前置（${k}）：不该落进水里`).toBe(0);
+  }
+  // ① 石台 ⇒ 硬质，land 一帧不得有
+  expect(r.onStone.hard, '石头上跑动必须播 running-on-hard-block').toBeGreaterThan(30);
+  expect(r.onStone.hardTarget, '硬质意图音量 = 0.36（响度对齐）').toBeCloseTo(0.36, 6);
+  expect(r.onStone.land, '石头上不得同时播 running_land').toBe(0);
+  // ② 同位置改草方块 ⇒ 回软质 land，hard 一帧不得有
+  expect(r.onGrass.land, '草地上跑动必须播 running_land').toBeGreaterThan(30);
+  expect(r.onGrass.hard, '草地上不得播 running-on-hard-block').toBe(0);
+  // ③ 木板 ⇒ 硬质（第二类硬材质：WOOD 类）
+  expect(r.onPlanks.hard, '木板上跑动必须播 running-on-hard-block').toBeGreaterThan(30);
+  expect(r.onPlanks.land, '木板上不得同时播 running_land').toBe(0);
+  // ④ 停下后三路全部收掉
+  for (const k of ['onStone', 'onGrass', 'onPlanks']) {
+    expect(r[k].afterStop.hard, `停下后（${k}）硬质脚步声必须停`).toBeNull();
+    expect(r[k].afterStop.land, `停下后（${k}）软质脚步声必须停`).toBeNull();
+    expect(r[k].afterStop.wet, `停下后（${k}）湿/水脚步声必须停`).toBeNull();
+  }
 });
 
 test('烟花：开启后发射响 firework-fire、燃爆响 firework-boom（真实帧循环驱动）', async ({ page }) => {
