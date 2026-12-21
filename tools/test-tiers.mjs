@@ -147,6 +147,7 @@ const STRUCT = [
   'corner-guard',       // 2026-12-07 石砖角楼：真实 Worker GEN + 塔/石墩/山顶树（用户 2026-12-16 只删了按钮，生成保留）
   'end-city',           // 2026-12-16 末地城：真实 Worker GEN + 按钮位置 + 瞬移落点 + 浮空船不补柱
   'palace',             // 2026-12-16 宫殿（方案 2）：真实 Worker GEN + 按钮位置 + 瞬移落点 + 地台/新方块
+  'xiuxian',            // 2026-12-21 修仙山庄（1:1 原尺寸）：真实 Worker GEN + 按钮位置 + 瞬移落点
   'giant-pyramid',
   'giant-trees',
   'azalea-trees',
@@ -327,6 +328,11 @@ export const UNIT_NODE_SAFE = [
   'test-palace-blocks.js',
   'test-palace-contract.js',
   'test-palace-gen.js',
+  // 修仙山庄（2026-12-21）：43 新方块声明契约 —— 纯数据，Node 可跑
+  'test-xiuxian-blocks.js',
+  'test-xiuxian-contract.js',
+  'test-xiuxian-gen.js',
+  'test-xiuxian-terrain.js',
   // 门 / 活板门开关合（2026-12-16）：状态位纯函数 + 真实 mesher 档位 + 碰撞盒 ——
   // 全 three-free 纯函数 + 真实 mesher 发射，零 DOM ⇒ Node 可跑
   'test-door-state.js',

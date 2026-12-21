@@ -44,6 +44,10 @@ import {
   computeEndCityAnchor, endCityOverlapsRegion, filterSkyIslandsForEndCity,
 } from './end-city.js';
 import { computePalaceAnchor, palaceOverlapsRegion } from './palace.js';
+import {
+  computeXiuxianAnchor, xiuxianOverlapsRegion, xiuxianSuppressedLandmarks,
+  snowLandSuppressedByXiuxian, filterSkyIslandsForXiuxian,
+} from './xiuxian.js';
 import { peekStructure } from './structure-json.js';
 import { isTarnZone, computeTarnZone, inTarnRadius } from './tarn-zone.js';
 import { isEnclaveZone, computeEnclaveZone } from './enclave-zone.js';
@@ -196,6 +200,15 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   const palaceAll = computePalaceAnchor(seed);
   const palace = palaceOverlapsRegion(palaceAll, regionX, regionZ) ? palaceAll : null;
 
+  // 修仙山庄（2026-12-21，1:1 原尺寸）：城北「恶地所在沙漠带」→ 逐带向北顺延，全世界唯一一处。
+  // ☠️ 占地 183×187 跨 2×2+ region ⇒ 让所有相交 region 携带（照 palace/endCity 口径）。
+  const xiuxianAll = computeXiuxianAnchor(seed);
+  const xiuxian = xiuxianOverlapsRegion(xiuxianAll, regionX, regionZ) ? xiuxianAll : null;
+  // 循环地标压制（照 burningArenaSuppressedLandmarks 同构；含廉价距离门 —— 远 region 直接全 false）
+  const xiSuppress = xiuxianAll
+    ? xiuxianSuppressedLandmarks(xiuxianAll, regionX, regionZ, seed)
+    : null;
+
   // 石砖角楼（2026-12-07）：**恶地高山顶面中心**，全世界唯一一处（山本身唯一）。
   // ☠️ **同祭坛/迷宫：必须带 geo 算 baseY**（不传 geo 时 floorY 是 null，apply 阶段会跳过
   //   而不错位置）。16×16 可跨 2×2 region，不能只在锚点所在 region 携带。
@@ -210,9 +223,9 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   // 锚点层互斥（`fixedBlockerAt` 里互相避让），故同一 region 至多被其中一个压，但判据仍要
   // 写成并集 —— 否则将来放宽互斥时会静默漏压。
   const suppressPyramid = !!suppress?.pyramid || !!baSuppress?.pyramid || !!rcSuppress?.pyramid
-    || !!jfSuppress?.pyramid;
+    || !!jfSuppress?.pyramid || !!xiSuppress?.pyramid;
   const suppressFrozenMountain = !!suppress?.frozenMountain || !!baSuppress?.frozenMountain
-    || !!rcSuppress?.frozenMountain || !!jfSuppress?.frozenMountain;
+    || !!rcSuppress?.frozenMountain || !!jfSuppress?.frozenMountain || !!xiSuppress?.frozenMountain;
   // 沙漠恶地高山的雪地让路（2026-12-17，用户「恶地的生成不要跟雪山重叠」）。
   // ☠️ **判据唯一权威在 `desert-mesa.js`**（逐格精确判 zone 与占地圆的公共格）——
   //    旧 `blockersAt` 的 5 点采样判据本身是坏的（实测命中 0 格），已由避让改为压制。
@@ -223,11 +236,11 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   const suppressFrozenMountainByMesa = frozenMountainSuppressedByDesertMesa(regionX, regionZ, seed);
   const suppressSnowLandByMesa = snowLandSuppressedByDesertMesa(regionX, regionZ, seed);
   const suppressPlainLand = !!suppress?.plainLand || !!baSuppress?.plainLand || !!rcSuppress?.plainLand
-    || !!jfSuppress?.plainLand;
+    || !!jfSuppress?.plainLand || !!xiSuppress?.plainLand;
   const suppressIsland = !!suppress?.island || !!baSuppress?.island || !!rcSuppress?.island
-    || !!jfSuppress?.island;
+    || !!jfSuppress?.island || !!xiSuppress?.island;
   const suppressGiantPyramid = !!baSuppress?.giantPyramid || !!rcSuppress?.giantPyramid
-    || !!jfSuppress?.giantPyramid;
+    || !!jfSuppress?.giantPyramid || !!xiSuppress?.giantPyramid;
   // ⚠️ **空岛压制是大竞技场特有的**（浅水高台没有这一项）：它高 80 格（塔顶实测 y=79~84），
   // 而空岛底 y≥40 ⇒ 水平重叠即相撞。且空岛在 apply 阶段 2.5 光栅化，**晚于**大竞技场的 2.93
   // ⇒ 不压制的话空岛会反过来打穿竞技场上半部（后写胜）。实测 8 seed 中 7 个需要压制。
@@ -277,7 +290,8 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   const snowSuppressedHere = snowLandSuppressedByBurningArena(regionX, regionZ, seed) ||
                              snowLandSuppressedByRuinedCitadel(regionX, regionZ, seed) ||
                              snowLandSuppressedByJungleFortress(regionX, regionZ, seed) ||
-                             suppressSnowLandByMesa;
+                             suppressSnowLandByMesa ||
+                             snowLandSuppressedByXiuxian(regionX, regionZ, seed);
   const snowLand = snowSuppressedHere ? null : {
     cx: raw.centerX + LANDMARK_OFFSET.SNOW_LAND_X,
     cz: raw.centerZ + LANDMARK_OFFSET.SNOW_LAND_Z,
@@ -323,6 +337,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
   let skyIslands = skyBase.skyIslands;
   if (desertMesa) skyIslands = filterSkyIslandsForMesa(skyIslands, desertMesa);
   if (endCityAll && skyIslands.length) skyIslands = filterSkyIslandsForEndCity(skyIslands, endCityAll);
+  if (xiuxianAll && skyIslands.length) skyIslands = filterSkyIslandsForXiuxian(skyIslands, xiuxianAll);
   const sky = skyIslands === skyBase.skyIslands
     ? skyBase : { skyIslands, cloudClusters: skyBase.cloudClusters };
 
@@ -383,7 +398,7 @@ export function computeRegionLayout(regionX, regionZ, seed) {
     regionX, regionZ, pyramidRaw, pyramid, frozenMountain, snowLand, plainLand,
     island, city, sky, scatter, giantTrees, azaleaTrees, giantPyramid, arena, tarn, shallowTarn, enclave,
     burningArena, ruinedCitadel, jungleFortress, wildenDen, mysticalSite, hedgeMaze, desertMesa,
-    cornerGuard, endCity, palace,
+    cornerGuard, endCity, palace, xiuxian,
   };
 }
 

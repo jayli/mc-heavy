@@ -27,10 +27,12 @@ test('BlockRegistry: 185 方块全部注册且 ID 唯一', () => {
   // + native_ 原版方块 20 个（批次一，2026-11-29）+ 3 档云杉变体叶（同日）= 182
   //   ⚠️ 原 22 项去掉 leaves_birch / leaves_spruce 两项（用户裁定复用既有 13 种树叶）
   // + 飞地植被 3 个 native_fern/native_poppy/native_dandelion（2026-12-02）= 185
-  assertEqual(reg.count, 185);
+  // + …（历史追加略）… = 302（v3.101 末尾）
+  // + 修仙山庄 44 个（2026-12-21）= 346
+  assertEqual(reg.count, 346);
   const ids = new Set();
   for (const def of BLOCKS) ids.add(reg.idOf(def.name));
-  assertEqual(ids.size, 185);
+  assertEqual(ids.size, 346);
 });
 
 test('BlockRegistry: sky_stone/sky_grass 注册且 solid+opaque（M2-7 空岛）', () => {
@@ -526,9 +528,10 @@ const ENCLAVE_VEG_3 = ['native_fern', 'native_poppy', 'native_dandelion'];
 
 test('native 方块: 20 项 + 3 档云杉叶 + 3 飞地植被全部注册，且都在数组末尾（前 159 项 id 语义不变）', () => {
   const names = BLOCKS.map((b) => b.name);
-  assertEqual(names.length, 185);
-  assertDeepEqual(names.slice(159), [...NATIVE_20, ...SPRUCE_LEAF_3, ...ENCLAVE_VEG_3],
-    '26 项必须按此顺序追加在末尾');
+  assertEqual(names.length, 346);
+  // ⚠️ 2026-12-21：修仙山庄 44 个追加在后 ⇒ 这 26 项仍在 159 之后原位（看 159..185 窗口，不再看 slice 到尾）
+  assertDeepEqual(names.slice(159, 185), [...NATIVE_20, ...SPRUCE_LEAF_3, ...ENCLAVE_VEG_3],
+    '26 项必须按此顺序追加在 159 之后（原位不动）');
 });
 
 test('native 方块: 前缀指纹 fingerprintOfPrefix(159) == 追加前的全量指纹（不清档）', () => {

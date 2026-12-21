@@ -31,7 +31,7 @@ import { BLOCKS } from '../voxel/blocks-data.js';
 import { makeColumnSetter, getCityFinalSurfaceY } from '../gen/structures/landmarks.js';
 import { SCATTER_FOOTPRINT, REGION_SIZE } from '../gen/structures/region-config.js';
 import { GROUND_SUPPORT_TYPES } from '../gen/structures/structure-json.js';
-import { blockIndex, SEA_Y } from '../voxel/constants.js';
+import { blockIndex, SEA_Y, WORLD_MIN_Y, WORLD_MAX_Y } from '../voxel/constants.js';
 
 const SEED = 12345;
 
@@ -614,7 +614,7 @@ function countStructureBlocksAt(cand, type, get, ignoreIds) {
 function makeGetter(col, cx, cz) {
   return (wx, y, wz) => {
     const lx = wx - cx * 16, lz = wz - cz * 16;
-    if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < -32 || y >= 96) return 0;
+    if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < WORLD_MIN_Y || y >= WORLD_MAX_Y) return 0;
     return col.blocks[blockIndex(lx, y, lz)];
   };
 }
@@ -786,7 +786,7 @@ test('端到端：城市外草地有 house 落地（用户反馈的「草地上�
     const col = await genColumnFull(reg, cx, cz);
     const get = (wx, y, wz) => {
       const lx = wx - cx * 16, lz = wz - cz * 16;
-      if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < -32 || y >= 96) return 0;
+      if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < WORLD_MIN_Y || y >= WORLD_MAX_Y) return 0;
       return col.blocks[blockIndex(lx, y, lz)];
     };
     // 地基：y-1 层 5×5 stone（mc-lite WorldWorker.js:2948）

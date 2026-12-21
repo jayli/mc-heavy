@@ -1,7 +1,7 @@
 // src/voxel/world-data.js — WorldData：column 索引 + 跨柱读路径 + halo 视图（§4.1/§4.3）
 // Worker 同构：本文件不得 import three。
 import {
-  WORLD_MIN_Y, WORLD_MAX_Y, blockIndex, columnKey,
+  WORLD_MIN_Y, WORLD_MAX_Y, SECTIONS_PER_COLUMN, blockIndex, columnKey,
 } from './constants.js';
 import { recomputeSkylightAt } from '../mesh/lighting.js';
 
@@ -108,7 +108,7 @@ export class WorldData {
     if (lz === 15) affected.push({ cx, cz: cz + 1, sy });
     // 贴 section 上下边 → 本 column 相邻 section（AO 对角影响走精修路径，§4.5.3）
     if (yInSection === 0 && sy > 0) affected.push({ cx, cz, sy: sy - 1 });
-    if (yInSection === 15 && sy < 7) affected.push({ cx, cz, sy: sy + 1 });
+    if (yInSection === 15 && sy < SECTIONS_PER_COLUMN - 1) affected.push({ cx, cz, sy: sy + 1 });
     return affected;
   }
 

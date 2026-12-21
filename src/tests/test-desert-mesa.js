@@ -29,7 +29,7 @@ import {
 } from '../gen/structures/desert-mesa.js';
 import { getBiome } from '../gen/noise.js';
 import { generateHeight } from '../gen/terrain.js';
-import { SEA_Y, WORLD_MIN_Y, blockIndex } from '../voxel/constants.js';
+import { SEA_Y, WORLD_MIN_Y, blockIndex, WORLD_MAX_Y } from '../voxel/constants.js';
 import { getCityBoundsForSeed } from '../gen/structures/city-layout.js';
 import { REGION_SIZE } from '../gen/structures/region-config.js';
 import { computeHedgeMazeAnchor, HEDGE_MAZE_LOCAL_MAX } from '../gen/structures/hedge-maze.js';
@@ -719,7 +719,7 @@ test('desert-mesa 填充: 顶面高度 + 配色落地 + 下方补实 + 不越世
       const wx = colCx * 16 + lx, wz = colCz * 16 + lz;
       const d = Math.hypot(wx - CX0, wz - CZ0);
       if (d > MESA_REACH + 8) {
-        for (let y = WORLD_MIN_Y; y < 96; y++) {
+        for (let y = WORLD_MIN_Y; y < WORLD_MAX_Y; y++) {
           if (col.blocks[blockIndex(lx, y, lz)] !== before[blockIndex(lx, y, lz)]) outsideChanged++;
         }
         continue;
@@ -892,7 +892,7 @@ test('desert-mesa 压制: ☠️ 占地内方块必须与「只有山」逐位�
       const wx = colCx * 16 + lx, wz = colCz * 16 + lz;
       if (!inMesaFootprint(wx, wz, ANCHORS)) continue;
       inFp++;
-      for (let y = WORLD_MIN_Y; y < 96; y++) {
+      for (let y = WORLD_MIN_Y; y < WORLD_MAX_Y; y++) {
         const i = blockIndex(lx, y, lz);
         if (pure.blocks[i] === full.blocks[i]) continue;
         diff++;
@@ -949,7 +949,7 @@ test('desert-mesa 压制: 占地内植被/云/空岛方块全 0（真实 apply�
       const wx = colCx * 16 + lx, wz = colCz * 16 + lz;
       if (!inMesaFootprint(wx, wz, ANCHORS)) continue;
       inFp++;
-      for (let y = WORLD_MIN_Y; y < 96; y++) {
+      for (let y = WORLD_MIN_Y; y < WORLD_MAX_Y; y++) {
         const id = col.blocks[blockIndex(lx, y, lz)];
         if (id === 0) continue;
         const name = registry.nameOf(id);

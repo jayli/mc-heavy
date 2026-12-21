@@ -18,6 +18,7 @@ import { computeJungleFortressAnchor } from '../gen/structures/jungle-fortress.j
 import { computeEndCityAnchor } from '../gen/structures/end-city.js';
 import { endCitySkirtField, noteEndCityData } from '../gen/structures/end-city-terrain.js';
 import { computePalaceAnchor } from '../gen/structures/palace.js';
+import { computeXiuxianAnchor } from '../gen/structures/xiuxian.js';
 import { notePalaceData } from '../gen/structures/palace-terrain.js';
 import {
   noteJungleFortressData, jungleFortressSurfaceYAt, jungleFortressVegIndex,
@@ -263,6 +264,11 @@ installRpcHandler({
       const palaceData = await loadStructure('palace');
       if (palaceData && palaceData.blocks && palaceData.blocks.length) notePalaceData(palaceData);
     }
+    // 预热修仙山庄锚点（2026-12-21）：城北逐带顺延 + S=4 积分图扫窗，实测 ~0.4~4.6s（一次）。
+    // `layout` 不是 GEN 计时路径；不预热会落进首个 GEN 而撞破 genP95 门（10ms）。
+    // ⚠️ 山庄占地 183×187 的产物 18MB —— 只在与山庄相交的 region 才 `loadStructure`（惰性预载），
+    //    这里不预载产物（由 GEN 侧 needTypes 惰性拉，照 palace/endCity 口径）。
+    computeXiuxianAnchor(p.seed);
     // 预热丛林要塞的**接壤阶梯包络场**（v3.18 DR-10）：实测首次 **130~209ms**
     // （nat 预填 205×199 格 ≈121ms + max-plus Dijkstra ≈20ms + 索引构建）。
     // ⚠️⚠️ **不预热就会落进首个 GEN 的计时**（genP95 门 10ms）—— 实测逐 column

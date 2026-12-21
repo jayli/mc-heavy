@@ -27,7 +27,7 @@ import { getCityBoundsForSeed } from '../gen/structures/city-layout.js';
 import { getBiome, noise } from '../gen/noise.js';
 import { generateHeight } from '../gen/terrain.js';
 import { nativeHeightOf } from '../gen/native-biome.js';
-import { SEA_Y, blockIndex, WORLD_MAX_Y } from '../voxel/constants.js';
+import { SEA_Y, blockIndex, WORLD_MAX_Y, WORLD_MIN_Y } from '../voxel/constants.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
 import { createRegistry } from '../voxel/block-registry.js';
@@ -380,7 +380,7 @@ test('末地城台阶: 真实填充只抬不削、不覆盖已有方块、与石
   const fcol = new ChunkColumn(fcx, fcz);
   fillEndCitySkirt(fcol, { wx: a.wx, wz: a.wz, floorY: a.floorY }, SEED, reg, data);
   let writtenHere = 0;
-  for (let y = -32; y < 96; y++) if (fcol.blocks[blockIndex(flx, y, flz)] !== 0) writtenHere++;
+  for (let y = WORLD_MIN_Y; y < WORLD_MAX_Y; y++) if (fcol.blocks[blockIndex(flx, y, flz)] !== 0) writtenHere++;
   assertEqual(writtenHere, 0, '未被抬升的列不得写入任何方块');
 });
 

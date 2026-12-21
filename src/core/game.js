@@ -193,6 +193,7 @@ import { desertMesaTeleportPoint } from '../gen/structures/desert-mesa.js';
 import { cornerGuardTeleportPoint } from '../gen/structures/corner-guard.js';
 import { endCityTeleportPoint } from '../gen/structures/end-city.js';
 import { palaceTeleportPoint } from '../gen/structures/palace.js';
+import { xiuxianTeleportPoint } from '../gen/structures/xiuxian.js';
 import {
   computeShallowTarnAnchor, SHALLOW_TARN_OUTER_RADIUS,
   BEACH_WIDTH, SLOPE_WIDTH, shallowTarnShapePhase, shallowTarnLakeRadiusAt,
@@ -3458,6 +3459,19 @@ export class Game {
     if (!p) return { ok: false, reason: 'no-palace' };
     this._teleportTo(p.x, p.y, p.z);
     return { ok: true, kind: 'palace', ...p };
+  }
+
+  /**
+   * 瞬移到修仙山庄（设置面板「山庄」按钮，用户 2026-12-21，1:1 原尺寸）。
+   *
+   * 落点唯一权威 = `xiuxianTeleportPoint(seed)`（占地南缘外 6 格、y = 自然地表 + 1）。
+   */
+  teleportToXiuxian() {
+    if (!this.player?.physics?.pos) return { ok: false, reason: 'no-player' };
+    const p = xiuxianTeleportPoint(this.seed);
+    if (!p) return { ok: false, reason: 'no-xiuxian' };
+    this._teleportTo(p.x, p.y, p.z);
+    return { ok: true, kind: 'xiuxian', ...p };
   }
 
   /**

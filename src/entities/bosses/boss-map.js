@@ -63,6 +63,7 @@ import {
   computeArenaAnchor, inArenaFootprint, ARENA_SUMMON_FEET_DY,
 } from '../../gen/structures/arena.js';
 import { snowLandSuppressedByDesertMesa } from '../../gen/structures/desert-mesa.js';
+import { snowLandSuppressedByXiuxian } from '../../gen/structures/xiuxian.js';
 
 /**
  * 可召唤 Boss 的地图种类（**唯一权威**：名册、单测、文档都从这里派生）。
@@ -140,6 +141,8 @@ function snowMapAt(wx, wz, seed) {
       // 那种雪原世界里根本不存在（`structure-layout.js` 已置 null），召出的 Boss 会站在沙漠里。
       // 本文件**不读 layout** ⇒ 必须自己调同一个判据（红线 1）。
       if (snowLandSuppressedByDesertMesa(rx, rz, seed)) continue;
+      // 修仙山庄（2026-12-21）同理：不读 layout，必须自己调同一个判据。
+      if (snowLandSuppressedByXiuxian(rx, rz, seed)) continue;
       const raw = getRegionSeededCenter(rx, rz, seed);
       const cx = raw.centerX + LANDMARK_OFFSET.SNOW_LAND_X;
       const cz = raw.centerZ + LANDMARK_OFFSET.SNOW_LAND_Z;

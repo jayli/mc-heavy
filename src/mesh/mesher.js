@@ -1000,6 +1000,15 @@ function chainXQuads() {
   }));
 }
 TEMPLATES.chain_x = chainXQuads();
+// 横链（meta 2，axis=z，2026-12-21 修仙天桥）：y/z 互换（令链沿 z 方向横穿）
+function chainZQuads() {
+  const base = chainQuads();
+  return base.map((q) => ({
+    ...q,
+    v: q.v.map(([x, y, z]) => [x, z, y]),
+  }));
+}
+TEMPLATES.chain_z = chainZQuads();
 
 // 花盆（原版 flower_pot 的 4 片壁 + 底盒；外轮廓 [5,0,5]→[11,6,11]）
 const POT_SIDE_REGION = [5 / 16, 0, 11 / 16, 1 - 5 / 16];
@@ -1163,7 +1172,8 @@ export function templateKeyFor(geometry, rawMeta = 0) {
     case 'trapdoor': return (rawMeta & 4) ? 'trapdoor_open' : ((rawMeta & 8) ? 'trapdoor_top' : 'trapdoor');
     // 门：bit2（值 4）= open（关态几何是 `door`、开态是 `door_open`）
     case 'door': return (rawMeta & 4) ? 'door_open' : 'door';
-    case 'chain': return rawMeta === 1 ? 'chain_x' : 'chain';
+    // 锁链三档：0 竖 / 1 沿 X / 2 沿 Z（2026-12-21 修仙天桥）
+    case 'chain': return rawMeta === 1 ? 'chain_x' : (rawMeta === 2 ? 'chain_z' : 'chain');
     default: return geometry;
   }
 }
@@ -1175,7 +1185,7 @@ export function templateKeyFor(geometry, rawMeta = 0) {
  * @returns {Array<[number,number,number,number,number,number]>|null}
  */
 export function collisionBoxesFor(geometry, rawMeta = 0) {
-  if (geometry === 'door' || geometry === 'trapdoor') {
+  if (geometry === 'door' || geometry === 'trapdoor' || geometry === 'chain') {
     return collisionBoxesOf(templateKeyFor(geometry, rawMeta));
   }
   return collisionBoxesOf(geometry);
@@ -1383,7 +1393,8 @@ export function buildSectionMesh(view, registry, atlasMeta, _cx, _sy, _cz) {
         //   它的 orientationModes 恒 0 ⇒ 生产环境低位本应恒 0，但这里显式钉死，
         //   不依赖「别的模块不会写低位」这个假设。
         const orient = geom === 'fence' ? 0
-          : (CONN_QUADS[geom] ? 0 : (ATTACH_ORIENT[geom] ? ATTACH_ORIENT[geom][rawOrient] : rawOrient));
+          : (geom === 'chain' ? 0
+            : (CONN_QUADS[geom] ? 0 : (ATTACH_ORIENT[geom] ? ATTACH_ORIENT[geom][rawOrient] : rawOrient)));
         // 连接掩码族（fence / wall / bars）：形态由 meta 的 bit2~5 表达，**不走 orient**。
         // ☠️ 只读模板常量会拿到孤柱兑底档 ⇒ 全部栅栏/墙/铁栏杆变孤柱（方块层面看不出）。
         // 火把：meta=0 立地（中心细柱）/ meta≠0 贴墙（22.5° 斜插档，见 TEMPLATES.wall_torch）。

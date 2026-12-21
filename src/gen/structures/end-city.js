@@ -20,6 +20,7 @@ import { generateHeight } from '../terrain.js';
 import { nativeHeightOf } from '../native-biome.js';
 import { SEA_Y, WORLD_MAX_Y } from '../../voxel/constants.js';
 import { getCityBoundsForSeed } from './city-layout.js';
+import { scanDesertBands as _scanDesertBands } from './desert-bands.js';
 import { CITY_TRANSITION_SIZE, REGION_SIZE, LANDMARK_OFFSET } from './region-config.js';
 import { getRegionSeededCenter } from './region-center.js';
 import { computeHedgeMazeAnchor, HEDGE_MAZE_LOCAL_MAX } from './hedge-maze.js';
@@ -86,8 +87,14 @@ export const END_CITY_TELEPORT_GAP = END_CITY_SKIRT_BAND + 2;
 export const END_CITY_TELEPORT_PROBE_MAX = 96;
 export const END_CITY_TELEPORT_PROBE_STEP = 4;
 
-/** 世界高度硬上限：顶层世界 y = floorY + TOP_DY 必须 < WORLD_MAX_Y */
-export const END_CITY_MAX_FLOOR_Y = WORLD_MAX_Y - 1 - END_CITY_TOP_DY;
+/** 世界高度硬上限：顶层世界 y = floorY + TOP_DY 必须 < WORLD_MAX_Y
+ *
+ * ☠️ **冻结为独立常量 18，不得再派生自 WORLD_MAX_Y**（2026-12-21，修仙山庄要把世界抬到 192）：
+ * 派生版会把上限从 18 变 114 ⇒ 沙漠格 h∈[18,114] 全部放行 ⇒ **12 seed 末地城落点全漂**、
+ * 旧存档里末地城的位置也静默改变。这个 18 是 v3.99 末地城定稿的**冻结选址口径**（
+ * floorY ≤ 18 → topY ≤ 95 < 原 WORLD_MAX_Y=96），不是世界上限的函数。
+ */
+export const END_CITY_MAX_FLOOR_Y = 18;
 
 const anchorMemo = new Map();
 const ANCHOR_MEMO_MAX = 64;
@@ -177,69 +184,14 @@ function blockersAt(wx, wz, seed, ctx) {
   return out;
 }
 
-/** 扫描 City 北方的沙漠粗筛斑块，并按南北 z 带分组 */
+/** 扫描 City 北方的沙漠粗筛斑块，并按南北 z 带分组（与 palace.js 同口径） */
 function scanDesertBands(seed) {
-  const city = getCityBoundsForSeed(seed);
-  const cityCx = Math.round((city.minX + city.maxX) / 2);
-  // 搜索窗上界：占地南缘 + 净空 + 1（严格不等式口径同树篱迷宫）
-  const zHi = city.minZ - END_CITY_LOCAL_MAX_Z - CITY_TRANSITION_SIZE - 1;
-  const zLo = zHi - END_CITY_MAX_GAP;
-  const xLo = cityCx - END_CITY_SEARCH_HALF_X;
-  const xHi = cityCx + END_CITY_SEARCH_HALF_X;
-  const nx = Math.ceil((xHi - xLo) / COARSE_STEP) + 1;
-  const nz = Math.ceil((zHi - zLo) / COARSE_STEP) + 1;
-  const grid = new Uint8Array(nx * nz);
-  for (let i = 0; i < nx; i++) {
-    for (let j = 0; j < nz; j++) {
-      const wx = xLo + i * COARSE_STEP, wz = zLo + j * COARSE_STEP;
-      grid[i + j * nx] =
-        (getBiome(wx, wz, seed) === 'DESERT' && generateHeight(wx, wz, seed) > SEA_Y) ? 1 : 0;
-    }
-  }
-  const label = new Int32Array(nx * nz).fill(-1);
-  const patches = [];
-  for (let s = 0; s < nx * nz; s++) {
-    if (!grid[s] || label[s] >= 0) continue;
-    const id = patches.length;
-    const stack = [s];
-    label[s] = id;
-    let n = 0, sumX = 0, minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    while (stack.length) {
-      const k = stack.pop();
-      const i = k % nx, j = (k - i) / nx;
-      const wx = xLo + i * COARSE_STEP, wz = zLo + j * COARSE_STEP;
-      n++; sumX += wx;
-      if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
-      if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
-      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const ii = i + di, jj = j + dj;
-        if (ii < 0 || ii >= nx || jj < 0 || jj >= nz) continue;
-        const kk = ii + jj * nx;
-        if (grid[kk] && label[kk] < 0) { label[kk] = id; stack.push(kk); }
-      }
-    }
-    if (n >= END_CITY_MIN_PATCH_CELLS) patches.push({ n, cx: Math.round(sumX / n), minX, maxX, minZ, maxZ });
-  }
-  // 「城北」排序：最南缘降序 → |x−cityCx| 升序 → x 升序
-  patches.sort((a, b) =>
-    (b.maxZ - a.maxZ) || (Math.abs(a.cx - cityCx) - Math.abs(b.cx - cityCx)) || (a.cx - b.cx));
-  // 按 z 区间重叠合并成「沙漠带」
-  const bands = [];
-  for (const p of patches) {
-    let joined = false;
-    for (const b of bands) {
-      if (p.minZ <= b.maxZ && p.maxZ >= b.minZ) {
-        b.patches.push(p);
-        if (p.minZ < b.minZ) b.minZ = p.minZ;
-        if (p.maxZ > b.maxZ) b.maxZ = p.maxZ;
-        joined = true;
-        break;
-      }
-    }
-    if (!joined) bands.push({ minZ: p.minZ, maxZ: p.maxZ, patches: [p] });
-  }
-  bands.sort((a, b) => b.maxZ - a.maxZ);
-  return { city, cityCx, bands };
+  return _scanDesertBands(seed, {
+    halfZ: END_CITY_LOCAL_MAX_Z,
+    maxGap: END_CITY_MAX_GAP,
+    searchHalfX: END_CITY_SEARCH_HALF_X,
+    minPatchCells: END_CITY_MIN_PATCH_CELLS,
+  });
 }
 
 /** 占地矩形逐格全检：全 DESERT + 干燥 + 高度不超世界上限；返回高差 */

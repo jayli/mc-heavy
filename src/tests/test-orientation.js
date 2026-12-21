@@ -45,7 +45,7 @@ test('orientation: nextOrientation 非法输入回落 EAST（mc-lite `(current||
 test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 302);   // 298 + 开关引线 4（2026-12-16）
+  assertEqual(all.length, 346);   // 302 + 修仙山庄 44（2026-12-21）
   const enabled = all.filter((b) => reg.orientationModesTable[b.id] > 0);
   const disabled = all.filter((b) => reg.orientationModesTable[b.id] === 0);
   // ⚠️ 2026-11-04：realistic_oak_leaves（orientationModes=4）已删除 → 42 → 41。
@@ -67,7 +67,9 @@ test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转
   //    ⇒ 启用 52 → 50，不参与 139 → 141。**这是裁定的预期代价，不是放宽阈值。**
   // ⚠️ 2026-12-19：power_switch / power_switch_on 开启朝向（用户要求把手随方块重放旋转）
   //    ⇒ 启用 89 → 91，不参与 211。引线两项仍为 0（掩码占 meta 全字节）。
-  assertEqual(enabled.length, 91, '启用朝向的方块数（既有 89 + 开关 2）');
+  // ⚠️ 2026-12-21：修仙山庄 44 个新方块中 14 个 orientationModes=4（6 台阶 + 4 flower + barrel/smoker/lectern/cartography_table）
+  //    ⇒ 启用 91 → 105；不参与 211 → 241。
+  assertEqual(enabled.length, 105, '启用朝向的方块数（既有 91 + 山庄 14）');
   // ⚠️ 飞地植被（2026-12-02）：fern/poppy/dandelion 三项都是 orientationModes=0
   //    （照既有 native_sapling_* / native_brown_mushroom 口径：cross 植物不由玩家朝向派生）
   //    ⇒ 启用 51 不变，不参与 131 → 134。
@@ -84,7 +86,7 @@ test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转
   //    其余 5 个（石砖墙/铁栏杆走 meta bit2~5 掩码；树叶/海晶灯/灯笼是 box 或无朝向）
   //    orientationModes=0 ⇒ 不参与 142 → 147。
   //    ⚠️ 同日删掉 lantern（它 orientationModes=0）⇒ 不参与 147 → 146，启用 52 不变。
-  assertEqual(disabled.length, 211, '恒 EAST 的方块数（207 既有 + 开关引线 2）');
+  assertEqual(disabled.length, 241, '恒 EAST 的方块数（既有 211 + 山庄 30）');
   // 抽查：chest 启用、stone 不参与旋转、M2-7 新增的两个 sky 方块不参与旋转
   assertTrue(reg.orientationModesTable[reg.idOf('chest')] > 0, 'chest 启用朝向');
   assertEqual(reg.orientationModesTable[reg.idOf('power_switch')], 4, 'power_switch 启用朝向（把手随 meta 旋转）');

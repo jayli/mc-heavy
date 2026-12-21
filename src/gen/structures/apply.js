@@ -87,6 +87,13 @@ import {
   notePalaceData, fillPalacePiers, inPalaceFootprint, inPalaceVegZone,
 } from './palace-terrain.js';
 import {
+  noteXiuxianData, fillXiuxianPiers, inXiuxianFootprint, inXiuxianVegZone,
+} from './xiuxian-terrain.js';
+import {
+  XIUXIAN_VARIANTS, XIUXIAN_HALF_X, XIUXIAN_HALF_Z, XIUXIAN_FLOOR_ROW, XIUXIAN_VEG_BAND,
+  XIUXIAN_LOCAL_MIN_X, XIUXIAN_LOCAL_MAX_X, XIUXIAN_LOCAL_MIN_Z, XIUXIAN_LOCAL_MAX_Z,
+} from './xiuxian-data.js';
+import {
   computeMesaTopTrees, MESA_TOP_TREE_LOG, MESA_TOP_TREE_LEAF, MESA_TOP_TREE_TYPE,
 } from './mesa-top-trees.js';
 import { fillDesertMesa, inMesaFootprint, mesaSurfaceY } from './desert-mesa.js';
@@ -513,6 +520,10 @@ function pointContext(wx, wz, layouts, cityLayout, seed) {
   if (inPalaceFootprint(wx, wz, layouts.map((l) => l.palace))) {
     return { kind: 'none' };
   }
+  // 修仙山庄占地（2026-12-21，1:1 原尺寸）：整片让路（同恶地/末地城/宫殿手法）。
+  if (inXiuxianFootprint(wx, wz, layouts.map((l) => l.xiuxian))) {
+    return { kind: 'none' };
+  }
   // 巨型金字塔占地：让路给塔。
   //
   // `kind: 'none'` 一个分支就同时覆盖五个下游消费者（**不要为每一处各写一份判据**）：
@@ -654,6 +665,7 @@ export function giantAllowedAtFor(layouts, cityLayout, seed) {
   const hmAnchorsForGiant = layouts.map((l) => l.hedgeMaze).filter(Boolean);
   const ecAnchorsForGiant = layouts.map((l) => l.endCity).filter(Boolean);
   const palaceAnchorsForGiant = layouts.map((l) => l.palace).filter(Boolean);
+  const xiuxianAnchorsForGiant = layouts.map((l) => l.xiuxian).filter(Boolean);
   return (wx, wz) => {
     // Wilden Den 植被管理区（2026-12-02）：区内不长巨树/杜鹃 ——
     // 它们的树冠高达 20+ 格、AABB 达 17×17，会直接打穿塔顶（实测 115 片叶穿顶）。
@@ -669,6 +681,9 @@ export function giantAllowedAtFor(layouts, cityLayout, seed) {
     if (inEndCityVegZone(wx, wz, ecAnchorsForGiant)) return false;
     // 宫殿（2026-12-16）：同理 —— 沙漠带里也可能长榕树，管理区外扩 8 格。
     if (inPalaceVegZone(wx, wz, palaceAnchorsForGiant)) return false;
+    // 修仙山庄植被管理区（2026-12-21）：巨树在阶段 2.8 **自己写方块**，阶段 3 的 treeSetter 守不住
+    // （见 apply.js:663 注释）⇒ 必须单独在 giantAllowedAtFor 拦（同 Wilden Den/祭坛/迷宫口径）。
+    if (inXiuxianVegZone(wx, wz, xiuxianAnchorsForGiant)) return false;
     const kind = pointContext(wx, wz, layouts, cityLayout, seed).kind;
     return kind === 'normal' || kind === 'water';
   };
@@ -795,6 +810,10 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   // 宫殿（2026-12-16）：惰性预载 —— 只有与占地相交的 region 才携带锚点。
   if (layouts.some((l) => l.palace)) {
     for (const base of PALACE_VARIANTS) needTypes.add(base);
+  }
+  // 修仙山庄（2026-12-21，1:1）：惰性预载 —— 只有与山庄相交的 region 才拉 18MB 产物。
+  if (layouts.some((l) => l.xiuxian)) {
+    for (const base of XIUXIAN_VARIANTS) needTypes.add(base);
   }
   // 浅水高台：5 个产物。惰性预载 —— 只有整形区相交的 region 才拉。
   // 从 `SHALLOW_TARN_VARIANTS` 派生而不是手写清单（红线 1）。
@@ -1208,6 +1227,7 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   const hedgeMazeAnchors = layouts.map((l) => l.hedgeMaze);
   const endCityAnchors = layouts.map((l) => l.endCity);
   const palaceAnchors = layouts.map((l) => l.palace);
+  const xiuxianAnchors = layouts.map((l) => l.xiuxian);
   for (const arr of scatterCandidates) {
     for (let i = 0; i < arr.length; i += SCATTER_STRIDE) {
       const x = arr[i], y = arr[i + 1], z = arr[i + 2];
@@ -1264,6 +1284,8 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
   if (inEndCityTerraform(x, z, endCityAnchors)) continue;
   // 宫殿占地内的撒布候选一律不落地（同上手法，阶段 2.991）。
   if (inPalaceFootprint(x, z, palaceAnchors)) continue;
+  // 修仙山庄占地内的撒布候选一律不落地（2026-12-21；含 fp.real 足迹探入，同 hedgeMaze/endCity 写法）。
+  if (inXiuxianFootprint(x, z, xiuxianAnchors)) continue;
   const fp = SCATTER_FOOTPRINT[type];
       if (!fp) continue;
       // ☠️ **中心在占地外但足迹探进来也要剔**（本轮自审实测）：
@@ -1275,6 +1297,12 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
           x + fp.real.minX <= a.wx + HEDGE_MAZE_LOCAL_MAX &&
           z + fp.real.maxZ >= a.wz + HEDGE_MAZE_LOCAL_MIN &&
           z + fp.real.minZ <= a.wz + HEDGE_MAZE_LOCAL_MAX)) continue;
+      // 修仙山庄同口径：撒布中心在占地外但 fp.real 足迹探进来也要剔（183×187 周长大）。
+      if (xiuxianAnchors.some((a) => a &&
+          x + fp.real.maxX >= a.wx + XIUXIAN_LOCAL_MIN_X &&
+          x + fp.real.minX <= a.wx + XIUXIAN_LOCAL_MAX_X &&
+          z + fp.real.maxZ >= a.wz + XIUXIAN_LOCAL_MIN_Z &&
+          z + fp.real.minZ <= a.wz + XIUXIAN_LOCAL_MAX_Z)) continue;
       // 末地城同口径：撒布中心在整形区外但足迹探进来也要剔（含 20 格裙边）。
       if (endCityAnchors.some((a) => a &&
           x + fp.real.maxX >= a.wx + END_CITY_LOCAL_MIN_X - END_CITY_SKIRT_BAND &&
@@ -1699,6 +1727,28 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     fillPalacePiers(column, anchor, seed, registry, palaceData);
   }
 
+  // ---- 阶段 2.992：修仙山庄（Villa，用户提供 `.schem`，2026-12-21，1:1 原尺寸）----
+  // 层序：在宫殿（2.991）之后、空中结构（2.5）之前 —— 地面级人工结构后写胜。
+  // ☠️ `floorY` 由锚点纯函数给出（占地内自然最高 + 1，不依赖产物几何）。
+  // ☠️ 石墩必须在光栅化之后（逐格守 blocks[idx]===0）。
+  // ☠️ 产物 18MB / 133 万格 —— 只有与山庄相交的 column 才会走到这里（placementIntersects 裁剪）。
+  const xiuxianAnchorsForStage = layouts.map((l) => l.xiuxian).filter(Boolean);
+  const xiuxianData = xiuxianAnchorsForStage.length ? await loadStructure('xiuxian') : null;
+  if (xiuxianData) noteXiuxianData(xiuxianData);
+  for (const xx of xiuxianAnchorsForStage) {
+    const xxBX = XIUXIAN_HALF_X + XIUXIAN_VEG_BAND;
+    const xxBZ = XIUXIAN_HALF_Z + XIUXIAN_VEG_BAND;
+    if (!placementIntersects({ x: xx.wx, z: xx.wz }, xxBX, xxBZ, column.cx, column.cz)) continue;
+    const baseY = xx.floorY;
+    if (!Number.isFinite(baseY)) continue;
+    const anchor = { wx: xx.wx, wz: xx.wz, floorY: baseY };
+    // ① 光栅化：地台层坐在 baseY 上（用 -data.js 冻结常量）
+    rasterizeStructure('xiuxian', xx.wx, baseY - (XIUXIAN_FLOOR_ROW - 1), xx.wz,
+      setBlock, column, registry, seed, false);
+    // ② 逐列 sand 石墩托底（按 column 分桶只取本列，见 xiuxian-terrain.js 文件头）
+    fillXiuxianPiers(column, anchor, seed, registry, xiuxianData);
+  }
+
   // ---- 阶段 2.5：空中结构（M2-7：Y=55 单云 + 空岛，层序先云后岛；mc-lite 空中内容后写）----
   //
   // ☠️ **云让路（沙漠恶地高山，用户 2026-12-06 裁定「山优先、云让路」）**：
@@ -1715,10 +1765,11 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
     //   云只有 1 格厚，按矩形剔除会把广场上空大片云挖出矩形缺口（seed 3970626 实测：
     //   y=55 层占地内噪声云 3198 格，仅 51 格真与实体重合）。
     //   `ecData` 缺失时保守退回整个占地（正常路径 stage 2.99 已加载）。
-    const skipAt = (mesaAnchors.some(Boolean) || ecAnchors.some(Boolean))
+    const skipAt = (mesaAnchors.some(Boolean) || ecAnchors.some(Boolean) || xiuxianAnchors.some(Boolean))
       ? (wx, wz, wy) => inMesaFootprint(wx, wz, mesaAnchors)
         || (ecData ? endCityBlocksAt(wx, wz, wy, ecAnchors, ecData)
           : inEndCityFootprint(wx, wz, ecAnchors))
+        || inXiuxianFootprint(wx, wz, xiuxianAnchors)
       : undefined;
     applySkyStructures(column, skyCandidates, seed, registry, skipAt);
   }
@@ -1761,6 +1812,8 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
       const inEndCity = inEndCityVegZone(wx, wz, ecAnchors);
       // 宫殿植被管理区（2026-12-16）：同样只抑制树，不抑制单格植物。
       const inPalace = inPalaceVegZone(wx, wz, palaceAnchors);
+      // 修仙山庄植被管理区（2026-12-21）：占地 + 8 格内不生树/植物。
+      const inXiuxian = inXiuxianVegZone(wx, wz, xiuxianAnchors);
 
       if (inColumn && ctx.kind === 'water' && ctx.biome === 'SWAMP' && seededRandom(wx, wz, seed + 12) < 0.08) {
         // 睡莲放在水面格的**上一格**（SEA_Y+1，原本是空气），不是 SEA_Y：
@@ -1827,11 +1880,11 @@ export async function applyStructuresToColumn(column, seed, registry, layouts) {
         //   ⇒ 只拦 roll.tree 根本拦不到任何东西。实测：1 格仙人掌盖掉了迷宫地板
         //   （local (−2,1,−26)，ctx.h+1 = nat+1 = baseY = 产物 ny=1 那一层）。
         //   FOREST 地标只拦树是因为那里「树下长草合理」；沙地上仙人掌直接顶掉地板不合理。
-        if (inColumn && roll.plant && !inHedgeMaze && !inEndCity && !inPalace &&
+        if (inColumn && roll.plant && !inHedgeMaze && !inEndCity && !inPalace && !inXiuxian &&
             !(inGiant && column.blocks[blockIndex(wx - minX, ctx.h + 1, wz - minZ)] !== 0)) {
           setBlock(wx, ctx.h + 1, wz, roll.plant);
         }
-        if (roll.tree && !inWildenDen && !inMysticalSite && !inHedgeMaze && !inEndCity && !inPalace) { tree = roll.tree; baseY = ctx.h + 1; }
+        if (roll.tree && !inWildenDen && !inMysticalSite && !inHedgeMaze && !inEndCity && !inPalace && !inXiuxian) { tree = roll.tree; baseY = ctx.h + 1; }
       } else if (ctx.kind === 'city') {
         // pavilion 占地区（外扩 2×树冠半径）内不生成城市树（v2.2，见 `buildPavilionCovers`）。
         // 必须判在 `rollCityTree` 之前 —— 它挡的是「基部在这里、树冠会伸进亭子」的树。

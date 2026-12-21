@@ -47,9 +47,14 @@ test('新方块声明: 引线四项缺一不可（solid:false / opaque:false / c
 });
 
 test('新方块顺序: 追加在 BLOCKS 末尾且顺序固定 [power_wire, power_wire_on, power_switch, power_switch_on]', () => {
-  assertDeepEqual(BLOCKS.slice(-4).map((b) => b.name),
+  // ⚠️ 2026-12-21：修仙山庄 44 个新方块追加在后，开关/引线不再是末尾 4 项 ——
+  //   改为断言「这 4 项仍连续且顺序固定」（末尾追加纪律不变）。
+  const names = BLOCKS.map((b) => b.name);
+  const at = names.indexOf('power_wire');
+  assertTrue(at > 0, 'power_wire 必须存在');
+  assertDeepEqual(names.slice(at, at + 4),
     ['power_wire', 'power_wire_on', 'power_switch', 'power_switch_on']);
-  assertEqual(BLOCKS.length, 302, '总方块数 302（298 含巨殿 + 新 4；末尾追加）');
+  assertEqual(BLOCKS.length, 346, '总方块数 346（302 + 修仙山庄 44；末尾追加）');
 });
 
 test('掩码几何: 256 档齐全；mask=0 只有中心片；SIDE 单臂；四邻全 SIDE 四臂齐全', () => {

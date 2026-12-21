@@ -36,6 +36,7 @@ import { HEDGE_MAZE_VARIANTS } from './hedge-maze-data.js';
 import { CORNER_GUARD_VARIANTS } from './corner-guard-data.js';
 import { END_CITY_VARIANTS } from './end-city-data.js';
 import { PALACE_VARIANTS } from './palace-data.js';
+import { XIUXIAN_VARIANTS } from './xiuxian-data.js';
 
 /** placement 类型 → JSON 文件名（mc-lite structureLoaders 映射） */
 const BASE_STRUCTURE_FILES = {
@@ -135,6 +136,10 @@ for (const base of END_CITY_VARIANTS) {
 for (const base of PALACE_VARIANTS) {
   BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
 }
+// 修仙山庄（2026-12-21）：从 XIUXIAN_VARIANTS 派生。
+for (const base of XIUXIAN_VARIANTS) {
+  BASE_STRUCTURE_FILES[base] = `${base.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)}.json`;
+}
 
 // ⚠️ **不要手写这 35 行清单** —— 从 `KIT_VARIANTS` 派生（红线 1：加第 12 座高台时不用改两处，
 // 漏一行会让那个变体静默不出现：`rasterizeStructure` 拿到空 blocks 直接 return，
@@ -165,6 +170,32 @@ export const GROUND_SUPPORT_TYPES = new Set([
 
 const cache = new Map();   // type → {blocks: [...]}（Y 已归一化，最低点=1）
 const loading = new Map(); // type → Promise
+
+/**
+ * 把产物方块按 16×16 column 分桶（本地坐标 → 桶）。
+ * 键 = `Math.floor(x/16),Math.floor(z/16)`；值 = stride 4 的 Int32Array `[x, y, z, dir, ...]`
+ * （x/y/z 是归一化本地坐标，dir 是 meta）。`rasterizeStructure` 只遍历本 column 的桶。
+ *
+ * ⚠️ **x/z 可能为负**（如宫殿 x∈[-24,25]），`Math.floor(x/16)` 对负数取 floor 才能与
+ * `Math.floor(x + b.x) / 16` 的 column 归属一致（锚点是整数）。若用 `x >> 4` 对负数也是
+ * floor（算术右移），但 `Math.floor(x/16)` 更明确。
+ * @param {Array<{x:number,y:number,z:number,type:string,direction:number}>} blocks
+ * @returns {Map<string, Int32Array>}
+ */
+function buildColumnBuckets(blocks) {
+  /** @type {Map<string, number[]>} */
+  const tmp = new Map();
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    const key = `${Math.floor(b.x / 16)},${Math.floor(b.z / 16)}`;
+    let arr = tmp.get(key);
+    if (!arr) { arr = []; tmp.set(key, arr); }
+    arr.push(i);
+  }
+  const out = new Map();
+  for (const [k, arr] of tmp) out.set(k, Int32Array.from(arr));
+  return out;
+}
 
 /** 加载结构 JSON（缓存；失败返回空结构，与 mc-lite 兜底一致） */
 export function loadStructure(type) {
@@ -203,16 +234,23 @@ export function loadStructure(type) {
         } else raw = data.blocks;
         let minY = Infinity;
         for (const b of raw) if (b.y < minY) minY = b.y;
+        const blocks = raw.map((b) => ({
+          x: b.x, y: b.y - minY + 1, z: b.z,
+          type: b.type, direction: b.direction !== undefined ? b.direction : 0,
+        }));
         const normalized = {
-          blocks: raw.map((b) => ({
-            x: b.x, y: b.y - minY + 1, z: b.z,
-            type: b.type, direction: b.direction !== undefined ? b.direction : 0,
-          })),
+          blocks,
           // 地板层在归一化坐标里的 y（缺省 1 = 最低层就是地板）。
           // ⚠️ **必须由产物显式提供**：竞技场的水池把最低两层挖成了沙底 + 水，
           // 「最低层 = 地板」不再成立（实测源 y=2 是沙底、y=4 才是地板）→ `floorRow = 3`。
           // 消费方：`apply.js` 阶段 2.9 用它算落位高度（`floorY - (floorRow - 1)`）。
           floorRow: Number.isInteger(data.floorRow) ? data.floorRow : 1,
+          // **按 column 分桶**（2026-12-21，修仙山庄 1.33M 格 / 18MB 产物）：
+          // `rasterizeStructure` 对每个相交 column 全量遍历 `blocks`（133 万格 × 169 列 = 2.24 亿次，
+          // 单列 3.4ms，撞破 genP95 10ms 门）。分桶后只遍历本列 ~7,850 格 ⇒ ~0.02ms/列。
+          // 键 = 锚点本地坐标 `Math.floor(x/16),Math.floor(z/16)`（x/z 为本地相对锚点的整数偏移，
+          // 与 rasterizeStructure 的 `Math.floor(x + b.x)` 同口径 —— 锚点 x/z 是整数）。
+          colBuckets: buildColumnBuckets(blocks),
         };
         cache.set(type, normalized);
         return normalized;
@@ -270,8 +308,27 @@ export function rasterizeStructure(type, x, y, z, setBlock, column, registry, se
   const data = cache.get(type);
   if (!data || !data.blocks.length) return;
 
-  for (const b of data.blocks) {
-    setBlock(Math.floor(x + b.x), Math.floor(y + b.y - 1), Math.floor(z + b.z), b.type, b.direction || 0);
+  const buckets = data.colBuckets;
+  if (buckets && column) {
+    // 只遍历与本 column 相交的本地桶（1~2 桶/轴，最多 4 桶）；范围外由 setBlock 自身裁剪。
+    const lxLo = column.cx * 16 - x, lxHi = lxLo + 15;
+    const lzLo = column.cz * 16 - z, lzHi = lzLo + 15;
+    const bxLo = Math.floor(lxLo / 16), bxHi = Math.floor(lxHi / 16);
+    const bzLo = Math.floor(lzLo / 16), bzHi = Math.floor(lzHi / 16);
+    for (let bx = bxLo; bx <= bxHi; bx++) {
+      for (let bz = bzLo; bz <= bzHi; bz++) {
+        const arr = buckets.get(`${bx},${bz}`);
+        if (!arr) continue;
+        for (let k = 0; k < arr.length; k++) {
+          const b = data.blocks[arr[k]];
+          setBlock(Math.floor(x + b.x), Math.floor(y + b.y - 1), Math.floor(z + b.z), b.type, b.direction || 0);
+        }
+      }
+    }
+  } else {
+    for (const b of data.blocks) {
+      setBlock(Math.floor(x + b.x), Math.floor(y + b.y - 1), Math.floor(z + b.z), b.type, b.direction || 0);
+    }
   }
 
   if (!groundSupport) return;

@@ -2,11 +2,11 @@
 // Worker 同构：本文件不得 import three。
 
 export const WORLD_MIN_Y = -32;
-export const WORLD_MAX_Y = 96;
-export const WORLD_HEIGHT = WORLD_MAX_Y - WORLD_MIN_Y; // 128
+export const WORLD_MAX_Y = 192;
+export const WORLD_HEIGHT = WORLD_MAX_Y - WORLD_MIN_Y; // 224
 export const COLUMN_SIZE = 16;
 export const SECTION_SIZE = 16;
-export const SECTIONS_PER_COLUMN = WORLD_HEIGHT / SECTION_SIZE; // 8
+export const SECTIONS_PER_COLUMN = WORLD_HEIGHT / SECTION_SIZE; // 14
 export const SEA_Y = -2; // 与 mc-lite 坐标兼容（海平面）
 /**
  * 暴露水面的顶面下沉量（格）—— mesher 把水格顶边顶点下压这么多，
@@ -41,7 +41,7 @@ export function decodeBlockIndex(index) {
   return { lx, y, lz };
 }
 
-/** 世界 y → section 序号（0..7）；越界调用方自行处理 */
+/** 世界 y → section 序号（0..SECTIONS_PER_COLUMN-1）；越界调用方自行处理 */
 export function sectionOf(y) {
   return (y - WORLD_MIN_Y) >> 4;
 }

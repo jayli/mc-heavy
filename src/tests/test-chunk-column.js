@@ -1,6 +1,6 @@
 import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
-import { WORLD_MIN_Y, WORLD_MAX_Y, blockIndex, sectionOf, columnKey } from '../voxel/constants.js';
+import { WORLD_MIN_Y, WORLD_MAX_Y, WORLD_HEIGHT, SECTIONS_PER_COLUMN, blockIndex, sectionOf, columnKey } from '../voxel/constants.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
 import { WorldData } from '../voxel/world-data.js';
 import { createRegistry } from '../voxel/block-registry.js';
@@ -18,8 +18,27 @@ test('constants: 索引与 section 换算', () => {
   assertEqual(blockIndex(15, WORLD_MIN_Y, 15), 15 + 15 * 16);
   assertEqual(blockIndex(0, WORLD_MIN_Y + 16, 0), 256 * 16);
   assertEqual(sectionOf(WORLD_MIN_Y), 0);
-  assertEqual(sectionOf(WORLD_MAX_Y - 1), 7); // 顶层有效方块 y=95 → section 7（MAX_Y=96 为 exclusive 上界）
+  assertEqual(sectionOf(WORLD_MAX_Y - 1), SECTIONS_PER_COLUMN - 1); // 顶层有效方块 → 最后一个 section（MAX_Y 为 exclusive 上界）
   assertEqual(columnKey(3, -2), '3,-2');
+});
+
+test('constants: 世界高度 192（修仙山庄 153 层 + 余量）', () => {
+  assertEqual(WORLD_MAX_Y, 192, 'WORLD_MAX_Y 必须为 192');
+  assertEqual(WORLD_HEIGHT, 224, 'WORLD_HEIGHT = 192 - (-32) = 224');
+  assertEqual(SECTIONS_PER_COLUMN, 14, '224 / 16 = 14 sections');
+});
+
+test('WorldData: _affectedFor 顶层 section 的 yInSection===15 也置脏上方 section（不得写死 sy<7）', () => {
+  const world = new WorldData(makeRegistry());
+  world.add(new ChunkColumn(0, 0));
+  // 取 section 7 的最顶格（y = WORLD_MIN_Y + 7*16 + 15）：旧实现 `sy < 7` 漏掉 sy=8
+  const y = WORLD_MIN_Y + 7 * 16 + 15;
+  const r = world.setBlock(2, y, 2, 9);
+  const syList = r.affected.map((a) => a.sy);
+  assertTrue(syList.includes(8), `顶层 y=${y} 必须置脏上方 section 8，实际 ${syList.join(',')}`);
+  // 最顶格（y = WORLD_MAX_Y-1）不越界（sy = 13 = SECTIONS_PER_COLUMN-1 才是最后）
+  const topSy = sectionOf(WORLD_MAX_Y - 1);
+  assertEqual(topSy, SECTIONS_PER_COLUMN - 1);
 });
 
 test('ChunkColumn: set/get + 脏标记 + 版本', () => {

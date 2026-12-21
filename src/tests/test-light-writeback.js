@@ -10,7 +10,7 @@ import { WorldData } from '../voxel/world-data.js';
 import { computeSkylightColumn, computeSkylightRegion, computeBlocklightRegion, LIGHT_REGION_OFFSETS } from '../mesh/lighting.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
-import { blockIndex } from '../voxel/constants.js';
+import { blockIndex, BLOCKS_PER_COLUMN } from '../voxel/constants.js';
 
 function makeRegistry() {
   const reg = createRegistry();
@@ -199,7 +199,7 @@ test('light 下发：**邻列**在途期间变了 → 回包丢弃（中心列�
   const center = world.getColumn(0, 0);
   const before = center.light[blockIndex(8, 65, 8)];
   // 投递「用旧 blocks 算出」的回包（light 全 0 —— 一旦被写回，中心列会被压成黑）
-  const stale = new Uint8Array(32768);
+  const stale = new Uint8Array(BLOCKS_PER_COLUMN);
   req.resolve({
     cx: 0, cz: 0, light: stale.buffer,
     version: req.payload.columns.find((c) => c.cx === 0).version, // 中心列版本仍然对得上
@@ -423,7 +423,7 @@ test('light 回包：在途期间 3×3 里新到达了一个就绪列 → 丢弃
   // 中心列的回包：用**旧输入**（不含东邻列）算出的 light —— 缺东邻列那盏灯的光
   const req = calls[0];
   req.resolve({
-    cx: 0, cz: 0, light: new Uint8Array(32768).buffer,
+    cx: 0, cz: 0, light: new Uint8Array(BLOCKS_PER_COLUMN).buffer,
     version: req.payload.columns.find((c) => c.cx === 0).version,
     inputs: req.payload.columns.map((c) => ({ cx: c.cx, cz: c.cz, version: c.version })),
   });
@@ -441,7 +441,7 @@ test('light 回包：输入集合一致（3×3 没有新到达的列）→ 照�
   scheduler._lightQueue.add('0,0');
   scheduler._processLightQueue();
   const req = calls[0];
-  const center = new Uint8Array(32768);
+  const center = new Uint8Array(BLOCKS_PER_COLUMN);
   center[blockIndex(8, 50, 8)] = 15;
   req.resolve({
     cx: 0, cz: 0, light: center.buffer,

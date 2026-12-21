@@ -35,6 +35,7 @@ import {
 import { computeEnclaveZone } from '../gen/structures/enclave-zone.js';
 import { inEnclaveRadius } from '../gen/structures/enclave-config.js';
 import { snowLandSuppressedByDesertMesa } from '../gen/structures/desert-mesa.js';
+import { snowLandSuppressedByXiuxian } from '../gen/structures/xiuxian.js';
 import { getRegionSeededCenter } from '../gen/structures/region-center.js';
 import {
   REGION_SIZE, LANDMARK_OFFSET, CENTER_OFFSET, SNOW_LAND_SIZE, TRANSITION_SIZE,
@@ -215,6 +216,8 @@ export function minimapRegionContext(seed, cx, cz, city = null) {
       // `structure-layout.js` 已把它置 null，但本文件**不读 layout** ⇒ 必须自己调同一个判据。
       if (snowLandSuppressedByTarn(rx, rz, seed)) continue;
       if (snowLandSuppressedByDesertMesa(rx, rz, seed)) continue;
+      // 修仙山庄（2026-12-21）同理：不读 layout，必须自己调同一个判据。
+      if (snowLandSuppressedByXiuxian(rx, rz, seed)) continue;
       snows.push({
         cx: scx, cz: scz, half: SNOW_HALF_EXTENT,
         minX: scx - SNOW_HALF_EXTENT, maxX: scx + SNOW_HALF_EXTENT,

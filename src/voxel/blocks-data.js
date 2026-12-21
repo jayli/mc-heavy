@@ -594,4 +594,59 @@ export const BLOCKS = [
   //    底座是裸 box 没关系，orient 转的是整个模板（底座 + 把手）。
   {"name":"power_switch","solid":true,"opaque":false,"cullMode":"opaque","orientationModes":4,"geometry":"power_switch_off"},
   {"name":"power_switch_on","solid":true,"opaque":false,"cullMode":"opaque","orientationModes":4,"geometry":"power_switch_on"},
+
+  // ---- 修仙山庄（Villa，2026-12-21）----
+  // 来源：用户提供 `修仙山庄.schem`（Sponge v3，MC 1.20.2）。贴图由 `npm run xiuxiantextures`
+  // 从 ~/jaylli/mc/minecraft-assets-1（1.21.1）入库。全部末尾追加，id 不前移。
+  // ☠️ 非 box 几何必须显式 opaque:false；连接掩码族 orientationModes 必须 0。
+  // box（整块/柱）
+  {"name":"andesite","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"tuff","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"polished_andesite","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"deepslate_tiles","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"polished_blackstone","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"moss_block","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"deepslate_bricks","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"chiseled_polished_blackstone","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"chiseled_deepslate","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"light_blue_stained_glass","solid":true,"cullMode":"transparent","orientationModes":0,"geometry":"box"},
+  {"name":"gray_stained_glass","solid":true,"cullMode":"transparent","orientationModes":0,"geometry":"box"},
+  {"name":"white_stained_glass","solid":true,"cullMode":"transparent","orientationModes":0,"geometry":"box"},
+  {"name":"stripped_dark_oak_log","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"spruce_wood","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"mossy_cobblestone","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"bamboo","solid":false,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"vertical_pillar","shadowCast":false},
+  {"name":"barrel","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  {"name":"smoker","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  {"name":"brewing_stand","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"box"},
+  {"name":"lectern","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  {"name":"cartography_table","solid":true,"cullMode":"opaque","orientationModes":4,"geometry":"box"},
+  {"name":"target","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"decorated_pot","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  {"name":"water_cauldron","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
+  // 花 / 草
+  {"name":"fern","solid":false,"cullMode":"cutout","orientationModes":4,"geometry":"flower","shadowCast":false},
+  {"name":"azalea","solid":false,"cullMode":"cutout","orientationModes":4,"geometry":"flower","shadowCast":false},
+  {"name":"flowering_azalea","solid":false,"cullMode":"cutout","orientationModes":4,"geometry":"flower","shadowCast":false},
+  {"name":"blue_orchid","solid":false,"cullMode":"cutout","orientationModes":4,"geometry":"flower","shadowCast":false},
+  // 盆栽
+  {"name":"potted_fern","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"potted"},
+  // 玻璃板
+  {"name":"light_gray_stained_glass_pane","solid":true,"cullMode":"transparent","opaque":false,"orientationModes":0,"geometry":"pane"},
+  // 台阶 / 半砖
+  {"name":"deepslate_tile_step","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step"},
+  {"name":"deepslate_tile_step_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step_updown"},
+  {"name":"polished_blackstone_step","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step"},
+  {"name":"polished_blackstone_step_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step_updown"},
+  {"name":"dark_oak_step","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step"},
+  {"name":"dark_oak_step_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":4,"geometry":"cobblestone_step_updown"},
+  {"name":"deepslate_brick_slab","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block"},
+  {"name":"deepslate_brick_slab_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block_updown"},
+  {"name":"deepslate_tile_slab","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block"},
+  {"name":"spruce_slab_updown","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"half_block_updown"},
+  // 地毯 / 墙
+  {"name":"gray_carpet","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"carpet"},
+  {"name":"light_gray_carpet","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"carpet"},
+  {"name":"deepslate_brick_wall","solid":true,"cullMode":"opaque","opaque":false,"orientationModes":0,"geometry":"wall"},
+  {"name":"deepslate_tile_wall","solid":true,"cullMode":"opaque","opaque":false,"orientationModes":0,"geometry":"wall"},
 ];

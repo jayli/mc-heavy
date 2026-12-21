@@ -22,6 +22,7 @@ import { generateHeight } from '../terrain.js';
 import { nativeHeightOf } from '../native-biome.js';
 import { SEA_Y } from '../../voxel/constants.js';
 import { getCityBoundsForSeed } from './city-layout.js';
+import { scanDesertBands as _scanDesertBands } from './desert-bands.js';
 import { CITY_TRANSITION_SIZE, REGION_SIZE, LANDMARK_OFFSET } from './region-config.js';
 import { getRegionSeededCenter } from './region-center.js';
 import { computeHedgeMazeAnchor } from './hedge-maze.js';
@@ -98,67 +99,12 @@ function rectNear(ax, az, hx, hz, bx, bz, bhx, bhz) {
 
 /** 扫描 City 北方的沙漠粗筛斑块，并按南北 z 带分组（与 end-city.js 同口径） */
 function scanDesertBands(seed) {
-  const city = getCityBoundsForSeed(seed);
-  const cityCx = Math.round((city.minX + city.maxX) / 2);
-  // 搜索窗上界：占地南缘 + 净空 + 1（严格不等式口径同树篱迷宫）
-  const zHi = city.minZ - PALACE_HALF_Z - CITY_TRANSITION_SIZE - 1;
-  const zLo = zHi - PALACE_MAX_GAP;
-  const xLo = cityCx - PALACE_SEARCH_HALF_X;
-  const xHi = cityCx + PALACE_SEARCH_HALF_X;
-  const nx = Math.ceil((xHi - xLo) / COARSE_STEP) + 1;
-  const nz = Math.ceil((zHi - zLo) / COARSE_STEP) + 1;
-  const grid = new Uint8Array(nx * nz);
-  for (let i = 0; i < nx; i++) {
-    for (let j = 0; j < nz; j++) {
-      const wx = xLo + i * COARSE_STEP, wz = zLo + j * COARSE_STEP;
-      grid[i + j * nx] =
-        (getBiome(wx, wz, seed) === 'DESERT' && generateHeight(wx, wz, seed) > SEA_Y) ? 1 : 0;
-    }
-  }
-  const label = new Int32Array(nx * nz).fill(-1);
-  const patches = [];
-  for (let s = 0; s < nx * nz; s++) {
-    if (!grid[s] || label[s] >= 0) continue;
-    const id = patches.length;
-    const stack = [s];
-    label[s] = id;
-    let n = 0, sumX = 0, minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    while (stack.length) {
-      const k = stack.pop();
-      const i = k % nx, j = (k - i) / nx;
-      const wx = xLo + i * COARSE_STEP, wz = zLo + j * COARSE_STEP;
-      n++; sumX += wx;
-      if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
-      if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
-      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const ii = i + di, jj = j + dj;
-        if (ii < 0 || ii >= nx || jj < 0 || jj >= nz) continue;
-        const kk = ii + jj * nx;
-        if (grid[kk] && label[kk] < 0) { label[kk] = id; stack.push(kk); }
-      }
-    }
-    if (n >= PALACE_MIN_PATCH_CELLS) patches.push({ n, cx: Math.round(sumX / n), minX, maxX, minZ, maxZ });
-  }
-  // 「城北」排序：最南缘降序 → |x−cityCx| 升序 → x 升序
-  patches.sort((a, b) =>
-    (b.maxZ - a.maxZ) || (Math.abs(a.cx - cityCx) - Math.abs(b.cx - cityCx)) || (a.cx - b.cx));
-  // 按 z 区间重叠合并成「沙漠带」
-  const bands = [];
-  for (const p of patches) {
-    let joined = false;
-    for (const b of bands) {
-      if (p.minZ <= b.maxZ && p.maxZ >= b.minZ) {
-        b.patches.push(p);
-        if (p.minZ < b.minZ) b.minZ = p.minZ;
-        if (p.maxZ > b.maxZ) b.maxZ = p.maxZ;
-        joined = true;
-        break;
-      }
-    }
-    if (!joined) bands.push({ minZ: p.minZ, maxZ: p.maxZ, patches: [p] });
-  }
-  bands.sort((a, b) => b.maxZ - a.maxZ);
-  return { city, cityCx, bands };
+  return _scanDesertBands(seed, {
+    halfZ: PALACE_HALF_Z,
+    maxGap: PALACE_MAX_GAP,
+    searchHalfX: PALACE_SEARCH_HALF_X,
+    minPatchCells: PALACE_MIN_PATCH_CELLS,
+  });
 }
 
 /** 候选点被哪些既有内容挡掉（返回全部原因，供单测逐类断言） */

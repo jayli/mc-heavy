@@ -273,6 +273,8 @@ export const TELEPORT_DESERT_MESA_LABEL = '恶地';
 export const TELEPORT_END_CITY_LABEL = '末城';
 /** 「宫殿」= **宫殿**（用户提供 `.schem`，城北第一块沙漠带，2026-12-16）。紧跟「末城」之后。 */
 export const TELEPORT_PALACE_LABEL = '宫殿';
+/** 「山庄」= **修仙山庄**（用户提供 `.schem` 1:1 原尺寸，城北恶地所在沙漠带→逐带向北，2026-12-21）。紧跟「宫殿」之后。 */
+export const TELEPORT_XIUXIAN_LABEL = '山庄';
 
 /**
  * v3.30：「雨天光影」行的标题与两个档位文案（用户 2026-11-22 需求）。
@@ -1430,6 +1432,11 @@ export class SettingsPanel {
     mk2(TELEPORT_PALACE_LABEL, 'btn-teleport-palace', () => {
       this._teleportThenAutoClose(this.game.teleportToPalace());
     });
+    // 修仙山庄（2026-12-21，1:1 原尺寸）—— 紧跟「宫殿」之后。
+    // 落点 = 占地**南缘**外 6 格的地表（唯一权威 `xiuxianTeleportPoint`）。
+    mk2(TELEPORT_XIUXIAN_LABEL, 'btn-teleport-xiuxian', () => {
+      this._teleportThenAutoClose(this.game.teleportToXiuxian());
+    });
     return row;
   }
 
@@ -1493,6 +1500,7 @@ export class SettingsPanel {
         case 'desert-mesa': return `已瞬移到恶地：${r.x}, ${r.y}, ${r.z}`;
         case 'end-city': return `已瞬移到末城：${r.x}, ${r.y}, ${r.z}`;
         case 'palace': return `已瞬移到宫殿：${r.x}, ${r.y}, ${r.z}`;
+        case 'xiuxian': return `已瞬移到山庄：${r.x}, ${r.y}, ${r.z}`;
         case 'mountain': return `已瞬移到山地：${r.x}, ${r.y}, ${r.z}`;
         case 'lake': return `已瞬移到浅水高台：${r.x}, ${r.y}, ${r.z}`;
         // 未打 kind 的返回值（将来新增入口忘了打）也不得静默变成空提示
@@ -1512,6 +1520,7 @@ export class SettingsPanel {
       case 'no-desert-mesa': return '这个世界里没有生成恶地';
       case 'no-end-city': return '这个世界里没有生成末城';
       case 'no-palace': return '这个世界里没有生成宫殿';
+      case 'no-xiuxian': return '这个世界里没有生成山庄';
       case 'no-mountain': return '这个世界里没有山地';
       case 'no-lake': return '这个世界里没有生成浅水高台';
       default: return '操作失败';

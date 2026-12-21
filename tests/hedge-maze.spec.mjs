@@ -287,7 +287,7 @@ test('树篱迷宫：「迷宫」按钮在祭坛右侧，瞬移后玩家站在�
   //    它们才是布局是否被撑破的真判据。
   // ⚠️ 2026-12-07 由 5 改为 6：石砖角楼（方案 A）紧跟「恶地」之后。
   //    同样是「加按钮」的直接后果；折行 / 滚动两条断言一字未改（它们才是布局真判据）。
-  expect(layout.secondRowCount, '第二排 7 个：山地 + 妖巢 + 祭坛 + 迷宫 + 恶地 + 末城 + 宫殿').toBe(7);
+  expect(layout.secondRowCount, '第二排 8 个：山地 + 妖巢 + 祭坛 + 迷宫 + 恶地 + 末城 + 宫殿 + 山庄').toBe(8);
   expect(layout.rects, '文案单行不折行').toBe(1);
   expect(layout.modalScrollable, '面板不得出现纵向滚动').toBe(false);
 

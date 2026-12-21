@@ -10,6 +10,7 @@ import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
 import { WorldData } from '../voxel/world-data.js';
+import { WORLD_MAX_Y } from '../voxel/constants.js';
 
 function makeReadyWorldWithTwoColumns() {
   const registry = createRegistry();
@@ -65,7 +66,7 @@ test('WorldEditor.setBlocks: 基岩目标和越界不变，单块保持 fast pat
   world.setBlock(2, 0, 2, bedrock);
   const report = editor.setBlocks([
     { x: 2, y: 0, z: 2, id: 0 },
-    { x: 1, y: 96, z: 1, id: registry.idOf('stone') },
+    { x: 1, y: WORLD_MAX_Y, z: 1, id: registry.idOf('stone') }, // 越上界（派生，勿写死 96）
   ]);
   assertEqual(world.getBlockId(2, 0, 2), bedrock);
   assertDeepEqual(report.skipped.map((x) => x.reason), ['bedrock', 'out-of-bounds']);

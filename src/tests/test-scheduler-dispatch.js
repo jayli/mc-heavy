@@ -11,7 +11,7 @@ import { WorldData } from '../voxel/world-data.js';
 import { BudgetConfig } from '../core/budget.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
-import { WORLD_MIN_Y, blockIndex } from '../voxel/constants.js';
+import { WORLD_MIN_Y, SECTIONS_PER_COLUMN, blockIndex } from '../voxel/constants.js';
 
 function makeRegistry() {
   const reg = createRegistry();
@@ -40,8 +40,8 @@ function makePool() {
 
 /** 参照实现（逐 u16），与 `scanNonEmptySections` 互为独立口径 */
 function scanOf(blocks) {
-  const out = new Uint8Array(8);
-  for (let sy = 0; sy < 8; sy++) {
+  const out = new Uint8Array(SECTIONS_PER_COLUMN);
+  for (let sy = 0; sy < SECTIONS_PER_COLUMN; sy++) {
     for (let i = sy * 4096; i < (sy + 1) * 4096; i++) {
       if (blocks[i] !== 0) { out[sy] = 1; break; }
     }
@@ -56,7 +56,7 @@ function buildWorld(reg, fill = () => true) {
   for (let cx = -1; cx <= 1; cx++) {
     for (let cz = -1; cz <= 1; cz++) {
       const col = new ChunkColumn(cx, cz);
-      for (let sy = 0; sy < 8; sy++) {
+      for (let sy = 0; sy < SECTIONS_PER_COLUMN; sy++) {
         if (fill(cx, cz, sy)) col.blocks[blockIndex(8, WORLD_MIN_Y + sy * 16 + 8, 8)] = stone;
       }
       col.nonEmptySections.set(scanOf(col.blocks));

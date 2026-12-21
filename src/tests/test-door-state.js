@@ -204,7 +204,10 @@ test('door-state: 模板档位表（门 bit2 → door_open；活板门 open 优�
   assertEqual(templateKeyFor('torch', 0), 'torch');
   assertEqual(templateKeyFor('torch', 4), 'wall_torch');
   assertEqual(templateKeyFor('lantern', 1), 'lantern_hanging');
+  assertEqual(templateKeyFor('chain', 0), 'chain');
   assertEqual(templateKeyFor('chain', 1), 'chain_x');
+  // 2026-12-21 修仙山庄：源里 chain 有 axis=z 一档（28 格沿 Z 的桥下链）—— meta 2 = chain_z。
+  assertEqual(templateKeyFor('chain', 2), 'chain_z');
   assertEqual(templateKeyFor('stone', 0), 'stone');
   assertTrue(Array.isArray(TEMPLATES.door_open) && TEMPLATES.door_open.length === 6, 'door_open = 1 个箱体 6 quad');
 });
@@ -228,6 +231,22 @@ test('door-state: 开态门几何 = 关态门绕格心旋转 90°（逐 orient �
     assertTrue(near(openBoxes[o], closedBoxes[(o + 1) % 4]),
       `开态 orient${o} 必须等于关态 orient${(o + 1) % 4}：${JSON.stringify(openBoxes[o])} vs ${JSON.stringify(closedBoxes[(o + 1) % 4])}`);
   }
+});
+
+test('door-state: 锁链 meta 0/1/2 分别竖 / 沿 X / 沿 Z（2026-12-21 修仙天桥：meta 不得再被 orient 二次旋转）', () => {
+  const reg = makeRegistry();
+  const yUp = bboxOf(meshSingle(reg, 'chain', 0));
+  const xLong = bboxOf(meshSingle(reg, 'chain', 1));
+  const zLong = bboxOf(meshSingle(reg, 'chain', 2));
+  // 竖链：y 0..1、x/z 0.41..0.59
+  assertTrue(Math.abs(yUp[1]) < 1e-6 && Math.abs(yUp[4] - 1) < 1e-6, `meta0 竖链 y 应 0..1：${JSON.stringify(yUp)}`);
+  assertTrue(yUp[0] > 0.4 && yUp[3] < 0.6 && yUp[2] > 0.4 && yUp[5] < 0.6, `meta0 竖链 x/z 应窄：${JSON.stringify(yUp)}`);
+  // meta1 沿 X：x 0..1、y/z 窄
+  assertTrue(xLong[0] < 1e-6 && Math.abs(xLong[3] - 1) < 1e-6, `meta1 应沿 X（x 0..1）：${JSON.stringify(xLong)}`);
+  assertTrue(xLong[1] > 0.4 && xLong[4] < 0.6 && xLong[2] > 0.4 && xLong[5] < 0.6, `meta1 应薄 y/z：${JSON.stringify(xLong)}`);
+  // meta2 沿 Z：z 0..1、x/y 窄
+  assertTrue(zLong[2] < 1e-6 && Math.abs(zLong[5] - 1) < 1e-6, `meta2 应沿 Z（z 0..1）：${JSON.stringify(zLong)}`);
+  assertTrue(zLong[0] > 0.4 && zLong[3] < 0.6 && zLong[1] > 0.4 && zLong[4] < 0.6, `meta2 应薄 x/y：${JSON.stringify(zLong)}`);
 });
 
 test('door-state: 开态门的大面仍采门贴图（不是薄边的母材质）', () => {

@@ -25,7 +25,7 @@ import {
 import { generateHeight } from '../gen/terrain.js';
 import { getBiome, seededRandom } from '../gen/noise.js';
 import { REGION_SIZE } from '../gen/structures/region-config.js';
-import { SEA_Y, blockIndex } from '../voxel/constants.js';
+import { SEA_Y, blockIndex, WORLD_MAX_Y, WORLD_MIN_Y } from '../voxel/constants.js';
 import { makeColumnSetter } from '../gen/structures/landmarks.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
 import { createRegistry } from '../voxel/block-registry.js';
@@ -159,7 +159,7 @@ test('azaleaFlowerAt：必须吃世界坐标，不能吃局部下标 —— 跨 
   const split = [];
   const collect = (col, cxBase) => {
     for (let lx = 0; lx < 16; lx++) for (let lz = 0; lz < 16; lz++) {
-      for (let y = 0; y < 96; y++) {
+      for (let y = 0; y < WORLD_MAX_Y; y++) {
         const id = col.blocks[blockIndex(lx, y, lz)];
         if (id === leafId || id === flowerId) split.push([cxBase * 16 + lx, y, lz, id === flowerId]);
       }

@@ -25,7 +25,7 @@ import { carveCaves } from '../gen/caves.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
-import { blockIndex } from '../voxel/constants.js';
+import { blockIndex, WORLD_MAX_Y } from '../voxel/constants.js';
 
 const SEED = 12345;
 
@@ -258,7 +258,7 @@ test('覆盖窗口：新树覆盖区内的旧植被树被抑制（旧树的 wood
   for (let lx = 0; lx < 16; lx++) for (let lz = 0; lz < 16; lz++) {
     const wx = spot.cx * 16 + lx, wz = spot.cz * 16 + lz;
     if (!cover.covers(wx, wz)) continue;
-    for (let y = 0; y < 96; y++) if (col.blocks[blockIndex(lx, y, lz)] === woodId) woodInCover++;
+    for (let y = 0; y < WORLD_MAX_Y; y++) if (col.blocks[blockIndex(lx, y, lz)] === woodId) woodInCover++;
   }
   assertEqual(woodInCover, 0, `覆盖区内普通树干 ${woodInCover} 格（应为 0）`);
 });

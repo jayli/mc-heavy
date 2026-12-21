@@ -54,7 +54,7 @@ async function boot(page) {
       for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
         const col = g.world.getColumn(cx0 + dx, cz0 + dz);
         if (!col || col.state !== 'ready') continue;
-        for (let sy = 0; sy < 8; sy++) {
+        for (let sy = 0; sy < 14; sy++) {
           const d = build(col.cx, sy, col.cz);
           for (const ch of ['opaque', 'cutout', 'transparent']) rw.uploadSection(col.cx, sy, col.cz, ch, d[ch], col.version);
         }
@@ -66,7 +66,7 @@ async function boot(page) {
       for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
         const col = g.world.getColumn(cx0 + dx, cz0 + dz);
         if (!col || col.state !== 'ready') continue;
-        for (let sy = 0; sy < 8; sy++) {
+        for (let sy = 0; sy < 14; sy++) {
           const want = build(col.cx, sy, col.cz), got = rec.get(`${col.cx},${sy},${col.cz}`);
           const bad = [];
           for (const ch of ['opaque', 'cutout', 'transparent']) {

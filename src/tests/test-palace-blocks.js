@@ -32,7 +32,7 @@ const NEW_BLOCKS = [
 
 test('宫殿: 83 个新方块全部末尾追加（id 不前移）', () => {
   assertEqual(NEW_BLOCKS.length, 83, '清单数 = 83');
-  assertEqual(BLOCKS.length, 215 + 83 + 4, 'BLOCKS = 215 + 83 宫殿 + 4 开关引线');
+  assertEqual(BLOCKS.length, 215 + 83 + 4 + 44, 'BLOCKS = 215 + 83 宫殿 + 4 开关引线 + 44 修仙山庄（2026-12-21）');
   for (const name of NEW_BLOCKS) {
     const idx = BLOCKS.findIndex((b) => b.name === name);
     assertTrue(idx >= 215, `${name} 必须末尾追加（idx=${idx}），否则旧存档方块 id 错位`);
@@ -72,7 +72,7 @@ test('宫殿: 台阶 / 半砖声明契约（cobblestone_step 复用 + 倒置档�
 
 test('宫殿: 6 样新几何（carpet / trapdoor / lantern / chain / flower_pot / potted）', async () => {
   for (const g of ['carpet', 'trapdoor', 'trapdoor_top', 'trapdoor_open', 'lantern',
-    'lantern_hanging', 'chain', 'chain_x', 'flower_pot', 'potted']) {
+    'lantern_hanging', 'chain', 'chain_x', 'chain_z', 'flower_pot', 'potted']) {
     assertTrue(!!TEMPLATES[g], `TEMPLATES.${g} 不存在`);
   }
   // 地毯碰撞盒 = 1/16 薄层
@@ -86,6 +86,7 @@ test('宫殿: 6 样新几何（carpet / trapdoor / lantern / chain / flower_pot 
   // 锁链竖 / 横
   assertEqual(TEMPLATES.chain.length, 2, '锁链 = 两片交叉');
   assertEqual(TEMPLATES.chain_x.length, 2);
+  assertEqual(TEMPLATES.chain_z.length, 2, '锁链沿 Z 档（2026-12-21 修仙天桥）');
   // 盆栽逐 quad tile 覆盖：盆体 quad 带 q.tile='flower_pot'
   assertTrue(TEMPLATES.potted.some((q) => q.tile === 'flower_pot'), '盆体 quad 必须带 q.tile');
   const reg = await buildDefaultRegistry();

@@ -26,7 +26,7 @@ import { applyStructuresToColumn } from '../gen/structures/apply.js';
 import { STRUCTURE_FILES, loadStructure, floorRowOf } from '../gen/structures/structure-json.js';
 import { buildDefaultRegistry } from '../voxel/block-registry.js';
 import { ChunkColumn } from '../voxel/chunk-column.js';
-import { blockIndex } from '../voxel/constants.js';
+import { blockIndex, WORLD_MAX_Y } from '../voxel/constants.js';
 import { fillColumn, generateHeight } from '../gen/terrain.js';
 import { carveCaves } from '../gen/caves.js';
 import { getBiome } from '../gen/noise.js';
@@ -646,7 +646,7 @@ test('大竞技场 GEN：占地内不得残留雪原地表（雪原必须整座�
           for (let lz = 0; lz < 16; lz++) {
             const wx = cx * 16 + lx, wz = cz * 16 + lz;
             if (Math.abs(wx - a.wx) > BURNING_ARENA_HALF || Math.abs(wz - a.wz) > BURNING_ARENA_HALF) continue;
-            for (let y = 0; y < 96; y++) {
+            for (let y = 0; y < WORLD_MAX_Y; y++) {
               const id = col.blocks[blockIndex(lx, y, lz)];
               if (!SNOW_IDS.has(id)) continue;
               if (found.length < 5) found.push(`${wx},${y},${wz}:${reg.nameOf(id)}`);
