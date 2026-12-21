@@ -8,7 +8,7 @@
   ],
   "contentCells": 1326425,
   "columns": 30040,
-  "paletteSize": 75,
+  "paletteSize": 76,
   "droppedCells": 0,
   "floorRow": 1,
   "height": 153,
@@ -46,7 +46,7 @@
     "smooth_stone": 4816,
     "native_planks_spruce": 6736,
     "dark_planks": 333,
-    "dark_oak_door": 40,
+    "dark_oak_door": 36,
     "gray_carpet": 107,
     "azalea": 24,
     "spruce_step": 31,
@@ -91,6 +91,7 @@
     "target": 8,
     "dark_oak_step": 56,
     "light_gray_carpet": 36,
+    "spruce_door": 4,
     "block_of_quartz": 48,
     "chiseled_quartz_block": 4,
     "end_rod": 2
@@ -145,8 +146,9 @@
     "2": 28
   },
   "doorOrientCounts": {
-    "1": 4,
-    "3": 36
+    "1": 6,
+    "3": 32,
+    "4": 2
   },
   "colMinNyHist": {
     "1": 29844,
@@ -164,10 +166,16 @@
     "14": 12,
     "48": 1
   },
+  "userFix": {
+    "set": 4,
+    "added": 0,
+    "removed": 0,
+    "source": "assets/xiuxian/src/user-fix.json"
+  },
   "fingerprints": {
-    "input": "0ada77b5f7f2:cf3f37474d0c",
+    "input": "0ada77b5f7f2:394891202606",
     "sourceSha256": "0ada77b5f7f2017346da01b0eaf9d078c6bf792bfcc224981168afaf38dc4064",
-    "paramsSha256": "cf3f37474d0ced002b597c47031e5721f511f625289f36cfbd580dafd30a25df",
+    "paramsSha256": "394891202606b91f2a109693f447d14af4784b1ba1c45b4ea9272f35c36d7ab7",
     "origin": "用户提供：修仙山庄.schem（Sponge Schematic v3 / MC 1.20.2 DataVersion 3465）"
   }
 }

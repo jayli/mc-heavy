@@ -28,6 +28,28 @@ export const XIUXIAN_SOURCE_DIR = path.join(ROOT, 'assets', 'xiuxian', 'src');
 /** 上游原件文件名（入库原件） */
 export const XIUXIAN_SOURCE_FILE = 'xiuxian.schem';
 
+/**
+ * 用户修复叠加层（入库，与 .schem 同地位；同末地城 `user-fix.json` / 中世纪船 `user-fix-o0.json` 先例）。
+ *
+ * 2026-12-21 用户进度包 `mc-heavy-progress-9364676-2026-12-21T02-31-50.json`（seed 9364676）
+ * 重装了天桥附近的两格宽门（本地 x=-1/0、y=53/54、z=-21，共 4 格：原 dark_oak_door meta 3
+ * → spruce_door）。坐标空间 = 烘焙产物 xiuxian.json 的归一化本地坐标（y 最低层 = 1）。
+ */
+export const XIUXIAN_USER_FIX_FILE = 'user-fix.json';
+export const XIUXIAN_USER_FIX_PATH = path.join(XIUXIAN_SOURCE_DIR, XIUXIAN_USER_FIX_FILE);
+
+/** 读取用户修复叠加层（缺失/形状错直接 throw，不静默烘出未修复的山庄） */
+export function readXiuxianUserFix() {
+  if (!fs.existsSync(XIUXIAN_USER_FIX_PATH)) {
+    throw new Error(`[修仙山庄] 用户修复叠加层缺失：${path.relative(ROOT, XIUXIAN_USER_FIX_PATH)}（入库，缺失 = 烘出未修复的山庄）`);
+  }
+  const data = JSON.parse(fs.readFileSync(XIUXIAN_USER_FIX_PATH, 'utf8'));
+  if (!Array.isArray(data.set) || !Array.isArray(data.remove)) {
+    throw new Error('[修仙山庄] 用户修复叠加层形状错（需 set / remove 两个数组）');
+  }
+  return { set: data.set, remove: data.remove };
+}
+
 /** 烘焙产物 */
 export const XIUXIAN_JSON = path.join(ROOT, 'assets', 'structures', 'xiuxian.json');
 export const XIUXIAN_META = path.join(ROOT, 'assets', 'structures', 'xiuxian.meta.json');
@@ -315,7 +337,7 @@ export function classifySourceBlock(name, props) {
  * 首次烘焙时留空对象 —— `--census` 打印实测值后填入（同 palace 流程）。
  */
 export const XIUXIAN_METRICS = Object.freeze({
-  xiuxian: Object.freeze({"containerSize":[195,160,193],"width":183,"height":153,"depth":187,"contentCells":1326425,"columns":30040,"paletteSize":75,"droppedCells":0,"floorRow":1,"targetCounts":{"grass":2863,"stone":729444,"andesite":363746,"tuff":148302,"cobblestone":2506,"moss_block":3353,"mossy_cobblestone":6431,"polished_andesite":9540,"water":91,"leaves":792,"spruce_wood":44,"native_log_spruce":263,"native_leaves_spruce_warm":7137,"stone_brick_step":954,"chiseled_stone_bricks":323,"gray_stained_glass":143,"light_blue_stained_glass":211,"lilypad":5,"stone_brick_wall":740,"lantern":244,"white_stained_glass":21,"stone_bricks":8030,"clay":133,"stripped_dark_oak_log":112,"smooth_stone":4816,"native_planks_spruce":6736,"dark_planks":333,"dark_oak_door":40,"gray_carpet":107,"azalea":24,"spruce_step":31,"spruce_slab_updown":14,"fern":28,"bed_head":12,"bed_tail":12,"barrel":18,"lectern":3,"iron_bars":113,"chest":3,"bamboo":96,"oxeye_daisy":16,"blue_orchid":12,"white_concrete":4298,"azure_bluet":12,"decorated_pot":8,"flowering_azalea":4,"polished_blackstone_step":8,"polished_blackstone":3430,"potted_fern":2,"deepslate_brick_wall":202,"chain":142,"light_gray_stained_glass_pane":494,"dark_oak_fence":498,"chiseled_polished_blackstone":174,"deepslate_brick_slab":1565,"polished_blackstone_step_updown":123,"deepslate_bricks":2601,"deepslate_tiles":11932,"deepslate_brick_slab_updown":679,"deepslate_tile_slab":1369,"deepslate_tile_step":264,"chiseled_deepslate":56,"deepslate_tile_wall":73,"smooth_quartz":354,"bookshelf":128,"cartography_table":1,"water_cauldron":4,"smoker":4,"brewing_stand":4,"target":8,"dark_oak_step":56,"light_gray_carpet":36,"block_of_quartz":48,"chiseled_quartz_block":4,"end_rod":2},"stairOrientCounts":{"0":200,"1":75,"2":196,"3":842},"stairUpdownOrientCounts":{"1":61,"3":62},"paneMaskCounts":{"0":5,"1":34,"2":153,"3":24,"4":35,"6":19,"7":12,"8":156,"9":21,"11":2,"12":19,"13":12,"14":2},"wallMaskCounts":{"0":1015},"fenceMaskCounts":{"0":209,"1":21,"2":1,"3":1,"4":10,"5":45,"8":1,"10":154,"11":22,"14":20,"15":14},"lanternMetaCounts":{"0":198,"1":46},"chainMetaCounts":{"1":114,"2":28},"doorOrientCounts":{"1":4,"3":36},"colMinNyHist":{"1":29844,"2":51,"3":42,"4":26,"5":12,"6":13,"7":14,"8":6,"9":2,"10":2,"12":2,"13":13,"14":12,"48":1},"stairSamples":[{"x":-4,"y":1,"z":88,"block":"stone_brick_step","meta":3},{"x":-61,"y":18,"z":58,"block":"spruce_step","meta":0},{"x":-59,"y":18,"z":58,"block":"spruce_step","meta":2},{"x":-65,"y":18,"z":78,"block":"polished_blackstone_step","meta":3},{"x":-14,"y":21,"z":70,"block":"polished_blackstone_step_updown","meta":3},{"x":-64,"y":23,"z":53,"block":"polished_blackstone_step_updown","meta":1},{"x":-16,"y":26,"z":66,"block":"deepslate_tile_step","meta":2},{"x":17,"y":26,"z":66,"block":"deepslate_tile_step","meta":0}]}),
+  xiuxian: Object.freeze({"containerSize":[195,160,193],"width":183,"height":153,"depth":187,"contentCells":1326425,"columns":30040,"paletteSize":76,"droppedCells":0,"floorRow":1,"targetCounts":{"grass":2863,"stone":729444,"andesite":363746,"tuff":148302,"cobblestone":2506,"moss_block":3353,"mossy_cobblestone":6431,"polished_andesite":9540,"water":91,"leaves":792,"spruce_wood":44,"native_log_spruce":263,"native_leaves_spruce_warm":7137,"stone_brick_step":954,"chiseled_stone_bricks":323,"gray_stained_glass":143,"light_blue_stained_glass":211,"lilypad":5,"stone_brick_wall":740,"lantern":244,"white_stained_glass":21,"stone_bricks":8030,"clay":133,"stripped_dark_oak_log":112,"smooth_stone":4816,"native_planks_spruce":6736,"dark_planks":333,"dark_oak_door":36,"gray_carpet":107,"azalea":24,"spruce_step":31,"spruce_slab_updown":14,"fern":28,"bed_head":12,"bed_tail":12,"barrel":18,"lectern":3,"iron_bars":113,"chest":3,"bamboo":96,"oxeye_daisy":16,"blue_orchid":12,"white_concrete":4298,"azure_bluet":12,"decorated_pot":8,"flowering_azalea":4,"polished_blackstone_step":8,"polished_blackstone":3430,"potted_fern":2,"deepslate_brick_wall":202,"chain":142,"light_gray_stained_glass_pane":494,"dark_oak_fence":498,"chiseled_polished_blackstone":174,"deepslate_brick_slab":1565,"polished_blackstone_step_updown":123,"deepslate_bricks":2601,"deepslate_tiles":11932,"deepslate_brick_slab_updown":679,"deepslate_tile_slab":1369,"deepslate_tile_step":264,"chiseled_deepslate":56,"deepslate_tile_wall":73,"smooth_quartz":354,"bookshelf":128,"cartography_table":1,"water_cauldron":4,"smoker":4,"brewing_stand":4,"target":8,"dark_oak_step":56,"light_gray_carpet":36,"block_of_quartz":48,"chiseled_quartz_block":4,"end_rod":2,"spruce_door":4},"stairOrientCounts":{"0":200,"1":75,"2":196,"3":842},"stairUpdownOrientCounts":{"1":61,"3":62},"paneMaskCounts":{"0":5,"1":34,"2":153,"3":24,"4":35,"6":19,"7":12,"8":156,"9":21,"11":2,"12":19,"13":12,"14":2},"wallMaskCounts":{"0":1015},"fenceMaskCounts":{"0":209,"1":21,"2":1,"3":1,"4":10,"5":45,"8":1,"10":154,"11":22,"14":20,"15":14},"lanternMetaCounts":{"0":198,"1":46},"chainMetaCounts":{"1":114,"2":28},"doorOrientCounts":{"1":6,"3":32,"4":2},"colMinNyHist":{"1":29844,"2":51,"3":42,"4":26,"5":12,"6":13,"7":14,"8":6,"9":2,"10":2,"12":2,"13":13,"14":12,"48":1},"stairSamples":[{"x":-4,"y":1,"z":88,"block":"stone_brick_step","meta":3},{"x":-61,"y":18,"z":58,"block":"spruce_step","meta":0},{"x":-59,"y":18,"z":58,"block":"spruce_step","meta":2},{"x":-65,"y":18,"z":78,"block":"polished_blackstone_step","meta":3},{"x":-14,"y":21,"z":70,"block":"polished_blackstone_step_updown","meta":3},{"x":-64,"y":23,"z":53,"block":"polished_blackstone_step_updown","meta":1},{"x":-16,"y":26,"z":66,"block":"deepslate_tile_step","meta":2},{"x":17,"y":26,"z":66,"block":"deepslate_tile_step","meta":0}],"userFixSetCells":4,"userFixRemoveCells":0}),
 });
 
 /**
@@ -327,6 +349,7 @@ export function xiuxianInputFingerprint() {
     throw new Error(`[修仙山庄] 烘焙输入缺失：${path.relative(ROOT, src)}（入库原件缺失 = 仓库损坏）`);
   }
   const sourceSha256 = createHash('sha256').update(fs.readFileSync(src)).digest('hex');
+  const overlay = readXiuxianUserFix();
   const paramsSha256 = createHash('sha256')
     .update(JSON.stringify({
       XIUXIAN_SOURCE_FILE,
@@ -339,6 +362,7 @@ export function xiuxianInputFingerprint() {
       XIUXIAN_BED_TARGETS, XIUXIAN_DOOR_FACING_TO_ORIENT, XIUXIAN_CONN_SHIFT,
       XIUXIAN_METRICS,
       FACING_TO_ORIENT,
+      userFix: overlay,
     }))
     .digest('hex');
   return {

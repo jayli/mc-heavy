@@ -6321,6 +6321,27 @@ async function checkXiuxian() {
 
   const src = path.join(fp.XIUXIAN_SOURCE_DIR, fp.XIUXIAN_SOURCE_FILE);
   if (!fs.existsSync(src)) { fail(`烘焙输入缺失：${path.relative(ROOT, src)}`); return; }
+  // 用户修复叠加层也是烘焙输入（与 .schem 同地位）—— 缺了它烘出的就是未修复的山庄
+  if (!fs.existsSync(fp.XIUXIAN_USER_FIX_PATH)) {
+    fail(`用户修复叠加层缺失 ${path.relative(ROOT, fp.XIUXIAN_USER_FIX_PATH)}（入库，缺失 = 烘出未修复的山庄）`);
+    return;
+  }
+  {
+    const ov = fp.readXiuxianUserFix();
+    const MM = fp.XIUXIAN_METRICS.xiuxian;
+    if (ov.set.length !== MM.userFixSetCells) {
+      fail(`叠加层 set ${ov.set.length} 条 ≠ XIUXIAN_METRICS.userFixSetCells ${MM.userFixSetCells}`);
+    }
+    if (ov.remove.length !== MM.userFixRemoveCells) {
+      fail(`叠加层 remove ${ov.remove.length} 条 ≠ XIUXIAN_METRICS.userFixRemoveCells ${MM.userFixRemoveCells}`);
+    }
+    // 叠加层不得含 air（删格走 remove）—— 含 air 会让「写入一格空气」静默变成 no-op
+    const airOps = ov.set.filter((op) => op[3] === 'air');
+    if (airOps.length) fail(`叠加层 set 里含 ${airOps.length} 条 air（删格必须走 remove，否则静默失效）`);
+    // 叠加层目标方块必须全部已注册（否则 makeColumnSetter 静默跳过 → 门格出现洞）
+    const unreg = [...new Set(ov.set.map((op) => op[3]))].filter((n) => REGISTRY.idOf(n) === undefined);
+    if (unreg.length) fail(`叠加层含未注册方块 ${unreg.join(', ')}（makeColumnSetter 静默跳过 → 门格出现洞）`);
+  }
   if (!fs.existsSync(fp.XIUXIAN_JSON) || !fs.existsSync(fp.XIUXIAN_META)) {
     fail('缺 assets/structures/xiuxian.json 或 .meta.json（跑 npm run xiuxian）'); return;
   }
@@ -6436,6 +6457,7 @@ async function checkXiuxian() {
       + ` / floorRow ${json.floorRow}（三处一致）/ 本地 x∈[${mnx},${mxx}] z∈[${mnz},${mxz}]`
       + ` / 台阶 ${byType.get('stone_brick_step') || 0} 正置 · 倒置逐 orient 保真`
       + ` / 墙 ${byType.get('stone_brick_wall') || 0} 孤柱掩码`
+      + ` / 用户修复叠加层 set ${meta.userFix?.set}（含新增 ${meta.userFix?.added} / remove ${meta.userFix?.removed}）`
       + ` / 44 新方块已注册`);
   }
 }

@@ -26,9 +26,9 @@
 - palette 132 项，去属性后 **74 种源方块名**（y≥2）。
 - **只取 y≥2**：y=0~1 是 195×193 矩形模板地台 + 草/土（不是建筑本体，同宫殿口径）。
 - y≥2 保留 **1,326,425 格** / 30,040 列 / bbox **183×153×187**（x∈[1,183] z∈[1,187] y∈[2,154]）。
-- 75 种目标方块（2 种床各映 bed_head+bed_tail）；**0 丢弃**。
+- 75 种目标方块（2 种床各映 bed_head+bed_tail）；**0 丢弃**；用户修门叠加层（2026-12-21）新增 `spruce_door` → **76 种**。
 - 天然岩体占大头：`stone` 729,444 / `andesite` 363,746 / `tuff` 148,302 / `grass` 2,863 / `moss_block` 3,353 / `mossy_cobblestone` 6,431 / `clay` 133。
-- 建筑本体：`deepslate_tiles` 11,932 / `polished_andesite` 9,540 / `stone_bricks` 8,030 / `native_leaves_spruce_warm` 7,137 / `native_planks_spruce` 6,736 / `smooth_stone` 4,816 / `white_concrete` 4,298 / `polished_blackstone` 3,430 / `deepslate_bricks` 2,601 / `deepslate_brick_slab` 1,565(+679 updown) / `deepslate_tile_slab` 1,369 / `stone_brick_step` 954 / `stone_brick_wall` 740 / `dark_oak_fence` 498 / `light_gray_stained_glass_pane` 494 / `deepslate_tile_step` 264 / `lantern` 244 / `chain` 142（meta1 沿 X 114 / meta2 沿 Z 28）/ `iron_bars` 113 / `polished_blackstone_step_updown` 123 / `dark_oak_step` 56 / `dark_oak_door` 40 / `bamboo` 96 / `bookshelf` 128 等。
+- 建筑本体：`deepslate_tiles` 11,932 / `polished_andesite` 9,540 / `stone_bricks` 8,030 / `native_leaves_spruce_warm` 7,137 / `native_planks_spruce` 6,736 / `smooth_stone` 4,816 / `white_concrete` 4,298 / `polished_blackstone` 3,430 / `deepslate_bricks` 2,601 / `deepslate_brick_slab` 1,565(+679 updown) / `deepslate_tile_slab` 1,369 / `stone_brick_step` 954 / `stone_brick_wall` 740 / `dark_oak_fence` 498 / `light_gray_stained_glass_pane` 494 / `deepslate_tile_step` 264 / `lantern` 244 / `chain` 142（meta1 沿 X 114 / meta2 沿 Z 28）/ `iron_bars` 113 / `polished_blackstone_step_updown` 123 / `dark_oak_step` 56 / `dark_oak_door` 36 + `spruce_door` 4（用户修门叠加层，2026-12-21）/ `bamboo` 96 / `bookshelf` 128 等。
 
 ## 3. 世界高度（必改，全局）
 

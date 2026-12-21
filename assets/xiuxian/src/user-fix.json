@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "note": "用户对修仙山庄的修补（2026-12-21）：重装了天桥附近的两格宽门（原 dark_oak_door meta 3 → spruce_door 4 格）。坐标空间 = 烘焙产物 xiuxian.json 的归一化本地坐标（y 最低层 = 1；锚点 = 世界坐标加本地 x/z）。烘焙时施加在 schem 单元格之后、指标校验之前（同末地城 user-fix.json 先例）。",
+  "source": "mc-heavy-progress-9364676-2026-12-21T02-31-50.json（seed 9364676，山庄锚点 wx=834 wz=-531 floorY=10，本地 ny = worldY − floorY + 1）",
+  "setCount": 4,
+  "removeCount": 0,
+  "set": [
+    [-1, 53, -21, "spruce_door", 4],
+    [0, 53, -21, "spruce_door", 1],
+    [-1, 54, -21, "spruce_door", 4],
+    [0, 54, -21, "spruce_door", 1]
+  ],
+  "remove": []
+}

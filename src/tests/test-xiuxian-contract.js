@@ -16,7 +16,7 @@ import {
 
 const CELLS = 1326425;
 const COLUMNS = 30040;
-const PALETTE_SIZE = 75;
+const PALETTE_SIZE = 76;
 const TARGET_COUNTS = {
   stone: 729444, andesite: 363746, tuff: 148302, deepslate_tiles: 11932,
   polished_andesite: 9540, stone_bricks: 8030, native_leaves_spruce_warm: 7137,
@@ -32,7 +32,7 @@ const TARGET_COUNTS = {
   polished_blackstone_step: 8, bookshelf: 128, iron_bars: 113, stripped_dark_oak_log: 112,
   gray_carpet: 107, bamboo: 96, water: 91, deepslate_tile_wall: 73,
   chiseled_deepslate: 56, dark_oak_step: 56, block_of_quartz: 48, spruce_wood: 44,
-  dark_oak_door: 40, light_gray_carpet: 36, spruce_step: 31, fern: 28, azalea: 24,
+  dark_oak_door: 36, spruce_door: 4, light_gray_carpet: 36, spruce_step: 31, fern: 28, azalea: 24,
   white_stained_glass: 21, barrel: 18, oxeye_daisy: 16, spruce_slab_updown: 14,
   bed_head: 12, bed_tail: 12, blue_orchid: 12, azure_bluet: 12, decorated_pot: 8,
   target: 8, lilypad: 5, flowering_azalea: 4, water_cauldron: 4, smoker: 4,
@@ -47,7 +47,7 @@ const WALL_MASK_COUNTS = { 0: 1015 };
 const FENCE_MASK_COUNTS = { 0: 209, 1: 21, 2: 1, 3: 1, 4: 10, 5: 45, 8: 1, 10: 154, 11: 22, 14: 20, 15: 14 };
 const LANTERN_META_COUNTS = { 0: 198, 1: 46 };
 const CHAIN_META_COUNTS = { 1: 114, 2: 28 }; // 1=沿 X / 2=沿 Z（天桥下链 2026-12-21 修）
-const DOOR_ORIENT_COUNTS = { 1: 4, 3: 36 };
+const DOOR_ORIENT_COUNTS = { 1: 6, 3: 32, 4: 2 }; // 2026-12-21 用户修门叠加层：多 2 格 spruce_door meta4（开）
 
 test('修仙山庄产物: STRUCTURE_FILES 已注册且变体名一致', () => {
   assertEqual(STRUCTURE_FILES.xiuxian, 'xiuxian.json', '漏注册 ⇒ rasterizeStructure 静默 0 格');
@@ -127,6 +127,19 @@ test('修仙山庄产物: 墙 / 栅栏 / 灯笼 / 链 / 门逐项保真', async 
   assertDeepEqual(lantern, LANTERN_META_COUNTS);
   assertDeepEqual(chain, CHAIN_META_COUNTS);
   assertDeepEqual(door, DOOR_ORIENT_COUNTS);
+});
+
+test('修仙山庄产物: 用户修门叠加层已并入（4 格 spruce_door：x=-1 meta4 / x=0 meta1）', async () => {
+  const data = await loadStructure('xiuxian');
+  const byKey = new Map(data.blocks.map((b) => [`${b.x},${b.y},${b.z}`, b]));
+  // 来源：用户进度包 seed 9364676（2026-12-21）重装天桥附近的两格宽门：
+  // 本地 (-1/0, 53/54, -21)，原 dark_oak_door meta 3 → spruce_door（x=-1 两格 meta4 开 / x=0 两格 meta1 关）
+  for (const [x, y, z, meta] of [[-1, 53, -21, 4], [-1, 54, -21, 4], [0, 53, -21, 1], [0, 54, -21, 1]]) {
+    const b = byKey.get(`${x},${y},${z}`);
+    assertTrue(!!b, `修门格 (${x},${y},${z}) 必须存在`);
+    assertEqual(b.type, 'spruce_door', `修门格 (${x},${y},${z}) 方块`);
+    assertEqual(b.direction, meta, `修门格 (${x},${y},${z}) meta`);
+  }
 });
 
 test('修仙山庄产物: palette 全部已注册 + 新方块已进 registry', async () => {

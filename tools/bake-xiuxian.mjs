@@ -21,7 +21,7 @@ import {
   XIUXIAN_ORIGIN_X, XIUXIAN_ORIGIN_Z,
   XIUXIAN_LOCAL_MIN_X, XIUXIAN_LOCAL_MAX_X, XIUXIAN_LOCAL_MIN_Z, XIUXIAN_LOCAL_MAX_Z,
   XIUXIAN_FLOOR_ROW, XIUXIAN_HEIGHT, XIUXIAN_DROP, XIUXIAN_VARIANTS,
-  classifySourceBlock, xiuxianInputFingerprint, XIUXIAN_METRICS,
+  classifySourceBlock, xiuxianInputFingerprint, XIUXIAN_METRICS, readXiuxianUserFix,
 } from './xiuxian-fingerprint.mjs';
 
 const CENSUS = process.argv.includes('--census');
@@ -113,6 +113,49 @@ function build() {
   }
   if (!cells.length) throw new Error('[修仙山庄] 解析后内容为 0 格');
   if (minY !== 1) throw new Error(`[修仙山庄] 归一化最低 y=${minY} ≠ 1`);
+
+  // ---- 用户修复叠加层（`user-fix.json`，2026-12-21 门）：施加在 schem 单元格归一化之后 ----
+  //
+  // 2026-12-21 用户进度包（seed 9364676）重装了天桥附近的两格宽门（4 格：dark_oak_door meta 3
+  // → spruce_door）。同末地城 `user-fix.json` 先例：叠加层是烘焙输入的一部分，进指纹。
+  const overlay = readXiuxianUserFix();
+  const cellIndex = new Map();
+  cells.forEach((c, i) => cellIndex.set(`${c.x},${c.y},${c.z}`, i));
+  let overlaySet = 0, overlayAdded = 0;
+  for (const [x, y, z, block, meta] of overlay.set) {
+    const key = `${x},${y},${z}`;
+    const hit = cellIndex.get(key);
+    if (hit === undefined) {
+      cells.push({ x, y, z, block, meta });
+      cellIndex.set(key, cells.length - 1);
+      overlayAdded++;
+    } else {
+      cells[hit].block = block;
+      cells[hit].meta = meta;
+    }
+    overlaySet++;
+  }
+  let overlayRemoved = 0;
+  for (const [x, y, z] of overlay.remove) {
+    const key = `${x},${y},${z}`;
+    const hit = cellIndex.get(key);
+    // ⚠️ 删除目标必须存在（同末地城口径）：找不到 = 坐标空间算错或叠加层与素材不同步。
+    if (hit === undefined) {
+      throw new Error(`[修仙山庄] 用户修复叠加层要删除 (${x},${y},${z})，但 schem 里没有这一格 —— 坐标空间不同步`);
+    }
+    cellIndex.delete(key);
+    cells[hit] = null;
+    overlayRemoved++;
+  }
+  if (overlayRemoved > 0) {
+    const cleaned = cells.filter(Boolean);
+    cells.length = 0;
+    // ⚠️ 不能用 `cells.push(...cleaned)`：133 万元展开会 RangeError（Maximum call stack size exceeded）
+    for (let i = 0; i < cleaned.length; i++) cells.push(cleaned[i]);
+  }
+  // 恢复确定性顺序（与 schem 遍历序一致：y → z → x，叠加层新增格不会漂到末尾）
+  cells.sort((a, b) => a.y - b.y || a.z - b.z || a.x - b.x);
+
   const height = maxY - minY + 1;
   if (height !== XIUXIAN_HEIGHT) throw new Error(`[修仙山庄] 高度 ${height} ≠ 冻结 ${XIUXIAN_HEIGHT}`);
 
@@ -146,7 +189,7 @@ function build() {
   const palette = [...new Set(cells.map((c) => c.block))];
 
   console.log(`[修仙山庄] 源 ${W}×${H}×${L} / palette ${paletteByIndex.size} 项 → 保留 ${cells.length} 格 / ${colMinNy.size} 列 / ${palette.length} 种方块 / 丢弃 ${dropped}`);
-  console.log(`  bbox ${maxX - minX + 1}×${height}×${maxZ - minZ + 1} / 本地区间 x[${minX},${maxX}] z[${minZ},${maxZ}] / floorRow ${XIUXIAN_FLOOR_ROW}`);
+  console.log(`  用户修复叠加层：写入 ${overlaySet} 格（其中新增 ${overlayAdded}）/ 删除 ${overlayRemoved} 格`);  console.log(`  bbox ${maxX - minX + 1}×${height}×${maxZ - minZ + 1} / 本地区间 x[${minX},${maxX}] z[${minZ},${maxZ}] / floorRow ${XIUXIAN_FLOOR_ROW}`);
   console.log('  targetCounts:', JSON.stringify(gotCounts));
   console.log('  stair bottom:', JSON.stringify(gotStairDown), 'top:', JSON.stringify(gotStairUp));
   console.log('  paneMask:', JSON.stringify(gotPane), 'wallMask:', JSON.stringify(gotWall), 'fenceMask:', JSON.stringify(gotFence));
@@ -173,6 +216,8 @@ function build() {
   const canon = (o) => JSON.stringify(Object.fromEntries(Object.entries(o).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))));
   const eq = (a, b) => canon(a) === canon(b);
   if (M.contentCells !== undefined && cells.length !== M.contentCells) problems.push(`格数 ${cells.length} ≠ 冻结 ${M.contentCells}`);
+  if (M.userFixSetCells !== undefined && overlaySet !== M.userFixSetCells) problems.push(`叠加层 set ${overlaySet} 条 ≠ 冻结 ${M.userFixSetCells}`);
+  if (M.userFixRemoveCells !== undefined && overlayRemoved !== M.userFixRemoveCells) problems.push(`叠加层 remove ${overlayRemoved} 条 ≠ 冻结 ${M.userFixRemoveCells}`);
   if (M.columns !== undefined && colMinNy.size !== M.columns) problems.push(`列数 ${colMinNy.size} ≠ 冻结 ${M.columns}`);
   if (M.paletteSize !== undefined && palette.length !== M.paletteSize) problems.push(`palette ${palette.length} ≠ 冻结 ${M.paletteSize}`);
   if (M.droppedCells !== undefined && dropped !== M.droppedCells) problems.push(`丢弃 ${dropped} ≠ 冻结 ${M.droppedCells}`);
@@ -227,6 +272,7 @@ function build() {
     chainMetaCounts: gotChain,
     doorOrientCounts: gotDoor,
     colMinNyHist: gotColMinNy,
+    userFix: { set: overlaySet, added: overlayAdded, removed: overlayRemoved, source: 'assets/xiuxian/src/user-fix.json' },
     fingerprints: fp,
   };
   fs.mkdirSync(path.dirname(XIUXIAN_JSON), { recursive: true });
