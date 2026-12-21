@@ -37,10 +37,14 @@
 // 给每个渲染通道方块分的类（见该文件头）—— 硬/软正落在同一张表的同一条轴上：
 //   · 硬质 = POLISHED（抛光石/石英/黑曜石）· STONE（原石/圆石/砖/矿石/陶土/沙岩）·
 //          WOOD（原木/木板/门/栅栏/箱子）· METAL（金属块/栏杆/链）· ICE；
-//   · 软质 = SOIL（草/土/沙/雪/黏土/覆苔）· FABRIC（羊毛/地毯/干草）· PLANT（叶/花/草）；
+//   · 软质 = SOIL（草/土/沙/雪/黏土/mossy_stone）· FABRIC（羊毛/地毯/干草）· PLANT（叶/花/草）；
+//     ⚠️ `HARD_FOOTSTEP_EXCEPTIONS` 里的方块用户 2026-12-21 裁定**跑步声音按硬石块播**
+//     （`mossy_stone_bricks` / `light_gray_cloth` / `clay`）—— 只改脚步声，
+//     不改 `wet-material-data.js` ⇒ 雨天湿表面外观保持原样。
 //   · NONE（云/玻璃/发光体/装置占位/轨道/引线）是混合桶、没有材质归属 ⇒ **保底算软质**，
 //     保持这些方块既有的 `running_land` 行为（用户要的是「木头和石头这类方块」）。
-// 另写一份「哪些方块硬」的名字名单就是红线 1 禁止的第二份权威（新增方块时必然漂移）。
+// 另写一份「哪些方块硬」的名字名单就是红线 1 禁止的第二份权威（新增方块时必然漂移）；
+// 上面那三个只是用户点名的**声音特例**（不改材质表），不是第二份判据。
 //
 // ⚠️ 本文件不 import three、不碰 DOM（Node 单测直接 import）。
 
@@ -69,6 +73,19 @@ export const HARD_FOOTSTEP_CLASSES = Object.freeze([
   WET_CLASS.WOOD,
   WET_CLASS.METAL,
   WET_CLASS.ICE,
+]);
+
+/**
+ * **脚步声专用硬质特例**（用户 2026-12-21）：湿表面材质分类表把它们归为软质
+ * （`mossy_stone_bricks` / `clay` 是 SOIL，`light_gray_cloth` 是 FABRIC），但用户要求
+ * 跑动时按硬石块播 `running-on-hard-block`。
+ * ⚠️ **只影响脚步声**：`wet-material-data.js` 一个字不动 ⇒ 雨天湿表面外观不变。
+ * ⚠️ 为什么不改材质表：材质表是渲染湿表面的权威，改它会把雨天观感也一起改了。
+ */
+export const HARD_FOOTSTEP_EXCEPTIONS = Object.freeze([
+  'mossy_stone_bricks',
+  'light_gray_cloth',
+  'clay',
 ]);
 
 /**
@@ -143,7 +160,8 @@ export function footstepSurfaceOf({
 
 /**
  * 该方块是否是**硬质地表**（石头/木头/金属/冰等致密材质）。
- * 判据 = `registry.wetClassTable[id]` 属于 `HARD_FOOTSTEP_CLASSES`（红线 1：读那张表）。
+ * 判据 = `registry.wetClassTable[id]` 属于 `HARD_FOOTSTEP_CLASSES`（红线 1：读那张表），
+ * 另加 `HARD_FOOTSTEP_EXCEPTIONS` 的脚步声专用特例（按方块名匹配，只影响声音）。
  * 空气（0）/ 未知 id / 非渲染通道的 NONE 类一律 false（保底软质）。
  *
  * @param {number} id 方块 id
@@ -154,7 +172,9 @@ export function isHardFootstepBlock(id, registry) {
   if (!Number.isInteger(id) || id <= 0) return false;
   const table = registry?.wetClassTable;
   if (!table) return false;
-  return HARD_FOOTSTEP_CLASSES.includes(table[id]);
+  if (HARD_FOOTSTEP_CLASSES.includes(table[id])) return true;
+  const name = registry?.nameOf?.(id);
+  return name !== undefined && HARD_FOOTSTEP_EXCEPTIONS.includes(name);
 }
 
 /**

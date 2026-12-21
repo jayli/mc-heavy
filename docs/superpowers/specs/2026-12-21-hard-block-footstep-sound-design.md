@@ -45,7 +45,8 @@
 | 优先级 | 入水 > 雨天湿地 > 硬质 > 软质陆地 | 用户 2026-11-24 裁定「雨天档开着踩湿地就用 `running_wet`」不得被新档盖掉 |
 | 音效 id | `running-on-hard-block`（文件名带连字符，与 `firework-fire` / `single-touch` 同款）| 用户提供文件名，不得改下划线（改了 404 被 preload 的 catch 吞成静默） |
 | 音量 | **0.36** | 响度对齐：0.2 × 0.01780 / 0.00999 ≈ 0.356（不沿用 0.2 会比陆地小一半） |
-| 硬质判据 | `isHardFootstepBlock(id, registry)` 读 `registry.wetClassTable` | 分类表单一权威 |
+| 硬质判据 | `isHardFootstepBlock(id, registry)` 读 `registry.wetClassTable` + 脚步声专用特例 `HARD_FOOTSTEP_EXCEPTIONS` | 分类表单一权威；特例只影响声音 |
+| 脚步声特例 | `HARD_FOOTSTEP_EXCEPTIONS = ['mossy_stone_bricks', 'light_gray_cloth', 'clay']`（用户 2026-12-21） | 这三块湿表面分类不变（雨天外观原样），仅跑步时按硬石块播 |
 | 脚下取样 | `footstepHardGround(world, registry, x, y, z)`：脚底格 ∪ 下一格 | 亚体素碰撞（半砖/薄雪）后仍取到支撑块，同 `rainWetGround` 口径 |
 | 互斥 | `otherFootstepIds(surface)` 返回**数组**；`FOOTSTEP_LOOP_IDS` 去重清单供停下时全停 | 三路不同素材（wet/hard/land），单个 id 会漏停两路（串音） |
 | 预载 | `audio-config.js` 的 `SOUND_IDS` 加 `'running-on-hard-block'` | 漏了 = 不预载 = 静默无声（`check:data` 也钉着文件存在） |

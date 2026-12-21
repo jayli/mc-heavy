@@ -24,6 +24,7 @@ import { WET_CLASS, WET_CLASS_DATA } from '../voxel/wet-material-data.js';
 import { WORLD_MIN_Y } from '../voxel/constants.js';
 import {
   FOOTSTEP_SURFACE, FOOTSTEP_LOOPS, FOOTSTEP_LOOP_IDS, HARD_FOOTSTEP_CLASSES,
+  HARD_FOOTSTEP_EXCEPTIONS,
   footstepSurfaceOf, otherFootstepIds, isHardFootstepBlock, footstepHardGround,
 } from '../player/footstep-surface.js';
 import { rainWetGround, blocksRain } from '../render/rain-shelter.js';
@@ -121,8 +122,9 @@ test('footstep-hard: 材质分类表驱动 —— STONE/POLISHED/WOOD/METAL/ICE 
     byClass.get(REG.wetClassTable[bid])?.push(b.name);
   }
   // 代表方块逐个钉住（真实 blocks-data 声明，不造名字）
-  for (const n of ['stone', 'cobblestone', 'stone_bricks', 'smooth_stone', 'planks', 'oak_planks',
-    'wood', 'birch_log', 'iron', 'iron_bars', 'ice', 'marble', 'terracotta']) {
+  for (const n of ['stone', 'cobblestone', 'stone_bricks', 'mossy_stone_bricks', 'light_gray_cloth',
+    'clay', 'smooth_stone', 'planks', 'oak_planks', 'wood', 'birch_log', 'iron', 'iron_bars', 'ice',
+    'marble', 'terracotta']) {
     assertTrue(isHardFootstepBlock(id(n), REG), `${n} 必须是硬质地表`);
   }
   for (const n of ['grass', 'dirt', 'sand', 'snow', 'grass_block', 'short_grass', 'leaves',
@@ -130,12 +132,17 @@ test('footstep-hard: 材质分类表驱动 —— STONE/POLISHED/WOOD/METAL/ICE 
     if (id(n) === undefined) continue;   // 名字不在库里（如 grass_block）跳过
     assertFalse(isHardFootstepBlock(id(n), REG), `${n} 不得算硬质地表`);
   }
-  // 判据 = 分类表成员，不是名字白名单：全集逐个对齐
+  // 判据 = 分类表成员（+ 脚步声专用特例），不是名字白名单：全集逐个对齐
   for (const b of BLOCKS) {
     const bid = id(b.name);
-    const expect = HARD_FOOTSTEP_CLASSES.includes(REG.wetClassTable[bid]);
+    const expect = HARD_FOOTSTEP_CLASSES.includes(REG.wetClassTable[bid])
+      || HARD_FOOTSTEP_EXCEPTIONS.includes(b.name);
     assertEqual(isHardFootstepBlock(bid, REG), expect, `${b.name} 的硬质判定与材质分类表不一致`);
   }
+  // ⚠️ 脚步声特例不得改雨天湿表面分类（用户 2026-12-21：只改声音）
+  assertEqual(REG.wetClassTable[id('mossy_stone_bricks')], WET_CLASS.SOIL, 'mossy_stone_bricks 湿表面仍 SOIL');
+  assertEqual(REG.wetClassTable[id('light_gray_cloth')], WET_CLASS.FABRIC, 'light_gray_cloth 湿表面仍 FABRIC');
+  assertEqual(REG.wetClassTable[id('clay')], WET_CLASS.SOIL, 'clay 湿表面仍 SOIL');
   // 空气 / 非法 id / 未知方块安全失败
   assertFalse(isHardFootstepBlock(0, REG), '空气不是硬质');
   assertFalse(isHardFootstepBlock(-1, REG), '负 id 不是硬质');
