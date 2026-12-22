@@ -18,6 +18,11 @@ import {
   REFLECT_STRENGTH, REFLECT_DISTORT, REFLECT_MIP_LEVEL, REFLECT_REFRESH_EVERY,
   REFLECT_HEIGHT_FULL, REFLECT_HEIGHT_ZERO, REFLECT_GRAZE, REFLECT_RESOLUTION_SCALE, REFLECT_TINT,
 } from '../render/water-reflect-config.js';
+// 2026-12-22：地面水汪的表面凹凸 + 柔化（只改采样端，不动镜面高度）。
+import { PUDDLE_RELIEF_UNIFORMS } from '../render/puddle-reflect.js';
+import {
+  puddleReliefClamp, puddleBlurClamp, puddleSoftWeightAt,
+} from '../render/puddle-relief-config.js';
 import { setupSky, placeCelestial } from '../render/sky.js';
 // v3.44：「普通」档的上游 AgX+punch 色调映射（注册到 renderer.library）。
 // 已 GPU 实测：这条路径**不需要改帧循环**（详见该模块文件头）。
@@ -2858,6 +2863,30 @@ export class Game {
     this.reflectScheduler.setEvery(v);
     this.reflectScheduler.invalidate();
     return this.reflectScheduler.every;
+  }
+
+  /**
+   * 地面水汪的表面凹凸幅度（0~`PUDDLE_RELIEF_MAX`）。
+   * 0 ⇒ 平镜（第五级零回归锚点）。静态，不随时间流动。
+   */
+  setPuddleRelief(v) {
+    const a = puddleReliefClamp(v);
+    PUDDLE_RELIEF_UNIFORMS.uPuddleRelief.value = a;
+    return a;
+  }
+
+  /** 地面水汪倒影的基础朦胧度（mip 级别 0~4）。 */
+  setPuddleBlur(v) {
+    const b = puddleBlurClamp(v);
+    PUDDLE_RELIEF_UNIFORMS.uPuddleBlur.value = b;
+    return b;
+  }
+
+  /** 地面水汪倒影的圆核柔化强度（0~1）。0 ⇒ 只靠 mip（第六级零回归锚点）。 */
+  setPuddleSoft(v) {
+    const k = puddleSoftWeightAt(Number(v));
+    PUDDLE_RELIEF_UNIFORMS.uPuddleSoft.value = k;
+    return k;
   }
 
   /**

@@ -110,10 +110,15 @@ async function buildTwinTowers(page) {
       reflR: box(cs(ox + 4, ox + 8, P + 1, P + 1.01, oz - 5, oz - 2)),
       wall: box(cs(ox - 11, ox - 10.9, P + 2, P + 5, oz - 1, oz + 5)),
       sky: [0.1, 0.03, 0.9, 0.2],
+      // ★ 2026-12-22：量「表面凹凸/柔化」专用的**近处大片地面**区。
+      // ☠️ 不得用 reflL/reflR 那两条窄带：实测它们在 uPuddleReflect 0↔1 下只有
+      //    585/247 字节变化（n=2100/2037）⇒ 那里几乎没有水汪，relief/soft 差分逐位 0。
+      //    本区 n≈176976，真倒影差分 107719 字节、relief 上界档 19584 字节（实测）。
+      ground: box(cs(ox - 10, ox + 10, P + 1, P + 1.01, oz + 2, oz + 12)),
     };
   }, geo);
   await page.waitForTimeout(700);
-  for (const k of ['towerL', 'towerR', 'reflL', 'reflR', 'wall']) {
+  for (const k of ['towerL', 'towerR', 'reflL', 'reflR', 'wall', 'ground']) {
     if (!regions[k]) throw new Error(`[夹具] ${k} 区投影失败`);
   }
   return { ...geo, regions };
@@ -153,6 +158,82 @@ async function reflectAB(page) {
     return PNG.sync.read(await page.screenshot());
   };
   return { off: await grab(0), on: await grab(1) };
+}
+
+// ---------------- 2026-12-22 表面凹凸 + 柔化（只改采样端）----------------
+//
+// 设计稿：docs/superpowers/specs/2026-12-22-puddle-surface-relief-design.md
+//
+// ☠️ 判据选型（复盘 retro-2026-11-23 §9 的教训 + 本轮实测）：
+//   · mean luma 对「柔化是不是真生效」**零判别力**（变暗也会让 luma 降）。
+//   · 高频能量也不够：柔化是**亚 8bit 量级**效应（radius 1 时实测水汪掩码内 meanAbs 0.0079、
+//     hf 差只 0.0013）⇒ 用 hf 单调会被量化噪声淹掉。改用**位级差分计数**。
+//     （半径扇描后默认取 4.0，meanAbs 升到 0.0441；判据仍用位级计数，对幅度零依赖。）
+//   · 取样区必须用**近处大片地面 + 水汪掩码**：塔基窄带 reflL/reflR 里几乎没有水汪
+//     （实测 uPuddleReflect 0↔1 只 585/247 字节变化），在那里量新旋钮是恒真判据。
+//   · 取样区一律由 `camera.project` 算（复用 buildTwinTowers 的已验证夹具，不重写）。
+
+/**
+ * 写一个 relief uniform 并重渲（反射 pass 与主 render 同产品顺序）。
+ *
+ * ⚠️ **必须经同源 URL import 同一模块实例**：另取一份会拿到第二个单例
+ *    ⇒ 写了不生效（静默）。与 tests/ambient-fx.spec.mjs 同手法。
+ * ⚠️ 每次重渲前 `reflectScheduler.invalidate()`：否则节流可能让本次采到旧 RT
+ *    ⇒ 差分里混进「RT 内容新旧」这个额外变量（违反单变量原则）。
+ */
+async function reliefGrab(page, key, value) {
+  await page.evaluate(async ({ k, v }) => {
+    const g = window.__MC_GAME__;
+    const { PUDDLE_RELIEF_UNIFORMS: R } = await import('/src/render/puddle-reflect.js');
+    R[k].value = v;
+    g.ocean.update(g.camera, 0);
+    g.reflectScheduler.invalidate();
+    g._renderWaterReflection();
+    g.renderer.render(g.scene, g.camera);
+  }, { k: key, v: value });
+  await page.waitForTimeout(450);
+  return PNG.sync.read(await page.screenshot());
+}
+
+/** 单变量 uWetPuddleRefl（造水汪掩码用）；其余同上 */
+async function wetPuddleGrab(page, value) {
+  await page.evaluate((v) => {
+    const g = window.__MC_GAME__;
+    g.renderWorld.materials.wet.uWetPuddleRefl.value = v;
+    g.ocean.update(g.camera, 0);
+    g.reflectScheduler.invalidate();
+    g._renderWaterReflection();
+    g.renderer.render(g.scene, g.camera);
+  }, value);
+  await page.waitForTimeout(450);
+  return PNG.sync.read(await page.screenshot());
+}
+
+/**
+ * 水汪掩码：区内「uWetPuddleRefl 0↔1 逐字节有变化」的像素偏移列表。
+ * ☠️ 不用它会把效应稀释到量化噪声以下：实测 ground 全区 176976 px 里只有 38998 px
+ *    真有水汪贡献，柔化在全区的 meanAbs 只 0.0018（掩码内 0.0079）。
+ */
+function puddleMask(on, off, r) {
+  const x0 = Math.floor(on.width * r[0]); const x1 = Math.floor(on.width * r[2]);
+  const y0 = Math.floor(on.height * r[1]); const y1 = Math.floor(on.height * r[3]);
+  const m = [];
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const o = (y * on.width + x) * 4;
+    let d = 0;
+    for (let c = 0; c < 3; c++) d += Math.abs(on.data[o + c] - off.data[o + c]);
+    if (d >= 3) m.push(o);
+  }
+  return m;
+}
+
+/** 掩码内位级差分计数（对效应幅度零依赖，亚 8bit 效应也能抓） */
+function maskedDiffCount(a, b, m) {
+  let diff = 0;
+  for (const o of m) {
+    for (let c = 0; c < 3; c++) if (a.data[o + c] !== b.data[o + c]) { diff++; break; }
+  }
+  return diff;
 }
 
 test('真倒影①：内容级空间对应 —— 亮塔下方变化显著大于暗塔下方', async ({ page }) => {
@@ -274,4 +355,113 @@ test('@slow 负向：把边缘淡出与朝向门去掉 ⇒ 墙面零污染判据
   expect(wall.diff, `注入后墙面必须不再逐位不动（实测 ${wall.diff} 字节），否则判据对缺陷零判别力`)
     .toBeGreaterThan(0);
   void errs;
+});
+
+// ---------------- 2026-12-22 表面凹凸 + 柔化的四条像素判据 ----------------
+
+test('凹凸①：uPuddleRelief 0↔默认 水汪区位级差分>0，天空/墙面逐位不动', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errs = await BOOT(page);
+  const scene = await buildTwinTowers(page);
+  const amt = await page.evaluate(async () => {
+    const { PUDDLE_RELIEF_AMT } = await import('/src/render/puddle-relief-config.js');
+    return PUDDLE_RELIEF_AMT;
+  });
+  const off = await reliefGrab(page, 'uPuddleRelief', 0);
+  const on = await reliefGrab(page, 'uPuddleRelief', amt);
+  // ☠️ 取样区用**近处大片地面**（ground），不用 reflL/reflR 那两条窄带：
+  //    实测窄带在 uPuddleReflect 0↔1 下只有 585/247 字节变化 ⇒ 那里几乎没有水汪，
+  //    relief/soft 在窄带内差分逐位 0（判据零判别力）。ground 区 relief 上界档 19584 字节。
+  const g = diffBytes(on, off, scene.regions.ground);
+  const sky = diffBytes(on, off, scene.regions.sky);
+  const wall = diffBytes(on, off, scene.regions.wall);
+  console.log('RELIEF AB:', JSON.stringify({ amt, ground: g, sky, wall }));
+  expect(g.n, '地面取样区不得退化').toBeGreaterThan(10000);
+  expect(g.diff, '凹凸必须真的改变水汪像素（否则旋钮没接线）').toBeGreaterThan(0);
+  expect(sky.diff, '天空必须逐字节不动（历史缺陷：撕成黑多边形）').toBe(0);
+  expect(wall.diff, '墙面必须逐字节不动（历史缺陷：岩壁光晕）').toBe(0);
+  expect(errs.filter((e) => /GPUValidation|Invalid CommandBuffer|synchronization scope/i.test(e)),
+    '不得有 WebGPU 验证错误（抽头若用 clone 会采到占位 RT / 读写冲突）').toEqual([]);
+});
+
+test('柔化②：uPuddleSoft 0→0.5→1 水汪掩码内位级差分单调增（不是变暗的副产物）', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errs = await BOOT(page);
+  const scene = await buildTwinTowers(page);
+  // ☠️ 判别力选型：柔化是**亚 8bit 量级**的效应（实测掩码内 meanAbs 0.0079），
+  //    高频能量差只有 0.0013 ⇒ 用 hf 单调会被量化噪声淹掉。
+  //    改用**位级差分计数**（对效应幅度零依赖）+ **水汪掩码**（排除非水汪像素稀释）。
+  //    掩码由 uWetPuddleRefl 0↔1 造：只取真有水汪贡献的像素。
+  const mOff = await wetPuddleGrab(page, 0);
+  const mOn = await wetPuddleGrab(page, 1);
+  const m = puddleMask(mOn, mOff, scene.regions.ground);
+  await wetPuddleGrab(page, 1);   // 恢复默认（单变量：下面只动 soft）
+  const shots = [];
+  for (const k of [0, 0.5, 1]) {
+    const png = await reliefGrab(page, 'uPuddleSoft', k);
+    shots.push({ k, png });
+  }
+  // 基准 = soft 0 那一帧（不是「自己比自己」—— 那会恒 0）
+  const report = shots.map(({ k, png }) => ({ k, diff: maskedDiffCount(png, shots[0].png, m) }));
+  console.log('SOFT MASKED:', JSON.stringify({ maskPixels: m.length, shots: report }));
+  expect(m.length, '水汪掩码不得为空（否则判据零判别力）').toBeGreaterThan(1000);
+  expect(report[1].diff, '半柔化必须真的改变水汪像素').toBeGreaterThan(0);
+  expect(report[2].diff, '全柔化差分须大于半柔化（单调）').toBeGreaterThan(report[1].diff);
+  expect(errs.filter((e) => /GPUValidation|Invalid CommandBuffer/i.test(e))).toEqual([]);
+});
+
+test('零回归③：两个新旋钮各自独立可关，双关后无状态残留', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errs = await BOOT(page);
+  await buildTwinTowers(page);
+  const amt = await page.evaluate(async () => {
+    const { PUDDLE_RELIEF_AMT } = await import('/src/render/puddle-relief-config.js');
+    return PUDDLE_RELIEF_AMT;
+  });
+  const bothOff = async () => {
+    await reliefGrab(page, 'uPuddleRelief', 0);
+    return reliefGrab(page, 'uPuddleSoft', 0);
+  };
+  const a = await bothOff();
+  // 中途开两个旋钮（走到另一条分支），再双关回来
+  await reliefGrab(page, 'uPuddleRelief', amt);
+  await reliefGrab(page, 'uPuddleSoft', 1);
+  const b = await bothOff();
+  let diff = 0;
+  for (let i = 0; i < a.data.length; i++) if (a.data[i] !== b.data[i]) diff++;
+  console.log('RELIEF ZERO REGRESSION:', JSON.stringify({ diffBytes: diff }));
+  expect(diff, '双关后必须与首次双关逐位相同（无状态残留）').toBe(0);
+  expect(errs.filter((e) => /GPUValidation|Invalid CommandBuffer/i.test(e))).toEqual([]);
+});
+
+test('静止④：完全静止连拍 5 帧水汪区逐位不动（证明没引入时钟）', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errs = await BOOT(page);
+  const scene = await buildTwinTowers(page);
+  // buildTwinTowers 已停 rAF + 钉相机 + physics.step 空转；这里再手动重渲 5 次。
+  // ⚠️ 不推进 player / 不推进 ocean.uTime（dt=0）⇒ 世界与相机完全静止。
+  const frames = [];
+  for (let i = 0; i < 5; i++) {
+    await page.evaluate(() => {
+      const g = window.__MC_GAME__;
+      g.ocean.update(g.camera, 0);
+      g.reflectScheduler.invalidate();
+      g._renderWaterReflection();
+      g.renderer.render(g.scene, g.camera);
+    });
+    await page.waitForTimeout(300);
+    frames.push(PNG.sync.read(await page.screenshot()));
+  }
+  const rows = [];
+  for (let i = 1; i < frames.length; i++) {
+    // ☠️ 用近处大片地面（ground）：窄带 reflL/reflR 里几乎没有水汪，
+    //    在那里量「静止不闪」是恒真判据（零判别力）。
+    const g = diffBytes(frames[i], frames[0], scene.regions.ground);
+    rows.push({ i, diff: g.diff, n: g.n });
+  }
+  console.log('STATIC FRAMES:', JSON.stringify(rows));
+  for (const row of rows) {
+    expect(row.diff, `第 ${row.i} 帧与首帧水汪区必须逐位相同（静态凹凸不得引入时钟）`).toBe(0);
+  }
+  expect(errs.filter((e) => /GPUValidation|Invalid CommandBuffer/i.test(e))).toEqual([]);
 });

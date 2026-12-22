@@ -17,10 +17,21 @@
 // ## 折叠态
 // 标题栏可点击收起（只留标题条）。与性能面板用同一套状态语义：**默认折起、不持久化**
 // —— 它是调试/调参入口，展开会遮住右下角水面，玩家只在调参时临时展开。
+//
+// ## 2026-12-22：表尾三项管的是**地面水汪**（不是海面）
+// `puddleRelief` / `puddleBlur` / `puddleSoft` 写的是 `puddle-reflect.js` 的
+// `PUDDLE_RELIEF_UNIFORMS`（经 `Game.setPuddleRelief/Blur/Soft`），与前面九项的海面
+// `REFLECT_*` 是两套独立参数。标题条仍叫「水面倒影」（它是既有入口，不改名），
+// 但三项的 label 均带「水汪」前缀、hint 写明「地面水汪」，避免用户以为拨的是海面。
 import {
   REFLECT_STRENGTH, REFLECT_DISTORT, REFLECT_MIP_LEVEL, REFLECT_REFRESH_EVERY,
   REFLECT_HEIGHT_FULL, REFLECT_HEIGHT_ZERO, REFLECT_GRAZE, REFLECT_RESOLUTION_SCALE, REFLECT_TINT,
 } from '../render/water-reflect-config.js';
+// 2026-12-22：地面水汪的表面凹凸 + 柔化（只改采样端，不动镜面高度）。
+// 三项排在表尾与海面项分开，hint 里写明「地面水汪」避免误以为拨的是海面。
+import {
+  PUDDLE_RELIEF_AMT, PUDDLE_RELIEF_MAX, PUDDLE_SOFT_K, PUDDLE_BLUR_LEVEL,
+} from '../render/puddle-relief-config.js';
 
 /** 坞的 z-index（常驻信息层，见文件头） */
 export const REFLECT_DOCK_Z_INDEX = 50;
@@ -71,6 +82,22 @@ export const REFLECT_SLIDERS = Object.freeze([
     key: 'every', label: '刷新间隔', min: 1, max: 6, step: 1,
     value: REFLECT_REFRESH_EVERY, fmt: (v) => `${v} 帧`,
     hint: '越大越省性能，倒影延迟越高',
+  }),
+  // ---- 以下三项管的是**地面水汪**（不是海面），2026-12-22 新增 ----
+  Object.freeze({
+    key: 'puddleRelief', label: '水汪凹凸', min: 0, max: PUDDLE_RELIEF_MAX, step: 0.001,
+    value: PUDDLE_RELIEF_AMT, fmt: (v) => (v === 0 ? '平镜' : v.toFixed(3)),
+    hint: '地面水汪表面起伏把倒影揉开的幅度（0 = 平镜；静态，不随时间流动）',
+  }),
+  Object.freeze({
+    key: 'puddleBlur', label: '水汪朦胧', min: 0, max: 4, step: 1,
+    value: PUDDLE_BLUR_LEVEL, fmt: (v) => (v === 0 ? '清晰' : `${v} 级`),
+    hint: '地面水汪倒影的基础 mip 级别，越高越糊（远处还会自动再糊一档）',
+  }),
+  Object.freeze({
+    key: 'puddleSoft', label: '水汪柔化', min: 0, max: 1, step: 0.01,
+    value: PUDDLE_SOFT_K, fmt: (v) => (v === 0 ? '关' : `${Math.round(v * 100)}%`),
+    hint: '地面水汪倒影边缘的柔和程度（圆核抽头；0 = 只靠 mip）',
   }),
 ]);
 
@@ -353,6 +380,9 @@ export class WaterReflectDock {
     else if (key === 'heightZero') actual = g.setReflectHeightZero(v);
     else if (key === 'scale') actual = g.setReflectScale(v);
     else if (key === 'every') actual = g.setReflectEvery(v);
+    else if (key === 'puddleRelief') actual = g.setPuddleRelief(v);
+    else if (key === 'puddleBlur') actual = g.setPuddleBlur(v);
+    else if (key === 'puddleSoft') actual = g.setPuddleSoft(v);
     const def = REFLECT_SLIDERS.find((d) => d.key === key);
     const el = this.values.get(key);
     if (def && el) el.textContent = def.fmt(actual);
@@ -405,9 +435,9 @@ export class WaterReflectDock {
    */
   cyclePreset() {
     const presets = [
-      { strength: 0.42, tint: 0.72, blur: 0, distort: 0.004, graze: 0.20, heightFull: 24, heightZero: 72, scale: 1.00, every: 1 },  // 静镜
-      { strength: REFLECT_STRENGTH, tint: REFLECT_TINT, blur: REFLECT_MIP_LEVEL, distort: REFLECT_DISTORT, graze: REFLECT_GRAZE, heightFull: REFLECT_HEIGHT_FULL, heightZero: REFLECT_HEIGHT_ZERO, scale: REFLECT_RESOLUTION_SCALE, every: REFLECT_REFRESH_EVERY },  // 微漾（= 设计默认，不写第二份字面量）
-      { strength: 0.68, tint: 0.40, blur: 3, distort: 0.044, graze: 0.70, heightFull: 10, heightZero: 28, scale: 0.45, every: 3 },  // 涌浪（此档的 tint 是独立手调的：它配 strength 0.68，不与默认值同步）
+      { strength: 0.42, tint: 0.72, blur: 0, distort: 0.004, graze: 0.20, heightFull: 24, heightZero: 72, scale: 1.00, every: 1, puddleRelief: 0, puddleBlur: 0, puddleSoft: 0 },  // 静镜
+      { strength: REFLECT_STRENGTH, tint: REFLECT_TINT, blur: REFLECT_MIP_LEVEL, distort: REFLECT_DISTORT, graze: REFLECT_GRAZE, heightFull: REFLECT_HEIGHT_FULL, heightZero: REFLECT_HEIGHT_ZERO, scale: REFLECT_RESOLUTION_SCALE, every: REFLECT_REFRESH_EVERY, puddleRelief: PUDDLE_RELIEF_AMT, puddleBlur: PUDDLE_BLUR_LEVEL, puddleSoft: PUDDLE_SOFT_K },  // 微漾（= 用户 2026-12-22 拨定的默认，不写第二份字面量）
+      { strength: 0.68, tint: 0.40, blur: 3, distort: 0.044, graze: 0.70, heightFull: 10, heightZero: 28, scale: 0.45, every: 3, puddleRelief: 0.034, puddleBlur: 3, puddleSoft: 0.85 },  // 涌浪（此档的 tint 是独立手调的：它配 strength 0.68，不与默认值同步）
     ];
     this._presetIndex = (this._presetIndex + 1) % presets.length;
     const p = presets[this._presetIndex];
