@@ -32,7 +32,7 @@ const NEW_BLOCKS = [
 
 test('宫殿: 83 个新方块全部末尾追加（id 不前移）', () => {
   assertEqual(NEW_BLOCKS.length, 83, '清单数 = 83');
-  assertEqual(BLOCKS.length, 215 + 83 + 4 + 44, 'BLOCKS = 215 + 83 宫殿 + 4 开关引线 + 44 修仙山庄（2026-12-21）');
+  assertEqual(BLOCKS.length, 215 + 83 + 4 + 44 + 1, 'BLOCKS = 215 + 83 宫殿 + 4 开关引线 + 44 修仙山庄（2026-12-21）+ 1 核弹（2026-12-22）');
   for (const name of NEW_BLOCKS) {
     const idx = BLOCKS.findIndex((b) => b.name === name);
     assertTrue(idx >= 215, `${name} 必须末尾追加（idx=${idx}），否则旧存档方块 id 错位`);

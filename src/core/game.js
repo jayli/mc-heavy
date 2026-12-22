@@ -63,6 +63,9 @@ import { STORM_AUDIO } from '../render/storm-rain-config.js';
 // 是用户报告的岩壁亮带与高空云层光晕的根因（取证见 spec §2）。
 import { WET_STRENGTH_MAX } from '../render/wet-surface-config.js';
 import { ExplosionRenderer } from '../render/explosion-renderer.js';
+// 核爆蘑菇云特效（2026-12-22）：闪光球 / 火球壳 / 地面冲击环 / 烟粒池（全部 TSL，零新增贴图）
+import { NukeFxRenderer } from '../render/nuke-fx.js';
+import { NukeFuseFlashOverlay } from '../render/nuke-fuse-flash.js';
 import { BlockHitFxRenderer, IGNIS_DEATH_BURST } from '../render/block-hit-fx.js';
 import { BlockCrackOverlay, loadBlockCrackTextures } from '../render/block-crack.js';
 import { FlameSigilRenderer, loadFlameSigilTexture, sigilSpawnPoints } from '../render/flame-sigil.js';
@@ -83,6 +86,9 @@ import { FireworkFxRenderer } from '../render/firework-fx.js';
 import { FIREWORK_TYPES, FIREWORK_PAIRS } from '../render/firework-fx-config.js';
 import { FireworkSystem } from './firework-system.js';
 import { PowerSystem } from './power-system.js';
+// 核弹（2026-12-22）：引信 / 分帧破坏服务 + 常量与纯函数的唯一权威
+import { NukeSystem } from './nuke-system.js';
+import { NUKE, NUKE_AUDIO, NUKE_BLOCK_NAME, damageAt } from '../voxel/nuke.js';
 import {
   isFireworkBlock, isFireworkOn, setFireworkOn, FIREWORK_BLOCK_NAME,
 } from '../voxel/firework-state.js';
@@ -246,6 +252,44 @@ function validPlayerPos(pos) {
   if (!pos.every((v) => Number.isFinite(v))) return null;
   if (pos[1] < WORLD_MIN_Y || pos[1] > WORLD_MAX_Y) return null;
   return [pos[0], pos[1], pos[2]];
+}
+
+/**
+ * 实体**身体中心**相对 `state.position.y` 的偏移（half）—— 「类型 → 中心高度」口径的
+ * **唯一权威**（`Game.entityBodyCenter` 与 `_cinderBlast` 共用，2026-12-22 核弹接入）。
+ *
+ * 从 `_cinderBlast` 的内联三元链**逐字抽出**：
+ *   · 丧尸 / 士兵 / 焰魔 / 守卫 / 苦力怕 / 被动生物 = **脚底**语义 ⇒ `height / 2`；
+ *   · 飞龙 = **身体中心**语义 ⇒ `0`；
+ *   · 被动生物**逐 species** 取（猪 0.9 / 牛 1.4 / 羊 1.3），不是单值；
+ *   · 未知类型回落 `0`（与原内联链的 `: 0` 兜底同口径）。
+ *
+ * ⚠️⚠️ **不得「顺手统一」成 `height / 2`**：飞龙是体心语义，统一会让它偏半个身位，
+ * `tests/enemy-wiring.spec.mjs` 的「溅射中心」门当场红。
+ *
+ * ⚠️ **为什么单独抽 half 而不是只留 `entityBodyCenter`**：`_cinderBlast` 要的是
+ * **half 本身**（与 `ey` 相加得中心）。若在那里写 `entityBodyCenter(e)[1] − ey`，
+ * 浮点往返 `(y + h) − y ≠ h`（实测 32 处偏差，最大 2.3e-11）⇒ 既有行为不再逐位不变。
+ *
+ * **模块级纯函数**（不读 `this`）—— 与 `validPlayerPos` 同处。
+ *
+ * ⚠️ **这是第五处同构三元链**（前四处：damageEntity / knockback /
+ *   _onEntityDeath / _emitDamageNumber）—— 漏了某一类型，它的 half 当 0（脚底）
+ *   ⇒ 边界几何下静默打不到。由 tests/enemy-wiring.spec.mjs 的「溅射中心」门拓到。
+ *
+ * @param {import('../entities/entity-manager.js').Entity} entity
+ * @returns {number}
+ */
+function entityBodyHalf(entity) {
+  return entity.type === 'zombie' ? ZOMBIE.height / 2
+    : entity.type === SOLDIER_TYPE ? SOLDIER.height / 2
+      : entity.type === IGNIS_TYPE ? IGNIS.height / 2
+        : entity.type === GUARDIAN_TYPE ? GUARDIAN.height / 2
+          // 批次二：被动生物逐 species、苦力怕从 config。
+          : entity.type === PASSIVE_TYPE
+            ? (PASSIVE_SPECIES[entity.state.species]?.height ?? 0.9) / 2
+            : entity.type === CREEPER_TYPE ? CREEPER.height / 2
+              : 0;
 }
 
 /**
@@ -1317,6 +1361,14 @@ export class Game {
     this.explosionSprite = new ExplosionSpriteRenderer({
       scene: this.scene, texture: this._explosionSpriteTexture,
     });
+    // ---- 核爆蘑菇云（2026-12-22）----
+    // 四个 mesh：闪光球 / 火球壳 / 地面冲击环 / 烟粒池（柱 + 帽）。空闲全部 `visible=false`
+    // ⇒ draw call 回基线、不进透明排序列表（不干扰水面绘制顺序不变式）。
+    // ⚠️ **构造顺序无关**（`_detonateNuke` 用 `?.` 调它），但放在爆炸特效旁便于对照。
+    this.nukeFx = new NukeFxRenderer({ scene: this.scene });
+    // 引信期方块本体红闪（2026-12-22 用户：「一秒闪烁一次，直到爆炸」）。
+    // 多槽叠加 mesh（照 block-crack 手法）—— 不碰 mesher、不写世界、不落盘。
+    this.nukeFuseFlash = new NukeFuseFlashOverlay({ scene: this.scene });
 
     // ---- 烟花方块（2026-12-06 用户）----
     // 粒子池（环形缓冲；空闲 visible=false）+ 发射系统（节拍 / 火箭升空 / 碰撞即爆）。
@@ -1343,6 +1395,18 @@ export class Game {
       registry: this.registry,
       editor: this.editor,
       fireworks: this.fireworks,
+    });
+
+    // ---- 核弹（2026-12-22）----
+    // 引信表 + 分帧破坏游标 + 引爆数据层。**数据层只写世界**（红线 1：只走 editor），
+    // 特效 / 伤害 / 音效 / 震屏在装配层回调 `_detonateNuke` 里做（职责单向）。
+    // ⚠️ **引信与爆炸进度是纯运行时瞬态，不落盘**（同 TNT 连锁队列）。
+    this.nuke = new NukeSystem({
+      world: this.world,
+      registry: this.registry,
+      editor: this.editor,
+      onTick: (x, y, z, progress) => this._onNukeTick(x, y, z, progress),
+      onDetonate: (x, y, z, nowMs) => this._detonateNuke(x, y, z, nowMs),
     });
 
     /**
@@ -1626,6 +1690,10 @@ export class Game {
       // 真的引爆了（false = 去重命中）。左键挖块与枪击命中两条路径都经此函数落到
       // `explodeTnt()`（去重集合的单一权威在本类，见其注释）。
       onIgniteTnt: (x, y, z) => this.explodeTnt(x, y, z),
+      // 核弹点燃路由（2026-12-22）：徒手单击 / 枪击命中 / 被爆炸波及三条路径都落到
+      // `Game.igniteNuke()`（引信去重的单一权威在 `NukeSystem.ignite`）。
+      // 与 `onIgniteTnt` 同手法 —— Player 不反向依赖 core/。
+      onIgniteNuke: (x, y, z) => this.igniteNuke(x, y, z),
       // 烟花方块开关切换路由（2026-12-06）：徒手单击命中 firework_block 时调
       // （2026-12-10 起，原 ctrl+左键）。
       // 与 `onIgniteTnt` 同手法 —— Player 不反向依赖 core/。
@@ -2069,6 +2137,10 @@ export class Game {
       // 开关引线（2026-12-16）：结算通电网络 + 消费上升沿触发的 TNT。
       // 放在 `_updateTntChain` 之后（同帧到期的连锁与新触发的引爆走同一个去重权威）。
       this._updatePower();
+      // 核弹（2026-12-22）：引信滴答 + 到期引爆 + 分帧破坏提交。
+      // 放在 `_updatePower()` 之后、`_updateFireworks` 之前 —— 与 TNT 连锁同理由：
+      // 爆炸写世界经 editor，scheduler 本帧才能把受影响 column 送进 REMESH/light 队列。
+      this._updateNuke(nowMs);
       // 烟花方块：发射节拍 + 火箭升空 + 碰撞/到高爆炸（含两个音效，见 `_updateFireworks`）。
       // ⚠️ **时间基准必须 performance.now()**（禁 Date.now() —— 相差约 17 亿毫秒）。
       this._updateFireworks(nowMs, dt);
@@ -2211,6 +2283,9 @@ export class Game {
       this.explosionRenderer.update(nowMs);
       // 爆炸序列帧 billboard 推进（0.5s 寿命；到期 slot visible=false → draw call 回基线）
       this.explosionSprite.update(nowMs);
+      // 核爆蘑菇云推进（2026-12-22）：闪光/壳/环的时间线 + 烟柱按发射率补发；
+      // 超过 `totalMs` 后全部 mesh visible=false → draw call 回基线。
+      this.nukeFx.update(nowMs, dt);
       // 烟花粒子池推进（uTime 与出生延迟同源；空闲自动隐藏 mesh）
       this.fireworkRenderer.update(dt);
       // 枪击方块命中特效推进（碎块抛物线/自旋、白闪的保持与淡出）
@@ -2778,6 +2853,12 @@ export class Game {
     // 2026-12-15：炮塔枪口火光同理（世界特效也要隐 —— 否则反射 pass 多付 draw call，
     // 且镜像相机下 additive/透明特效的观感未标定）。
     if (this.turretMuzzleFx) hidden.push(...this.turretMuzzleFx.meshes);
+    // 核弹（2026-12-22）：蘑菇云四层同理（世界特效也要隐 —— 反射 pass 的成本主杠杆是 draw call 数，
+    // 且镜像相机下 additive/透明特效的观感未标定）。空闲时四层 visible=false，零成本。
+    if (this.nukeFx) hidden.push(...this.nukeFx.meshes);
+    // 引信红闪叠加层同理（2026-12-22）：它是透明叠加 mesh，不隐会在倒影里出红方块。
+    // 空闲时全槽 visible=false，零成本。
+    if (this.nukeFuseFlash) hidden.push(...this.nukeFuseFlash.meshes());
     // v3.30：雨丝与水花同理（additive 粒子在镜像相机下的观感未标定，且省 draw call）
     if (this.stormRain) hidden.push(...this.stormRain.meshes);
     // ⚠️ 套 multi-draw 守卫：反射 pass 走 renderer.render ⇒ 会覆写 BatchedMesh 的
@@ -4775,8 +4856,13 @@ export class Game {
     if (this.canTntDestroyBlocks && result.destroy.length > 0) {
       const pending = new Set(this._ignitingTnt);
       for (const t of result.chain) pending.add(`${t.x},${t.y},${t.z}`);
+      // ☠️ **核弹必须从破坏事务里过滤掉**（2026-12-22，Review Focus 1）：
+      // 漏了则 `tntDamage=true` 时 TNT 直接把核弹从世界删了 —— 既不爆炸也不走 5 秒引信，
+      // 用户要的「引信 + 逃跑窗口」静默失效。过滤后由 ⑥d 的 5×5×5 扫描点燃它。
+      const nukeId = this.registry.idOf(NUKE_BLOCK_NAME);
       this.editor.setBlocks(result.destroy
-        .filter((c) => !pending.has(`${c.x},${c.y},${c.z}`))
+        .filter((c) => !pending.has(`${c.x},${c.y},${c.z}`)
+          && this.world.getBlockId(c.x, c.y, c.z) !== nukeId)
         .map((c) => ({ x: c.x, y: c.y, z: c.z, id: 0 })));
     }
     // ⑤ 入队连锁。**performance 基准 —— 禁止 Date.now()**（Global Constraints：
@@ -4840,6 +4926,29 @@ export class Game {
             if (dx === 0 && dy === 0 && dz === 0) continue;
             if (this.world.getBlockId(cx + dx, cy + dy, cz + dz) !== fwId) continue;
             this.fireworks.turnOn(cx + dx, cy + dy, cz + dz);
+          }
+        }
+      }
+    }
+    // ⑥d 爆炸半径内的核弹 → 点燃（2026-12-22）。与 ⑥c 烟花同口径，但**一处刻意不同**：
+    // ☠️ **不得跳过中心格**（烟花的 ⑥c 跳过它，是因为 TNT 引爆时中心格是 TNT 自己、
+    //   已被 `explodeTnt` 移除，那裡不可能有烟花方块）。
+    //   核弹不同：`_applyExplosion` 也被**飞龙火球 / 苦力怕自爆**调用，它们的 `result.center`
+    //   可以正好是一格核弹 —— 此时 ④ 的过滤让它不被删（`destroy` 含它），而 ⑥d 再跳过中心格
+    //   就会让核弹**完好无损、什么都不发生**（静默失效）。故中心格也要点燃。
+    // ☠️ **不受 `canTntDestroyBlocks` 门控** —— 那个开关管的是**炸地形**，而这里是**触发状态**；
+    //   且核弹已在上面的 ④ 破坏事务里被过滤掉（不会被直接删）。
+    // ☠️ **半径用 5×5×5 连锁半径**（与 `computeExplosion` 的 chain / ⑥c 烟花同口径）：
+    //   同一发爆炸能连锁到 2 格外的 TNT，也应当能点燃 2 格外的核弹。
+    //   `igniteNuke` 内部去重（已在引信中 ⇒ false，不重置计时）。
+    if (this.nuke) {
+      const nukeId = this.registry.idOf(NUKE_BLOCK_NAME);
+      const [cx, cy, cz] = result.center;
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dz = -2; dz <= 2; dz++) {
+            if (this.world.getBlockId(cx + dx, cy + dy, cz + dz) !== nukeId) continue;
+            this.igniteNuke(cx + dx, cy + dy, cz + dz);
           }
         }
       }
@@ -4956,6 +5065,17 @@ export class Game {
   }
 
   /**
+   * 实体**身体中心**的世界坐标 —— 薄封装，half 的唯一权威在模块级 `entityBodyHalf`。
+   *
+   * @param {import('../entities/entity-manager.js').Entity} entity
+   * @returns {number[]} `[x, y + half, z]`
+   */
+  entityBodyCenter(entity) {
+    const [x, y, z] = entity.state.position;
+    return [x, y + entityBodyHalf(entity), z];
+  }
+
+  /**
    * 岩石落点结算（v3.21）：直接命中者 + 半径内实体**各扣一次 50** + 视觉。
    *
    * ⚠️⚠️ **必须走 `damageEntity`，不得用 `_damageEntitiesInRadius`**：
@@ -4988,21 +5108,10 @@ export class Game {
       if (!WEAPON_HITTABLE_TYPES.includes(entity.type)) continue;
       if (damaged.has(entity.id)) continue;
       const [ex, ey, ez] = entity.state.position;
-      // 中心 y 按类型取：丧尸/焰魔/守卫是**脚底**语义，飞龙是**身体中心**
-      // （与 `_emitDamageNumber` 的 headY 同一套口径，常量均来自各自 config）
-      const half = entity.type === 'zombie' ? ZOMBIE.height / 2
-        : entity.type === SOLDIER_TYPE ? SOLDIER.height / 2
-        : entity.type === IGNIS_TYPE ? IGNIS.height / 2
-          : entity.type === GUARDIAN_TYPE ? GUARDIAN.height / 2
-            // 批次二：被动生物逐 species、苦力怕从 config。
-            // ⚠️ **这是第五处同构三元链**（前四处：damageEntity / knockback /
-            //   _onEntityDeath / _emitDamageNumber）—— 漏了它，Cinder Fall 的溅射
-            //   会把新类型的 half 当 0（脚底）⇒ 边界几何下静默打不到。
-            //   由 tests/enemy-wiring.spec.mjs 的「溅射中心」门当场拓到（本轮实测）。
-            : entity.type === PASSIVE_TYPE
-              ? (PASSIVE_SPECIES[entity.state.species]?.height ?? 0.9) / 2
-              : entity.type === CREEPER_TYPE ? CREEPER.height / 2
-                : 0;
+      // 中心 y 按类型取（`entityBodyHalf` 是这一份口径的唯一权威，核弹共用）。
+      // ⚠️ **取 half 本身而非 `entityBodyCenter(e)[1] − ey`** —— 后者是浮点往返
+      // （`(y + h) − y ≠ h`，实测 32 处偏差、最大 2.3e-11），会让既有行为不再逐位不变。
+      const half = entityBodyHalf(entity);
       if (Math.hypot(ex - cx, ey + half - cy, ez - cz) > cfg.blastRadius) continue;
       this.damageEntity(entity.id, cfg.damage, nowMs);
       damaged.add(entity.id);
@@ -5146,6 +5255,126 @@ export class Game {
       }
     }
     if (killed) this.audioManager?.play('z_die', 0.3);
+  }
+
+  // ---------------------------------------------------------------- 核弹（2026-12-22）
+
+  /**
+   * 点燃一格核弹 —— **唯一公开入口**（三条点燃路径都落到这里）。
+   *
+   * 路径：① 徒手单击（`Player._armDigBegin` / `_digInteract`）；② 枪击命中
+   * （`WeaponController._fireHitscan`）；③ 被爆炸波及（`_applyExplosion` 的 5×5×5 扫描）。
+   *
+   * @param {number} x @param {number} y @param {number} z
+   * @returns {boolean} 该格是 nuke 且不在引信中 ⇒ true；否则 false（**不重置**已有计时）
+   */
+  igniteNuke(x, y, z) {
+    if (!this.nuke) return false;
+    return this.nuke.ignite(x, y, z, performance.now());
+  }
+
+  /**
+   * 每帧推进引信与分帧破坏（`this.nuke` 缺省 ⇒ 静默）。
+   * @param {number} nowMs `performance.now()` 基准
+   */
+  _updateNuke(nowMs) {
+    if (!this.nuke) return;
+    this.nuke.update(nowMs);
+    // 引信红闪同步（2026-12-22）—— **必须在 `update` 之后**：到期引爆会在
+    // `update` 里把 fuse 删掉，先同步会让已爆的格多闪一帧（空中留红方块）。
+    this._syncNukeFuseFlash(nowMs);
+  }
+
+  /**
+   * 把引信表同步给红闪叠加层。
+   *
+   * ⚠️ **只喂「仍是 nuke」的引信**：引信期间该格可能被别的爆炸删掉（数据层
+   * 到期不重验方块，与 TNT 同口径），但红闪不得在空气上留一个幽灵红壳。
+   *
+   * @param {number} nowMs
+   */
+  _syncNukeFuseFlash(nowMs) {
+    if (!this.nukeFuseFlash) return;
+    const fuses = this.nuke.fuseList();
+    if (fuses.length === 0) {
+      // 空引信表走快路径（绝大多数帧）—— sync([]) 会清掉残留槽
+      if (this.nukeFuseFlash.activeCount() > 0) this.nukeFuseFlash.sync([], nowMs);
+      return;
+    }
+    const nukeId = this.registry.idOf(NUKE_BLOCK_NAME);
+    const live = [];
+    for (const f of fuses) {
+      if (this.world.getBlockId(f.x, f.y, f.z) === nukeId) live.push(f);
+    }
+    this.nukeFuseFlash.sync(live, nowMs);
+  }
+
+  /**
+   * 引信滴答音（由疏变密，音量随进度从 min 升到 max）。
+   * @param {number} x @param {number} y @param {number} z @param {number} progress 0..1
+   */
+  _onNukeTick(x, y, z, progress) {
+    void x; void y; void z;   // 非空间音，坐标不入参（与 `_onFireworkLaunch` 同口径）
+    const vol = NUKE_AUDIO.tickVolumeMin
+      + (NUKE_AUDIO.tickVolumeMax - NUKE_AUDIO.tickVolumeMin) * progress;
+    this.audioManager?.play(NUKE_AUDIO.tick, vol);
+  }
+
+  /**
+   * 引爆结算 —— **装配层**（数据层交给 `this.nuke.detonateNow()`）。
+   *
+   * 职责单向：数据层做 self-removal / 收集破坏清单 / 登记 blast / 点燃 chained；
+   * 本方法只做 ④ 特效与 ⑤ 伤害 / 矿车 / 震屏 / 音效。**两边都做就是两份权威。**
+   *
+   * 全部在引爆帧一次性结算，**无遮挡判定**（与 TNT 同口径）。
+   *
+   * @param {number} x @param {number} y @param {number} z @param {number} nowMs
+   */
+  _detonateNuke(x, y, z, nowMs) {
+    const res = this.nuke.detonateNow(x, y, z, nowMs);
+    const [bx, by, bz] = res.center;
+    // 爆心取**块中心**（特效/伤害/震屏共用这一个点）
+    const cx = bx + 0.5, cy = by + 0.5, cz = bz + 0.5;
+
+    // ④ 特效（Task 5 的 NukeFxRenderer；缺省时静默）
+    this.nukeFx?.detonate([cx, cy, cz], nowMs);
+
+    // ⑤a 玩家伤害：身体中心取 `physics.aabb()` 的 (minY + maxY) / 2（不另写字面量高度）
+    const box = this.player?.physics?.aabb?.();
+    if (box) {
+      const px = (box.minX + box.maxX) / 2;
+      const py = (box.minY + box.maxY) / 2;
+      const pz = (box.minZ + box.maxZ) / 2;
+      const dmg = damageAt(Math.hypot(px - cx, py - cy, pz - cz));
+      if (dmg > 0) this._damagePlayer(dmg, nowMs);
+    }
+
+    // ⑤b 实体伤害：☠️ **必须快照** —— `entities()` 返回活迭代器，而 `damageEntity` 致死
+    //    会 despawn（改底层 Map）。实测：删「当前项」时活迭代器不漏，但删「尚未访问的项」
+    //    时会漏（4 个实体只访问到 a,d）。既有四处（`_cinderBlast` / `_damageEntitiesInRadius`
+    //    / `_updateCinders` / `_updateFireballs`）都是 `[...entities()]`。
+    if (this.entities) {
+      for (const entity of [...this.entities.entities()]) {
+        if (!WEAPON_HITTABLE_TYPES.includes(entity.type)) continue;
+        const [ex, ey, ez] = this.entityBodyCenter(entity);
+        const dmg = damageAt(Math.hypot(ex - cx, ey - cy, ez - cz));
+        if (dmg > 0) this.damageEntity(entity.id, dmg, nowMs);
+      }
+    }
+
+    // ⑤c 矿车（不掉落）
+    this.minecarts?.destroyInRadius([bx, by, bz], NUKE.radius);
+
+    // ⑤d 震屏：trauma = clamp01(1 − d/shakeRadius)（**仓库没有导出的 `clamp01`**，内联）
+    const cam = this.camera?.position?.toArray?.();
+    if (cam) {
+      const d = Math.hypot(cam[0] - cx, cam[1] - cy, cam[2] - cz);
+      this.shake(Math.max(0, Math.min(1, 1 - d / NUKE.shakeRadius)));
+    }
+
+    // ⑤e 音效（库内现成素材，零烘焙）：爆炸 + 低频隆隆底噪
+    this.audioManager?.play(NUKE_AUDIO.explosion, NUKE_AUDIO.explosionVolume);
+    this.audioManager?.play(NUKE_AUDIO.rumble, NUKE_AUDIO.rumbleVolume);
   }
 
   /**
@@ -6557,6 +6786,10 @@ export class Game {
     this.fireworkRenderer?.dispose();
     this.fireworks?.dispose();
     this.power?.dispose();
+    // 核弹（2026-12-22）：特效四层释放 GPU 资源 + 从 scene 移除；系统只清引信/爆炸表
+    this.nukeFx?.dispose();
+    this.nukeFuseFlash?.dispose();
+    this.nuke?.dispose();
     this.blockHitFx?.dispose();
     this.blockCrackOverlay?.dispose();
     // v3.30 KV-9：视图模型与五个特效池

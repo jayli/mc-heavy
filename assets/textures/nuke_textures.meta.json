@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "assetsVersion": "1",
+  "textures": {
+    "nuke_side": {
+      "source": "procedural_nuke_side",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        118.9492,
+        103.75,
+        44.5625
+      ],
+      "bytes": 433,
+      "sha256": "47c024f6f7507a48d910d5ed15476dc22fdbcf08a19a4783b2a13609d73e7a4f"
+    },
+    "nuke_top": {
+      "source": "procedural_nuke_top",
+      "size": [
+        16,
+        16
+      ],
+      "opaque": 256,
+      "mean": [
+        88.6719,
+        76.2109,
+        82.1875
+      ],
+      "bytes": 450,
+      "sha256": "509f18cfc43132ef1322ae1bd3a03baffef74c9f1110f8fb4d60a9e512ceaa2d"
+    }
+  },
+  "fingerprints": {
+    "input": "599ec17ded61",
+    "paramsSha256": "599ec17ded6108fbbd79c3c339ea47533b7cbbe471ba9cfb16e2a89b23219a10"
+  }
+}

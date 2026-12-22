@@ -455,6 +455,10 @@ export const FACES_DATA = {
   light_gray_carpet: 'light_gray_wool',
   deepslate_brick_wall: 'deepslate_bricks',
   deepslate_tile_wall: 'deepslate_tiles',
+  // 核弹（2026-12-22）：**只有 +Y（index 2）是 `nuke_top`**（钢灰法兰 + 红色引信盖），
+  // 其余五面（四侧 + 底）都是 `nuke_side`（钢壳 + 黄黑警示带 + 辐射三叶标志）。
+  // 贴图由 `npm run nuketextures` 程序化绘制；写入 atlas 靠 `npm run atlas`。
+  nuke: ['nuke_side', 'nuke_side', 'nuke_top', 'nuke_side', 'nuke_side', 'nuke_side'],
 };
 
 /**

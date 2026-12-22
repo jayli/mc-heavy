@@ -22,7 +22,7 @@ function makeFullRegistry() {
 }
 
 const WEAPON_BLOCK_NAMES = ['air', 'stone', 'water', 'bedrock', 'end_stone',
-  'end_stone_bricks', 'playground_block', 'playground_center_block'];
+  'end_stone_bricks', 'playground_block', 'playground_center_block', 'nuke'];
 
 function makeRegistryWithWeaponBlocks() {
   const registry = createRegistry();
@@ -118,6 +118,19 @@ test('weapon policy: bedrock/创造台不可破坏，end_stone/水/end_stone_bri
   assertTrue(isMag7Candidate(ids.water, registry));
   // end_stone 现在也是 MAG7 候选（isMag7Candidate 转调 isWeaponDestructible）
   assertTrue(isMag7Candidate(ids.endStone, registry));
+});
+
+test('weapon policy: nuke 不可被枪械 / MAG7 破坏（只能被点燃）', () => {
+  const { registry, ids } = makeRegistryWithWeaponBlocks();
+  // ☠️ **这是武器策略断言的唯一落点**（`test-nuke.js` 不重复写）。
+  // 核弹靠 `WEAPON_ONLY_IMMUNE` 名单（武器专属收紧），**不靠** `indestructibleTable`
+  // （那是全局语义：徒手也挖不掉；核弹可以被徒手四连挥拆掉）。
+  assertFalse(isWeaponDestructible(ids.nuke, registry),
+    '普通枪开着 gunBlockDamage 命中核弹时不得删掉它（否则既不爆炸也不走引信）');
+  assertFalse(isMag7Candidate(ids.nuke, registry),
+    'MAG7 体积扫描不得把核弹当候选删掉');
+  // 对照：它不是全局不可破坏 —— registry 侧仍答 false（否则徒手也挖不掉）
+  assertFalse(registry.isIndestructible(ids.nuke), 'nuke 不得进 indestructibleTable');
 });
 
 // ---------- MAG7 扫描 ----------
@@ -350,8 +363,62 @@ test('WeaponController: 不可破坏方块（bedrock）命中曳光停在 target
   assertEqual(editor.singleCalls, 0);
 });
 
-test('WeaponController: 加特林按住连射，每个冷却周期一次', () => {
-  const { controller, aim } = makeControllerFixture();
+test('WeaponController: 命中 nuke 调 onIgniteNuke 并早退（不走破坏）', () => {
+  const { registry, ids } = makeRegistryWithWeaponBlocks();
+  const editor = {
+    singleCalls: 0,
+    batchCalls: 0,
+    setBlock() { this.singleCalls++; return { changes: [] }; },
+    setBlocks() { this.batchCalls++; return { changes: [] }; },
+  };
+  const ignited = [];
+  const controller = new WeaponController({
+    registry,
+    blockQuery: { getBlockId: () => ids.nuke },
+    editor,
+    onEffect: () => {},
+    onIgniteNuke: (x, y, z) => { ignited.push([x, y, z]); return true; },
+  });
+  controller.select('pistol');
+  // ⚠️ **必须开着方块破坏**：关着时「不写世界」是开关的功劳，不是 nuke 分支的功劳
+  //   ⇒ 判据零判别力（testing-policy §2.7 无效盲区）。
+  controller.setBlockDamage(true);
+  const aim = {
+    origin: [0, 0, 0], forward: [1, 0, 0], right: [0, 0, 1], up: [0, 1, 0],
+    target: { hit: true, blockPos: [4, 0, 0], dist: 4 },
+  };
+  const fired = controller.fireOnce(aim);
+  assertEqual(fired.length, 1);
+  assertEqual(ignited.length, 1, 'onIgniteNuke 必须被调一次');
+  assertEqual(ignited[0].join(','), '4,0,0', '传的是命中格');
+  assertEqual(editor.singleCalls, 0, '☠️ 不得走破坏分支（否则核弹被删而不是点燃）');
+  assertEqual(fired[0].impacts.length, 0, '早退 ⇒ 无 impact');
+});
+
+test('WeaponController: 命中 nuke 但未注入 onIgniteNuke ⇒ 不写世界（不删核弹）', () => {
+  const { registry, ids } = makeRegistryWithWeaponBlocks();
+  const editor = {
+    singleCalls: 0,
+    setBlock() { this.singleCalls++; return { changes: [] }; },
+    setBlocks() { return { changes: [] }; },
+  };
+  const controller = new WeaponController({
+    registry,
+    blockQuery: { getBlockId: () => ids.nuke },
+    editor,
+    onEffect: () => {},
+  });
+  controller.select('pistol');
+  controller.setBlockDamage(true);
+  const aim = {
+    origin: [0, 0, 0], forward: [1, 0, 0], right: [0, 0, 1], up: [0, 1, 0],
+    target: { hit: true, blockPos: [4, 0, 0], dist: 4 },
+  };
+  controller.fireOnce(aim);
+  assertEqual(editor.singleCalls, 0, '缺省回调时也不得删核弹');
+});
+
+test('WeaponController: 加特林按住连射，每个冷却周期一次', () => {  const { controller, aim } = makeControllerFixture();
   controller.select('minigun');
   controller.pointerDown(aim);
   const afterDown = controller.debugState().shotsFired;

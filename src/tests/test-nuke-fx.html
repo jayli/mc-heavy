@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"><title>nuke fx fixture</title><link rel="icon" href="data:,">
+  <style>html, body { margin: 0; }</style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "../../vendor/three/three.webgpu.js",
+      "three/tsl": "../../vendor/three/three.tsl.js",
+      "three/webgpu": "../../vendor/three/three.webgpu.js",
+      "three/addons/": "../../vendor/three/addons/"
+    }
+  }
+  </script>
+</head>
+<body>
+<script type="module">
+  import * as THREE from 'three';
+  import { NukeFxRenderer } from '../render/nuke-fx.js';
+  import { NUKE_FX, NUKE_SMOKE_ATTR } from '../render/nuke-fx-config.js';
+  import { NukeFuseFlashOverlay } from '../render/nuke-fuse-flash.js';
+
+  // Tier 4 像素实测场景（核爆蘑菇云）。
+  //
+  // **为什么必须像素实测**：闪光球 / 火球壳 / 冲击环 / 烟粒池全部在 GPU 求值。
+  // TSL 节点构造类缺陷（`vec3(new THREE.Color())` 输出纯黑、`Fn` 返回多键对象全 undefined、
+  // 链式 `.mix()` 让暖色像素从 78620 崩到 88、`float(x)*1.4` 生成 `NaN.0` 废掉整条管线）
+  // 在 Node 单测与**全部数值判据**（visible / age / draw call / 粒子计数）下全绿。
+  //
+  // ⚠️ **fixture 走真实的 `detonate()` / `update()` 路径**（不自算 uniform）：自己算会测到
+  // fixture 而非实现（testing-policy §2.7）。用「给定 nowMs」驱动 update 来选时刻 ——
+  // 与真实帧循环同一条代码路径。
+  //
+  // ⚠️ **对照只差一个变量 = ageMs**（CLAUDE.md「对照脚本只差一个变量」原则）。
+    /** 确定性随机源（LCG）—— 不用 Math.random，截图可复现。 */
+    function lcg(seed = 1) {
+      let s = seed >>> 0;
+      return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+    }
+
+  async function run() {
+    const renderer = new THREE.WebGPURenderer({ antialias: false });
+    const W = 400, H = 300;
+    renderer.setSize(W, H);
+    document.body.appendChild(renderer.domElement);
+    await renderer.init();
+    renderer.toneMapping = THREE.NoToneMapping;
+    // outputColorSpace 用 SRGBColorSpace（真实游戏口径，game.js 的 renderer 同款）
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);   // 黑背景 ⇒ 读到的值就是特效本身
+    const fx = new NukeFxRenderer({ scene, rand: lcg(7) });
+
+    // 引信红闪的宿主方块（2026-12-22）—— 红闪是半透明叠加，必须有宿主才读得出「变红」。
+    // ☠️ **宿主不得自带红色**（否则「红闪上屏」判据恒真）—— 取中性灰。
+    const HOST_COLOR = new THREE.Color(0x808080);
+    const host = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshBasicMaterial({ color: HOST_COLOR, toneMapped: false }),
+    );
+    host.position.set(0.5, 0.5, 0.5);
+    host.visible = false;      // 只在红闪用例里显示（不影响蘑菇云用例的黑背景）
+    scene.add(host);
+    const flash = new NukeFuseFlashOverlay({ scene });
+    // 红闪专用近距相机：蘑菇云相机在 60 格外，1 格方块只占几像素 ⇒ 取样失真。
+    // 近距看方块中心，让它占屏幕中心一大片（取样半径 4 像素全落在方块面上）。
+    const flashCam = new THREE.PerspectiveCamera(50, W / H, 0.1, 100);
+    flashCam.position.set(0.5, 0.5, 3.2);
+    flashCam.lookAt(0.5, 0.5, 0.5);
+    /** 红闪用例的世界→屏幕（用近距相机） */
+    function projectFlash(x, y, z) {
+      const v = new THREE.Vector3(x, y, z).project(flashCam);
+      return {
+        x: Math.round((v.x * 0.5 + 0.5) * W),
+        y: Math.round((-v.y * 0.5 + 0.5) * H),
+      };
+    }
+
+    // 侧视：相机在 +Z 看向原点上方（蘑菇云要看到「柱 + 帽」的纵剖面）
+    const DIST = 60;
+    const camera = new THREE.PerspectiveCamera(50, W / H, 0.1, 400);
+    camera.position.set(0, 12, DIST);
+    camera.lookAt(0, 12, 0);
+
+    // ⚠️ **T0 必须取大值**（模拟真实游戏里「页面加载后很久才引爆」）：
+    // 写 1000 时绝对/相对两个时基只差 1 秒，Tier 4 像素判据对「时基混用」零判别力
+    // （自审实测：spawnSec 写绝对毫秒时烟池仍能上屏，而真实游戏里会零像素）。
+    const T0 = 987654;
+    const CENTER = [0, 0, 0];
+
+    /**
+     * 世界坐标 → 屏幕像素（**不写死屏幕坐标** —— 相机看向 y=12 而爆心在原点，
+     * 写死 `(W/2, H/2)` 会采到爆心上方 12 格处的空气，判据恒假）。
+     */
+    function project(x, y, z) {
+      const v = new THREE.Vector3(x, y, z).project(camera);
+      return {
+        x: Math.round((v.x * 0.5 + 0.5) * W),
+        y: Math.round((-v.y * 0.5 + 0.5) * H),
+      };
+    }
+
+    /**
+     * spec 调用：把特效推进到指定年龄并渲染，返回取样点与诊断状态。
+     * @param {number} ageMs 距引爆的毫秒数
+     * @returns {{point:{x:number,y:number}, above:{x:number,y:number}, state:object}}
+     */
+    window.__NUKE_FRAME__ = (ageMs) => {
+      fx.reset();
+      fx.detonate(CENTER, T0);
+      // 分步推进到 ageMs（每步 1/60s），让烟柱按发射率真实补发
+      const step = 1000 / 60;
+      for (let t = 0; t < ageMs; t += step) fx.update(T0 + Math.min(t, ageMs), step / 1000);
+      fx.update(T0 + ageMs, 0);
+      // 渲染两帧：WebGPU 首帧可能还在编译 shader，第二帧才是稳定结果（同 explosion-sprite 手法）
+      renderer.render(scene, camera);
+      renderer.render(scene, camera);
+      return {
+        point: project(0, 0, 0),      // 爆心（闪光球 / 火球壳中心）
+        above: project(0, 14, 0),     // 爆心上方（2000ms 时帽/柱在此高度）
+        state: fx.debugState(),
+        visible: fx.meshes.map((m) => [m.name, m.visible]),
+      };
+    };
+
+    /**
+     * spec 调用：读烟池几何（**不读 `getMatrixAt`** —— 烟池不是 InstancedMesh）。
+     * @returns {{cursor:number, capCount:number, velYMin:number, velYMax:number,
+     *            spreadMin:number, spreadMax:number, radialOnes:number, riseZeros:number}}
+     */
+    window.__NUKE_SMOKE__ = () => {
+      const vel = fx._smokeAttrs[NUKE_SMOKE_ATTR.vel];
+      const size = fx._smokeAttrs[NUKE_SMOKE_ATTR.size];
+      const misc = fx._smokeAttrs[NUKE_SMOKE_ATTR.misc];
+      const n = fx.debugState().smokeCursor;
+      let velYMin = Infinity, velYMax = -Infinity;
+      let spreadMin = Infinity, spreadMax = -Infinity;
+      let radialOnes = 0, riseZeros = 0;
+      for (let i = 0; i < n; i++) {
+        const vy = vel.getY(i);
+        velYMin = Math.min(velYMin, vy); velYMax = Math.max(velYMax, vy);
+        const sp = size.getY(i);
+        spreadMin = Math.min(spreadMin, sp); spreadMax = Math.max(spreadMax, sp);
+        if (misc.getZ(i) === 1) radialOnes++;
+        if (misc.getY(i) === 0) riseZeros++;
+      }
+      return {
+        cursor: n, capCount: NUKE_FX.smoke.cap.count,
+        velYMin, velYMax, spreadMin, spreadMax, radialOnes, riseZeros,
+      };
+    };
+
+    /** 到期后全部 mesh 须回到 visible=false（draw call 回基线的前提断言） */
+    window.__NUKE_EXPIRE__ = () => {
+      fx.reset();
+      fx.detonate(CENTER, T0);
+      fx.update(T0 + NUKE_FX.totalMs + 1, 0);
+      renderer.render(scene, camera);
+      renderer.render(scene, camera);
+      return {
+        visibleMeshes: fx.meshes.filter((m) => m.visible).length,
+        active: fx.debugState().active,
+      };
+    };
+
+    /** 空闲基线（无特效）—— 供「8.4s 后与黑背景基线差 < 阈值」比对 */
+    window.__NUKE_IDLE__ = () => {
+      fx.reset();
+      renderer.render(scene, camera);
+      renderer.render(scene, camera);
+      return { visibleMeshes: fx.meshes.filter((m) => m.visible).length };
+    };
+
+    /**
+     * 多发引爆（用户 2026-12-22 报障：「第一个已经被引爆的核弹还会爆炸一次」）。
+     *
+     * 两个爆心水平分开（x = −18 / +18），相机侧视 ⇒ 它们在屏幕上分居左右。
+     * 判据：第二发引爆后，**第一发的屏幕区域不得再有烟**（旧云已被清）。
+     *
+     * ⚠️ **不先 reset**：要测的正是「上一发未结束时新爆」这条路径。
+     * @param {number} gapMs 两发间隔
+     * @param {number} ageMs 第二发引爆后的年龄
+     */
+    window.__NUKE_MULTISHOT__ = (gapMs, ageMs) => {
+      fx.reset();
+      const A = [-18, 0, 0];
+      const B = [18, 0, 0];
+      const step = 1000 / 60;
+      // 第一发：推到 gapMs（它的云正在长）
+      fx.detonate(A, T0);
+      for (let t = 0; t < gapMs; t += step) fx.update(T0 + Math.min(t, gapMs), step / 1000);
+      fx.update(T0 + gapMs, 0);
+      renderer.render(scene, camera);
+      renderer.render(scene, camera);
+      const firstShot = { point: project(A[0], 14, A[2]), state: fx.debugState() };
+      // 第二发：在另一个位置引爆（不先 reset —— 要测的正是「上一发未结束时新爆」）
+      const T1 = T0 + gapMs;
+      fx.detonate(B, T1);
+      for (let t = 0; t < ageMs; t += step) fx.update(T1 + Math.min(t, ageMs), step / 1000);
+      fx.update(T1 + ageMs, 0);
+      renderer.render(scene, camera);
+      renderer.render(scene, camera);
+      return {
+        firstShot,
+        oldRegion: project(A[0], 14, A[2]),   // 第一发的云所在屏幕区
+        newRegion: project(B[0], 14, B[2]),   // 第二发的云所在屏幕区
+        state: fx.debugState(),
+      };
+    };
+
+    /**
+     * 引信红闪叠加层（2026-12-22 用户：「一秒闪烁一次，直到爆炸」）。
+     *
+     * 场景里放一个灰色方块作宿主（红闪是半透明叠加，必须有宿主才读得出「变红」），
+     * 叠加层盖在它上。返回亮/暗两个半周期的取样点。
+     * @param {number} elapsedMs 距点燃的毫秒数
+     */
+    window.__NUKE_FLASH__ = (elapsedMs) => {
+      const LIT = 1000;
+      host.visible = true;       // 红闪用例需要宿主方块
+      flash.reset();
+      const fuses = [{ x: 0, y: 0, z: 0, litAt: LIT, dueAt: LIT + 5000 }];
+      flash.sync(fuses, LIT + elapsedMs);
+      renderer.render(scene, flashCam);
+      renderer.render(scene, flashCam);
+      return {
+        point: projectFlash(0.5, 0.5, 0.5),
+        visible: flash.meshes().filter((m) => m.visible).length,
+        active: flash.activeCount(),
+      };
+    };
+
+    /** 红闪空闲基线（无引信，但宿主方块仍显示）—— 判据是「叠加前后色差」 */
+    window.__NUKE_FLASH_IDLE__ = () => {
+      host.visible = true;
+      flash.reset();
+      renderer.render(scene, flashCam);
+      renderer.render(scene, flashCam);
+      return { visible: flash.meshes().filter((m) => m.visible).length };
+    };
+
+    window.__NUKE_FLASH_INFO__ = {
+      slots: flash.meshes().length,
+      allHidden: flash.meshes().every((m) => !m.visible),
+      renderOrder: flash.meshes().map((m) => m.renderOrder),
+      hostColor: [HOST_COLOR.r, HOST_COLOR.g, HOST_COLOR.b],
+    };
+
+    // 前提断言的数据（spec 据此排除「材质没建起来 → 特效静默禁用」的假绿）
+    window.__NUKE_INFO__ = {
+      meshCount: fx.meshes.length,
+      allHidden: fx.meshes.every((m) => !m.visible),
+      names: fx.meshes.map((m) => m.name),
+      renderOrder: fx.meshes.map((m) => m.renderOrder),
+      // 零新增贴图：材质不得带 map（全部 TSL 程序化）
+      mapsNull: fx.meshes.every((m) => (m.material.map ?? null) === null),
+      capacity: NUKE_FX.smoke.capacity,
+      totalMs: NUKE_FX.totalMs,
+    };
+
+    window.__NUKE_READY__ = true;
+  }
+  run().catch((e) => { window.__NUKE_ERROR__ = String(e?.stack || e); });
+</script>
+</body>
+</html>

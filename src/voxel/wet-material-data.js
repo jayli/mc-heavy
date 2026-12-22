@@ -459,6 +459,8 @@ export const WET_CLASS_DATA = Object.freeze({
   decorated_pot: WET_CLASS.STONE,
   water_cauldron: WET_CLASS.STONE,
   potted_fern: WET_CLASS.PLANT,
+  // 核弹（2026-12-22）：钢壳 ⇒ METAL（与 iron / gold_block 同类）
+  nuke: WET_CLASS.METAL,
 });
 
 /**

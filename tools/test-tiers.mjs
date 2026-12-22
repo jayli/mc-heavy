@@ -88,6 +88,7 @@ const UI = [
 /** 实体玩法 / AI / 武器 */
 const ENTITY = [
   'entities',
+  'nuke',              // 2026-12-22 核弹 E2E：三条点燃路径接线 + 分帧破坏三快照 + 空闲零 draw call
   'enemy-roster',
   'enemy-wiring',
   // 批次二（2026-11-29）：被动生物与苦力怕
@@ -190,6 +191,7 @@ const PIXEL = [
   'puddle-reflect',    // v3.33 方案 A 积水真倒影（复用 ocean RT）：内容级空间对应/天空墙面零污染/两级零回归 + 一条负向
   'normal-style',      // v3.44 「普通」风格（ASHLAR 光影移植）：天空第5套/色调映射/直射环境比/四档零回归/面板末位/启动即生效
   'cloud-softness',    // v3.50 云半透光：云底面变亮 ∧ 云顶面逐位不动 ∧ 石头板零回归（三条同时）+ 两条负向
+  'nuke-fx',            // 2026-12-22 核爆蘑菇云：闪光/火球/烟三段 GPU 可区分 + 帽粒逐实例属性 + 到期零残留
 ];
 
 /**
@@ -255,6 +257,16 @@ export const UNIT_NODE_SAFE = [
   'test-power-system.js',
   // 开关引线接线（WorldEditor 掩码传播 / Game._updatePower / findRailCell 互斥）⇒ Node 可跑
   'test-power-wiring.js',
+  // 核弹（2026-12-22）：常量 + 同构纯函数（椭球半径 / 破坏前沿 / 滴答表 / 伤害 / 收集清单）⇒ Node 可跑
+  'test-nuke.js',
+  // 核弹系统（2026-12-22）：引信表 + 分帧破坏游标 + detonateNow 数据层 ⇒ Node 可跑
+  'test-nuke-system.js',
+  // 核弹接线（2026-12-22）：Game 原型壳 + 真实 NukeSystem / EntityManager ⇒ Node 可跑
+  'test-nuke-wiring.js',
+  // 核爆特效（2026-12-22）：配置常量 + 真实 NukeFxRenderer（TSL 材质无 canvas/DOM）⇒ Node 可跑
+  'test-nuke-fx.js',
+  // 核弹引信红闪（2026-12-22）：配置常量 + 真实叠加池（MeshBasicMaterial 无贴图）⇒ Node 可跑
+  'test-nuke-fuse-flash.js',
   'test-fireball-render.js', 'test-fireball.js', 'test-fire-ring.js', 'test-flame-sigil.js', 'test-fog-sky-direction.js',
   // 焰魔挥刀轨迹刀光（v3.72）：纯函数 + 真实产物 SkinnedMesh（无 DOM）⇒ Node 可跑
   'test-blade-sweep.js',

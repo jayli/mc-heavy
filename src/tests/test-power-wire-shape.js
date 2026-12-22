@@ -54,7 +54,7 @@ test('新方块顺序: 追加在 BLOCKS 末尾且顺序固定 [power_wire, power
   assertTrue(at > 0, 'power_wire 必须存在');
   assertDeepEqual(names.slice(at, at + 4),
     ['power_wire', 'power_wire_on', 'power_switch', 'power_switch_on']);
-  assertEqual(BLOCKS.length, 346, '总方块数 346（302 + 修仙山庄 44；末尾追加）');
+  assertEqual(BLOCKS.length, 347, '总方块数 347（302 + 修仙山庄 44 + 核弹 1；末尾追加）');
 });
 
 test('掩码几何: 256 档齐全；mask=0 只有中心片；SIDE 单臂；四邻全 SIDE 四臂齐全', () => {

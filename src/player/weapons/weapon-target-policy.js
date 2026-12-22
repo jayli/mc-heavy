@@ -14,6 +14,16 @@
 // 唯一扩展点（不属于全局不可破坏语义、故不进 `indestructibleTable`），将来要再收紧某个方块
 // 时往这里加名字即可，不必重建判据。
 //
+// ⚠️ **2026-12-22：核弹首次启用本名单** —— 核弹**只能被点燃**（5 秒引信），不能被枪 / MAG7
+// 直接删掉。否则普通枪开着 `gunBlockDamage` 时命中核弹会把它当普通方块删了，
+// 既不爆炸也不走引信（用户要的「引信 + 逃跑窗口」直接失效）。
+// 它**不进** `indestructibleTable`（那是全局语义：徒手也挖不掉）—— 核弹**不是**全局不可破坏。
+// ⚠️ **但实际上也拆不掉**（实测口径，勿凭 `indestructibleTable` 为 false 就以为能拆）：
+//   · 徒手按下 → `_armDigBegin` 命中 `kind:'nuke'` → **点燃并 return**（不进四连挥）；
+//   · 镐子单击 → `_digInteract` 命中 `kind:'nuke'` → **点燃并 return true**（不删）；
+//   · 枪击 / MAG7 → 本名单 + `_fireHitscan` 的 nuke 分支双重拦截。
+//   ⇒ 核弹放上后**唯一出路是引爆**。若将来要允许拆除，需同时改这三处。
+//
 // ⚠️ **关闭的副作用面比堡垒大**（实测，勿凭直觉以为只影响废弃堡垒）：`end_stone` 同时是
 // `fillColumn` 的**水底层**（`terrain.js`：h<SEA_Y 的列在 h-1 铺 end_stone）与 `landmarks.js`
 // 各地标的**岩石基础层底**（rockBaseY-11 / rockBaseY-12）。故现在枪械/MAG7 能打穿湖海底与
@@ -22,10 +32,11 @@
 /**
  * 武器专属不可破坏名单（不属于全局「不可破坏」语义，故不进 indestructibleTable）。
  *
- * ⚠️ **当前为空**（v2.90 用户裁定关闭 end_stone 免疫）。保留本集合而不是删掉判据：
- * 它是这一类收紧的唯一扩展点，删了将来要加回来就得重建 `isWeaponDestructible` 的第三条分支。
+ * ⚠️ **v2.90 曾清空**（用户裁定关闭 end_stone 免疫）；**2026-12-22 起含 `nuke`**。
+ * 保留本集合而不是删掉判据：它是这一类收紧的唯一扩展点，删了将来要加回来就得重建
+ * `isWeaponDestructible` 的第三条分支。
  */
-const WEAPON_ONLY_IMMUNE = new Set([]);
+const WEAPON_ONLY_IMMUNE = new Set(['nuke']);
 
 /**
  * 枪械（手枪/加特林）可否破坏该方块。

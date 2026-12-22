@@ -160,7 +160,8 @@ test('背包 open：渲染 333 个非空槽且首槽选中', async () => {
     //    → 181 → **180**（本处 2026-12-04 之前停在 175，与 test-inventory.js 同批过期）
     // ⚠️ 石砖角楼 7（2026-12-07）→ 188；同日删 lantern → 187；恶地陶土 7 → 194；末地城 10 → 204
     // ⚠️ 开关引线 4 进背包、其中开态 2 项进 HIDDEN_FROM_INVENTORY（2026-12-16）→ 206
-    assertEqual(slots.length, 333, '物品集合全量入包 = 333 槽（9 项不入包）');
+    // ⚠️ 核弹 1 进背包（2026-12-22）→ 333 → 334
+    assertEqual(slots.length, 334, '物品集合全量入包 = 334 槽（9 项不入包）');
     assertEqual(document.querySelectorAll('#inventory-grid .mc-slot.selected').length, 1);
     assertTrue(slots[0].classList.contains('selected'), 'selectedSlot=0 高亮首槽');
     assertEqual(slots[0].dataset.index, '0');
@@ -412,14 +413,14 @@ test('渲染：异形方块槽位图标裁剪参数互不相同（9 项等轴测
 test('渲染：空槽不列出（只渲染非空槽，mc-lite 同行为）', async () => {
   await withPanel((panel, game) => {
     panel.open();
-    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 333);
-    game.player.inventory.slots[332].clear(); // 清空末槽（333 项 → 下标 332）
+    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 334);
+    game.player.inventory.slots[333].clear(); // 清空末槽（334 项 → 下标 333）
     game.player.inventory.slots[5].clear();
     panel.render();
-    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 331);
+    assertEqual(document.querySelectorAll('#inventory-grid .mc-slot').length, 332);
     const idxs = [...document.querySelectorAll('#inventory-grid .mc-slot')]
       .map((el) => Number(el.dataset.index));
-    assertFalse(idxs.includes(332), '空槽不在列');
+    assertFalse(idxs.includes(333), '空槽不在列');
     assertFalse(idxs.includes(5));
     assertEqual(idxs[0], 0, 'data-index 仍是背包真实槽索引（非渲染序号）');
     assertEqual(idxs[5], 6, '跳过空槽后索引连续但值跳号');

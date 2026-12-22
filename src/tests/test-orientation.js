@@ -45,7 +45,7 @@ test('orientation: nextOrientation 非法输入回落 EAST（mc-lite `(current||
 test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转', () => {
   const reg = makeRegistry();
   const all = reg.all();
-  assertEqual(all.length, 346);   // 302 + 修仙山庄 44（2026-12-21）
+  assertEqual(all.length, 347);   // 302 + 修仙山庄 44（2026-12-21）+ 核弹 1（2026-12-22）
   const enabled = all.filter((b) => reg.orientationModesTable[b.id] > 0);
   const disabled = all.filter((b) => reg.orientationModesTable[b.id] === 0);
   // ⚠️ 2026-11-04：realistic_oak_leaves（orientationModes=4）已删除 → 42 → 41。
@@ -86,7 +86,8 @@ test('orientation: 门控集合 = mc-heavy 54 项启用 / 161 项不参与旋转
   //    其余 5 个（石砖墙/铁栏杆走 meta bit2~5 掩码；树叶/海晶灯/灯笼是 box 或无朝向）
   //    orientationModes=0 ⇒ 不参与 142 → 147。
   //    ⚠️ 同日删掉 lantern（它 orientationModes=0）⇒ 不参与 147 → 146，启用 52 不变。
-  assertEqual(disabled.length, 241, '恒 EAST 的方块数（既有 211 + 山庄 30）');
+  // ⚠️ 2026-12-22：核弹 `orientationModes:0`（无朝向，同 tnt）⇒ 启用 105 不变，不参与 241 → 242。
+  assertEqual(disabled.length, 242, '恒 EAST 的方块数（既有 211 + 山庄 30 + 核弹 1）');
   // 抽查：chest 启用、stone 不参与旋转、M2-7 新增的两个 sky 方块不参与旋转
   assertTrue(reg.orientationModesTable[reg.idOf('chest')] > 0, 'chest 启用朝向');
   assertEqual(reg.orientationModesTable[reg.idOf('power_switch')], 4, 'power_switch 启用朝向（把手随 meta 旋转）');

@@ -118,7 +118,7 @@ export class Player {
    * @param {() => boolean} [opts.isModal] 模态谓词（M3.1）：返回 true 时 keydown 全部拦截。
    *        注入而非直接引用 Game，保持 Player 不反向依赖 core/（依赖方向 §3）
    */
-  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null, passives = null, onTouchPassive = null, onToggleFirework = null, onTogglePowerSwitch = null, entities = null, onPunchEntity = null }) {
+  constructor({ world, camera, scheduler, registry, canvas, editor, weaponRuntime = null, isModal = () => false, onSpawnZombie = null, onSpawnSoldier = null, onSpawnCreeper = null, onPlayerShot = null, onSummonBoss = null, nests = null, turrets = null, minecarts = null, onIgniteTnt = null, isRainWetGround = null, passives = null, onTouchPassive = null, onToggleFirework = null, onTogglePowerSwitch = null, onIgniteNuke = null, entities = null, onPunchEntity = null }) {
     this.world = world;
     this.camera = camera;
     this.scheduler = scheduler;
@@ -226,6 +226,14 @@ export class Player {
      * 与 `onToggleFirework` 同手法（Player 不反向依赖 core/）。缺省 null → 徒手单击不切状态。
      */
     this._onTogglePowerSwitch = onTogglePowerSwitch;
+    /**
+     * 核弹点燃回调（2026-12-22）：Game 注入 `(x,y,z) => this.igniteNuke(x,y,z)`。
+     * 与 `onIgniteTnt` 同手法（Player 不反向依赖 core/）。缺省 null → 徒手单击不点燃。
+     * ⚠️ **去重不在 player 侧** —— 三条点燃路径（徒手 / 枪击 / 被爆炸波及）中后两条不经
+     * player，去重权威在 `NukeSystem.ignite`（同 `onIgniteTnt` 的理由）。
+     * @type {((x:number,y:number,z:number)=>boolean)|null}
+     */
+    this._onIgniteNuke = onIgniteNuke;
     /** 当前选中的受控创造模式物品名（null = 走常规背包槽）。见 CREATIVE_SPECIALS */
     this._selectedPlaceable = null;
     // M4 武器运行时（视图模型/曳光/音频由 Game 注入；controller 随后由 Game 赋值）
@@ -402,6 +410,10 @@ export class Player {
       // 保持「去重只有一个入口」（红线 1）：左键挖块与枪击两条路径最终都落到
       // `game.explodeTnt()`，controller 不持有任何去重集合。
       onIgniteTnt: (x, y, z) => this.igniteTnt(x, y, z),
+      // 核弹（2026-12-22）：枪击命中的点燃路由。**经本类的 `igniteNuke()` 而非直接调 game**
+      // —— 保持「点燃只有一个入口」（红线 1）：徒手单击与枪击两条路径最终都落到
+      // `game.igniteNuke()`，controller 不持有任何去重集合。
+      onIgniteNuke: (x, y, z) => this.igniteNuke(x, y, z),
       // v3.30 KV-9：抖动后的弹道需要自己发一条 DDA（准心 target 是未抖动方向）。
       // 用的仍是唯一那条 DDA（player/raycast.js）—— 不写第二份射线（红线 6）。
       world: this.world,
@@ -1293,6 +1305,12 @@ export class Player {
       if (this.viewArm) this.viewArm.swing();
       this.igniteTnt(hit.cell[0], hit.cell[1], hit.cell[2]);
       return;
+    } else if (hit && hit.kind === 'nuke') {
+      // ③b 核弹（2026-12-22）：按下即点燃 5 秒引信（与 TNT 同口径，**不走延迟判定** ——
+      // 延迟判定属于矿车/烟花/门那些「单击与按住语义不同」的对象）。
+      if (this.viewArm) this.viewArm.swing();
+      this.igniteNuke(hit.cell[0], hit.cell[1], hit.cell[2]);
+      return;
     }
     // ④ 都没命中（或烟花方块但回调缺省）⇒ 普通挖块：按住四连挥才真删
     this._armDigMods = mods;
@@ -1738,7 +1756,8 @@ export class Player {
    * 原 `mods.ctrl` 的两个动作（激活矿车 / 开关烟花）已迁到**徒手单击**
    * （见 `_armDigBegin` / `primaryUp` 的 `_armTapInteract`）。本函数现在只剩
    * **无修饰键**语义（镐子单击与直调 `digBlock()` 的 spec / 单测走的就是它）：
-   * 矿车 = **拾取**、烟花方块 = **不响应**（交 `_digRemove()` 挖掉）、TNT = 引爆。
+   * 矿车 = **拾取**、烟花方块 = **不响应**（交 `_digRemove()` 挖掉）、TNT = 引爆、
+   * 核弹 = **点燃**（2026-12-22，与 TNT 同口径）。
    *
    * ⚠️ **本函数里不得有任何删方块代码** —— `recordRemovedBlock` / `editor.setBlock` /
    * `delete` 音 / `spawnDigBurst` 四行**只能**在 `_digRemove()` 里，否则手臂单击就删了。
@@ -1755,6 +1774,7 @@ export class Player {
     if (hit.kind === 'pet') { this.touchPassive(hit.id); return true; }
     if (hit.kind === 'punch') { this.punchEntity(hit.id); return true; }
     if (hit.kind === 'tnt') { this.igniteTnt(hit.cell[0], hit.cell[1], hit.cell[2]); return true; }
+    if (hit.kind === 'nuke') { this.igniteNuke(hit.cell[0], hit.cell[1], hit.cell[2]); return true; }
     return false;   // firework ⇒ 落到 `_digRemove()` 挖掉
   }
 
@@ -1770,7 +1790,7 @@ export class Player {
    * 「丧尸站在小动物前面时永远打不到」。**相等距离时按摸优先**（保守取向）。
    * @returns {{kind:'minecart', id:string}|{kind:'pet', id:string}|{kind:'punch', id:string}
    *          |{kind:'firework', cell:number[]}|{kind:'door', cell:number[]}
-   *          |{kind:'tnt', cell:number[]}|null}
+   *          |{kind:'tnt', cell:number[]}|{kind:'nuke', cell:number[]}|null}
    */
   _scanInteractTarget() {
     const cart = this._raycastMinecart();
@@ -1785,6 +1805,10 @@ export class Player {
     if (door) return { kind: 'door', cell: door };
     const tnt = this._tntCellAtTarget();
     if (tnt) return { kind: 'tnt', cell: tnt };
+    // 核弹（2026-12-22）：优先级链**末尾**（tnt 之后）—— 核弹与 TNT 不会同格，
+    // 顺序只影响「同时瞄准两者」的极端情形，取保守的「不动既有链」。
+    const nuke = this._nukeCellAtTarget();
+    if (nuke) return { kind: 'nuke', cell: nuke };
     return null;
   }
 
@@ -1845,6 +1869,17 @@ export class Player {
     if (!this.target) return null;
     const cell = this.target.blockPos;
     return this.world.getBlockId(cell[0], cell[1], cell[2]) === this.registry.idOf('tnt')
+      ? [cell[0], cell[1], cell[2]] : null;
+  }
+
+  /**
+   * 准心所指的那一格是不是核弹（2026-12-22）。
+   * @returns {number[]|null} `[x, y, z]`；不是 ⇒ null
+   */
+  _nukeCellAtTarget() {
+    if (!this.target) return null;
+    const cell = this.target.blockPos;
+    return this.world.getBlockId(cell[0], cell[1], cell[2]) === this.registry.idOf('nuke')
       ? [cell[0], cell[1], cell[2]] : null;
   }
 
@@ -1925,6 +1960,18 @@ export class Player {
     if (!this._onIgniteTnt) return false;
     // 返回值透传 game.explodeTnt 的去重结果（false = 已引爆过）
     return this._onIgniteTnt(Math.floor(x), Math.floor(y), Math.floor(z));
+  }
+
+  /**
+   * 点燃一格核弹（2026-12-22）—— **薄路由**，去重判定在 `NukeSystem.ignite()` 内（单一权威）。
+   *
+   * 与 `igniteTnt()` 同手法：三条点燃路径（徒手 / 枪击 / 被爆炸波及）中后两条不经 player，
+   * 故去重必须下沉到 `Game.igniteNuke()`。
+   * @param {number} x @param {number} y @param {number} z @returns {boolean} false = 已在引信中
+   */
+  igniteNuke(x, y, z) {
+    if (!this._onIgniteNuke) return false;
+    return this._onIgniteNuke(Math.floor(x), Math.floor(y), Math.floor(z));
   }
 
   /**

@@ -33,7 +33,7 @@ export class WeaponController {
    *          editor: import('../../core/world-editor.js').WorldEditor,
    *          onEffect?: (effect: object) => void}} deps
    */
-  constructor({ registry, blockQuery, editor, onEffect = () => {}, onIgniteTnt = null, world = null }) {
+  constructor({ registry, blockQuery, editor, onEffect = () => {}, onIgniteTnt = null, onIgniteNuke = null, world = null }) {
     this.registry = registry;
     this.blockQuery = blockQuery;
     this.editor = editor;
@@ -58,6 +58,12 @@ export class WeaponController {
      * @type {((x:number,y:number,z:number)=>boolean)|null}
      */
     this.onIgniteTnt = onIgniteTnt;
+    /**
+     * 核弹点燃回调（2026-12-22，Game 注入）。缺省 null → 命中核弹不点燃也不破坏。
+     * ⚠️ 与 `onIgniteTnt` 同口径：**不受 `blockDamageEnabled` 门控**（命中即点燃）。
+     * @type {((x:number,y:number,z:number)=>boolean)|null}
+     */
+    this.onIgniteNuke = onIgniteNuke;
     this.selectedId = WEAPON_IDS.ARM;
     this.cooldown = 0;
     this.triggerHeld = false;
@@ -720,6 +726,13 @@ export class WeaponController {
       if (hitId === this.registry.idOf('tnt')) {
         if (this.onIgniteTnt) this.onIgniteTnt(bx, by, bz);
         return this._makeEffect(weapon, aim, end);   // 不走破坏分支
+      }
+      // 核弹（2026-12-22）：命中即点燃 5 秒引信，**不走破坏分支**（与 tnt 分支同口径）。
+      // 双重保险：`weapon-target-policy.js` 的 `WEAPON_ONLY_IMMUNE` 已让
+      // `isWeaponDestructible(nuke) === false`，本分支保证即使那个名单被改也只点燃不删。
+      if (hitId === this.registry.idOf('nuke')) {
+        if (this.onIgniteNuke) this.onIgniteNuke(bx, by, bz);
+        return this._makeEffect(weapon, aim, end);
       }
       const destroyed = this.blockDamageEnabled && isWeaponDestructible(hitId, this.registry);
       if (destroyed) this.editor.setBlock({ x: bx, y: by, z: bz, id: 0 });

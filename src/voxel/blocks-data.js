@@ -649,4 +649,10 @@ export const BLOCKS = [
   {"name":"light_gray_carpet","solid":true,"cullMode":"cutout","opaque":false,"orientationModes":0,"geometry":"carpet"},
   {"name":"deepslate_brick_wall","solid":true,"cullMode":"opaque","opaque":false,"orientationModes":0,"geometry":"wall"},
   {"name":"deepslate_tile_wall","solid":true,"cullMode":"opaque","opaque":false,"orientationModes":0,"geometry":"wall"},
+  // ---- 核弹（2026-12-22）----
+  // ⚠️ **必须末尾追加**：插中间 / 删前面会让既有 id 前移 ⇒ 旧存档玩家建造被清空
+  // （见 `docs/pitfalls.md` 末尾追加方块节）。
+  // 用户要求「不要异形方块」⇒ `geometry:'box'` 整格实心；`orientationModes:0` 无朝向（同 tnt）。
+  // 贴图由 `npm run nuketextures` 程序化绘制（`tools/nuke-textures.mjs`），六面里只有 +Y 是 `nuke_top`。
+  {"name":"nuke","solid":true,"cullMode":"opaque","orientationModes":0,"geometry":"box"},
 ];
