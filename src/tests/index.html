@@ -347,6 +347,8 @@
     import './test-damage-flash.js';
     // 分档执行器自身的契约（v3.15）：文件归属 / only/tier 过滤 / 失配硬失败
     import './test-runner-tiers.js';
+    // game.js 拆分的混入契约：键两两不重叠 / 原型描述符 enumerable:false / getter 不泄漏
+    import './test-game-split.js';
 
     runAndExpose().then((r) => {
       document.getElementById('report').textContent =

@@ -4,6 +4,7 @@
 //
 // ⚠️ 本文件只守**常量关系与门控**；「是不是真倒影」由 Tier 4 的**内容级判据**承担
 // （改变场景内容 ⇒ 倒影跟着变）。亮度类判据对那个缺陷零判别力（用户两次退回的教训）。
+import { readGameSource } from './read-game-source.js';
 import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import {
@@ -118,7 +119,7 @@ test('puddle reflect: 反射替身材质与主材质同构（只差 RT 采样）
 });
 
 test('puddle reflect: 装配层在反射 pass 前后成对调用守卫与替身', async () => {
-  const src = await readSource('../core/game.js');
+  const src = await readGameSource();
   const i = src.indexOf('beginReflectGuard()');
   // ⚠️ **窗口按「到 endReflectGuard() 为止」取，不用固定字符数**（v3.41 实测踩坑）：
   // 原写法 `slice(i, i + 900)` 在本段插入阴影刷新权隔离的注释后，`endReflectGuard()`
@@ -239,7 +240,7 @@ test('puddle relief: 采样端结构守卫（flipX / sample 而非 clone / 显�
 
 test('puddle relief: 面板三项与 setter 一一对应（接线守卫）', async () => {
   const dock = await readSource('../ui/water-reflect-dock.js');
-  const game = await readSource('../core/game.js');
+  const game = await readGameSource();
   for (const [key, setter] of [
     ['puddleRelief', 'setPuddleRelief'],
     ['puddleBlur', 'setPuddleBlur'],
