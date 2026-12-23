@@ -1,5 +1,7 @@
 # mc-heavy
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 Minecraft 风格体素游戏引擎，仅供学习交流使用。
 但架构完全重做：目标是**同样的玩法 + 更鲁棒、更可扩展、更高性能的引擎底座**。
 

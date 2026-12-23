@@ -71,7 +71,7 @@
   },
   "author": "jayli",
   "repository": "git@github.com:jayli/mc-heavy.git",
-  "license": "ISC",
+  "license": "SEE LICENSE IN LICENSE",
   "devDependencies": {
     "eslint": "^9.39.4",
     "playwright": "^1.62.1",
