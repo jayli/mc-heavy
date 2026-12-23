@@ -132,7 +132,9 @@
 ⚠️ 三条必须写进 `NUKE_FX` 的数值（旧稿只给了 stem 的 drag）：**cap 的 drag = 0.9、cap 发射数 = 420、stem 发射率 = 45 粒/s（0~1400ms 共约 63 粒）**；**stem 与 cap 的 `aMisc.y`（rise）均取 0**（否则粒子永远在爬，不存在停高；`rise>0` 是 cinder 烟团的写法，本特效不取）。帽停高 = `v/k`（drag 0.9 下 14~26 ⇒ 15.6~28.9 格，与旧稿「16~30 格」一致，不得改 drag 或 rise 而不重算）。冲击环 pass 不复用 `makeShockPass` 的归一化常量（它的 `front 0.15→0.95` / `shockWidth 0.07` 是给 `scale=6` 的 cinder 用的）：本环用 `scale=30` 与上表归一化值 `start=0.04 / end=0.933 / band=0.04`。
 
 - **颜色演化**（按寿命进度 k 四停靠，全部在 shader 内插值）：0~0.15 白热 `(1.0, 0.96, 0.84)` → 0.35 橙红 `(1.0, 0.45, 0.18)` → 0.55 暗褐 `(0.28, 0.24, 0.21)` → 1 灰烟 `(0.55, 0.53, 0.52)`；alpha：0~0.02 快速淡入、0.6 之后淡出到 0。噪声明暗让烟团读作烟而不是实心球。
-- **总时长**：`totalMs = 8400`（帽粒最晚 350ms 发射 + 8s 寿命 = 8.35s ⇒ 留 50ms 余量）；`update` 超过 8400ms 后把全部 mesh 置 `visible=false`，draw call 回基线。整体观感：0~0.4s 白闪火球 → 0.4~1.6s 冲击环扫过、破坏前沿向外推进、柱体升起 → 1.6~5s 顶部摊开成帽、颜色由橙转灰 → 5~8.4s 冷却飘散。
+- **总时长**：`totalMs = 10000`（2026-12-23 用户：「核弹的爆炸特效现在应该是8秒，我想延长到
+10秒」⇒ 从首版 8400ms 改到 **10s**；时间压缩 `k = 36/10 = 3.6`，形态不变、整体放慢）；
+`update` 超过 10000ms 后把全部 mesh 置 `visible=false`，draw call 回基线。
 - 配置常量集中在 `src/render/nuke-fx-config.js`（three-free）：`NUKE_FX` 冻结对象 + 从 `voxel/nuke.js` 派生半径（红线 1）。`nuke-fx-material.js` 遵循已踩坑清单：`vec3(r,g,b)` 显式分量、`Fn` 不返回多键、嵌套 `mix` 不链式、常量 `.mul(float())`。
 - 渲染器 `NukeFxRenderer`：`detonate(center, nowMs)`（单槽驱动四层；若上一发未结束则重启时间线，核弹不会同时两发）、`update(nowMs, dt)`、`reset()`、`meshes`、`dispose()`。
 
@@ -183,7 +185,7 @@
 
 - **Tier 1（Node 单测，`test-nuke.js` + `test-nuke-system.js` + `test-nuke-fx.js`）**：`test-nuke.js` — `ellipsoidRadius` 上下不对称与边界、`blastFront` 单调且 outQuad、`fuseTickSchedule` 严格递增/末项 < fuseMs、`damageAt` 三段、`collectBlastCells` 跳过空气/基岩/水、nuke 进 `chained` 不入删除、未加载列跳过；`test-nuke-system.js` — 引信去重与 5 秒到期、分帧提交按 `blastFront` 游标推进且终帧删完、链式核弹排期、引信到期不重验、`debugState`；`test-nuke-fx.js` — 配置常量关系（寿命/容量/半径派生自 `voxel/nuke.js`）、空闲 `visible=false`、`detonate`→`update` 生命周期、`update(8401)` 后全部隐藏、`dispose` 释放；`isDrivenTarget('nuke') === null`（`test-nuke.js`）、`isWeaponDestructible(nuke) === false` 与 `isMag7Candidate(nuke) === false`（`test-weapons.js`）。三块都走 Node 可跑路径 ⇒ **特效材质不得依赖 canvas 贴图 / DOM**（闪光与烟全 TSL，与 `firework-fx` 同口径）。
 - **Tier 2（`check:data`）**：`nuke` 声明 / faces / 湿分类 / atlas tile / 图标指纹 / `[核弹贴图]` 门；`npm run atlas && npm run icons` 后 `npm run check` 全绿。
-- **Tier 4（像素，`tests/nuke-fx.spec.mjs` + fixture）**：用真实 `NukeFxRenderer` 渲染：① 引爆后 100ms vs 500ms vs 2000ms 三帧像素内容显著不同（区分闪光/火球冲击/烟）；② 帽顶高度/宽度随年龄增长（读烟池几何的 `aOrigin/aVel` 与 `debugState().smokeCursor`，**不**读 `getMatrixAt` —— 烟池不是 InstancedMesh）；③ 8.4s 后 `visible=false` 且无残留像素；④ 负向：把烟池 `visible` 恒 false 时判据真红。
+- **Tier 4（像素，`tests/nuke-fx.spec.mjs` + fixture）**：用真实 `NukeFxRenderer` 渲染：① 引爆后 100ms vs 500ms vs 2000ms 三帧像素内容显著不同（区分闪光/火球冲击/烟）；② 帽顶高度/宽度随年龄增长（读烟池几何的 `aOrigin/aVel` 与 `debugState().smokeCursor`，**不**读 `getMatrixAt` —— 烟池不是 InstancedMesh）；③ 10s 后 `visible=false` 且无残留像素；④ 负向：把烟池 `visible` 恒 false 时判据真红。
 - **E2E（`tests/nuke.spec.mjs`，entity 档）**：真实玩家路径——放 nuke、徒手单击点燃（进入引信态，5s 前世界未变）、到点后世界按帧减少（引爆帧后 0ms/800ms/2000ms 三快照单调递减且 2000ms 后全部删完）、基岩/水保留、nuke 自身消失、**显式 `setTntBlockDamage(true)` 后**被 TNT 引爆走 5s 引信（不开破坏事务则 `destroy` 列表根本不会被消费，负向验证无判别力）、玩家受伤掉血红闪、镜头 shake 生效、引线开关不点燃 nuke、`tntDamage` 关闭时仍破坏地形；空闲 drawCall 做同帧 A/B（见下）。
 - **负向验证**（`cp` 副本还原，不用 `git checkout`）：① 去掉 `_applyExplosion` 的 nuke 过滤 ⇒ TNT 直接把核弹删了（E2E 红）；② 分帧游标错位（一次删完）⇒ E2E 三快照相等（红）；③ 烟池不 hidden ⇒ 像素判据红（`nuke-fx.spec`）；④ 把烟池 `visible` 恒 false ⇒ `nuke-fx.spec` ① 红（与 ③ 是不同注入点：一个是不隐反射、一个是永不可见）。
 - **E2E 空闲 draw call 回归**：`tests/nuke.spec.mjs` 用**同场景同帧 A/B**（不能跨帧比 `drawCalls` 严格相等 —— 核弹把坑炸空后 section 变化本来就会改 drawCalls）：读基线 → 临时把 `nukeFx.meshes` 全置 `visible=true` 再读（应 `>` 基线）→ 恢复隐藏后回读（应 `===` 基线），并断言 `meshes.every(m => !m.visible)`；不跑 `npm run bench`。
@@ -191,4 +193,4 @@
 
 ## 待确认
 
-无阻塞项。参数（`R=24 / 上下 0.8·0.55 / 引信 5s / 破坏 1.6s / 伤害 150 / 特效总时长 8.4s`）若实玩后需要调，全部集中在 `voxel/nuke.js` 与 `render/nuke-fx-config.js` 两份常量表，改数不动结构。
+无阻塞项。参数（`R=24 / 上下 0.8·0.55 / 引信 5s / 破坏 1.6s / 伤害 150 / 特效总时长 10s`）若实玩后需要调，全部集中在 `voxel/nuke.js` 与 `render/nuke-fx-config.js` 两份常量表，改数不动结构。

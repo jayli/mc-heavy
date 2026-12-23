@@ -5,7 +5,7 @@
 // 判据选型（避开「数值全绿而画面是错的」）：
 //   · **标定关系**：S 派生自 `NUKE.radius`（红线 1）、帽终态半径 = 破坏半径、
 //     冲击前沿在破坏窗口结束时**刚好**扫到破坏半径（环与坑对齐）；
-//   · **时间压缩**：k = demo 36s / 本仓 8.4s，且「真实 totalMs 秒 → sim 36s」闭合；
+//   · **时间压缩**：k = demo 36s / 本仓 totalMs（10s），且「真实 totalMs 秒 → sim 36s」闭合；
 //   · **JS 解析式与 TSL 同式**：config 的 JS 版是 fixture 算取样点的唯一依据，
 //     不同式会让像素采样落在空气里 ⇒ 判据恒假（ocean.js 的 getTerrainHeight 教训）；
 //   · **零属性上传**：种子属性构造后 `needsUpdate` 恒 false，update 不得再置 true
@@ -134,7 +134,8 @@ test('解析式: JS 版与 demo 原式逐点一致（fixture 取样点的唯一�
 
 test('解析式: 帽半径与中心高单调递增（云是往上长的，不会缩回去）', () => {
   let prevR = -1, prevY = -1;
-  for (let t = 0; t <= 8.4; t += 0.2) {
+  const endSec = NUKE_FX.totalMs / 1000;
+  for (let t = 0; t <= endSec; t += 0.2) {
     const R = nukeCapRadius(t), Y = nukeCapCenterY(t);
     assertTrue(R >= prevR, `t=${t} 帽半径不得减小`);
     assertTrue(Y >= prevY, `t=${t} 帽中心高不得减小`);
@@ -143,7 +144,7 @@ test('解析式: 帽半径与中心高单调递增（云是往上长的，不会
 });
 
 test('解析式: 格制换算 = demo 值 × S（真实秒先乘 k 得 sim 秒）', () => {
-  for (const t of [0.4, 1.6, 3, 8.4]) {
+  for (const t of [0.4, 1.6, 3, 6, NUKE_FX.totalMs / 1000]) {
     const sim = t * NUKE_FX.timeScale;
     assertTrue(Math.abs(nukeCapRadius(t) - NUKE_FX.scale * upstreamCapRadius(sim)) < 1e-12);
     assertTrue(Math.abs(nukeCapCenterY(t) - NUKE_FX.scale * upstreamCapCenterY(sim)) < 1e-12);

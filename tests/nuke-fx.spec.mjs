@@ -11,7 +11,7 @@
 //   ① 主判据 = **三个年龄（100 / 500 / 2000ms）两两逐像素差显著** —— 证明时间线真的在走；
 //   ② 100ms 白热（实测 lum 239.8）→ 2000ms 橙红（实测 80.9）→ 8000ms 暗烟（实测 40.2）；
 //   ③ **暖色主导**：R > G > B（火球与余烬的物理色序）；
-//   ④ 8.4s 后 `visibleMeshes===0` 且截图与黑背景基线差 < 阈值；
+//   ④ 10s 后 `visibleMeshes===0` 且截图与黑背景基线差 < 阈值；
 //   ⑤ 粒子层判据读**静态种子几何 + 零上传 version**（新架构没有按粒属性）。
 //
 // ⚠️ **对照只差一个变量 = ageMs**（fixture 每次 `reset()` 后重新 `detonate`，
@@ -83,7 +83,7 @@ test('核爆蘑菇云 Tier 4：白热→橙红→暗烟三段在 GPU 上各不�
   expect(info.renderOrder.every((o) => o > 2 && o < 4), '全部落在特效档 3 内').toBe(true);
   expect(info.mapsNull, '零新增美术资源：材质不得带 map').toBe(true);
   expect(info.particleCount, '粒子总数（用户裁定 demo 的 1/4）').toBe(7250);
-  expect(info.totalMs, '总时长').toBe(8400);
+  expect(info.totalMs, '总时长').toBe(10000);
 
   // ---- 三帧取样 ----
   const f100 = await page.evaluate(() => window.__NUKE_FRAME__(100));
@@ -193,7 +193,7 @@ test('核爆蘑菇云 Tier 4：粒子层的静态种子几何与零上传（读�
   expect(s.state.particleCount, '总粒子数').toBe(7250);
 });
 
-test('核爆蘑菇云 Tier 4：8.4s 后全部隐藏且与黑背景基线一致（draw call 回基线）', async ({ page }) => {
+test('核爆蘑菇云 Tier 4：10s 后全部隐藏且与黑背景基线一致（draw call 回基线）', async ({ page }) => {
   test.setTimeout(180_000);
   await bootFixture(page);
 
@@ -205,7 +205,7 @@ test('核爆蘑菇云 Tier 4：8.4s 后全部隐藏且与黑背景基线一致�
 
   const exp = await page.evaluate(() => window.__NUKE_EXPIRE__());
   const after = PNG.sync.read(await page.screenshot());
-  expect(exp.visibleMeshes, '8.4s 后全部 mesh 必须隐藏').toBe(0);
+  expect(exp.visibleMeshes, '10s 后全部 mesh 必须隐藏').toBe(0);
   expect(exp.active, '时间线必须已结束').toBe(false);
   expect(diffPng(idle, after), '到期后截图须与黑背景基线一致（无残留像素）').toBe(0);
 });

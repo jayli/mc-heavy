@@ -180,7 +180,7 @@
       };
     };
 
-    /** 空闲基线（无特效）—— 供「8.4s 后与黑背景基线差 < 阈值」比对 */
+    /** 空闲基线（无特效）—— 供「totalMs 后与黑背景基线差 < 阈值」比对 */
     window.__NUKE_IDLE__ = () => {
       fx.reset();
       renderer.render(scene, camera);
