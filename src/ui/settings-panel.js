@@ -92,10 +92,10 @@ export const TUNING_HINT = '调的是当前环境风格，切风格换一套；�
  */
 export const ABOUT_PARAGRAPH = '我小学三年级，妈妈让我专心学习，不让我玩“我的世界”，但是爸爸给我做了一个让我偷偷玩。';
 /**
- * 配图之后的玩法说明（2026-12-07 用户：「然后是配图，后面是玩法：你把玩法总结一下补充进来」）。
+ * 玩法说明（2026-12-07 用户：「然后是配图，后面是玩法：你把玩法总结一下补充进来」）。
  *
- * 落位 = **配图之后**（用户指定的顺序：正文 → 配图 → 玩法），故它不是 `ABOUT_PARAGRAPH`
- * 的一部分，也不与配图同住 `.mc-about-figure`（那里是图片 + 右下角链接组的定位容器）。
+ * 落位 = **左列、正文之下**（v3.101 重排为左文右图：左列 = 正文 + 玩法，
+ * 右列 = 配图 + 链接组）。它仍不与配图同住 `.mc-about-figure`（那里只装图片 + 链接组）。
  *
  * ⚠️ **文案只描述玩家能按到的东西**，每一条都要能在这份代码里找到出处 ——
  * 键位的事实来源是 `player/player.js` 的输入绑定：
@@ -165,7 +165,8 @@ export const ABOUT_HARNESS_TITLE = '在新标签页打开 harness 工具 @bachi/
  *
  * ⚠️ **它是纯文本不是链接**：没有 href / 不新标签跳转 / 无下划线与手型光标。
  * 放进同一个 `.mc-about-links` 容器是为了沿用「贴图片底边右对齐、不另起一行」的布局
- *（用户 2026-11-26 裁定）—— 另起 flex 兄弟会让图片让出高度、多出一行。
+ *（用户 2026-11-26 裁定）—— v3.101 重排后它是右列里图片下方的流式兄弟（仍贴图底、
+ * 右对齐），不再是 absolute 叠在图片容器上（右列被图占满，叠上去会遮图）。
  */
 export const ABOUT_USAGE_NOTE = '本项目仅学习交流使用';
 
@@ -400,35 +401,49 @@ const PANEL_CSS = `
 #settings-modal .mc-tab-panel.active {
   display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto;
 }
-/* 「关于游戏」：纯文案 + 一张手写图（用户 2026-11-20）。
-   本类带 overflow:auto —— 只在内容比可视区高时出现滚动条（图片限高就是为了让它不出来）。 */
-#settings-modal .mc-about { gap: 12px; }
+/* 「关于游戏」：左文右图两列（正文 + 玩法 | 配图 + 链接组）。
+   两列各自纵向堆叠、互不参与对方的高度计算。左列 50% 是实测选定的平衡点：
+   更宽会让右图变扁（图高 = 列宽 ÷ 4/3），更窄会把最长的玩法行（487.5px）
+   折成三行。图去掉 flex:1（见下）后不再被高度拉变形。 */
+/* ⚠️ 特异性：.mc-tab-panel.active 是 (1,2,0)，单写 .mc-about (1,1,0) 会被它的
+   flex-direction: column 压掉 ⇒ 必须带 .mc-tab-panel.active 才是 (1,3,0)。 */
+#settings-modal .mc-tab-panel.mc-about.active { flex-direction: row; gap: 16px; align-items: stretch; }
+#settings-modal .mc-about-left {
+  flex: 0 0 50%; min-width: 0;
+  display: flex; flex-direction: column; gap: 12px;
+}
+#settings-modal .mc-about-right {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column; justify-content: center; gap: 8px;
+}
 #settings-modal .mc-about-text {
   margin: 0; text-align: left; font-size: 14px; line-height: 1.7; color: #333;
 }
+/* ⚠️ 不得再给图片 flex:1 —— 在窄列下 flex 会把高度拉到整列而宽度被 max-width 卡住
+   ⇒ 图被拉变形（实测 384×448，原图 4:3）。现在只靠 max-width/max-height 约束，
+   替换元素按固有比例缩放（CSS 2.1 §10.4）。box-sizing 改 border-box 是因为
+   content-box 下 max-width:100% 不含 2px 边框 ⇒ 图比列宽 4px、横向溢出。 */
 #settings-modal .mc-about-image {
-  display: block; flex: 1; min-height: 0; margin: 0 auto;
+  display: block; margin: 0 auto; box-sizing: border-box;
   max-width: 100%; max-height: 100%;
   width: auto; height: auto; object-fit: contain;
   border: 2px solid #888; background: #fff;
 }
-/* 右下角链接组（用户 2026-11-26：架构图 + 仓库地址 + harness 工具，上下三行右对齐；
+/* 链接组（用户 2026-11-26：架构图 + 仓库地址 + harness 工具，上下三行右对齐；
    2026-12-02 再加第四行「本项目仅学习交流使用」纯文本）。
-   ⚠️ **不得新起一行**（用户同日追加：「改为和图片底边对齐」）：
-   旧写法把它作为 flex 兄弟排在图片下方，图片（flex:1）会让出高度 ⇒ 多出一行。
-   现在图片与链接组同住在 .mc-about-figure 里，链接组 **position:absolute 贴底右**，
-   叠在图片容器右下角的空白处（图片 aspect 4032:3024 居中，两侧恒有空白）。
-   ⚠️ 链接组 pointer-events 保持可点；它不进布局流 ⇒ 图片高度与旧版逐位相同。 */
+   ⚠️ 从「absolute 贴图右下」改为右列里的**普通流兄弟**（图在上、链接在下右对齐）：
+   旧布局靠图两侧的横向空白放链接，而新布局右列被图占满（~330px），
+   absolute 会叠在图片右下角上。改流式后链接组仍贴图片底边、右对齐，且不遮图。 */
 #settings-modal .mc-about-figure {
-  position: relative; flex: 1; min-height: 0;
-  display: flex; flex-direction: column; align-items: center;
+  flex: 1 1 0; min-height: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
 }
-/* 玩法说明（2026-12-07）：正文→配图之后的下半区，一行一条。
+/* 玩法说明（2026-12-07）：正文之下、左列内的下半区，一行一条。
    **表述风格照原 HUD 面板的操作说明**（用户：「参考 HUD 面板里的描述风格」）：
    一条一个键位、「键：动作 | 键：动作」的紧凑写法，不用陈述句。
    ⚠️ 不照搬 HUD 的 monospace + 绿字黑底 —— 本页是浅灰底面板，配色跟面板走。
-   ⚠️ **不加 flex:1**：图片已用 flex:1 吃掉剩余高度，这里必须是自然高度，
-   否则图片会被挤成 0 高（用户 2026-11-20 定的「图吃掉正文剩下的全部高度」）。 */
+   ⚠️ **不加 flex:1**：左列本段与正文是自然高度（右列的图靠 .mc-about-figure 的 flex 吃高度），
+   本段加 flex:1 只会多出一段空行。 */
 #settings-modal .mc-about-howto {
   flex: none; text-align: left; font-size: 12px; line-height: 1.6; color: #333;
 }
@@ -439,7 +454,7 @@ const PANEL_CSS = `
   margin: 0; text-indent: -1em; padding-left: 1em;   /* 悬挂缩进：长行折行时与行首相齐 */
 }
 #settings-modal .mc-about-links {
-  position: absolute; right: 0; bottom: 0;
+  flex: none; align-self: flex-end;
   display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
 }
 #settings-modal .mc-about-link {
@@ -751,10 +766,16 @@ export class SettingsPanel {
     panel.className = 'mc-tab-panel mc-about';
     panel.id = 'settings-panel-about';
 
+    // 左列 = 正文 + 玩法（v3.101 左文右图）：两段同属「文字区」，共用左列
+    // 纵向堆叠；右列只有图与链接组。左列占 50%（实测：再宽就让右图变扁）。
+    const left = document.createElement('div');
+    left.className = 'mc-about-left';
+    panel.appendChild(left);
+
     const p = document.createElement('p');
     p.className = 'mc-about-text';
     p.textContent = ABOUT_PARAGRAPH;
-    panel.appendChild(p);
+    left.appendChild(p);
 
     // 配图直接放（**不加任何旁白**，用户 2026-11-20 明确裁定）—— 语义全靠 alt。
     const img = document.createElement('img');
@@ -765,8 +786,8 @@ export class SettingsPanel {
     this._aboutImage = img;
     this._aboutImageSrcSet = false;
 
-    // 图片与链接组同住一个定位容器：链接组绝对定位贴右下角，**不另起一行**
-    // （用户 2026-11-26：「改为和图片底边对齐，不要再新起一行了」）。
+    // 图片与链接组同住 .mc-about-figure：链接组是图下方的流式兄弟
+    // （v3.101：旧 absolute 贴底右在窄列下会叠到图上）。
     const figure = document.createElement('div');
     figure.className = 'mc-about-figure';
     figure.appendChild(img);
@@ -799,9 +820,13 @@ export class SettingsPanel {
     note.textContent = ABOUT_USAGE_NOTE;
     links.appendChild(note);
     figure.appendChild(links);
-    panel.appendChild(figure);
+    // 右列 = 图 + 链接组（链接组顺流排在图下方右对齐，不遮图）
+    const right = document.createElement('div');
+    right.className = 'mc-about-right';
+    right.appendChild(figure);
+    panel.appendChild(right);
 
-    // 配图之后再追加玩法说明（用户 2026-12-07：「然后是配图，后面是玩法」）。
+    // 玩法说明（用户 2026-12-07）—— 现在落进左列、正文下方（v3.101 重排）。
     // 它**不进** `.mc-about-figure`（那里是图片 + 右下角链接组的定位容器）。
     const howto = document.createElement('div');
     howto.className = 'mc-about-howto';
@@ -816,7 +841,7 @@ export class SettingsPanel {
       li.textContent = line;
       howto.appendChild(li);
     }
-    panel.appendChild(howto);
+    left.appendChild(howto);
 
     return panel;
   }
