@@ -52,6 +52,7 @@ export function frostDartAxis(aim, cfg) {
  */
 export function frostDartGroundY(world, at, maxDrop = 12) {
   if (!world || typeof world.getBlockId !== 'function' || !Array.isArray(at)) return null;
+  const solidTable = world.registry?.solidTable;
   const waterId = world.registry?.idOf ? world.registry.idOf('water') : -1;
   const bx = Math.floor(at[0]);
   const bz = Math.floor(at[2]);
@@ -59,7 +60,9 @@ export function frostDartGroundY(world, at, maxDrop = 12) {
   for (let d = 0; d <= maxDrop; d++) {
     const y = top - d;
     const id = world.getBlockId(bx, y, bz);
-    if (id !== 0 && id !== waterId) return y + 1;
+    // 只认实心方块（花草/藤蔓/轨迹等 solid:false 不算地面，否则星盘会悬在花顶上）
+    const solid = solidTable ? solidTable[id] === 1 : (id !== 0 && id !== waterId);
+    if (solid) return y + 1;
   }
   return null;
 }
@@ -68,7 +71,10 @@ export function frostDartGroundY(world, at, maxDrop = 12) {
  * 直线扫描：方块（唯一 DDA）与实体（`entities.raycastAll`）取最近者截断。
  *
  * 口径（与武器既有遮挡口径一致）：
- *   · 方块遮挡走 `raycastVoxel` 缺省判据（非空气非水）；
+ *   · 方块遮挡走 `raycastVoxel` 的**只看实心**判据（`registry.solidTable[id] === 1`）——
+ *     与 Cinder 岩石 / 飞龙火球同口径；花草/藤蔓/轨迹/火把/梯子等 `solid:false` 装饰件
+ *     不挡飞冰（2026-12-23 实玩报障：默认判据把 short_grass 当遮挡，草地上打小动物
+ *     全变撞草 ⇒ 动物不掉血）；玻璃 `solid:true` 仍然挡；
  *   · 实体只取**最近一个**（用户选定「单体扣 50」），predicate 由调用方给
  *     （装配层传 `WEAPON_HITTABLE_TYPES`）；
  *   · 实体距离**严格小于**方块距离才算实体命中（相等按方块优先）；
@@ -84,7 +90,8 @@ export function frostDartGroundY(world, at, maxDrop = 12) {
 export function frostDartSweep({ world, entities, isHittable, aim, cfg }) {
   const axis = frostDartAxis(aim, cfg);
   const f = aim.forward;
-  const block = raycastVoxel(world, axis.origin, f, cfg.range);
+  const block = raycastVoxel(world, axis.origin, f, cfg.range,
+    (id) => world.registry?.solidTable?.[id] === 1);
   const blockDist = block.hit ? block.dist : Infinity;
   const reach = Math.min(cfg.range, blockDist);
 

@@ -142,17 +142,22 @@ test('frost geometry: 地面星盘是 12 边形圆盘，XZ 平面，uv 中心 0.
 
 // ==================== 地面高度扫描 ====================
 
-test('frost groundY: 向下扫到第一个实心方块顶面，跳过空气与水', () => {
+test('frost groundY: 跳过空气、水与非实心花草（只踏实心方块）', () => {
+  // 2026-12-23 同源修复：花草 solid:false 不算地面（否则星盘会悬在花顶上）
+  const solidTable = new Uint8Array(32);
+  solidTable[1] = 1;   // 实心
+  // 18 flower / 19 short_grass / 9 water 都是 solid 0
   const world = {
-    registry: { idOf: (n) => (n === 'water' ? 9 : 1) },
+    registry: { idOf: (n) => (n === 'water' ? 9 : 1), solidTable },
     getBlockId(x, y, z) {
       void x; void z;
       if (y === 1) return 1;      // 实心在 y=1
       if (y === 2) return 9;      // 水层
+      if (y === 3) return 19;     // 花/草层（solid 0）
       return 0;                   // 空气
     },
   };
-  assertEqual(frostDartGroundY(world, [0, 5, 0]), 2, '扫到 y=1 实心 ⇒ 顶面 2');
+  assertEqual(frostDartGroundY(world, [0, 5, 0]), 2, '扫过花草与水，落在 y=1 实心 ⇒ 顶面 2');
 });
 
 test('frost groundY: 扫描深度内找不到地面 ⇒ null（高空命中不画悬空星盘）', () => {

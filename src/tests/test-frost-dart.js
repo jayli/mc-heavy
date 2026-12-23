@@ -71,8 +71,22 @@ const AIM = () => ({
 /** 假 world：`solidAt(x,y,z)` 判实心（匹配 raycastVoxel 真实契约：需要 registry.idOf('water')） */
 function fakeWorld(solidAt) {
   return {
-    registry: { idOf: (name) => (name === 'water' ? 9 : 1) },
+    registry: { idOf: (name) => (name === 'water' ? 9 : 1), solidTable: [0, 1] },
     getBlockId: (x, y, z) => (solidAt(x, y, z) ? 1 : 0),
+  };
+}
+
+/**
+ * 带「实心表」的假 world：`ids` 把 `"x,y,z"` 映射到方块 id（缺省 0 空气），
+ * `solidIds` 列出声明的实心 id（其余一律非实心）。
+ * 用作「花草（solid 0）不挡飞冰」的判别性夹具。
+ */
+function fakeWorldIds(ids = new Map(), solidIds = [1]) {
+  const solidTable = new Uint8Array(64);
+  for (const id of solidIds) solidTable[id] = 1;
+  return {
+    registry: { idOf: (name) => (name === 'water' ? 9 : 1), solidTable },
+    getBlockId: (x, y, z) => ids.get(`${x},${y},${z}`) ?? 0,
   };
 }
 
@@ -174,6 +188,45 @@ test('frost sweep: 实体严格比方块近才算命中（相等按方块优先�
   assertEqual(r2.hits.length, 1);
 });
 
+test('frost sweep: 非实心花草（solid 0）不挡飞冰，仍命中后面的实体', () => {
+  // 2026-12-23 实玩报障：「飞冰不能让小动物（猪、羊等）掉血」——
+  // 根因：Sweep 用 raycastVoxel 缺省判据（非空气非水即命中）⇒ 地表 short_grass(19)/flower(18)
+  // 被当成遮挡物（它们 solid:false）。Cinder 岩石 / 飞龙火球用的是 solidTable[id] === 1。
+  // 夹具：射线沿 x=0.28、y=4.78 走 -Z（AIM origin [0,5,0]，handOffset [0.28,-0.22,0.55]）
+  const ids = new Map([
+    ['0,4,-3', 19],   // short_grass（solid 0）
+    ['0,4,-4', 18],   // flower（solid 0）
+  ]);
+  const world = fakeWorldIds(ids, [1]);
+  assertEqual(world.registry.solidTable[19], 0, 'sanity：草是非实心');
+  assertEqual(world.registry.solidTable[18], 0, 'sanity：花是非实心');
+  const r = frostDartSweep({
+    world,
+    entities: entitiesOf([zombieAt('behind', 0.28, 4, -8)]),
+    isHittable: HITTABLE, aim: AIM(), cfg: CFG(),
+  });
+  assertEqual(r.impactKind, 'entity', '花草不得挡飞冰');
+  assertEqual(r.hits.length, 1, '后面的实体必须被命中');
+  assertEqual(r.hits[0].id, 'behind');
+});
+
+test('frost sweep: 实心方块（含玻璃）仍然挡飞冰', () => {
+  // 与 Cinder 岩石 / 飞龙火球同口径：只看 solidTable（玻璃 solid=1 ⇒ 挡）
+  const ids = new Map([
+    ['0,4,-3', 19],   // 前面先放一株草（不应挡）
+    ['0,4,-6', 1],    // 实心块在 6 格
+  ]);
+  const world = fakeWorldIds(ids, [1]);
+  const r = frostDartSweep({
+    world,
+    entities: entitiesOf([zombieAt('z1', 0.28, 4, -12)]),
+    isHittable: HITTABLE, aim: AIM(), cfg: CFG(),
+  });
+  assertEqual(r.impactKind, 'block', '实心块必须挡（不是穿过去）');
+  assertTrue(r.hits.length === 0, '墙后实体不得命中');
+  assertTrue(r.length < 12, '落点必须截在实心块前');
+});
+
 // ==================== ③ 阶段门 ====================
 
 test('frost stage: 静默期 < 1s 为 none，≥ 1s 为 lance（进入第 2 秒即可发）', () => {
@@ -208,7 +261,7 @@ test('frost stage: 边界对 dt 累积误差免疫（60 × 0.05 累加必须已�
 /** 合成 world：`"x,y,z" → id`，缺省 0（空气） */
 function worldOf(blocks = new Map()) {
   return {
-    registry: { idOf: (name) => (name === 'water' ? 99 : 0) },
+    registry: { idOf: (name) => (name === 'water' ? 99 : 0), solidTable: [0, 1] },
     getBlockId: (x, y, z) => blocks.get(`${x},${y},${z}`) ?? 0,
   };
 }
