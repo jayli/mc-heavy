@@ -23,7 +23,7 @@ const MAG7_MISS_RANGE = WEAPONS[WEAPON_IDS.MAG7].scan.max;
 
 const CYCLE_ORDER = [
   WEAPON_IDS.ARM, WEAPON_IDS.PICKAXE, WEAPON_IDS.PISTOL, WEAPON_IDS.MAG7, WEAPON_IDS.MINIGUN,
-  WEAPON_IDS.SWORD, WEAPON_IDS.CARBINE,
+  WEAPON_IDS.SWORD, WEAPON_IDS.MACE, WEAPON_IDS.CARBINE,
 ];
 
 export class WeaponController {
@@ -153,8 +153,9 @@ export class WeaponController {
   }
 
   /**
-   * R 键循环：徒手 → 镐子 → 手枪 → MAG7 → 加特林 → 剑 → KV-9 → 徒手
-   * （v3.30 追加卡宾枪；2026-12-09 追加镐子，排在手臂之后、枪之前）。@returns {string} */
+   * R 键循环：徒手 → 镐子 → 手枪 → MAG7 → 加特林 → 剑 → 战锤 → KV-9 → 徒手
+   * （v3.30 追加卡宾枪；2026-12-09 追加镐子，排在手臂之后、枪之前；
+   *2026-12-22 追加战锤，排在剑之后）。@returns {string} */
   cycle() {
     const next = CYCLE_ORDER[(CYCLE_ORDER.indexOf(this.selectedId) + 1) % CYCLE_ORDER.length];
     this.select(next);

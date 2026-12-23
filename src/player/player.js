@@ -319,6 +319,12 @@ export class Player {
      */
     this.pickaxeView = weaponRuntime?.pickaxeView ?? null;
     /**
+     * 战锤视图模型（2026-12-22，Game 注入；缺省 null ⇒ fixture 只玩法不出视觉）。
+     * 与 `viewArm` / `viewWeapon` / `pickaxeView` / `carbineView` **五者互斥**：同一时刻只显其一。
+     * @type {import('../render/mace-view.js').MaceView | null}
+     */
+    this.maceView = weaponRuntime?.maceView ?? null;
+    /**
      * 手臂四连挥状态机（2026-12-09 用户裁定 3 次 → 2026-12-20 改 4 次：删除方块须按住连挥四次）。
      * ⚠️ **玩法状态放在 Player 而不是 ViewArm**：`ViewArm` 在 fixture 里常为 null，
      * 放渲染层的形态是「无视图模型时四连挥静默失效」。
@@ -670,6 +676,8 @@ export class Player {
     // `swingProgress` 永久 0（`swinging = true` 但曲线项全 0）。
     // 手臂在镐子档是隐藏的 ⇒ 没有任何其它运动线索。
     if (this.pickaxeView) this.pickaxeView.update(dt, bobState);
+    // 战锤视图模型（2026-12-22）—— 与镐子同一位置、同一 `bobState`（漏掉即永久收起姿态）。
+    if (this.maceView) this.maceView.update(dt, bobState);
     if (this.tracerRenderer) this.tracerRenderer.update(dt, aim);
   }
 
@@ -931,6 +939,9 @@ export class Player {
       return;
     }
     if (this.viewWeapon) this.viewWeapon.onShot(effect);
+    // 战锤（2026-12-22）：近战事件触发 `MaceView.swing()`（与剑的 `viewWeapon.onShot` 同口径，
+    // 但战锤走自己的视图类 —— 两者互斥，隐藏态 swing 无副作用）。判据用 catalog 的 `mace` 标记。
+    if (this.maceView && WEAPONS[effect.weaponId]?.mace) this.maceView.swing();
     // v3.30 KV-9：卡宾枪的视觉走**独立路径**（上游 fire() 的视觉段）。
     // ⚠️ 上面那行 `viewWeapon.onShot` 对 KV-9 无害：它此时 node 为 null（已 unmount）。
     if (effect.carbineTracer || effect.type === 'carbine-reload-start'
@@ -1080,19 +1091,30 @@ export class Player {
      */
     const isCarbine = !!WEAPONS[id]?.carbine;
     const isTool = !!WEAPONS[id]?.tool;
+    const isMace = !!WEAPONS[id]?.mace;
     if (isTool) {
       // 镐子（2026-12-09）：**不走 viewWeapon.select** —— `WEAPON_ASSET_URLS` 无 pickaxe
       // ⇒ 会抛 `no url`（同 KV-9 那条）。照 KV-9 手法让它 select(ARM) 把旧枪/剑节点摸掉。
       if (this.viewWeapon) await this.viewWeapon.select(WEAPON_IDS.ARM);
       this.carbineView?.unmount();
+      this.maceView?.setWeapon(WEAPON_IDS.ARM);   // ☠️ 必须隐，否则战锤与镐子重叠
       this.pickaxeView?.setWeapon(id);
+    } else if (isMace) {
+      // 战锤（2026-12-22）：同镐子手法 —— 不走 `viewWeapon.select('mace')`
+      // （`WEAPON_ASSET_URLS` 无 mace ⇒ 抛 `no url`），让它 select(ARM) 摸掉旧节点。
+      if (this.viewWeapon) await this.viewWeapon.select(WEAPON_IDS.ARM);
+      this.carbineView?.unmount();
+      this.pickaxeView?.setWeapon(WEAPON_IDS.ARM);  // ☠️ 必须隐，否则镐子与战锤重叠
+      this.maceView?.setWeapon(id);
     } else if (isCarbine) {
       if (this.viewWeapon) await this.viewWeapon.select(WEAPON_IDS.ARM);
       this.pickaxeView?.setWeapon(WEAPON_IDS.ARM);   // ☠️ 必须隐，否则镐子与枪重叠
+      this.maceView?.setWeapon(WEAPON_IDS.ARM);      // ☠️ 同上（战锤）
       this.carbineView?.mount();
     } else {
       this.carbineView?.unmount();
       this.pickaxeView?.setWeapon(WEAPON_IDS.ARM);   // ☠️ 同上
+      this.maceView?.setWeapon(WEAPON_IDS.ARM);      // ☠️ 同上（战锤）
       if (this.viewWeapon) await this.viewWeapon.select(id);
     }
     /**
@@ -2308,6 +2330,7 @@ export class Player {
     if (this.viewWeapon) this.viewWeapon.dispose();
     if (this.viewArm) this.viewArm.dispose();
     if (this.pickaxeView) this.pickaxeView.dispose();
+    if (this.maceView) this.maceView.dispose();
     // 四连挥 + 待定单击互动清零（与模态门同一理由：dispose 后状态不得残留）
     this._armDigReset();
     if (this.tracerRenderer) this.tracerRenderer.dispose();

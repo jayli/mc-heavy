@@ -102,19 +102,19 @@ test.describe('镐子与手臂四连挥', () => {
     await waitWorldReady(page);
   });
 
-  test('判据 1：R 键循环七跳回徒手，第 2 跳是镐子', async ({ page }) => {
+  test('判据 1：R 键循环八跳回徒手，第 2 跳是镐子、第 7 跳是战锤', async ({ page }) => {
     const seq = await page.evaluate(async () => {
       const g = window.__MC_GAME__;
       await g.selectWeapon('arm');
       const out = [];
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < 8; i++) {
         await g.player.cycleWeapon();
         out.push(g.player.weaponController.debugState().selectedId);
       }
       return out;
     });
-    expect(seq.join(','), '循环顺序：镐子插在手臂之后、枪之前').toBe(
-      'pickaxe,pistol,mag7,minigun,sword,carbine,arm');
+    expect(seq.join(','), '循环顺序：镐子插在手臂之后、枪之前；战锤插在剑之后').toBe(
+      'pickaxe,pistol,mag7,minigun,sword,mace,carbine,arm');
   });
 
   test('判据 2：视图模型双向互斥（拿镐子只显镐子；切枪隐藏镐子）', async ({ page }) => {

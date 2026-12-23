@@ -6,7 +6,7 @@ import { assertEqual, assertFalse, assertTrue, assertDeepEqual } from './assert.
 import { WEAPON_HITTABLE_TYPES, ARM_PUNCH } from '../entities/entity-types.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import {
-  WEAPON_IDS, WEAPONS, MAX_ACTIVE_TRACERS, SWORD_SWING_SECONDS,
+  WEAPON_IDS, WEAPONS, MAX_ACTIVE_TRACERS, SWORD_SWING_SECONDS, MACE_SWING_SECONDS,
 } from '../player/weapons/weapon-catalog.js';
 import { isWeaponDestructible, isMag7Candidate, isGunPassThrough } from '../player/weapons/weapon-target-policy.js';
 import { collectMag7Changes } from '../player/weapons/mag7-pattern.js';
@@ -286,7 +286,7 @@ test('WeaponController: MAG7 单发且无视开关，手枪按住依冷却重复
   assertEqual(editor.singleCalls, 2);
 });
 
-test('WeaponController: R 键循环七次回到徒手（2026-12-09 追加镐子）', () => {
+test('WeaponController: R 键循环八次回到徒手（2026-12-09 追加镐子；2026-12-22 追加战锤）', () => {
   const { controller } = makeControllerFixture();
   assertEqual(controller.debugState().selectedId, 'arm');
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'pickaxe');
@@ -294,6 +294,7 @@ test('WeaponController: R 键循环七次回到徒手（2026-12-09 追加镐子�
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'mag7');
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'minigun');
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'sword');
+  controller.cycle(); assertEqual(controller.debugState().selectedId, 'mace');
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'carbine');
   controller.cycle(); assertEqual(controller.debugState().selectedId, 'arm');
 });
@@ -307,6 +308,41 @@ test('pickaxe: 进 catalog —— tool 标记、无 melee/carbine/automatic、�
   assertFalse(!!p.automatic, '不得加 automatic（镐子不进 pointerDown）');
   assertEqual(p.entityDamage, ARM_PUNCH.damage, '伤害派生自手臂口径，不写第二份 1');
   assertEqual(p.entityRange, ARM_PUNCH.range, '射程派生自手臂口径');
+});
+
+// ---------- 2026-12-22：近战重武器战锤（mace）----------
+
+test('mace: 进 catalog —— melee + mace 分流标记，无枪械字段，冷却派生自动画时长', () => {
+  const m = WEAPONS[WEAPON_IDS.MACE];
+  assertTrue(!!m, 'WEAPONS 须有 mace 条目（否则 select() 判据拒绝它）');
+  assertTrue(m.melee === true, '战锤必须标记 melee（controller 据此走 _fireMelee：不写方块/不发曳光）');
+  assertTrue(m.mace === true, 'mace 标记是视图分流判据（走 MaceView 而不是 viewWeapon）');
+  assertFalse(!!m.carbine, '不得加 carbine（会走弹匣门）');
+  assertFalse(!!m.automatic, '不得加 automatic（战锤是单发：左键一下一砸）');
+  assertEqual(m.tracer, undefined, '战锤不发曳光');
+  assertEqual(m.muzzleAnchor, undefined, '战锤无枪口锚点');
+  assertEqual(m.entityDamage, 50, '伤害与剑一致（用户 2026-12-23 裁定）');
+  assertEqual(m.entityDamage, WEAPONS[WEAPON_IDS.SWORD].entityDamage,
+    '☠️ 伤害必须与剑同一权威（红线 1：不得写两份字面量）');
+  assertEqual(m.entityRange, 5.5, '射程 5.5（必须 ≥ 焰魔站定环 5.0 + 一步余量 0.11）');
+  assertTrue(m.entityRange >= 5.11, '☠️ 射程硬约束：不得低于 5.11（否则焰魔站环上永远打不到）');
+  assertEqual(m.sound, 'player_swing', '挥砍音复用既有素材');
+  assertEqual(m.hitSound, 'emp_activated', '命中音复用既有素材');
+  assertEqual(m.knockbackDistance, 1.1, '击退 1.1（略强于剑 0.9）');
+  assertTrue(m.knockbackDistance < 1.2,
+    '☠️ 击退不得 ≥ 丧尸排斥半径 1.2（否则一次击退跳进连锁推挤）');
+  assertEqual(m.swingSeconds, MACE_SWING_SECONDS, '挥砸时长 = MACE_SWING_SECONDS（唯一权威）');
+  assertEqual(m.cooldown, MACE_SWING_SECONDS,
+    '冷却必须派生自 MACE_SWING_SECONDS（不得写第二个字面量 —— 红线 1）');
+  assertEqual(m.cooldown, m.swingSeconds,
+    '冷却必须与动画时长相等：不等就是「动画回位了冷却还在烧」的空档');
+  assertTrue(Object.isFrozen(m));
+});
+
+test('mace: 含 stormLance/cinderFall 的只有剑（战锤不触发蓄力大招）', () => {
+  const m = WEAPONS[WEAPON_IDS.MACE];
+  assertFalse(!!m.stormLance, '战锤无 stormLance');
+  assertFalse(!!m.cinderFall, '战锤无 cinderFall');
 });
 
 test('WeaponController: 开关关闭时手枪只阻挡不写世界，冷却期内不重复', () => {

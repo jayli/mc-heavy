@@ -19,7 +19,7 @@ import { ARM_PUNCH } from '../../entities/entity-types.js';
 
 export const WEAPON_IDS = Object.freeze({
   ARM: 'arm', PICKAXE: 'pickaxe', PISTOL: 'pistol', MAG7: 'mag7', MINIGUN: 'minigun', SWORD: 'sword',
-  CARBINE: 'carbine',
+  MACE: 'mace', CARBINE: 'carbine',
 });
 
 /**
@@ -132,6 +132,25 @@ const SWORD_ROTATION_Z = (-157.901 * Math.PI) / 180;
  * （`cd归零=27` vs `动画结束=28`），虽然只是「能挥但剑体还差一帧没回位」，但那不是本轮诉求。
  */
 export const SWORD_SWING_SECONDS = 0.225;
+
+/**
+ * 战锤（mace）挥砸动画时长（秒）—— **战锤冷却的唯一权威**（2026-12-22）。
+ *
+ * 与剑同一口径：`cooldown` 与 `swingSeconds` 都派生自它，不写第二个字面量（红线 1）——
+ * 写两份必然漂移成「动画回位了冷却还在烧」。
+ *
+ * 取 **0.42**：比剑的 0.225 慢约 1.9×（重武器定位，一记重砸读得出来）。
+ * DPS = `entityDamage(50) / 0.42 ≈ 119`，低于剑的 222 —— 同伤害、更慢节奏。
+ */
+export const MACE_SWING_SECONDS = 0.42;
+
+/**
+ * 近战伤害（战锤）—— **与剑一致**（用户 2026-12-23 裁定：「确保战锤的攻击伤害和剑的攻击伤害一样即可」）。
+ *
+ * ☠️ **写成共享常量而不是两处字面量 50**（红线 1）：战锤与剑引同一个数，
+ * 将来调剑的伤害时不会漂移成「一边改了另一边没改」。
+ */
+export const MELEE_DAMAGE = 50;
 
 /** 曳光池上限：池满时丢弃最旧的纯视觉曳光，绝不丢弃命中或世界编辑（M4 规格 §4.2） */
 export const MAX_ACTIVE_TRACERS = 32;
@@ -381,7 +400,7 @@ export const WEAPONS = freeze({
    *
    * ## 数值设计（用户授权「掉血幅度你来设计决定」）
    *
-   * `entityDamage = 50` ⇒ 各实体的刀数（**刀数只看单刀伤害，与挥砍节奏无关**）：
+   * `entityDamage = MELEE_DAMAGE`（50）⇒ 各实体的刀数（**刀数只看单刀伤害，与挥砍节奏无关**）：
    *   · 丧尸（health 100）→ **2 刀**（手枪 25 要 4 发，剑更快 —— 近战的回报）；
    *   · 焰魔（health 3500）→ 70 刀；
    *   · 飞龙（health 3000）→ 60 刀（飞龙是飞行 Boss，近战本就难贴身，这是设计意图）。
@@ -393,6 +412,38 @@ export const WEAPONS = freeze({
    * 现口径 = 「动画回位那一帧就是可再挥那一帧」；实测 2800 次随机 dt 下死区帧 **0**。
    * ⚠️ **派生后 DPS 由 100 升到 50/0.225 ≈ 222**（用户裁定「挥完就能接着砍」的必然结果）。
    */
+  /**
+   * 战锤（mace，2026-12-22）—— 原版 Minecraft 1.21.1+ 的近战重武器。
+   *
+   * ## 三条分流判据
+   * · `melee: true` —— 走 `WeaponController._fireMelee`（不写方块、不发曳光、单发不连打）；
+   * · `mace: true` —— 视图分流：`Player.selectWeapon()` 据它走 `MaceView`，
+   *   **不走 `viewWeapon.select('mace')`**（`WEAPON_ASSET_URLS` 无 mace ⇒ 会抛 `no url`）；
+   * · 无 `stormLance` / `cinderFall` —— 那两招只挂在剑上，战锤不会触发蓄力。
+   *
+   * ## 数值（用户 2026-12-23 裁定：伤害与剑一致）
+   * · `entityDamage: MELEE_DAMAGE`（50）—— 与剑同一个权威常量，丧尸 100 血 2 锤；
+   * · `entityRange: 5.5` —— ⚠️ **硬约束**：必须 ≥ 焰魔站定环上界 `standoffRange(5.0)` + 一步余量(0.11)
+   *   ⇒ 不得低于 5.11（取 4 会变成「焰魔站在环上、你永远打不到」，数据层看不出因果）；
+   * · `cooldown` **派生自 `MACE_SWING_SECONDS`** —— 动画回位那一帧即可再砸（红线 1，
+   *   与剑 2026-12-12 修掉的空档同源）；
+   * · `knockbackDistance: 1.1` —— 略强于剑的 0.9，⚠️ 必须 < 丧尸排斥半径 1.2
+   *   （`ZOMBIE_SEPARATION.minDistance`），跨过会连锁推挤。
+   *
+   * ## 无 `transform` / `swingPivot`
+   * 姿态由 `src/render/mace-view.js` 复用 `armPoseMatrix()` 手臂链（同镐子手法），
+   * 不由 catalog 给 —— 写了也没人消费，只会成为第二份权威。
+   */
+  [WEAPON_IDS.MACE]: {
+    id: 'mace', model: 'mace',
+    cooldown: MACE_SWING_SECONDS,
+    recoil: 0, sound: 'player_swing', volume: 0.6,
+    entityDamage: MELEE_DAMAGE, entityRange: 5.5, melee: true,
+    mace: true,
+    hitSound: 'emp_activated', hitVolume: 0.7,
+    swingSeconds: MACE_SWING_SECONDS,
+    knockbackDistance: 1.1,
+  },
   [WEAPON_IDS.SWORD]: {
     id: 'sword', model: 'sword',
     /**
@@ -460,7 +511,7 @@ export const WEAPONS = freeze({
      * 形态是「焰魔站在环上砍你、你永远砍不到它」，而数据层看不出因果。
      */
     // 近战：无 muzzleOffset / localStart / tracer / automatic / scan（枪专属字段）
-    entityDamage: 50, entityRange: 6, melee: true,
+    entityDamage: MELEE_DAMAGE, entityRange: 6, melee: true,
     hitSound: 'emp_activated', hitVolume: 0.6,
     /**
      * 视图模型挥砍动画时长（秒）。**唯一权威**：文件头 `SWORD_SWING_SECONDS`

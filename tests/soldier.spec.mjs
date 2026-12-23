@@ -553,7 +553,7 @@ test('全部现有武器都能击伤士兵', async ({ page }) => {
   const rows = await page.evaluate(async ([bx, by, bz]) => {
     const g = window.__MC_GAME__;
     const out = [];
-    for (const weapon of ['pistol', 'mag7', 'minigun', 'sword', 'carbine']) {
+    for (const weapon of ['pistol', 'mag7', 'minigun', 'sword', 'mace', 'carbine']) {
       const id = g.soldiers.spawn([bx + 2.5, by, bz + 0.5], { source: 'spec' });
       if (!id) { out.push({ weapon, error: 'spawn 失败' }); continue; }
       /**

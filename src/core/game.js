@@ -43,6 +43,7 @@ import { ZOMBIE_MODEL_DEFS } from '../render/zombie-model.js';
 import { ViewWeapon } from '../render/view-weapon.js';
 import { ViewArm, loadPlayerSkinTexture } from '../render/view-arm.js';
 import { PickaxeView } from '../render/pickaxe-view.js';
+import { MaceView } from '../render/mace-view.js';
 import { BOB } from '../player/view-bob.js';
 import { WEAPON_IDS, WEAPONS } from '../player/weapons/weapon-catalog.js';
 import { TracerRenderer } from '../render/tracer-renderer.js';
@@ -1577,6 +1578,12 @@ export class Game {
     // 已建（空几何）⇒ 切到镐子档能看到一个不可见的空网格而不是报错。
     this.pickaxeView.load()
       .catch((err) => console.warn('[game] 镐子贴图加载失败，镐子档无视图模型：', err));
+    // 战锤视图模型（2026-12-22）：与 viewArm / viewWeapon / pickaxeView / carbineView 五者互斥。
+    // 挂 camera 下 = 只增 1 个 draw call（一个 Mesh）。异步加载不阻断启动（同镐子）。
+    this.maceView = new MaceView({ camera: this.camera });
+    this.maceView.setWeapon(WEAPON_IDS.ARM);
+    this.maceView.load()
+      .catch((err) => console.warn('[game] 战锤贴图加载失败，战锤档无视图模型：', err));
     /**
      * v3.46：手臂皮肤（离线烘焙产物，照 OpusCraft `steveSkin()` 的配色与分段）。
      * ⚠️ **异步加载不阻断启动**：失败时手臂退回中性肤色（构造器里的兜底），
@@ -1627,6 +1634,7 @@ export class Game {
         viewWeapon: this.viewWeapon,
         viewArm: this.viewArm,
         pickaxeView: this.pickaxeView,
+        maceView: this.maceView,
         tracerRenderer: this.tracerRenderer,
         audioManager: this.audioManager,
         blockHitFx: this.blockHitFx,
@@ -2826,6 +2834,7 @@ export class Game {
     if (this.viewArm?.mesh) hidden.push(this.viewArm.mesh);
     // 镐子同理 —— 不隐的话水里会出现一把巨大的镐子。
     if (this.pickaxeView?.mesh) hidden.push(this.pickaxeView.mesh);
+    if (this.maceView?.mesh) hidden.push(this.maceView.mesh);
     if (this.viewWeapon?.node) hidden.push(this.viewWeapon.node);
     // v3.20：闪电的七个 mesh 也隐掉 —— 反射 pass 的成本主杠杆是 draw call 数（v3.17 实测），
     // 多 7 个是白付；且 additive 特效在镜像相机下的观感未标定。与第一人称物件同手法。

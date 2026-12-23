@@ -22,6 +22,8 @@ import {
 } from '../render/view-arm.js';
 import { VIEW_BOB } from '../render/view-bob-config.js';
 import { PickaxeView } from '../render/pickaxe-view.js';
+import { MaceView } from '../render/mace-view.js';
+import { MACE_SWING_SECONDS } from '../player/weapons/weapon-catalog.js';
 
 /**
  * 视图缩放（v3.60）—— **字面量写死，不从 `VIEW_ARM.viewScale` 派生**
@@ -751,6 +753,360 @@ test('pickaxe-view: 下移必须是纯竖直的（水平位置与远近不得变
   assertClose(nx0, 0.4791918093, 1e-5, '柄末端 NDC x 下界不得变（下移不得带水平分量）');
   assertClose(nx1, 0.5403904170, 1e-5, '柄末端 NDC x 上界不得变（下移不得带水平分量）');
 });
+
+// ---------------------------------------------------------------- 战锤视图模型（2026-12-22）
+//
+// 布局与镐子同构（像素挤出 + `armPoseMatrix` 链 + `_hold` 局部修正 + `VIEW_ARM` 步态/缩放）。
+// 差异：挥砸时长 = `MACE_SWING_SECONDS`（0.42s，重武器）；姿态常量 `MACE_LIFT/SINK` 与
+// 镐子同档但各自独立（离线扫描标定，见 `mace-view.js` 注释）。
+//
+// ☠️ **本段用 `pixels = null`（空几何）只量姿态**（轴/法线/缩放/挥动）——真实像素的
+// 尺寸/像素数判据在 `test-mace-geometry.js`（浏览器档，读真实 PNG）与 `tests/mace.spec.mjs`。
+function makeMace(pixels) {
+  const camera = new THREE.PerspectiveCamera(73, 1280 / 720, 0.1, 1000);
+  const view = new MaceView({ camera, pixels });
+  return { camera, view };
+}
+
+test('mace-view: 互斥 —— mace 显示、其余隐藏；dispose 无残留', () => {
+  const { camera, view } = makeMace(null);
+  view.setWeapon('mace');
+  assertTrue(view.mesh.visible, '战锤档须显示');
+  view.setWeapon('sword');
+  assertFalse(view.mesh.visible, '切剑须隐藏战锤');
+  view.setWeapon('pistol');
+  assertFalse(view.mesh.visible, '切枪须隐藏战锤');
+  view.setWeapon('arm');
+  assertFalse(view.mesh.visible, '手臂档须隐藏战锤');
+  const before = camera.children.length;
+  view.dispose();
+  assertEqual(camera.children.length, before - 1, 'dispose 须摘除节点');
+});
+
+test('mace-view: 单 Mesh（只增 1 个 draw call）', () => {
+  const { view } = makeMace(null);
+  let meshes = 0;
+  view.mesh.traverse((n) => { if (n.isMesh) meshes++; });
+  assertEqual(meshes, 1, '必须是 1 个 Mesh');
+});
+
+test('mace-view: 挥砸 —— swing() 从 0 起，总时长 = MACE_SWING_SECONDS，严格回位', () => {
+  const { view } = makeMace(null);
+  view.setWeapon('mace');
+  view.swing();
+  assertEqual(view.state.swingProgress, 0, '挥砸从 0 起');
+  view.update(1 / 60, {});
+  assertTrue(view.state.swingProgress > 0, '推进后进度增长');
+  // 已推进 1 帧（1/60），再推 24 帧到 25/60 = 0.4167s < 0.42s ⇒ 仍未回位
+  for (let i = 0; i < 24; i++) view.update(1 / 60, {});
+  assertTrue(view.state.swingProgress < 1, '0.4167s 时仍未回位');
+  view.update(1 / 60, {});   // 26/60 = 0.4333s > 0.42s
+  assertEqual(view.state.swingProgress, 1, '超过 0.42s 后严格回位');
+  // 时长的唯一权威是 catalog 常量（写第二份字面量 = 红线 1）
+  assertEqual(MACE_SWING_SECONDS, 0.42, '挥砸时长须为 0.42');
+});
+
+test('mace-view: 视图缩放与手臂同源（VIEW_SCALE = 0.35），且几何不被缩放', () => {
+  const { view } = makeMace(null);
+  view.setWeapon('mace');
+  view.update(1, {});
+  assertEqual(view.mesh.scale.x, VIEW_SCALE * view.baseScale,
+    'scale 必须是 baseScale × 0.35（缩放只在姿态层，与手臂同源）');
+});
+
+test('mace-view: 帧率无关 —— 粗步长与细步长落到同一姿态', () => {
+  const a = makeMace(null); a.view.setWeapon('mace'); a.view.swing();
+  const b = makeMace(null); b.view.setWeapon('mace'); b.view.swing();
+  for (let i = 0; i < 6; i++) a.view.update(1 / 60, {});
+  b.view.update(6 / 60, {});
+  assertTrue(Math.abs(a.view.mesh.position.x - b.view.mesh.position.x) < 1e-9, 'x 一致');
+  assertTrue(Math.abs(a.view.mesh.position.y - b.view.mesh.position.y) < 1e-9, 'y 一致');
+});
+
+/** 战锤工具长轴（局部空间单位向量）：握点像素 (0,15) → 长轴上端 (14,1) = (1,1,0)/√2 */
+const MACE_AXIS_LOCAL = new THREE.Vector3(1, 1, 0).normalize();
+/** 宽面法线（局部 +z） */
+const MACE_NORMAL_LOCAL = new THREE.Vector3(0, 0, 1);
+
+function maceAxesInCamera(view) {
+  const m = new THREE.Matrix4().compose(view.mesh.position, view.mesh.quaternion, view.mesh.scale);
+  return {
+    axis: MACE_AXIS_LOCAL.clone().transformDirection(m),
+    normal: MACE_NORMAL_LOCAL.clone().transformDirection(m),
+  };
+}
+
+test('mace-view: 静止姿态的工具长轴必须朝上（同镐子 2026-12-10 口径）', () => {
+  const { view } = makeMace(null);
+  view.setWeapon('mace');
+  view.update(1, {});
+  const { axis } = maceAxesInCamera(view);
+  // 实测（mace 与 pickaxe 同 `_hold` 目标基）：axis ≈ (0.113, 0.991, 0.065)
+  assertTrue(axis.y > 0.9, `长轴必须朝上（y > 0.9），实测 ${fmt3(axis)}`);
+  assertTrue(Math.abs(axis.z) < 0.3, `长轴不得朝前（|z| < 0.3），实测 z = ${axis.z.toFixed(3)}`);
+  assertTrue(axis.x > 0 && axis.x < 0.35, `长轴须略向右倾（0 < x < 0.35），实测 x = ${axis.x.toFixed(3)}`);
+});
+
+test('mace-view: 静止姿态的宽面必须朝向玩家（同镐子口径）', () => {
+  const { view } = makeMace(null);
+  view.setWeapon('mace');
+  view.update(1, {});
+  const { normal } = maceAxesInCamera(view);
+  // 同 `_hold` 目标基 ⇒ normal ≈ (−0.860, 0.065, 0.505)
+  assertTrue(normal.z > 0.45, `宽面法线必须朝玩家（z > 0.45），实测 ${fmt3(normal)}`);
+  assertTrue(normal.x < 0, `宽面法线须朝玩家偏左（x < 0），实测 x = ${normal.x.toFixed(3)}`);
+});
+
+test('bob 接线: 战锤静止（amp=0）时姿态逐位回到无 bob', async () => {
+  // 单变量 A/B（同剑那条，防 Euler↔Quaternion 往返噪声）
+  const withBob = makeMace(null).view;
+  const noBob = makeMace(null).view;
+  withBob.setWeapon('mace'); noBob.setWeapon('mace');
+  for (let i = 0; i < 30; i++) {
+    withBob.update(1 / 60, { bobPhase: i * 0.2, bobAmp: 1 });
+    noBob.update(1 / 60);
+  }
+  withBob.update(1 / 60, { bobPhase: 3.7, bobAmp: 0 });
+  noBob.update(1 / 60);
+  const gap = macePoseGap(withBob.mesh, noBob.mesh);
+  assertTrue(gap < 1e-9, `amp=0 须逐位回到无 bob，实测最大元差 ${gap}`);
+  withBob.dispose(); noBob.dispose();
+});
+
+/** 两个 mesh 的渲染矩阵最大元差（同 test-view-bob-wiring.js 的 `poseGap`，比较矩阵而非欧拉角） */
+function macePoseGap(a, b) {
+  a.updateMatrix();
+  b.updateMatrix();
+  let m = 0;
+  for (let i = 0; i < 16; i++) m = Math.max(m, Math.abs(a.matrix.elements[i] - b.matrix.elements[i]));
+  return m;
+}
+
+test('bob 接线: 战锤跑动时确实有位移与滚转', () => {
+  const { view } = makeMace(null);
+  view.setWeapon('mace');
+  view.update(1, {});
+  const rest = view.mesh.position.clone();
+  let maxD = 0;
+  for (let i = 0; i < 120; i++) {
+    view.update(1 / 120, { bobPhase: i * 0.1, bobAmp: 1 });
+    maxD = Math.max(maxD, view.mesh.position.distanceTo(rest));
+  }
+  assertTrue(maxD > 0, `战锤跑动时必须有位移，实测 ${maxD}`);
+  view.dispose();
+});
+
+// ---------------------------------------------------------------- 战锤屏幕实测（§6，2026-12-23）
+//
+// 计划 §6 的「屏幕实测：可见中轴倾角、可见段宽、视锥内顶点数、贴墙穿模深度」。
+// ☠️ **字号全部写死为实测值**（policy §2.7 第 7 类：不从被测常量派生）。
+// ⚠️ 本段用**真实 mace.png 像素**（Node 档可读：pngjs 是 devDependency，test 里直接 new PNG）。
+
+/** 真实的战锤几何局部包围盒（实测：MACE_LIFT=0.7 下）= x[-0.03125, 0.96875] / y[0.54375, 1.54375] / z[-0.03125, 0.03125] */
+const MACE_BBOX_MIN = Object.freeze([-0.03125, 0.54375, -0.03125]);
+const MACE_BBOX_MAX = Object.freeze([0.96875, 1.54375, 0.03125]);
+
+/** 把 MaceView 驱到指定 (swing, equip, bob) —— 同 pickaxe 的 `combat` 口径写 `swingElapsed` */
+function driveMace(view, swing, equip, bobPhase, bobAmp) {
+  view.drawProgress = 1 - Math.sqrt(equip);
+  view.swingElapsed = swing >= 1 ? Infinity : swing * MACE_SWING_SECONDS;
+  view._bobPhase = bobPhase;
+  view._bobAmp = bobAmp;
+  view._apply();
+}
+
+/**
+ * 真实 mace.png 的**不透明位图**（16×16，实测 99 个 1）—— 内嵌以避开 `node:fs`：
+ * ☠️ `test-view-bob.js` 在浏览器单测页的 import 图里（`src/tests/index.html`），
+ * `import 'node:fs'` 会让整页白屏（`test-enclave-minimap.js` 已踩过，教训见 test-tiers 注释）。
+ * 本位图只用于建几何（`extrudeItemPixels` 只读 alpha）——它不代替 `test-mace-geometry.js`
+ * 的真实 PNG 解码（那个在浏览器档读真实 PNG，pin笔像素数/UV）。
+ */
+const MACE_OPAQUE_BITMAP = Object.freeze([
+  '0000000001100000',
+  '0000000011110110',
+  '0000000111111110',
+  '0000001111111100',
+  '0000011111111110',
+  '0000011111111111',
+  '0000001111111111',
+  '0000000111111110',
+  '0000001111111100',
+  '0000011101111000',
+  '0000111000110000',
+  '0001110000000000',
+  '0011100000000000',
+  '1111000000000000',
+  '1110000000000000',
+  '1110000000000000',
+]);
+
+/** 把上述位图变成 `extrudeItemPixels` 要的 `{width,height,data}`（alpha 255 = 不透明） */
+function maceRgba() {
+  const data = new Uint8Array(16 * 16 * 4);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const i = (y * 16 + x) * 4;
+      if (MACE_OPAQUE_BITMAP[y][x] === '1') {
+        data[i] = 255; data[i + 1] = 255; data[i + 2] = 255; data[i + 3] = 255;
+      }
+    }
+  }
+  return { width: 16, height: 16, data };
+}
+
+test('mace-view: 全挥砸+举锤+bob 全程不得越过近平面（near = 0.1）', () => {
+  // 全状态扫描：挥砸 41 档 × 举锤 11 档 × bob 32 相位（同 pickaxe 手腕扫描口径）。
+  // 实测（bbox 8 角点）：近平面最小余量 **0.0507 格**（静止）；真顶点扫描 **0.1614**。
+  // 阈取 0.01（与 view-arm 一致）：负向（把 MACE_SINK 改 0）会直接掉到 <0。
+  const { view } = makeMace(null);
+  view.setWeapon('mace');
+  let minMargin = Infinity;
+  for (let si = 0; si <= 40; si++) {
+    const sw = si === 40 ? 1 : si / 40;
+    for (let di = 0; di <= 10; di++) {
+      const eq = di / 10;
+      for (let bi = 0; bi < 32; bi++) {
+        driveMace(view, sw, eq, bi * Math.PI / 16, 1);
+        const m = new THREE.Matrix4().compose(view.mesh.position, view.mesh.quaternion, view.mesh.scale);
+        for (const x of [MACE_BBOX_MIN[0], MACE_BBOX_MAX[0]]) {
+          for (const y of [MACE_BBOX_MIN[1], MACE_BBOX_MAX[1]]) {
+            for (const z of [MACE_BBOX_MIN[2], MACE_BBOX_MAX[2]]) {
+              const v = new THREE.Vector3(x, y, z).applyMatrix4(m);
+              minMargin = Math.min(minMargin, -v.z - CAMERA_NEAR);
+            }
+          }
+        }
+      }
+    }
+  }
+  assertTrue(minMargin > 0.01,
+    `全程须在近平面之外且留 >0.01 格余量，实测最小余量 ${minMargin.toFixed(6)}`);
+  view.dispose();
+});
+
+test('mace-view: 静止姿态贴墙穿模 < 0.3 格（与剑的 0.266 / 手臂 0.246 同量级）', () => {
+  // 真实顶点扫描（不是包围盒角点）—— 实测静止 zMin = −0.4669 ⇒ 穿模 **0.1669 格**。
+  // 阈 0.3（= 玩家半个身位）：
+  //   负向注入 1：把 `VIEW_ARM.viewScale` 拨到 1（不缩放）⇒ 穿模 > 1 格，必红。
+  const { view } = makeMace(null);
+  view.setWeapon('mace');
+  view.update(1, {});
+  const m = new THREE.Matrix4().compose(view.mesh.position, view.mesh.quaternion, view.mesh.scale);
+  const pos = view.mesh.geometry.attributes.position;
+  let zMin = Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    const v = new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(m);
+    zMin = Math.min(zMin, v.z);
+  }
+  const pen = Math.max(0, -zMin - PLAYER_HALF_WIDTH);
+  assertTrue(pen < 0.3, `静止贴墙穿模须 < 0.3 格（缩放前实测 0.909），实测 ${pen.toFixed(6)}`);
+  // 全状态扫描（挥砸 41 档 × bob 32 相位 × 举锤 11 档）：实测最坏 **0.1669**（与静止同）
+  let worstPen = 0;
+  for (let si = 0; si <= 40; si++) {
+    const sw = si === 40 ? 1 : si / 40;
+    for (let di = 0; di <= 10; di++) {
+      for (let bi = 0; bi < 32; bi++) {
+        driveMace(view, sw, di / 10, bi * Math.PI / 16, 1);
+        const mm = new THREE.Matrix4().compose(view.mesh.position, view.mesh.quaternion, view.mesh.scale);
+        let zMin2 = Infinity;
+        for (let i = 0; i < pos.count; i++) {
+          const v = new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(mm);
+          zMin2 = Math.min(zMin2, v.z);
+        }
+        worstPen = Math.max(worstPen, Math.max(0, -zMin2 - PLAYER_HALF_WIDTH));
+      }
+    }
+  }
+  assertTrue(worstPen < 0.5, `全程贴墙穿模须 < 0.5 格，实测 ${worstPen.toFixed(6)}`);
+  view.dispose();
+});
+
+test('mace-view: 静止姿态在视锥内顶点数（实测 1040/1096 = 94.9%）', () => {
+  // 用**真实 mace.png 像素**建几何（而非 `pixels=null` 的空几何）。
+  const pixels = maceRgba();
+  const { view } = makeMace(pixels);
+  view.setWeapon('mace');
+  view.update(1, {}); // drawProgress → 1, swingProgress = 1
+  view._bobAmp = 0;
+  view._apply();
+  const cam = new THREE.PerspectiveCamera(73, 1280 / 720, 0.1, 1000);
+  cam.updateProjectionMatrix();
+  const m = new THREE.Matrix4().compose(view.mesh.position, view.mesh.quaternion, view.mesh.scale);
+  const pos = view.mesh.geometry.attributes.position;
+  let inF = 0;
+  for (let i = 0; i < pos.count; i++) {
+    const v = new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(m);
+    const p = v.clone().project(cam);
+    if (Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && p.z >= -1 && p.z <= 1) inF++;
+  }
+  // 实测：视锥内 1040/1096（94.9%）—— 阈值 85%（允许微调 LIFT/SINK 后仍然不级）
+  const share = inF / pos.count;
+  assertTrue(share > 0.85, `静止姿态视锥内占比须 > 85%（实测 94.9%），实测 ${(share * 100).toFixed(1)}%（${inF}/${pos.count}）`);
+  view.dispose();
+});
+
+/**
+ * 战锤的**屏幕中轴倾角与可见段宽**（计划 §6 剩余项，2026-12-23）。
+ *
+ * 口径同 `tests/sword.spec.mjs` 的「可见中轴拟合」：把每个不透明像素的投影点做 PCA，
+ * 长轴在屏幕上的倾角取相对竖直的角度（正值 = 向右倾）。
+ * 实测（fov 73 / 1280×720，静止）：**倾角 13.25° / 宽 24.54%W**，重心 (1021, 420)；
+ * 摘掉 `_hold` 的负向对照：**148.14° / 9.77%W**（截断后 ⇒ 两条都红）。
+ * ⚠️ 阈值取宽区间（[3,25] / [15,40]）：留调参余量，同时排除「竖直（0°）与横倒（>90°）」。
+ */
+const MACE_OPAQUE_BITMAP_FOR_TILT = MACE_OPAQUE_BITMAP;
+
+test('mace-view: 可见中轴倾角与可见段宽（像素投影 PCA，实测 13.25° / 24.54%W）', () => {
+  const pixels = maceRgba();
+  const { view } = makeMace(pixels);
+  view.setWeapon('mace');
+  view.update(1, {});
+  view._bobAmp = 0;
+  view._apply();
+  const cam = new THREE.PerspectiveCamera(73, 1280 / 720, 0.1, 1000);
+  cam.updateProjectionMatrix();
+  const m = new THREE.Matrix4().compose(view.mesh.position, view.mesh.quaternion, view.mesh.scale);
+  const W = 1280;
+  const pts = [];
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      if (MACE_OPAQUE_BITMAP_FOR_TILT[y][x] !== '1') continue;
+      // 像素盒中心（几何口径：x − gripX(0.5) / 16，y 翻 + handY/16 + MACE_LIFT）
+      const lx = (x + 0.5 - 0.5) / 16;
+      const ly = (-(y + 0.5 - 15.5) - 2) / 16 + 0.7;
+      const v = new THREE.Vector3(lx, ly, 0).applyMatrix4(m);
+      const s = v.clone().project(cam);
+      pts.push([((s.x + 1) / 2) * W, ((1 - s.y) / 2) * 720]);
+    }
+  }
+  let cx = 0; let cy = 0;
+  for (const p of pts) { cx += p[0]; cy += p[1]; }
+  cx /= pts.length; cy /= pts.length;
+  let sxx = 0; let sxy = 0; let syy = 0;
+  for (const p of pts) {
+    const dx = p[0] - cx; const dy = p[1] - cy;
+    sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
+  }
+  const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const tiltDeg = Math.atan2(Math.cos(theta), -Math.sin(theta)) * 180 / Math.PI;
+  const ux = Math.cos(theta); const uy = Math.sin(theta);
+  const nx = -uy; const ny = ux;
+  let minP = Infinity; let maxP = -Infinity;
+  for (const p of pts) {
+    const q = (p[0] - cx) * nx + (p[1] - cy) * ny;
+    minP = Math.min(minP, q); maxP = Math.max(maxP, q);
+  }
+  const widthPctW = 100 * (maxP - minP) / W;
+  // 纵轴倾角（正 = 右倾；绝对值后与剑同口径比较）
+  const tiltAbs = Math.abs(((tiltDeg % 180) + 180) % 180);
+  assertTrue(tiltAbs >= 3 && tiltAbs <= 25,
+    `可见中轴倾角须在 [3°,25°]（实测 13.25°；摘 _hold 后 148°），实测 ${tiltDeg.toFixed(2)}°`);
+  assertTrue(widthPctW >= 15 && widthPctW <= 40,
+    `可见段宽须在 [15,40] %W（实测 24.54%W；摘 _hold 后 9.77%），实测 ${widthPctW.toFixed(2)}%W`);
+  view.dispose();
+});
+
 
 test('view-arm: 几何是 vanilla 4×12×4 像素盒 + 袖子（合并成一个 Mesh）', () => {
   // ⚠️ **字面量取自上游 `model.ts:161` 的 cube，不从 VIEW_ARM 派生**（policy §2.7 第 7 类）：
