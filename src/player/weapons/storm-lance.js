@@ -52,7 +52,7 @@ export function stormChargeProgress(elapsedSeconds, cfg) {
  * 「还差一点」，而 controller 的跨越标志（`was < full && now >= full`）已经判满 ⇒ **两侧分裂**。
  * 1e-9 远小于一帧（120fps 下 8.3e-3 秒），不会把真的未到边界误判成已到。
  */
-const CHARGE_EPS = 1e-9;
+export const CHARGE_EPS = 1e-9;
 
 /** 读联合蓄力时序的三个时长（非法值一律归 0，不抛异常）。 */
 function chargeTimings(seq) {

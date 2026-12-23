@@ -95,6 +95,10 @@ import {
 } from '../voxel/firework-state.js';
 import { stormLanceSweep, stormLanceAxis, stormChargeProgress, cinderChargeProgress } from '../player/weapons/storm-lance.js';
 import { StormLanceRenderer } from '../render/storm-lance-renderer.js';
+// 2026-12-23：战锤蓄力大招「飞冰」
+import { frostDartSweep, frostDartAxis } from '../player/weapons/frost-dart.js';
+import { FrostDartRenderer } from '../render/frost-dart-renderer.js';
+import { FROST_DART_DEBRIS_COLOR as FROST_DEBRIS_COLOR } from '../render/frost-dart-config.js';
 // v3.21：第三秒大招 Cinder Fall（飞行的燃烧岩石）
 import { CINDER_TYPE, cinderDefinition, judgeCinder } from '../entities/cinder/cinder-system.js';
 import { CinderFallRenderer } from '../render/cinder-fall-renderer.js';
@@ -1475,6 +1479,13 @@ export class Game {
     // 空闲时七个 mesh 全部 visible=false ⇒ 0 draw call，bench 冻结基线逐位不变。
     this.stormLance = new StormLanceRenderer({ scene: this.scene });
 
+    // 2026-12-23：战锤蓄力大招「飞冰」（单槽；程序化几何 + TSL + 星芒 canvas 贴图）。
+    // `onImpact` 由装配层给：到达落点那一帧撒碎冰 + 播落点音（渲染器不持有音频/碎块池）。
+    this.frostDart = new FrostDartRenderer({
+      scene: this.scene,
+      onImpact: (info) => this._onFrostDartImpact(info),
+    });
+
     // v3.21：第三秒大招 Cinder Fall（程序化岩石 + 火球式光晕，**零新增贴图** ⇒ 恒装配）。
     // 岩石是实体池（可多发在飞），落点特效单槽（最长视觉 2.611s < 最小间隔 3.0s）。
     // 空闲时四个 mesh 全部 visible=false ⇒ 0 draw call。
@@ -1663,6 +1674,8 @@ export class Game {
         onShake: (a) => this.shake(a),
         // v3.20：Storm Lance 渲染器（上面刚装配）—— 玩家松手施放时由它出视觉
         stormLanceRenderer: this.stormLance,
+        // 2026-12-23：战锤飞冰渲染器（同上）
+        frostDartRenderer: this.frostDart,
         // v3.21：Cinder Fall 的岩石生成（装配层职责，player/ 不持有 EntityManager）
         onCinderLaunch: (launch) => this.launchCinder(launch),
       },
@@ -1787,6 +1800,8 @@ export class Game {
       knockback: (id, dist) => this.knockbackEntity(id, dist),
       // v3.20 Storm Lance：五射线扫描 + 逐个扣血。controller 不持有 world/entities（依赖方向 §3）。
       sweepLance: (aim, cfg) => this._stormLanceSweep(aim, cfg),
+      // 2026-12-23 战锤飞冰：直线扫描（唯一 DDA + 实体 raycastAll）+ 最近单个实体扣血。
+      sweepFrostDart: (aim, cfg) => this._frostDartSweep(aim, cfg),
       /**
        * v3.30 KV-9：「上一发是否击杀」—— hitstop / 震动要区分击杀与未死。
        *
@@ -2367,6 +2382,21 @@ export class Game {
           this.stormLance.setCharge(0, null, null, nowMs);
         }
         this.stormLance.update(nowMs, dt);
+        // 2026-12-23：战锤飞冰共用同一个蓄力球（手里）+ 准心蓄力环。时序与剑同口径。
+        const onMace = wc.selectedId === WEAPON_IDS.MACE;
+        if (onMace) {
+          const fcfg = WEAPONS[WEAPON_IDS.MACE].frostDart;
+          const fp = stormChargeProgress(wc.novaChargeElapsed, fcfg);
+          if (fp > 0) {
+            this._chargeRing?.update(fp, 0);
+            const aim = this.player._buildAim();
+            const axis = frostDartAxis(aim, fcfg);
+            this.stormLance.setCharge(fp, axis.origin, aim.right, nowMs, this.camera.quaternion, 0);
+          } else {
+            this.stormLance.setCharge(0, null, null, nowMs);
+          }
+        }
+        this.frostDart.update(nowMs, dt, this.camera.quaternion);
       }
       // DR-5 按需刷新：节流放行时才置 needsUpdate（必须在 render 之前 —— ShadowNode 的
       // updateBefore 在本帧渲染前读它）。tick 内部已消费 pending 并记录时刻。
@@ -2841,6 +2871,8 @@ export class Game {
     if (this.stormLance) hidden.push(...this.stormLance.meshes);
     // v3.21：岩石与落点特效同理（四个 mesh）—— 反射 pass 的成本主杠杆是 draw call 数。
     if (this.cinderFall) hidden.push(...this.cinderFall.meshes);
+    // 2026-12-23：战锤飞冰的四个 mesh 同理。
+    if (this.frostDart) hidden.push(...this.frostDart.meshes);
     // v3.22：焰魔火圈同理（环 + 火星）—— 反射 pass 的成本主杠杆是 draw call 数。
     if (this.fireRing) hidden.push(...this.fireRing.meshes);
     // v3.23：尖锥 + 破土火星 + 余烬同理（三个 mesh）。
@@ -4996,6 +5028,62 @@ export class Game {
   }
 
   /**
+   * 战锤飞冰的直线扫描 + 单体伤害结算（2026-12-23，装配层）。
+   *
+   * 几何与命中走纯函数 `frostDartSweep`（`player/weapons/frost-dart.js`），本方法只加扣血。
+   * 用户裁定「单体扣 50，不破方块」：只对最近命中的那一个实体调 `damageEntity`，不写方块、不击退。
+   *
+   * @param {object} aim @param {object} cfg
+   * @returns {{origin:number[], target:number[], length:number, impactKind:string,
+   *            hits:Array, normal:number[]|null}}
+   */
+  _frostDartSweep(aim, cfg) {
+    const res = frostDartSweep({
+      world: this.world,
+      entities: this.entities,
+      isHittable: (entity) => WEAPON_HITTABLE_TYPES.includes(entity.type),
+      aim,
+      cfg,
+    });
+    if (res.hits.length > 0) {
+      const now = performance.now();
+      for (const hit of res.hits) this.damageEntity(hit.id, cfg.damage, now);
+    }
+    return res;
+  }
+
+  /**
+   * 飞冰到达落点那一帧的回调（渲染器调用一次）：撒碎冰 + 播落点音。
+   * 空气命中不播声音也不撒碎冰（没有撞击对象）；碎冰复用 `blockHitFx` 池，不新开池。
+   * @param {{at:number[], kind:'entity'|'block'|'air', normal:number[]|null, nowMs:number}} info
+   */
+  _onFrostDartImpact(info) {
+    const cfg = WEAPONS[WEAPON_IDS.MACE].frostDart;
+    if (info.kind === 'air') return;
+    if (this.audioManager && cfg.impactSound) {
+      this.audioManager.play(cfg.impactSound, cfg.impactVolume ?? 0.4);
+    }
+    if (this.blockHitFx) {
+      this.blockHitFx.spawnDeathBurst(info.at, FROST_DEBRIS_COLOR, info.nowMs, {
+        count: cfg.debrisCount,
+      });
+    }
+  }
+
+  /**
+   * 只读战锤飞冰诊断状态（E2E 与调试用）。
+   * @returns {{active:boolean, phase:string, meshes:number, impacts:number}}
+   */
+  frostDartDebugState() {
+    return {
+      active: this.frostDart?.active ?? false,
+      phase: this.frostDart?.phase ?? 'idle',
+      meshes: this.frostDart?.meshes.length ?? 0,
+      impacts: this.frostDart?.impactCount?.() ?? 0,
+    };
+  }
+
+  /**
    * 只读 Storm Lance 诊断状态（E2E 与调试用）。
    * @returns {{active:boolean, phase:string, charge:number, charged:boolean, meshes:number}}
    */
@@ -6817,6 +6905,7 @@ export class Game {
     // v3.20：Storm Lance 渲染器与蓄力环（与启动顺序相反）
     this.stormLance?.dispose();
     this.cinderFall?.dispose();
+    this.frostDart?.dispose();
     this._chargeRing?.dispose();
     // v3.04：法阵贴图由 **Game 加载并持有**（渲染器只消费，不像 ignis/fireball 那样
     // 自己造纹理后 `_ownsTexture` 释放）⇒ 谁创建谁释放，不释会在换世界时泄漏。

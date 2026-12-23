@@ -263,6 +263,7 @@ npm run validate:weapon-assets
 | 龙 / Boss / 火球 / 实体伤害 | `specs/2026-11-03-altar-dragon-design.md` + `2026-11-03-dragon-boss-ai-design.md` + roadmap v2.41~v2.48 |
 | 末影守卫（废弃堡垒 Boss） | `specs/2026-11-11-ender-guardian-boss-design.md` + `plans/2026-11-11-ender-guardian-boss.md` + roadmap v2.91 + `pitfalls.md` 坐标与旋转节 |
 | 焰魔 / 尖刺剑阵 / 武器特效 | roadmap v3.20~v3.27 + `pitfalls.md` 渲染与 GPU 节；原版 Java 源码在 `~/jaylli/cataclysm1.19.2modding` |
+| 持剑 Storm Lance / Cinder Fall、战锤飞冰（长按蓄力大招） | `specs/2026-11-19-storm-lance-sword-charge-design.md`、`specs/2026-11-19-cinder-fall-staged-charge-design.md`、`specs/2026-12-23-mace-frost-dart-design.md` + roadmap v3.20/v3.21/v3.106。☠️ 蓄力状态机由 `chargeConfigOf(weapon)`（`stormLance ?? frostDart`）驱动、不能只认 `stormLance`；战锤短按仍只挥锤、静默期无蓄力视觉 |
 | 丧尸 AI / 寻路 | `plans/2026-11-04-zombie-pathfinding.md`、`specs/2026-11-02-zombie-obstacle-avoidance-design.md`、`2026-11-04-zombie-model-rebuild-design.md` |
 | 丧尸行为层（犹豫/后退/徘徊/包络/限速） | `specs/2026-11-16-zombie-behavior-realism-design.md` + roadmap v3.11 + `pitfalls.md` 丧尸行为层节 |
 | 矿车 / 装置（巢穴、炮塔、创造台） | `specs/2026-09-30-minecart-design.md`、M7/M8/M9 spec + roadmap「方块锚定装置」段 |

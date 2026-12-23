@@ -101,7 +101,7 @@ export const ABOUT_PARAGRAPH = '我小学三年级，妈妈让我专心学习，
  * 键位的事实来源是 `player/player.js` 的输入绑定：
  *   WASD 移动 / 鼠标看与挖放 / 空格跳 / R 切武器 / Z 背包 / B 召 Boss / X、C、V 生成丧尸、士兵、苦力怕。
  * （2026-12-07 用户裁定：HUD 看板里的玩法文案已整块删除，本页是玩法说明的**唯一落位**。）
- * 玩法层的出处：`player/weapons/weapon-catalog.js`（八件武器与 Storm Lance / Cinder Fall）、
+ * 玩法层的出处：`player/weapons/weapon-catalog.js`（八件武器与 Storm Lance / Cinder Fall / 飞冰）、
  * `player/inventory.js` 的 `buildItemNames`（炮塔 / 矿车 / 巢穴等特殊物品都在背包里）、
  * `entities/bosses/boss-registry.js`（高台地带、大竞技场、废弃堡垒、围场四张图有 Boss）、
  * `player/castle-heal.js`（回城回血）。
@@ -115,7 +115,7 @@ export const ABOUT_HOWTO_LINES = Object.freeze([
   '徒手单击：互动（点燃 TNT / 启动矿车，加 Shift 后退 / 开关烟花）',
   '徒手按住三下：拾取矿车 / 拆除烟花方块',
   '矿车撞TNT引发爆炸，TNT爆炸点燃烟花',
-  'R：换武器 | 持剑长按 2 秒放闪电、3 秒放燃烧岩石',
+  'R：换武器 | 持剑长按 2 秒放闪电、3 秒放燃烧岩石；持战锤长按 2 秒放飞冰',
   'B：召唤 Boss | X/C/V：召唤丧尸/士兵/苦力怕',
   'Z：背包 | 回出生城堡：自动回血',
 ]);

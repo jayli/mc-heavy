@@ -275,6 +275,8 @@ export class Player {
     this.gunMuzzleFx = weaponRuntime?.gunMuzzleFx ?? null;
     /** Storm Lance 渲染器（v3.20，Game 注入；缺省 null ⇒ 只扣血不出视觉） */
     this.stormLanceRenderer = weaponRuntime?.stormLanceRenderer ?? null;
+    /** 战锤飞冰渲染器（2026-12-23，Game 注入；缺省 null ⇒ 只结算不出视觉） */
+    this.frostDartRenderer = weaponRuntime?.frostDartRenderer ?? null;
     /**
      * Cinder Fall 的岩石生成回调（v3.21，Game 注入）。
      * ⚠️ **注入而非 import**：player/ 不持有 EntityManager，也不依赖装配层（依赖方向 §3）。
@@ -912,7 +914,8 @@ export class Player {
     // 本不应产生后坐；就算 controller 已给 recoil:0，让剑体在蓄力/施放时跑一遗后坐衰减
     // 也是错的观感。分流后剑体姿态完全由挥砍动画控制。
     if (effect.type === 'storm-charge-start' || effect.type === 'storm-charge-ready'
-      || effect.type === 'cinder-charge-start' || effect.type === 'cinder-charge-ready') {
+      || effect.type === 'cinder-charge-start' || effect.type === 'cinder-charge-ready'
+      || effect.type === 'frost-charge-start' || effect.type === 'frost-charge-ready') {
       if (this.audioManager) this.audioManager.play(effect.sound, effect.volume);
       return;
     }
@@ -936,6 +939,16 @@ export class Player {
       if (this.audioManager && effect.impactSound && effect.length > 0) {
         this.audioManager.play(effect.impactSound, effect.impactVolume ?? 0.4);
       }
+      return;
+    }
+    /**
+     * 战锤飞冰（2026-12-23）：松手即结算（controller 已扣血）+ 发纯视觉事件让飞冰
+     * 从手点沿直线飞到落点。**不调 `viewWeapon.onShot` / `maceView.swing()`**（蓄力招式无后坐、
+     * 不在松手时补一次挥锤）；落点音与碎冰由渲染器到达帧的 `onImpact` 回调给 Game。
+     */
+    if (effect.type === 'frost-dart') {
+      if (this.audioManager) this.audioManager.play(effect.sound, effect.volume);
+      if (this.frostDartRenderer) this.frostDartRenderer.fire(effect, performance.now());
       return;
     }
     if (this.viewWeapon) this.viewWeapon.onShot(effect);

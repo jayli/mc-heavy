@@ -6,6 +6,7 @@ import { WEAPON_IDS, WEAPONS } from './weapon-catalog.js';
 import { isWeaponDestructible, isGunPassThrough } from './weapon-target-policy.js';
 import { collectMag7Changes } from './mag7-pattern.js';
 import { stormChargeProgress, stormLanceAxis, cinderChargeProgress, chargeStageAt } from './storm-lance.js';
+import { frostDartAxis, frostDartChargeStage } from './frost-dart.js';
 import { cinderLaunch } from './cinder-fall.js';
 import { CARBINE, CarbineMagazine, carbineSpread, carbineJitteredDir,
   carbineCooldownNext, CARBINE_RELOAD_SOUNDS, CARBINE_RELOAD_VOLUME } from './carbine.js';
@@ -25,6 +26,15 @@ const CYCLE_ORDER = [
   WEAPON_IDS.ARM, WEAPON_IDS.PICKAXE, WEAPON_IDS.PISTOL, WEAPON_IDS.MAG7, WEAPON_IDS.MINIGUN,
   WEAPON_IDS.SWORD, WEAPON_IDS.MACE, WEAPON_IDS.CARBINE,
 ];
+
+/**
+ * 蓄力配置（2026-12-23 泛化）：剑用 `stormLance`（+ `cinderFall` 第二段），
+ * 战锤用 `frostDart`。两招共用同一条蓄力状态机（静默期 / 起手 / 蓄满 / 松手 / 冷却）。
+ * @param {object} weapon @returns {object|null}
+ */
+function chargeConfigOf(weapon) {
+  return weapon?.stormLance ?? weapon?.frostDart ?? null;
+}
 
 export class WeaponController {
   /**
@@ -217,7 +227,7 @@ export class WeaponController {
     this.triggerHeld = true;
     const effects = this._tryFire(aim);
     const weapon = WEAPONS[this.selectedId];
-    if (weapon?.stormLance) {
+    if (chargeConfigOf(weapon)) {
       this.novaChargeElapsed = 0;
       this._novaStartFired = false;
       this._novaReadyFired = false;
@@ -243,7 +253,6 @@ export class WeaponController {
   pointerUp(aim) {
     this.triggerHeld = false;
     const weapon = WEAPONS[this.selectedId];
-    const cfg = weapon?.stormLance;
     // 先取阶段再清状态（清完就读不到了）
     const stage = this._chargeStage();
     this.novaChargeElapsed = 0;
@@ -251,7 +260,11 @@ export class WeaponController {
     this._novaReadyFired = false;
     this._cinderStartFired = false;
     this._cinderReadyFired = false;
-    if (!cfg || stage === 'none' || !aim || this.cooldown > 0) return [];
+    if (stage === 'none' || !aim || this.cooldown > 0) return [];
+    // 战锤飞冰（2026-12-23）：只有一段，越过静默期松手即发
+    if (weapon?.frostDart) return [this._fireFrostDart(aim, weapon)];
+    const cfg = weapon?.stormLance;
+    if (!cfg) return [];
     if (stage === 'cinder' && weapon.cinderFall) return [this._fireCinderFall(aim, weapon)];
     return [this._fireStormLance(aim, weapon)];
   }
@@ -264,6 +277,11 @@ export class WeaponController {
    */
   _chargeStage() {
     const weapon = WEAPONS[this.selectedId];
+    // 战锤（2026-12-23）：只有一段，越过静默期即可发（与剑「进入第 2 秒就能发」同口径）
+    if (!weapon?.stormLance && weapon?.frostDart) {
+      if (this._novaStartFired) return 'lance';
+      return frostDartChargeStage(this.novaChargeElapsed, weapon.frostDart);
+    }
     const cfg = weapon?.stormLance;
     if (!cfg) return 'none';
     if (this._cinderStartFired) return 'cinder';
@@ -289,24 +307,26 @@ export class WeaponController {
     // v3.20：蓄力推进必须在 `automatic` 早退**之前** —— 剑无 `automatic`，
     // 放在后面的形态是「蓄力永不推进」而所有既有剑用例仍全绿（静默失效）。
     const effects = magEffects;
-    const cfg = weapon?.stormLance;
+    const cfg = chargeConfigOf(weapon);
     if (cfg) {
       const was = this.novaChargeElapsed;
       this.novaChargeElapsed = was + dt;
       const full = cfg.chargeDelaySeconds + cfg.chargeSeconds;
-      // 起手：越过静默期那一帧（**不在 pointerDown**，R1）
+      // 起手：越过静默期那一帧（**不在 pointerDown**，R1）。剑走 storm-*，战锤走 frost-*（2026-12-23）
+      const startType = weapon.stormLance ? 'storm-charge-start' : 'frost-charge-start';
+      const readyType = weapon.stormLance ? 'storm-charge-ready' : 'frost-charge-ready';
       if (!this._novaStartFired && was <= cfg.chargeDelaySeconds
         && this.novaChargeElapsed > cfg.chargeDelaySeconds) {
         this._novaStartFired = true;
         effects.push(this._emitNova({
-          type: 'storm-charge-start', weapon,
+          type: startType, weapon,
           sound: cfg.chargeSound, volume: cfg.chargeVolume,
         }));
       }
       if (!this._novaReadyFired && was < full && this.novaChargeElapsed >= full) {
         this._novaReadyFired = true;
         effects.push(this._emitNova({
-          type: 'storm-charge-ready', weapon,
+          type: readyType, weapon,
           sound: cfg.readySound, volume: cfg.readyVolume,
         }));
       }
@@ -401,7 +421,7 @@ export class WeaponController {
    */
   debugState() {
     const weapon = WEAPONS[this.selectedId];
-    const cfg = weapon?.stormLance;
+    const cfg = chargeConfigOf(weapon);
     const c2 = weapon?.cinderFall;
     const seq = cfg ? { ...cfg, cinderChargeSeconds: c2?.chargeSeconds ?? 0 } : null;
     return {
@@ -471,6 +491,48 @@ export class WeaponController {
       impactKind: sweep.impactKind ?? 'air',
       hits: sweep.hits,
       // 纯视觉随机种子（不入存档，与上游 `_seed` 同口径）：让两次施放不画完全相同的形状
+      seed: Math.random() * 100,
+      impactSound: cfg.impactSound,
+      impactVolume: cfg.impactVolume,
+    };
+    this.lastEffect = effect;
+    this.onEffect(effect);
+    return effect;
+  }
+
+  /**
+   * 战锤飞冰（2026-12-23）。
+   *
+   * 几何与命中经注入的 `entityQuery.sweepFrostDart(aim, cfg)`（Game 侧调纯函数 + 逐个头像扣血）；
+   * 未注入时回落纯几何且 `hits: []`（fixture / 旧单测不注入则走缺省，不扣血也不报错）。
+   * 与 Storm Lance 同口径：**不写方块、不击退**；`recoil` 必须是 0 而不是缺席（防 `viewWeapon.onShot`
+   * 写出 NaN）—— 不过 `frost-dart` 在 player 层同样分流、不调 onShot。
+   *
+   * @param {AimSnapshot} aim @param {object} weapon @returns {object}
+   */
+  _fireFrostDart(aim, weapon) {
+    const cfg = weapon.frostDart;
+    const sweep = typeof this.entityQuery?.sweepFrostDart === 'function'
+      ? this.entityQuery.sweepFrostDart(aim, cfg)
+      : { ...frostDartAxis(aim, cfg), impactKind: 'air', hits: [], normal: null, groundY: null };
+    this.cooldown = cfg.cooldown;
+    this.shotsFired++;
+    const effect = {
+      type: 'frost-dart',
+      weaponId: weapon.id,
+      sound: cfg.fireSound,
+      volume: cfg.fireVolume,
+      recoil: 0,
+      impacts: [],
+      origin: sweep.origin,
+      target: sweep.target,
+      length: sweep.length,
+      impactKind: sweep.impactKind ?? 'air',
+      normal: sweep.normal ?? null,
+      // 落点下方地面高度（纯函数扫列，找不到为 null）—— 地面霜封星盘与碎冰反弹用
+      groundY: Number.isFinite(sweep.groundY) ? sweep.groundY : null,
+      hits: sweep.hits ?? [],
+      // 纯视觉随机种子（不入存档，与 Storm Lance 同口径）
       seed: Math.random() * 100,
       impactSound: cfg.impactSound,
       impactVolume: cfg.impactVolume,

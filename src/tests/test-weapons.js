@@ -339,10 +339,12 @@ test('mace: 进 catalog —— melee + mace 分流标记，无枪械字段，冷
   assertTrue(Object.isFrozen(m));
 });
 
-test('mace: 含 stormLance/cinderFall 的只有剑（战锤不触发蓄力大招）', () => {
+test('mace: 剑带 stormLance/cinderFall，战锤带 frostDart（互不串门）', () => {
   const m = WEAPONS[WEAPON_IDS.MACE];
+  assertTrue(!!m.frostDart, '战锤带自己的蓄力大招 frostDart（2026-12-23）');
   assertFalse(!!m.stormLance, '战锤无 stormLance');
   assertFalse(!!m.cinderFall, '战锤无 cinderFall');
+  assertFalse(!!WEAPONS[WEAPON_IDS.SWORD].frostDart, '剑无 frostDart');
 });
 
 test('WeaponController: 开关关闭时手枪只阻挡不写世界，冷却期内不重复', () => {

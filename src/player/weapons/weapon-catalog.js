@@ -419,7 +419,8 @@ export const WEAPONS = freeze({
    * · `melee: true` —— 走 `WeaponController._fireMelee`（不写方块、不发曳光、单发不连打）；
    * · `mace: true` —— 视图分流：`Player.selectWeapon()` 据它走 `MaceView`，
    *   **不走 `viewWeapon.select('mace')`**（`WEAPON_ASSET_URLS` 无 mace ⇒ 会抛 `no url`）；
-   * · 无 `stormLance` / `cinderFall` —— 那两招只挂在剑上，战锤不会触发蓄力。
+   * · 无 `stormLance` / `cinderFall` —— 那两招只挂在剑上；战锤有自己的一招 `frostDart`
+   *   （飞冰，2026-12-23，用户裁定「按住同样的时间也会触发一个新的攻击手法」）。
    *
    * ## 数值（用户 2026-12-23 裁定：伤害与剑一致）
    * · `entityDamage: MELEE_DAMAGE`（50）—— 与剑同一个权威常量，丧尸 100 血 2 锤；
@@ -443,6 +444,51 @@ export const WEAPONS = freeze({
     hitSound: 'emp_activated', hitVolume: 0.7,
     swingSeconds: MACE_SWING_SECONDS,
     knockbackDistance: 1.1,
+    /**
+     * 蓄力大招「飞冰」（2026-12-23）—— 战锤专属，与剑的 `stormLance` 同一套蓄力时序与状态机。
+     *
+     * 用户裁定（`ask_user_question`）：
+     * · 触发时序**与剑一致**：按下 1s 静默（仍普通挥锤、无蓄力视觉）+ 1s 蓄力，进入第 2 秒松手即发；
+     * · 命中玩法 = **单体扣 50，不破方块**：沿准心直线飞，碰到最近一个可击中实体或实心方块即停；
+     * · 视觉 = 飞冰 + 双螺旋霜带拖尾 + 命中冰爆（去掉上游的起手法阵圈；**2026-12-23 二轮**按用户
+     *   「粒子特效少了一些」补上游的碎冰粒子（拖尾冰屑 + 命中飞溅）、微光尘埃与命中地面霜封星盘）。
+     *
+     * ## 单槽前提（推导，单测钉关系式）
+     * 视觉总时长 = 飞行 `range/speed` + 命中冰爆 `burstLifeSeconds` = 24/60 + 1.5 = **1.9s**；
+     * 最小施法间隔 = `chargeDelaySeconds` = **1.0s**（进入第 2 秒即可松手）⇒ `cooldown 2.0 > 1.9`
+     * ⇒ 两发飞冰的视觉在时间上不可能重叠 ⇒ 渲染器只需一个槽位。
+     * ⚠️ `burstLifeSeconds` 从 0.8 提到 1.5 是为了让地面霜封星盘能完整展开并淡出（上限 = 2.0 − 0.4）。
+     *
+     * 伤害派生自 `EXPLOSION_DAMAGE`（红线 1，不写第二份 50）。音效全部复用既有素材。
+     */
+    frostDart: {
+      /** 按下后的静默期（秒）—— 与剑一致：这段时间只挥锤、零蓄力视觉 */
+      chargeDelaySeconds: 1.0,
+      /** 蓄力时长（秒）—— 静默期之后再蓄 1 秒，总计按下 2 秒即蓄满（进入第 2 秒即可松手） */
+      chargeSeconds: 1.0,
+      /** 最远射程（格）—— 与 Storm Lance 同档 */
+      range: 24,
+      /** 飞冰飞行速度（格/秒）—— 满射程 0.4s */
+      speed: 60,
+      /** 施法冷却（秒）—— 推导见上 */
+      cooldown: 2.0,
+      /** 单体伤害 = 一颗炸弹（红线 1：派生不复制） */
+      damage: EXPLOSION_DAMAGE,
+      /** 出射点相对相机的偏移 `[right, up, forward]`（格）—— 与剑同一个手点 */
+      handOffset: [0.28, -0.22, 0.55],
+      /** 命中碎冰数（复用 blockHitFx 碎块池，不新开池） */
+      debrisCount: 16,
+      /** 命中冰爆视觉时长（秒）—— 计入单槽关系式（0.4 + 1.5 = 1.9 < 2.0） */
+      burstLifeSeconds: 1.5,
+      /** 蓄力起手音（既有素材） */
+      chargeSound: 'emp_activated', chargeVolume: 0.3,
+      /** 蓄满提示音（既有素材） */
+      readySound: 'gun_load', readyVolume: 0.4,
+      /** 释放音（既有素材） */
+      fireSound: 'dragon_fire', fireVolume: 0.5,
+      /** 落点音（既有素材，与 TNT 爆炸同一条） */
+      impactSound: 'explosion', impactVolume: 0.35,
+    },
   },
   [WEAPON_IDS.SWORD]: {
     id: 'sword', model: 'sword',

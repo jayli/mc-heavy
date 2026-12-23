@@ -133,6 +133,7 @@ const ENTITY = [
   'gun-foliage-passthrough',  // 2026-11-25 三枪射穿装饰性非实心方块（开关关穿过 / 开关开消除 / MAG7 不变）
   'pickaxe',            // 2026-12-09 镐子（循环落位 / 单击删 / 继承手臂各能力 / 手臂三连挥 / 视图互斥）
   'mace',               // 2026-12-22 战锤（循环落位 / 视图互斥 / 近战 50 伤与剑一致 / 击退 / 射程 5.5 / 反射 hidden）
+  'frost-dart',         // 2026-12-23 战锤蓄力大招飞冰（触发时序 / 单体扣 50 / 不破方块 / 像素 / draw call）
   'tracer-water-occlusion',
 ];
 
@@ -283,6 +284,8 @@ export const UNIT_NODE_SAFE = [
   'test-jungle-fortress-gen.js', 'test-knockback-ease.js', 'test-landmarks.js', 'test-light-writeback.js',
   'test-lighting.js', 'test-load-progress.js', 'test-load-watchdog.js', 'test-medieval-ship.js',
   'test-mesher.js', 'test-minimap.js', 'test-molang.js', 'test-moonlight.js', 'test-storm-lance.js',
+  // 2026-12-23：战锤蓄力大招飞冰（纯函数 + controller + 渲染契约）
+  'test-frost-dart.js', 'test-frost-dart-render.js',
   // 批次一：native_ biome 斑块场（three-free 纯函数 + Perlin，Node 可跑）
   'test-native-biome.js', 'test-terrain-height-parity.js',
   'test-et-noise.js', 'test-et-terrain.js', 'test-enclave-zone.js', 'test-enclave-terrain.js', 'test-enclave-suppress.js', 'test-enclave-gen.js', 'test-enclave-mask.js', 'test-enclave-teleport.js', 'test-enclave-minimap.js',
