@@ -42,18 +42,21 @@ export const NUKE = Object.freeze({
 /**
  * 引信滴答与引爆音效（**全部用库内现成素材，零烘焙**）。
  *
- * `explosion` 手写在 `SOUND_IDS` 清单里；`rumble`（`rain_thunder`）由
- * `...CARBINE_AUDIO_IDS` 带入且 `.wav` 扩展名走 `SOUND_EXT_OVERRIDES`；
+ * `explosion` = `nuke-exp`（用户 2026-12-23 指定的 `assets/sounds/nuke-exp.mp3`，8.10s）；
  * `tick`（`single-touch`）= 手臂挥动的敲击音（单声道、素材约 101ms）。
  *
+ * 🕓 2026-12-22 首版是 `explosion` + `rain_thunder` 两层叠加（旧素材只 1.93s，靠远雷
+ * 补低频长尾）；新素材自带 8.1s 长尾（ebur128 实测 −9.6 LUFS，120Hz 以下能量占绝对主体）
+ * ⇒ 只播一声，不再叠 `rain_thunder`（否则多一份 6.4s 的远雷）。
+ *
+ * ⚠️ `nuke-exp` 这个 id 进 `SOUND_IDS` 走 `audio-config.js` 的 `NUKE_AUDIO.explosion`
+ *（**不另写一份字面量** —— 红线 1）。
  * ⚠️ 音量常量放这里而**不进** `SOUND_VOLUMES` —— 与 `storm-rain` 在调用方传
  * `STORM_AUDIO.thunderVolume` 同一手法（`SOUND_VOLUMES` 本来就不含 `rain_thunder`）。
  */
 export const NUKE_AUDIO = Object.freeze({
-  explosion: 'explosion',
+  explosion: 'nuke-exp',
   explosionVolume: 0.9,
-  rumble: 'rain_thunder',
-  rumbleVolume: 0.8,
   tick: 'single-touch',
   tickVolumeMin: 0.35,
   tickVolumeMax: 0.6,

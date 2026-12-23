@@ -145,7 +145,9 @@
 - **Node 单测的壳须注入**：`entities`（`damageEntity` 读 `this.entities.get(id)`）与 `blockHitFx: { spawnDeathBurst() {} }`（`_onEntityDeath` 直接调 `this.blockHitFx.spawnDeathBurst(...)`，非可选链）—— 否则「半径内实体致死」用例会 TypeError。
 - **矿车**：`this.minecarts.destroyInRadius(center, NUKE.radius)`（不掉落）。
 - **震屏**：`this.shake(Math.max(0, Math.min(1, 1 − d/64)))`（`d` = 爆心到相机距离，中心 trauma=1；仓库没有导出的 `clamp01`，直接内联）。
-- **音效**（现有素材，零烘焙）：同帧 `audioManager.play('explosion', 0.9)` + `audioManager.play('rain_thunder', 0.8)`（低频隆隆底噪；两个 id 都在 `SOUND_IDS` 里：`'explosion'` 手写在清单、`'rain_thunder'` 由 `...CARBINE_AUDIO_IDS` 带入且 `.wav` 扩展名走 `SOUND_EXT_OVERRIDES`）。音量常量放 `voxel/nuke.js` 的 `NUKE_AUDIO`（`SOUND_VOLUMES` 本来就不含 `rain_thunder`，`storm-rain` 在调用方传 `STORM_AUDIO.thunderVolume`，同一手法）。
+- **音效**（现有素材，零烘焙）：**一声** `audioManager.play(NUKE_AUDIO.explosion, NUKE_AUDIO.explosionVolume)` ⇒ 即用户 2026-12-23 指定的 `nuke-exp`（`assets/sounds/nuke-exp.mp3`，8.10s / 44.1kHz 立体声 / 259KB，**零烘焙、零转码**）。
+  ⚠️ **2026-12-23 修订（替换首版的两层叠加）**：首版是 `explosion`（1.93s）+ `rain_thunder`（6.4s 远雷底噪），因为旧素材太短。新素材自带 8.1s 低频长尾（ebur128 实测 **−9.6 LUFS** / 真峰值 −0.4 dB，120Hz 以下能量占绝对主体）⇒ 一层就替代原来的两层，**不再叠 `rain_thunder`**（否则多一份 6.4s 远雷，且 `NUKE_AUDIO.rumble` 已删除）。
+  Id 唯一权威 `voxel/nuke.js` 的 `NUKE_AUDIO.explosion = 'nuke-exp'`；`audio-config.js` 的 `SOUND_IDS` 展开该值（**不另写一份字面量** —— 红线 1：两边都写时改了 `voxel/nuke.js` 而忘改清单，`preload()` 不加载 ⇒ 静默无声而计数判据全绿）。文件名带连字符 ⇒ 不得改名成下划线（404 被 `preload` 的 catch 吞掉）。音量常量放 `voxel/nuke.js` 的 `NUKE_AUDIO`（`SOUND_VOLUMES` 不含它）。素材契约由 `src/tests/test-nuke.js` 的「爆炸音契约」用例钉住。
 - **不受 `tntDamage` 门控**：该开关管 TNT 是否破坏地形且默认关；核弹本体若也受它门控则默认下「只炸人不炸地形」，与需求直接冲突。故核弹破坏恒开；开关只管 TNT。
 
 ### 6. 接线点与文件清单

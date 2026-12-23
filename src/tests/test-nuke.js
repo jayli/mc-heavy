@@ -21,6 +21,7 @@ import {
   NUKE, NUKE_AUDIO, NUKE_BLOCK_NAME,
   ellipsoidRadius, blastFront, fuseTickSchedule, damageAt, collectBlastCells,
 } from '../voxel/nuke.js';
+import { SOUND_IDS, SOUND_VOLUMES, soundFileName } from '../render/audio-config.js';
 
 /** 夹具：registry + WorldData + 若干 ready 的 ChunkColumn。 */
 function makeFixture({ columns = [[0, 0]], fill = null } = {}) {
@@ -56,8 +57,7 @@ test('NUKE 常量冻结且派生自指定值', () => {
   assertEqual(NUKE.shakeRadius, 64, '震屏影响半径');
   assertEqual(NUKE_BLOCK_NAME, 'nuke');
   assertTrue(Object.isFrozen(NUKE_AUDIO), 'NUKE_AUDIO 必须冻结');
-  assertEqual(NUKE_AUDIO.explosion, 'explosion');
-  assertEqual(NUKE_AUDIO.rumble, 'rain_thunder');
+  assertEqual(NUKE_AUDIO.explosion, 'nuke-exp', '引爆音 = 用户指定的 nuke-exp.mp3');
   assertEqual(NUKE_AUDIO.tick, 'single-touch');
 });
 
@@ -241,4 +241,35 @@ test('collectBlastCells: 跨列边界（center 在列角）不漏格', () => {
 
 test('power-network: nuke 不是受驱动末端（isDrivenTarget("nuke") === null）', () => {
   assertEqual(isDrivenTarget(NUKE_BLOCK_NAME), null, '核弹不接电网（引线开关不点燃它）');
+});
+
+// ---------------------------------------------------------------- 引爆音素材契约
+
+/**
+ * 2026-12-23 用户裁定：「核弹爆炸的时候的音效，改用 nuke-exp.mp3」。
+ *
+ * ☠️ 三个失效形态全是**静默**的（页面照常能玩、只有一句 console.warn）：
+ *   ① 漏进 `SOUND_IDS` ⇒ `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出；
+ *   ② 这个 id 带**连字符**（`nuke-exp`）—— 写成下划线就是 404 被 catch 吞掉；
+ *   ③ 引信音 / 引爆音两个 id 写错或互换 ⇒ 响是响了，响的不是那个音。
+ *
+ * ⚠️ 本用例必须落在 **Node 可跑**的档位：`check:data` 只遍历 `SOUND_IDS` 里已有的 id，
+ *   漏进清单它拓不到（`test-arm-dig.js` 的同类注释已记过这个盲区）。
+ */
+test('爆炸音契约：nuke-exp 在预载清单里、文件名正确、只有一个 id 且不叠 rain_thunder', () => {
+  assertEqual(NUKE_AUDIO.explosion, 'nuke-exp', '引爆音 = 用户指定的 nuke-exp.mp3');
+  assertTrue(SOUND_IDS.includes(NUKE_AUDIO.explosion),
+    'nuke-exp 必须在预载清单里（否则静默无声）');
+  assertEqual(soundFileName(NUKE_AUDIO.explosion), 'nuke-exp.mp3',
+    '必须是 .mp3（连字符拼错 / 进 overrides = 404 静默）');
+  // ☠️ 不得再叠旧版那层远雷：新素材自带 8.1s 低频长尾（实测 −9.6 LUFS），
+  //   多一份 6.4s 的 rain_thunder 就是「核爆尾音里混一声雷」。
+  assertEqual(NUKE_AUDIO.rumble, undefined, '引爆不再叠 rain_thunder（2026-12-23 新素材自带长尾）');
+  assertTrue(NUKE_AUDIO.explosionVolume > 0, '引爆音量必须为正');
+  // 引信音不变（同一份素材契约里一并钉，防顺手改到另一条路径）
+  assertEqual(NUKE_AUDIO.tick, 'single-touch');
+  assertTrue(SOUND_IDS.includes(NUKE_AUDIO.tick), 'single-touch 仍必须在预载清单里');
+  // 音量常量不双写：`SOUND_VOLUMES` 里没有引爆音（权威在 `NUKE_AUDIO`）
+  assertEqual(SOUND_VOLUMES[NUKE_AUDIO.explosion], undefined,
+    '引爆音音量权威在 NUKE_AUDIO，不得再写一份到 SOUND_VOLUMES（红线 1）');
 });

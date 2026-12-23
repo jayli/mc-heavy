@@ -245,8 +245,9 @@ test('Game._detonateNuke: 自身清空 + blast 登记 + 链式 + 玩家/实体�
   assertEqual(f.shakes.length, 1, '震屏一次');
   assertTrue(f.shakes[0] > 0 && f.shakes[0] <= 1, `震屏量须在 (0,1]（实得 ${f.shakes[0]}）`);
   const soundIds = f.sounds.map((s) => s[0]);
-  assertTrue(soundIds.includes('explosion'), '必须播 explosion');
-  assertTrue(soundIds.includes('rain_thunder'), '必须播 rain_thunder（低频隆隆底噪）');
+  assertTrue(soundIds.includes('nuke-exp'), '必须播 nuke-exp（用户 2026-12-23 指定的引爆音）');
+  assertFalse(soundIds.includes('rain_thunder'), '新素材自带 8.1s 低频长尾，不再叠 rain_thunder');
+  assertEqual(f.sounds.length, 1, '引爆只播一声（旧的 explosion + rain_thunder 两层已合并）');
   assertEqual(f.fxDetonates.length, 1, '特效 detonate 调一次');
   assertEqual(f.fxDetonates[0][0].join(','), '8.5,20.5,8.5', '特效中心 = 块中心');
 });

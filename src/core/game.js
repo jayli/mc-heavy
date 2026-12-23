@@ -5372,9 +5372,11 @@ export class Game {
       this.shake(Math.max(0, Math.min(1, 1 - d / NUKE.shakeRadius)));
     }
 
-    // ⑤e 音效（库内现成素材，零烘焙）：爆炸 + 低频隆隆底噪
+    // ⑤e 音效（用户 2026-12-23：「核弹爆炸的时候的音效，改用 nuke-exp.mp3」）
+    // 唯一一声：`NUKE_AUDIO.explosion`（= `nuke-exp`，8.1s 自带低频长尾）。
+    // 🕓 2026-12-22 首版是 `explosion` + `rain_thunder` 两层叠加（旧素材只 1.93s，
+    //   靠远雷补底噪）；新素材自己就是 8.1s 的低频长尾 ⇒ 不再叠那层远雷。
     this.audioManager?.play(NUKE_AUDIO.explosion, NUKE_AUDIO.explosionVolume);
-    this.audioManager?.play(NUKE_AUDIO.rumble, NUKE_AUDIO.rumbleVolume);
   }
 
   /**

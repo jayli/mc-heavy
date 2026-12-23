@@ -18,6 +18,9 @@ import { CARBINE_AUDIO_EXT } from './carbine-audio-ext.js';
 // 文件名走 `soundFileName(id)` 派生 ⇒ 改 id 即可，不另立一张「id→文件名」映射表（红线 1）。
 // 消费方只有 `player._updateFootsteps` 与 `tests/audio-fx.spec.mjs`，两处已同步改名。
 import { FOOTSTEP_WATER_EXT } from './footstep-water-ext.js';
+// 核弹引爆音：id **不在这里另写一份** —— 唯一权威是 `voxel/nuke.js` 的 `NUKE_AUDIO.explosion`
+//（该文件 three-free / DOM-free，node 侧门禁可直接 import；render→voxel 是合法依赖方向）。
+import { NUKE_AUDIO } from '../voxel/nuke.js';
 
 /**
  * 烟花方块的两个音效 id（用户 2026-12-06）。
@@ -228,6 +231,14 @@ export const ARM_DIG_SWING_SOUND = 'single-touch';
   // **零烘焙、零转码**。⚠️ 漏这一行 = `preload()` 不加载 ⇒ `play()` 只涨计数、一点声不出。
   // 唯一权威见上面的 `ARM_DIG_SWING_SOUND`。
   ARM_DIG_SWING_SOUND,
+  // 核弹引爆音（用户 2026-12-23：「核弹爆炸的时候的音效，改用 nuke-exp.mp3」）。
+  // 文件 `assets/sounds/nuke-exp.mp3`（8.10s / 44.1kHz / −9.6 LUFS，**零烘焙、零转码**）。
+  // ⚠️ **id（带连字符的 `nuke-exp`）只在 `voxel/nuke.js` 的 `NUKE_AUDIO.explosion` 写一份**
+  //（红线 1）—— 这里派生，改了那边忘改这里时 `preload()` 不加载＝静默无声而计数判据全绿。
+  // ⚠️ 漏这一行同样静默无声（`play()` 只涨计数）。
+  // ⚠️ 2026-12-22 首版是 `explosion`（1.93s）+ `rain_thunder`（6.4s 远雷底噪）两层叠加；
+  //   新素材自带 8.1s 低频长尾（120Hz 以下能量占绝对主体）⇒ 只播这一个 id。
+  NUKE_AUDIO.explosion,
   // v3.30 KV-9 卡宾枪与雨天音效（烘焙产物，配方来自 bj-shooting-game 的 Web Audio 合成器）。
   // ⚠️ **清单派生自 `CARBINE_AUDIO_IDS`**（红线 1）—— 手写 12 个 id 会在新增配方时漏改。
   ...CARBINE_AUDIO_IDS]);
