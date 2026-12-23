@@ -17,6 +17,9 @@ import { test, expect } from 'playwright/test';
  */
 async function waitWorldSettled(page) {
   await page.waitForFunction(() => window.__MC_GAME__?.worldReady === true, null, { timeout: 90_000 });
+  // ☠️ 每次进入先清掉上一轮的 sections 快照 —— 否则二次调用时首轮就可能
+  // 拿旧值相等而提前返回（本函数现在被 boot 与 setupField 各调一次）。
+  await page.evaluate(() => { window.__MC_STABLE_PREV__ = undefined; });
   await page.waitForFunction(() => {
     const g = window.__MC_GAME__;
     const s = g.scheduler.stats();
@@ -62,7 +65,7 @@ async function isolateRenderPasses(page) {
  * ⚠️ water / bedrock 放在**半径内**（距爆心 2 格）作「保留」对照。
  */
 async function setupField(page, { nukeOffset = [0, 0, 0] } = {}) {
-  return page.evaluate((offset) => {
+  const setup = await page.evaluate((offset) => {
     const g = window.__MC_GAME__;
     const p = g.player.physics.pos;
     const bx = Math.floor(p.x) + 3, by = Math.floor(p.y), bz = Math.floor(p.z);
@@ -85,6 +88,20 @@ async function setupField(page, { nukeOffset = [0, 0, 0] } = {}) {
     g.editor.setBlock({ x: bx + ox, y: by + oy, z: bz + oz, id: nukeId });
     return { bx, by, bz, nukeId, stoneId, waterId, bedrockId };
   }, nukeOffset);
+  // ☠️ **写完测试场必须再等一次静默**（2026-12-22 实测教训）。
+  //
+  // 本函数写 81×3 = 243 格，会把受影响 column 重新送进 mesh/light 队列；
+  // 而 `boot()` 的静默等待发生在**写场之前**。不补等的话，引爆时部分 column
+  // 仍在 remesh ⇒ `collectBlastCells` 的 `state==='ready'` 门跳过它们 ⇒ 收集到的
+  // 格数与空间分布**每轮不同**。
+  //
+  // 实测（A/B 交替 6 轮，有/无特效两组分布完全重叠）：
+  //   s0 = 538 / 1829 / 1874 / …（波动 3.5 倍），s800/s0 从 18% 到 80%；
+  //   完全静默后 stone 538 格、r<0.75 内 444 格 ⇒ 理论 s800 ≈ 94（与实测 95/99 吻合）。
+  // ⇒ 不补等时，`s800 < s0` 会因「stone 全在外圈、前沿还没推到」而**假红**
+  //   （实测过一次 538 → 538）。这是判据对时序的脆弱性，不是产品缺陷。
+  await waitWorldSettled(page);
+  return setup;
 }
 
 /** 统计以 (cx,cy,cz) 为中心、半径 R 椭球内仍是 stone 的格数（与 `collectBlastCells` 同口径）。 */
@@ -338,7 +355,9 @@ test('空闲 draw call 同帧 A/B（核爆特效不占基线）', async ({ page 
     };
   });
   console.log('[nuke-e2e] drawCalls 基线', r.d0, '强制显示', r.d1, '恢复', r.d2);
-  expect(r.meshCount, '必须 4 个 mesh').toBe(4);
+  // 移植后是 7 个 mesh（五粒子层 + 冲击壳 + 凝结环）—— 2026-12-22 接入用户手写特效。
+  // 实测 drawCalls 78 → 87 → 78（旧实现 4 mesh 时是 78 → 86 → 78）。
+  expect(r.meshCount, '必须 7 个 mesh（五粒子层 + 壳 + 凝结环）').toBe(7);
   expect(r.allHidden, '空闲时全部 visible=false').toBe(true);
   expect(r.d1, `强制显示后 drawCalls 必须 > 基线（${r.d0} → ${r.d1}）`).toBeGreaterThan(r.d0);
   expect(r.d2, `恢复隐藏后必须 === 基线（${r.d0} vs ${r.d2}）`).toBe(r.d0);

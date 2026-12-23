@@ -1,36 +1,38 @@
-// src/tests/test-nuke-fx.js — 核爆蘑菇云特效（Tier 1：配置常量关系 + 真实渲染器，无 DOM）
+// src/tests/test-nuke-fx.js — 核爆蘑菇云特效（Tier 1：标定关系 + 真实渲染器，无 DOM）
+//
+// 移植来源：用户手写实现 `~/jaylli/hanhan/nuke.html`（2026-12-22）。
 //
 // 判据选型（避开「数值全绿而画面是错的」）：
-//   · 配置常量关系：容量够柱+帽、总寿命 ≤ totalMs、renderOrder===3、半径派生自 `voxel/nuke.js`；
-//   · 冲击环的归一化常量**不是 cinder 的**（`scale=30` 下 cinder 的 front 0.15→0.95 会得到
-//     半径 4.5~28.5 格、带宽 2.1 格的环 —— 数值判据全绿而观感全错）；
-//   · 帽的 `drag=0.9` / `rise=0`（rise>0 会让粒子永远在爬，没有停高 ⇒ 帽不「摊开」）；
-//   · 逐实例属性 ≤7（WebGPU maxVertexBuffers=8，12 个属性会让整池零像素而判据全绿）；
-//   · 空闲全部 `visible=false`；`update(8401)` 后全部隐藏；`dispose` 从 scene 移除。
+//   · **标定关系**：S 派生自 `NUKE.radius`（红线 1）、帽终态半径 = 破坏半径、
+//     冲击前沿在破坏窗口结束时**刚好**扫到破坏半径（环与坑对齐）；
+//   · **时间压缩**：k = demo 36s / 本仓 8.4s，且「真实 totalMs 秒 → sim 36s」闭合；
+//   · **JS 解析式与 TSL 同式**：config 的 JS 版是 fixture 算取样点的唯一依据，
+//     不同式会让像素采样落在空气里 ⇒ 判据恒假（ocean.js 的 getTerrainHeight 教训）；
+//   · **零属性上传**：种子属性构造后 `needsUpdate` 恒 false，update 不得再置 true
+//     （新架构的核心收益；按粒上传的旧写法每帧上传 87.5 KiB）；
+//   · **多发不重播**：换爆心后 uCenter 逐位等于新爆心、uTime 归零（结构性保证）；
+//   · 逐实例属性数 ≤7（WebGPU maxVertexBuffers=8）；
+//   · 层间 renderOrder 严格递增（同档会让 three 按距离排序 ⇒ 层间穿插）；
+//   · 空闲全部 visible=false；到期全部隐藏；dispose 从 scene 移除。
 import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import {
-  NUKE_FX, NUKE_SMOKE_ATTR, NUKE_SMOKE_ATTR_SIZE, nukeSmokeParticleCount,
+  NUKE_FX, nukeParticleCount, nukeLayer, nukeCapRadius, nukeCapCenterY, nukeShockRadius,
+  upstreamCapRadius, upstreamCapCenterY,
 } from '../render/nuke-fx-config.js';
 import { NukeFxRenderer } from '../render/nuke-fx.js';
-import { createNukeSmokeGeometry } from '../render/nuke-fx-material.js';
+import { createNukeSeedGeometry } from '../render/nuke-fx-material.js';
 import { NUKE } from '../voxel/nuke.js';
-
-/** 确定性随机源（LCG）—— 不用 Math.random，红线 2。 */
-function lcg(seed = 1) {
-  let s = seed >>> 0;
-  return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
-}
 
 function makeRenderer() {
   const added = [];
   const removed = [];
   const scene = { add: (m) => added.push(m), remove: (m) => removed.push(m) };
-  const r = new NukeFxRenderer({ scene, rand: lcg(7) });
+  const r = new NukeFxRenderer({ scene });
   return { r, scene, added, removed };
 }
 
-// ---------------------------------------------------------------- 配置常量关系
+// ---------------------------------------------------------------- 标定关系
 
 test('NUKE_FX: 半径与破坏时长派生自 voxel/nuke.js（红线 1）', () => {
   assertEqual(NUKE_FX.radius, NUKE.radius, '半径必须派生，不得另写字面量');
@@ -38,289 +40,361 @@ test('NUKE_FX: 半径与破坏时长派生自 voxel/nuke.js（红线 1）', () =
   assertTrue(Object.isFrozen(NUKE_FX), '常量表必须冻结');
 });
 
-test('NUKE_FX: renderOrder === 3（体素水 0 < 海面 1 < 曳光 2 < 特效 3）', () => {
+test('NUKE_FX: scale 派生自破坏半径 —— 帽终态半径逐位等于破坏半径', () => {
+  // ☠️ S 写死字面量会让「判定用的坑」与「画出来的云」漂移（红线 1）。
+  const expected = NUKE.radius / upstreamCapRadius(NUKE_FX.upstreamEndSec);
+  assertEqual(NUKE_FX.scale, expected, 'S 必须由 radius / demo 终态帽半径 派生');
+  // 闭合：终态（真实 totalMs 秒）的帽半径（格）= 破坏半径
+  const finalR = nukeCapRadius(NUKE_FX.totalMs / 1000);
+  assertTrue(Math.abs(finalR - NUKE.radius) < 1e-9,
+    `帽终态半径 ${finalR} 必须等于破坏半径 ${NUKE.radius}`);
+});
+
+test('NUKE_FX: 时间压缩闭合 —— 真实 totalMs 秒恰好演化到 demo 的 36s', () => {
+  const k = NUKE_FX.upstreamEndSec / (NUKE_FX.totalMs / 1000);
+  assertEqual(NUKE_FX.timeScale, k, 'k 必须由两个时长派生');
+  const simEnd = (NUKE_FX.totalMs / 1000) * NUKE_FX.timeScale;
+  assertTrue(Math.abs(simEnd - NUKE_FX.upstreamEndSec) < 1e-9,
+    `真实 totalMs 秒须演化到 ${NUKE_FX.upstreamEndSec}s，实得 ${simEnd}`);
+  assertTrue(NUKE_FX.timeScale > 1, '本仓时长短于 demo ⇒ 必须是压缩（k>1）');
+});
+
+test('NUKE_FX: 冲击前沿在破坏窗口结束时刚好扫到破坏半径（环与坑对齐）', () => {
+  // ☠️ demo 的 16 单位/s 乘 S 会变成 37.6 格/s ⇒ 1.6s 跑到 60 格（坑的 2.5 倍）。
+  // 独立标定：v = radius / (blastDurationMs/1000)。
+  const v = NUKE.radius / (NUKE.blastDurationMs / 1000);
+  assertEqual(NUKE_FX.shockSpeed, v, '冲击速度必须独立标定，不得跟 S 放大');
+  const atEnd = nukeShockRadius(NUKE.blastDurationMs / 1000);
+  assertTrue(Math.abs(atEnd - NUKE.radius) < 1e-9,
+    `破坏窗口结束时前沿 ${atEnd} 必须等于破坏半径 ${NUKE.radius}`);
+  // 负向守卫：若跟着 S 放大，此刻会显著超出半径
+  const wrong = 16 * NUKE_FX.scale * (NUKE.blastDurationMs / 1000);
+  assertTrue(wrong > NUKE.radius * 2,
+    '（对照）跟 S 放大的写法此刻应远超半径 —— 证明本判据有判别力');
+});
+
+test('NUKE_FX: 云顶终态高度在世界高度上限内（不会顶穿天空）', () => {
+  const t = NUKE_FX.totalMs / 1000;
+  const top = nukeCapCenterY(t) + nukeCapRadius(t);
+  // 地面约 y=64、WORLD_MAX_Y=192 ⇒ 相对爆心的云顶不得超 128 格
+  assertTrue(top < 128, `云顶相对高 ${top} 必须 < 128 格`);
+  assertTrue(top > NUKE.radius, `云顶 ${top} 应高于破坏半径（蘑菇云要有柱）`);
+});
+
+test('NUKE_FX: renderOrder 基准 === 3，且层间严格递增（否则层间穿插）', () => {
   assertEqual(NUKE_FX.renderOrder, 3);
-});
-
-test('NUKE_FX: 容量足够容纳柱 + 帽', () => {
-  const need = nukeSmokeParticleCount();
-  const S = NUKE_FX.smoke;
-  const stem = Math.ceil(S.stem.ratePerSec * (S.stem.emitEndMs - S.stem.emitStartMs) / 1000);
-  assertEqual(stem, 63, 'stem 45 粒/s × 1.4s = 63 粒');
-  assertEqual(S.cap.count, 420, 'cap 一次性 420 粒');
-  assertEqual(need, 63 + 420);
-  assertTrue(NUKE_FX.smoke.capacity >= need,
-    `容量 ${NUKE_FX.smoke.capacity} 必须 ≥ 柱+帽 ${need}`);
-});
-
-test('NUKE_FX: 总时长 ≥ 帽粒最晚发射 + 最长寿命（否则在飞的粒子被硬切）', () => {
-  const C = NUKE_FX.smoke.cap;
-  const latest = C.emitEndMs + C.lifeMaxSec * 1000;
-  assertTrue(NUKE_FX.totalMs >= latest,
-    `totalMs=${NUKE_FX.totalMs} 必须 ≥ ${latest}（帽粒最晚 ${C.emitEndMs}ms + 寿命 ${C.lifeMaxSec}s）`);
-  assertEqual(NUKE_FX.totalMs, 8400);
-});
-
-test('NUKE_FX: 帽与柱的 drag=0.9、rise=0（停高 = v/k；rise>0 会让粒子永远在爬）', () => {
-  const S = NUKE_FX.smoke;
-  assertEqual(S.cap.drag, 0.9, 'cap drag');
-  assertEqual(S.cap.rise, 0, '☠️ cap rise 必须为 0');
-  assertEqual(S.stem.drag, 0.9, 'stem drag');
-  assertEqual(S.stem.rise, 0, '☠️ stem rise 必须为 0');
-  // 停高关系式：v/k
-  const capStopMin = S.cap.speedMin / S.cap.drag;
-  const capStopMax = S.cap.speedMax / S.cap.drag;
-  assertTrue(capStopMin > 14 && capStopMax < 30,
-    `帽停高 ${capStopMin.toFixed(1)}~${capStopMax.toFixed(1)} 格应在 16~30 格量级`);
-  const stemStopMin = S.stem.speedMin / S.stem.drag;
-  const stemStopMax = S.stem.speedMax / S.stem.drag;
-  assertTrue(stemStopMin > 8 && stemStopMax < 17,
-    `柱停高 ${stemStopMin.toFixed(1)}~${stemStopMax.toFixed(1)} 格应低于帽顶`);
-});
-
-test('NUKE_FX: 冲击环归一化常量对应世界 1.2 → 28 格、带宽 1.2 格（不是 cinder 的）', () => {
-  const K = NUKE_FX.shock;
-  assertEqual(K.scale, 30, 'PlaneGeometry(2,2) 的缩放');
-  const worldStart = K.frontStart * K.scale;
-  const worldEnd = K.frontEnd * K.scale;
-  const worldBand = K.band * K.scale;
-  assertTrue(Math.abs(worldStart - 1.2) < 0.01, `起半径 ${worldStart} 应 ≈ 1.2 格`);
-  assertTrue(Math.abs(worldEnd - 28) < 0.05, `终半径 ${worldEnd} 应 ≈ 28 格`);
-  assertTrue(Math.abs(worldBand - 1.2) < 0.01, `带宽 ${worldBand} 应 ≈ 1.2 格`);
-  // ⚠️ 不得照抄 cinder 的 makeShockPass 归一化常量（front 0.15→0.95 / width 0.07）
-  assertTrue(K.frontStart !== 0.15 && K.frontEnd !== 0.95 && K.band !== 0.07,
-    'cinder 的归一化常量是给 scale=6 的环用的，照抄会让环半径/带宽全错');
-  assertTrue(K.yLift > 0, '☠️ 环必须抬离地面（为 0 时与地面共面 ⇒ depthTest 下零像素）');
-});
-
-test('NUKE_FX: 颜色四停靠与 alpha 窗口（设计稿 §4）', () => {
-  const S = NUKE_FX.smoke;
-  assertEqual(S.colorStops.length, 4);
-  assertEqual(S.colorStops[0].rgb.join(','), '1,0.96,0.84', '白热');
-  assertEqual(S.colorStops[1].rgb.join(','), '1,0.45,0.18', '橙红');
-  assertEqual(S.colorStops[2].rgb.join(','), '0.28,0.24,0.21', '暗褐');
-  assertEqual(S.colorStops[3].rgb.join(','), '0.55,0.53,0.52', '灰烟');
-  // k 必须严格递增（否则插值区间退化）
-  for (let i = 1; i < S.colorStops.length; i++) {
-    assertTrue(S.colorStops[i].k > S.colorStops[i - 1].k, `第 ${i} 个停靠点 k 必须递增`);
+  const orders = NUKE_FX.layers.map((l) => l.layerOrder);
+  for (let i = 1; i < orders.length; i++) {
+    assertTrue(orders[i] > orders[i - 1], `层 ${i} 的次序必须大于前一层`);
   }
-  assertEqual(S.fadeInEnd, 0.02);
-  assertEqual(S.fadeOutStart, 0.6);
+  assertTrue(NUKE_FX.shell.layerOrder > Math.max(...orders), '壳须在全部粒子层之上');
+  assertTrue(NUKE_FX.wilson.layerOrder > NUKE_FX.shell.layerOrder, '凝结环在最上');
 });
 
-// ---------------------------------------------------------------- 逐实例属性
-
-test('烟粒池逐实例属性 ≤7（+position = 8，WebGPU maxVertexBuffers）', () => {
-  const names = Object.values(NUKE_SMOKE_ATTR);
-  assertTrue(names.length <= 7,
-    `${names.length} 个属性 + position = ${names.length + 1} > 8 ⇒ 管线创建失败、整池零像素而判据全绿`);
-  assertEqual(names.length, 5, '当前打包为 5 个');
-  const total = Object.values(NUKE_SMOKE_ATTR_SIZE).reduce((a, b) => a + b, 0);
-  assertEqual(total, 14, '3+3+2+2+4 = 14 个 float');
+test('NUKE_FX: 粒子总数 = 7250（用户裁定 demo 29000 的 1/4）', () => {
+  assertEqual(nukeParticleCount(), 7250);
+  // 逐层是 demo 的 1/4（帽 12000→3000 / 柱 5000→1250 / 裙 7000→1750 / 环 3000→750 / 火花 2000→500）
+  assertEqual(nukeLayer('cap').count, 3000);
+  assertEqual(nukeLayer('stem').count, 1250);
+  assertEqual(nukeLayer('skirt').count, 1750);
+  assertEqual(nukeLayer('ring').count, 750);
+  assertEqual(nukeLayer('spark').count, 500);
 });
 
-test('烟粒池几何初始全部已死（出生时刻远在过去 + 寿命极小）', () => {
-  const g = createNukeSmokeGeometry(16);
-  const t = g.getAttribute(NUKE_SMOKE_ATTR.time);
-  for (let i = 0; i < 16; i++) {
-    assertEqual(t.getX(i), -1e3, '初始出生时刻必须是 -1e3');
-    // ⚠️ 断言 float32 存回来的值用 `Math.fround`：直接比 `1e-3` 恒假
-    assertEqual(t.getY(i), Math.fround(1e-3), '初始寿命必须是 1e-3（float32 精度）');
+test('NUKE_FX: 层 seed 逐字保留 demo 取值（换了就不是同一朵云）', () => {
+  assertEqual(nukeLayer('skirt').seed, 37);
+  assertEqual(nukeLayer('ring').seed, 51);
+  assertEqual(nukeLayer('stem').seed, 23);
+  assertEqual(nukeLayer('cap').seed, 11);
+  assertEqual(nukeLayer('spark').seed, 77);
+});
+
+test('nukeLayer: 未知层名返回 null（不静默回落到某一层）', () => {
+  assertEqual(nukeLayer('nope'), null);
+});
+
+test('NUKE_FX: ambient 非零（纯黑环境下烟的背光面会完全消失）', () => {
+  const sum = NUKE_FX.ambient.reduce((a, b) => a + b, 0);
+  assertTrue(sum > 0, '环境光不得为 0');
+});
+
+// ---------------------------------------------------------------- JS/TSL 同式
+
+test('解析式: JS 版与 demo 原式逐点一致（fixture 取样点的唯一依据）', () => {
+  // ☠️ 这两个 JS 函数是 Tier 4 fixture 算取样点用的。与 shader 里的 TSL 版不同式
+  // ⇒ 采样落在空气里、判据恒假。这里钉住 demo 的原式系数。
+  for (const t of [0, 0.5, 1, 2, 4, 8, 16, 36]) {
+    const R = 6.6 * (1 - Math.exp(-t / 0.7)) + 3.9 * (1 - Math.exp(-t / 14));
+    assertTrue(Math.abs(upstreamCapRadius(t) - R) < 1e-12, `t=${t} 帽半径须同式`);
+    const rise = 17 * (1 - Math.exp(-Math.pow(t / 8, 1.45)));
+    const Y = 0.85 * R + rise;
+    assertTrue(Math.abs(upstreamCapCenterY(t) - Y) < 1e-12, `t=${t} 帽中心高须同式`);
   }
+});
+
+test('解析式: 帽半径与中心高单调递增（云是往上长的，不会缩回去）', () => {
+  let prevR = -1, prevY = -1;
+  for (let t = 0; t <= 8.4; t += 0.2) {
+    const R = nukeCapRadius(t), Y = nukeCapCenterY(t);
+    assertTrue(R >= prevR, `t=${t} 帽半径不得减小`);
+    assertTrue(Y >= prevY, `t=${t} 帽中心高不得减小`);
+    prevR = R; prevY = Y;
+  }
+});
+
+test('解析式: 格制换算 = demo 值 × S（真实秒先乘 k 得 sim 秒）', () => {
+  for (const t of [0.4, 1.6, 3, 8.4]) {
+    const sim = t * NUKE_FX.timeScale;
+    assertTrue(Math.abs(nukeCapRadius(t) - NUKE_FX.scale * upstreamCapRadius(sim)) < 1e-12);
+    assertTrue(Math.abs(nukeCapCenterY(t) - NUKE_FX.scale * upstreamCapCenterY(sim)) < 1e-12);
+  }
+});
+
+// ---------------------------------------------------------------- 静态种子几何
+
+test('种子几何: 只有两组 vec4 静态种子 + position + uv（属性数 ≤7）', () => {
+  const g = createNukeSeedGeometry(16, 11);
+  const names = Object.keys(g.attributes);
+  assertEqual(names.length, 4, 'position + uv + 两组种子 = 4 个属性');
+  assertTrue(names.includes('position'));
+  assertTrue(names.includes('uv'));
+  assertTrue(names.includes(NUKE_FX.seedAttr.a));
+  assertTrue(names.includes(NUKE_FX.seedAttr.b));
+  assertEqual(g.getAttribute(NUKE_FX.seedAttr.a).itemSize, 4);
+  assertEqual(g.getAttribute(NUKE_FX.seedAttr.b).itemSize, 4);
   assertEqual(g.instanceCount, 16);
+  // ☠️ WebGPU maxVertexBuffers=8 ⇒ 属性数超 7 会让管线创建失败、整池零像素
+  assertTrue(names.length <= 7, `属性数 ${names.length} 必须 ≤7`);
+});
+
+test('种子几何: 同 seed 逐位可复现，异 seed 不同（确定性 = 截图可复现）', () => {
+  const a1 = createNukeSeedGeometry(8, 11).getAttribute(NUKE_FX.seedAttr.a);
+  const a2 = createNukeSeedGeometry(8, 11).getAttribute(NUKE_FX.seedAttr.a);
+  const b = createNukeSeedGeometry(8, 12).getAttribute(NUKE_FX.seedAttr.a);
+  let same = true, diff = false;
+  for (let i = 0; i < 8; i++) {
+    for (let c = 0; c < 4; c++) {
+      const k = ['getX', 'getY', 'getZ', 'getW'][c];
+      if (a1[k](i) !== a2[k](i)) same = false;
+      if (a1[k](i) !== b[k](i)) diff = true;
+    }
+  }
+  assertTrue(same, '同 seed 必须逐位一致');
+  assertTrue(diff, '异 seed 必须不同');
+});
+
+test('种子几何: 全部落在 [0,1)（shader 的 fract/sqrt 依赖这个值域）', () => {
+  const g = createNukeSeedGeometry(64, 23);
+  for (const name of [NUKE_FX.seedAttr.a, NUKE_FX.seedAttr.b]) {
+    const attr = g.getAttribute(name);
+    for (let i = 0; i < 64; i++) {
+      for (const k of ['getX', 'getY', 'getZ', 'getW']) {
+        const v = attr[k](i);
+        assertTrue(v >= 0 && v < 1, `${name}[${i}].${k} = ${v} 须在 [0,1)`);
+      }
+    }
+  }
 });
 
 // ---------------------------------------------------------------- 渲染器生命周期
 
-test('构造后 4 个 mesh 全部 visible=false 且已加入 scene', () => {
+test('渲染器: 七个 mesh，空闲全部 visible=false（draw call 不占基线）', () => {
   const { r, added } = makeRenderer();
-  assertEqual(r.meshes.length, 4, '必须是 4 个 mesh');
-  for (const m of r.meshes) {
-    assertEqual(m.visible, false, `${m.name} 初始必须不可见（draw call 基线）`);
-    assertEqual(m.renderOrder, NUKE_FX.renderOrder, `${m.name} renderOrder`);
-  }
-  assertEqual(added.length, 4, '4 个 mesh 都要加入 scene');
+  assertEqual(r.meshes.length, 7, '五粒子层 + 壳 + 凝结环');
+  assertEqual(added.length, 7);
+  assertTrue(r.meshes.every((m) => !m.visible), '空闲必须全部隐藏');
   assertEqual(r.visible, false);
+  assertEqual(r.debugState().active, false);
 });
 
-test('detonate → update 生命周期：8399ms 仍可见，8401ms 后全部隐藏', () => {
+test('渲染器: mesh 名字与层序（层间 renderOrder 严格递增）', () => {
   const { r } = makeRenderer();
-  const T0 = 1000;
-  r.detonate([0, 0, 0], T0);
-  for (const m of r.meshes) assertEqual(m.visible, true, `${m.name} 引爆后必须可见`);
+  const names = r.meshes.map((m) => m.name);
+  for (const n of ['nuke:skirt', 'nuke:ring', 'nuke:stem', 'nuke:cap', 'nuke:spark',
+    'nuke:shell', 'nuke:wilson']) {
+    assertTrue(names.includes(n), `缺少 ${n}`);
+  }
+  const orders = r.meshes.map((m) => m.renderOrder);
+  for (let i = 1; i < orders.length; i++) {
+    assertTrue(orders[i] > orders[i - 1], `mesh ${i} 的 renderOrder 必须递增`);
+  }
+  assertTrue(orders.every((o) => o > 2), '全部必须 > 曳光档 2');
+  assertTrue(orders.every((o) => o < 4), '全部必须落在特效档 3 内');
+});
+
+test('渲染器: 零新增美术资源 —— 材质不带 map（噪声贴图走 texture() 节点）', () => {
+  const { r } = makeRenderer();
+  assertTrue(r.meshes.every((m) => (m.material.map ?? null) === null),
+    '材质不得带 map（噪声是 TSL texture() 采样，不是 material.map）');
+});
+
+test('渲染器: detonate 后可见，uCenter 逐位等于爆心、uTime 归零', () => {
+  const { r } = makeRenderer();
+  r.detonate([10.5, 64, -20.25], 5000);
   assertEqual(r.debugState().active, true);
-  assertEqual(r.debugState().explosions, 1);
-
-  r.update(T0, 0);
-  assertEqual(r.debugState().ageMs, 0);
-  assertEqual(r.uniforms.uTime.value, 0, 'uTime = (nowMs − detonateAt)/1000');
-
-  r.update(T0 + 8399, 0.016);
-  assertTrue(r.visible, '8399ms 时特效必须仍可见（帽粒最晚 350ms + 8s 寿命）');
-  assertTrue(r.debugState().visibleMeshes > 0);
-
-  r.update(T0 + 8401, 0.016);
-  assertEqual(r.debugState().visibleMeshes, 0, '8401ms 后全部 mesh 必须隐藏');
-  assertEqual(r.visible, false, 'draw call 回基线');
-  assertEqual(r.debugState().active, false);
-});
-
-test('detonate: 帽一次性写满 420 粒；柱按发射率补发', () => {
-  const { r } = makeRenderer();
-  const T0 = 1000;
-  r.detonate([0, 0, 0], T0);
-  assertEqual(r.debugState().smokeCursor, 420, '引爆帧必须写满 420 粒帽');
-  // 柱：45 粒/s ⇒ 推进 1.0s 应约 45 粒
-  // ⚠️ `dt` 的单位是**秒**（不是毫秒）—— 传毫秒会让发射率被放大 1000 倍。
-  for (let i = 1; i <= 60; i++) r.update(T0 + i * (1000 / 60), 1 / 60);
-  const total = r.debugState().smokeCursor;
-  assertTrue(total > 420 && total <= 420 + 45 + 2,
-    `1s 后总粒子 ${total} 应 = 420 帽 + 约 45 柱`);
-});
-
-test('detonate: 帽粒与柱粒的逐实例属性（aVel.y > 0 / spread / radial 标志）', () => {
-  const { r } = makeRenderer();
-  const T0 = 1000;
-  r.detonate([0, 0, 0], T0);
-  const vel = r._smokeAttrs[NUKE_SMOKE_ATTR.vel];
-  const size = r._smokeAttrs[NUKE_SMOKE_ATTR.size];
-  const misc = r._smokeAttrs[NUKE_SMOKE_ATTR.misc];
-  for (let i = 0; i < 420; i++) {
-    assertTrue(vel.getY(i) >= NUKE_FX.smoke.cap.speedMin && vel.getY(i) <= NUKE_FX.smoke.cap.speedMax,
-      `帽粒 ${i} 向上初速 ${vel.getY(i)} 越界`);
-    assertTrue(size.getY(i) >= NUKE_FX.smoke.cap.spreadMin && size.getY(i) <= NUKE_FX.smoke.cap.spreadMax,
-      `帽粒 ${i} 径向扩张终值 ${size.getY(i)} 越界`);
-    assertEqual(misc.getZ(i), 1, `帽粒 ${i} radial 标志必须为 1`);
-    // ⚠️ float32 存回来的值用 `Math.fround` 比（直接比 0.9 恒假，实测 0.8999999761581421）
-    assertEqual(misc.getX(i), Math.fround(NUKE_FX.smoke.cap.drag), `帽粒 ${i} drag`);
-    assertEqual(misc.getY(i), 0, `帽粒 ${i} rise 必须为 0`);
+  assertEqual(r.uniforms.uTime.value, 0, '引爆瞬间 uTime 必须为 0');
+  const c = r.uniforms.uCenter.value;
+  assertEqual(c.x, 10.5); assertEqual(c.y, 64); assertEqual(c.z, -20.25);
+  // 粒子层 mesh 恒在原点（世界坐标全在 shader 里算，不得叠两次平移）
+  for (const layer of NUKE_FX.layers) {
+    const p = r.layerMeshes[layer.name].position;
+    assertEqual(p.x, 0); assertEqual(p.y, 0); assertEqual(p.z, 0);
   }
+  // 壳与环是普通几何 ⇒ 摆到爆心
+  assertEqual(r.shellMesh.position.x, 10.5);
+  assertEqual(r.wilsonMesh.position.x, 10.5);
 });
 
-test('detonate: 冲击环抬离地面（yLift）且水平朝上', () => {
-  const { r } = makeRenderer();
-  r.detonate([5, 10, 7], 1000);
-  assertTrue(Math.abs(r.shockMesh.position.y - (10 + NUKE_FX.shock.yLift)) < 1e-9,
-    `环 y=${r.shockMesh.position.y} 必须是爆心 y + yLift（不得与地面共面）`);
-  assertEqual(r.shockMesh.scale.x, NUKE_FX.shock.scale, '环缩放 = scale');
-});
-
-test('detonate: 出生时刻必须与 uTime 同源（相对引爆时刻，不是绝对毫秒）', () => {
-  // ☠️ **两个时基混用 = 整层烟在真实游戏里完全不可见**（自审 Critical）：
-  // shader 算 `age = uTime − spawnSec`，而 `uTime` 是**相对引爆时刻**的秒数
-  // （`update` 写 `(nowMs − detonateAt)/1000`）。若 `spawnSec` 写**绝对** `nowMs/1000`
-  // （真实游戏里是页面加载后的数万毫秒），`age` 会是巨大负数 ⇒ `alive = 0` ⇒ 烟池零像素。
-  // fixture 的 `T0 = 1000` 只偏 1 秒，故 Tier 4 像素测不出这个缺陷 —— 本条用大 T0 钉住。
-  const { r } = makeRenderer();
-  const T0 = 987_654;   // 模拟真实游戏里「页面加载后很久才引爆」
-  r.detonate([0, 0, 0], T0);
-  const time = r._smokeAttrs[NUKE_SMOKE_ATTR.time];
-  for (let i = 0; i < 16; i++) {
-    const spawn = time.getX(i);
-    // 帽粒出生延迟 ∈ [0, 0.35s] ⇒ spawnSec 必须在 [0, 0.35]，而不是 ~987
-    assertTrue(spawn >= 0 && spawn <= 0.36,
-      `帽粒 ${i} 出生时刻 ${spawn} 必须是相对引爆时刻的 [0, 0.35]（绝对毫秒 ⇒ 烟不可见）`);
-  }
-  // 柱粒同理：推进 1s 后新生的柱粒 spawnSec 必须在 ~1.0 附近
-  for (let i = 1; i <= 60; i++) r.update(T0 + i * (1000 / 60), 1 / 60);
-  const n = r.debugState().smokeCursor;
-  let lateChecked = 0;
-  for (let i = 420; i < n; i++) {
-    const spawn = time.getX(i);
-    assertTrue(spawn > 0 && spawn < 1.1,
-      `柱粒 ${i} 出生时刻 ${spawn} 必须是相对引爆时刻的 (0, 1.1)`);
-    lateChecked++;
-  }
-  assertTrue(lateChecked > 0, '必须真的验到了柱粒');
-});
-
-test('detonate: 上一发未结束时重启时间线，且**旧烟必须全部清掉**（单槽）', () => {
-  // ☠️ **用户实玩报告的缺陷（2026-12-22）**：「第一个已经被引爆的核弹还会爆炸一次」。
-  // 根因：烟粒池是跨引爆共享的环形缓冲，而 `detonate()` 把 `uTime` 归零却不清旧粒子。
-  // 旧粒子的 `spawnSec` 是上一发的相对秒数（0~0.35s），新时间线 `uTime` 从 0 重新推进
-  // ⇒ 旧粒子 `age` 重新变小、`alive` 重新为 1，且它们的 `origin` 仍是**上一发的世界坐标**
-  // ⇒ 旧蘑菇云在旧位置**从头重播一遍**。每引爆一发就多一处重播。
+test('渲染器: ☠️ 每帧零属性上传 —— update 不得递增种子属性的 version', () => {
+  // 这是新架构的核心收益：位置全在 shader 解析算出，CPU 不再按粒写属性。
+  // 旧写法每帧上传 87.5 KiB（1600 粒 × 14 float）。
   //
-  // ⚠️ **本条的旧版本把缺陷钉成了期望**（原写「环形缓冲不重置游标，旧粒子仍在飞」
-  //   ⇒ 断言 cursor 840）—— 那是错的：单槽渲染器不得让上一发的云在新时间线里复活。
-  //   用户裁定（2026-12-22）：**新爆清除旧云**。
+  // ☠️ **判据必须读 `version` 而不是 `needsUpdate`**：three 的 `needsUpdate` 是
+  // **只写 setter**（`set needsUpdate(v) { if (v) this.version++ }`），读回恒 undefined
+  // ⇒ `assertEqual(a.needsUpdate, false)` 会拿 undefined 比 false 而假红。
+  // `version` 才是真实的上传计数（每次置 true 递增 1）。
   const { r } = makeRenderer();
-  r.detonate([0, 0, 0], 1000);
-  r.update(2000, 0.016);
-  const firstCursor = r.debugState().smokeCursor;
-  assertTrue(firstCursor >= 420, `第一发必须已写入帽粒（实得 ${firstCursor}）`);
-
-  r.detonate([10, 0, 10], 3000);
-  assertEqual(r.debugState().explosions, 2);
-  assertEqual(r.debugState().ageMs, 0, '时间线必须重启');
-  assertEqual(r.uniforms.uTime.value, 0);
-  assertEqual(r._center[0], 10, '时间线中心切到新爆心');
-  assertEqual(r.debugState().smokeCursor, 420,
-    '第二发必须从游标 0 重写（旧粒子已清）—— 实得 ' + r.debugState().smokeCursor);
-
-  // ☠️ **真正的判据：旧粒子不得在新时间线里被判为存活**。
-  // 直接复刻 shader 的 alive（material.js：`step(0, age) * step(k, 0.999)`），
-  // 而不是只看 cursor —— cursor 归零但旧槽位没置死的话，缺陷照样存在。
-  const time = r._smokeAttrs[NUKE_SMOKE_ATTR.time];
-  const origin = r._smokeAttrs[NUKE_SMOKE_ATTR.origin];
-  const cap = NUKE_FX.smoke.capacity;
-  const aliveAt = (uTime) => {
-    let n = 0;
-    let oldPosAlive = 0;
-    for (let i = 0; i < cap; i++) {
-      const age = uTime - time.getX(i);
-      const life = Math.max(time.getY(i), 1e-3);
-      const k = Math.min(1, Math.max(0, age / life));
-      if (age >= 0 && k <= 0.999) {
-        n++;
-        // 旧爆心在 x=0，新爆心在 x=10 ⇒ 存活粒的 x 不得靠近 0
-        if (Math.abs(origin.getX(i) - 0) < 2) oldPosAlive++;
-      }
-    }
-    return { n, oldPosAlive };
-  };
-  for (const t of [0, 0.5, 1, 2]) {
-    const { oldPosAlive } = aliveAt(t);
-    assertEqual(oldPosAlive, 0,
-      `新时间线 uTime=${t}s 时，旧爆心（x≈0）不得有存活粒 —— 实得 ${oldPosAlive} 粒（旧蘑菇云重播）`);
+  r.detonate([0, 64, 0], 1000);
+  const attrs = [];
+  for (const layer of NUKE_FX.layers) {
+    const g = r.layerMeshes[layer.name].geometry;
+    attrs.push(g.getAttribute(NUKE_FX.seedAttr.a), g.getAttribute(NUKE_FX.seedAttr.b));
   }
+  const versions = attrs.map((a) => a.version);
+  for (let t = 0; t <= 8000; t += 100) r.update(1000 + t, 1 / 60);
+  for (let i = 0; i < attrs.length; i++) {
+    assertEqual(attrs[i].version, versions[i], 'update 不得递增 version（= 零上传）');
+  }
+  // 判别力守卫：显式置一次 needsUpdate 必须让 version 真的 +1
+  // （证明本判据读的是一个会动的量，不是恒不变的死值）
+  const probe = attrs[0];
+  const before = probe.version;
+  probe.needsUpdate = true;
+  assertEqual(probe.version, before + 1, '（对照）置 needsUpdate 须让 version +1');
 });
 
-test('reset: 清空时间线并把烟池全部置死', () => {
+test('渲染器: update 推进 uTime = (nowMs − detonateAt)/1000（相对秒，不是绝对毫秒）', () => {
+  // ☠️ 写绝对毫秒会让 simT 巨大 ⇒ 云直接演化到终态并淡出 ⇒ 整层零像素，
+  // 而 visible / draw call 判据全绿（上一版实测踩过）。T0 取大值才有判别力。
   const { r } = makeRenderer();
-  r.detonate([0, 0, 0], 1000);
-  r.reset();
-  assertEqual(r.visible, false);
-  assertEqual(r.debugState().active, false);
-  assertEqual(r.debugState().smokeCursor, 0);
-  const t = r._smokeAttrs[NUKE_SMOKE_ATTR.time];
-  for (let i = 0; i < 16; i++) assertEqual(t.getX(i), -1e3, 'reset 后全部置死');
+  const T0 = 987654;
+  r.detonate([0, 64, 0], T0);
+  r.update(T0 + 2000, 1 / 60);
+  assertEqual(r.uniforms.uTime.value, 2, 'uTime 必须是相对引爆的秒数');
+  assertEqual(r.debugState().ageMs, 2000);
 });
 
-test('dispose: 从 scene 移除全部 mesh 并清空 meshes 数组', () => {
+test('渲染器: 冲击壳半径 = 前沿（格），且恒 > 0（scale=0 会让法线退化）', () => {
+  const { r } = makeRenderer();
+  r.detonate([0, 64, 0], 1000);
+  r.update(1000, 0);
+  assertTrue(r.shellMesh.scale.x > 0, '引爆瞬间 scale 必须 > 0');
+  r.update(1000 + 1600, 0);
+  assertTrue(Math.abs(r.shellMesh.scale.x - NUKE.radius) < 1e-9,
+    '破坏窗口结束时壳半径须等于破坏半径');
+});
+
+test('渲染器: 凝结环按 sim 时间窗显隐（3.5~13 sim 秒）', () => {
+  const { r } = makeRenderer();
+  const k = NUKE_FX.timeScale;
+  r.detonate([0, 64, 0], 1000);
+  // sim 2s（真实 2/k 秒）⇒ 隐藏
+  r.update(1000 + (2 / k) * 1000, 0);
+  assertEqual(r.wilsonMesh.visible, false, 'sim 2s 时凝结环还没出现');
+  // sim 6s ⇒ 可见
+  r.update(1000 + (6 / k) * 1000, 0);
+  assertEqual(r.wilsonMesh.visible, true, 'sim 6s 时凝结环应可见');
+  // sim 14s ⇒ 隐藏
+  r.update(1000 + (14 / k) * 1000, 0);
+  assertEqual(r.wilsonMesh.visible, false, 'sim 14s 时凝结环应已消散');
+});
+
+test('渲染器: 凝结环跟着帽顶升（高度 = 帽中心 + 0.1R）', () => {
+  const { r } = makeRenderer();
+  r.detonate([0, 64, 0], 1000);
+  const realSec = 6 / NUKE_FX.timeScale;
+  r.update(1000 + realSec * 1000, 0);
+  const expect = 64 + nukeCapCenterY(realSec) + 0.1 * nukeCapRadius(realSec);
+  assertTrue(Math.abs(r.wilsonMesh.position.y - expect) < 1e-9,
+    `环高 ${r.wilsonMesh.position.y} 须等于 ${expect}`);
+});
+
+test('渲染器: 到期后全部隐藏且 active=false（draw call 回基线）', () => {
+  const { r } = makeRenderer();
+  r.detonate([0, 64, 0], 1000);
+  r.update(1000 + NUKE_FX.totalMs + 1, 0);
+  assertEqual(r.meshes.filter((m) => m.visible).length, 0);
+  assertEqual(r.debugState().active, false);
+  assertEqual(r.visible, false);
+});
+
+test('渲染器: ☠️ 多发引爆 —— 换爆心后旧位置不再有云（结构性保证）', () => {
+  // 用户 2026-12-22 报障：「第一个已经被引爆的核弹还会爆炸一次」。
+  // 新架构下粒子位置 = uCenter + 解析位置 ⇒ 换 uCenter 就等于整朵云搬走，
+  // 旧位置**不存在**残留粒子（没有环形缓冲、没有旧槽位）。
+  const { r } = makeRenderer();
+  const T0 = 987654;
+  r.detonate([-18, 64, 0], T0);
+  r.update(T0 + 3000, 0);
+  assertEqual(r.uniforms.uCenter.value.x, -18);
+  // 第二发在另一处引爆（不先 reset —— 要测的正是「上一发未结束时新爆」）
+  const T1 = T0 + 3000;
+  r.detonate([18, 64, 0], T1);
+  assertEqual(r.uniforms.uCenter.value.x, 18, 'uCenter 必须换到新爆心');
+  assertEqual(r.uniforms.uTime.value, 0, '时间轴必须归零（新云从头长）');
+  r.update(T1 + 1200, 0);
+  assertEqual(r.uniforms.uCenter.value.x, 18, '推进后仍在新爆心');
+  assertEqual(r.uniforms.uTime.value, 1.2);
+  assertEqual(r.debugState().explosions, 2);
+  // 壳/环也跟着搬走
+  assertEqual(r.shellMesh.position.x, 18);
+  assertEqual(r.wilsonMesh.position.x, 18);
+});
+
+test('渲染器: reset 后全部隐藏、uGain=0（不留可见残留）', () => {
+  const { r } = makeRenderer();
+  r.detonate([0, 64, 0], 1000);
+  r.update(1500, 0);
+  r.reset();
+  assertEqual(r.meshes.filter((m) => m.visible).length, 0);
+  assertEqual(r.debugState().active, false);
+  assertEqual(r.uniforms.uGain.value, 0);
+});
+
+test('渲染器: detonate 拒绝非法入参（不静默半更新）', () => {
+  const { r } = makeRenderer();
+  r.detonate([0, NaN, 0], 1000);
+  assertEqual(r.debugState().active, false, 'NaN 爆心须被拒');
+  r.detonate([0, 0], 1000);
+  assertEqual(r.debugState().active, false, '长度不足须被拒');
+  r.detonate(null, 1000);
+  assertEqual(r.debugState().active, false, 'null 须被拒');
+  r.detonate([0, 64, 0], NaN);
+  assertEqual(r.debugState().active, false, 'NaN 时刻须被拒');
+});
+
+test('渲染器: dispose 从 scene 移除全部 mesh 并释放几何', () => {
   const { r, removed } = makeRenderer();
+  let disposed = 0;
+  for (const g of r._geos) {
+    const orig = g.dispose.bind(g);
+    g.dispose = () => { disposed++; orig(); };
+  }
   r.dispose();
-  assertEqual(removed.length, 4, '4 个 mesh 都要从 scene 移除');
+  assertEqual(removed.length, 7, '七个 mesh 都须从 scene 移除');
+  assertEqual(disposed, 5, '五个粒子层几何都须释放');
   assertEqual(r.meshes.length, 0);
   assertEqual(r.debugState().active, false);
 });
 
-test('detonate: 非法入参不得抛错也不得改状态', () => {
+test('渲染器: debugState 报解析值（供 fixture 算取样点，不是写死屏幕坐标）', () => {
   const { r } = makeRenderer();
-  r.detonate([0, 0], 1000);            // 长度不对
-  r.detonate([0, NaN, 0], 1000);       // 非有限数
-  r.detonate([0, 0, 0], NaN);          // 时间戳非法
-  assertEqual(r.debugState().active, false);
-  assertEqual(r.visible, false);
-});
-
-test('材质不带 map（零新增贴图 / 无 CanvasTexture）', () => {
-  const { r } = makeRenderer();
-  for (const m of r.meshes) {
-    const mat = m.material;
-    assertEqual(mat.map ?? null, null, `${m.name} 材质不得带 map（全部 TSL 程序化）`);
-    assertEqual(mat.transparent, true, `${m.name} 必须 transparent`);
-    assertEqual(mat.depthWrite, false, `${m.name} 不得写深度`);
-    assertEqual(mat.depthTest, true, `${m.name} 必须 depthTest`);
-  }
+  r.detonate([0, 64, 0], 1000);
+  r.update(1000 + 1600, 0);
+  const s = r.debugState();
+  assertEqual(s.particleCount, 7250);
+  assertTrue(Math.abs(s.capRadius - nukeCapRadius(1.6)) < 1e-12);
+  assertTrue(Math.abs(s.capCenterY - nukeCapCenterY(1.6)) < 1e-12);
+  assertEqual(s.scale, NUKE_FX.scale);
+  assertEqual(s.timeScale, NUKE_FX.timeScale);
 });

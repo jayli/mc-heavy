@@ -18,7 +18,7 @@
 <script type="module">
   import * as THREE from 'three';
   import { NukeFxRenderer } from '../render/nuke-fx.js';
-  import { NUKE_FX, NUKE_SMOKE_ATTR } from '../render/nuke-fx-config.js';
+  import { NUKE_FX, nukeCapRadius, nukeCapCenterY } from '../render/nuke-fx-config.js';
   import { NukeFuseFlashOverlay } from '../render/nuke-fuse-flash.js';
 
   // Tier 4 像素实测场景（核爆蘑菇云）。
@@ -33,11 +33,9 @@
   // 与真实帧循环同一条代码路径。
   //
   // ⚠️ **对照只差一个变量 = ageMs**（CLAUDE.md「对照脚本只差一个变量」原则）。
-    /** 确定性随机源（LCG）—— 不用 Math.random，截图可复现。 */
-    function lcg(seed = 1) {
-      let s = seed >>> 0;
-      return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
-    }
+  //
+  // ☠️ 新架构不需要随机源注入：粒子种子由 `createNukeSeedGeometry(count, seed)` 在
+  // 构造期确定性生成（seed 逐字取自用户 demo）⇒ 截图天然可复现。
 
   async function run() {
     const renderer = new THREE.WebGPURenderer({ antialias: false });
@@ -51,7 +49,7 @@
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x000000);   // 黑背景 ⇒ 读到的值就是特效本身
-    const fx = new NukeFxRenderer({ scene, rand: lcg(7) });
+    const fx = new NukeFxRenderer({ scene });
 
     // 引信红闪的宿主方块（2026-12-22）—— 红闪是半透明叠加，必须有宿主才读得出「变红」。
     // ☠️ **宿主不得自带红色**（否则「红闪上屏」判据恒真）—— 取中性灰。
@@ -78,11 +76,17 @@
       };
     }
 
-    // 侧视：相机在 +Z 看向原点上方（蘑菇云要看到「柱 + 帽」的纵剖面）
-    const DIST = 60;
-    const camera = new THREE.PerspectiveCamera(50, W / H, 0.1, 400);
-    camera.position.set(0, 12, DIST);
-    camera.lookAt(0, 12, 0);
+    // 侧视：相机在 +Z 看向云的中段（蘑菇云要看到「柱 + 帽」的纵剖面）
+    //
+    // ☠️ **相机必须拉远**（2026-12-22 移植后重标）：新实现的云顶终态高 **84.4 格**
+    // （旧实现帽停高只有 15.6~28.9 格）。沿用旧的 DIST=60 / lookAt y=12 会让云帽
+    // 完全出画 ⇒ 「上方有烟」判据采到画外的空气，恒假。
+    // 取景口径：垂直视野必须覆盖 0~90 格 ⇒ 半高 45 格 / tan(25°) ≈ 96 格距离。
+    const DIST = 150;
+    const LOOK_Y = 42;
+    const camera = new THREE.PerspectiveCamera(50, W / H, 0.1, 900);
+    camera.position.set(0, LOOK_Y, DIST);
+    camera.lookAt(0, LOOK_Y, 0);
 
     // ⚠️ **T0 必须取大值**（模拟真实游戏里「页面加载后很久才引爆」）：
     // 写 1000 时绝对/相对两个时基只差 1 秒，Tier 4 像素判据对「时基混用」零判别力
@@ -110,46 +114,57 @@
     window.__NUKE_FRAME__ = (ageMs) => {
       fx.reset();
       fx.detonate(CENTER, T0);
-      // 分步推进到 ageMs（每步 1/60s），让烟柱按发射率真实补发
-      const step = 1000 / 60;
-      for (let t = 0; t < ageMs; t += step) fx.update(T0 + Math.min(t, ageMs), step / 1000);
       fx.update(T0 + ageMs, 0);
       // 渲染两帧：WebGPU 首帧可能还在编译 shader，第二帧才是稳定结果（同 explosion-sprite 手法）
       renderer.render(scene, camera);
       renderer.render(scene, camera);
+      const sec = ageMs / 1000;
       return {
-        point: project(0, 0, 0),      // 爆心（闪光球 / 火球壳中心）
-        above: project(0, 14, 0),     // 爆心上方（2000ms 时帽/柱在此高度）
+        point: project(0, 0, 0),      // 爆心（火球根部 / 尘裙 / 冲击环）
+        // ☠️ **取样点按解析帽高算**，不写死 y=14：新实现的帽中心在 1.6s 已到 38 格、
+        // 终态 60 格。写死低高度会采到云柱中段的空气或只采到柱，判据失去判别力。
+        above: project(0, nukeCapCenterY(sec), 0),
+        stem: project(0, nukeCapCenterY(sec) * 0.45, 0),   // 云柱中段
         state: fx.debugState(),
         visible: fx.meshes.map((m) => [m.name, m.visible]),
       };
     };
 
     /**
-     * spec 调用：读烟池几何（**不读 `getMatrixAt`** —— 烟池不是 InstancedMesh）。
-     * @returns {{cursor:number, capCount:number, velYMin:number, velYMax:number,
-     *            spreadMin:number, spreadMax:number, radialOnes:number, riseZeros:number}}
+     * spec 调用：读粒子层的**静态种子几何**与实例数。
+     *
+     * ☠️ 新架构没有游标 / 没有按粒属性：位置全在 shader 由 uTime 解析算出，
+     * 逐实例属性只有两组静态随机种子。判据改成钉「实例数 + 种子值域 + 零上传」。
+     * @returns {object}
      */
-    window.__NUKE_SMOKE__ = () => {
-      const vel = fx._smokeAttrs[NUKE_SMOKE_ATTR.vel];
-      const size = fx._smokeAttrs[NUKE_SMOKE_ATTR.size];
-      const misc = fx._smokeAttrs[NUKE_SMOKE_ATTR.misc];
-      const n = fx.debugState().smokeCursor;
-      let velYMin = Infinity, velYMax = -Infinity;
-      let spreadMin = Infinity, spreadMax = -Infinity;
-      let radialOnes = 0, riseZeros = 0;
-      for (let i = 0; i < n; i++) {
-        const vy = vel.getY(i);
-        velYMin = Math.min(velYMin, vy); velYMax = Math.max(velYMax, vy);
-        const sp = size.getY(i);
-        spreadMin = Math.min(spreadMin, sp); spreadMax = Math.max(spreadMax, sp);
-        if (misc.getZ(i) === 1) radialOnes++;
-        if (misc.getY(i) === 0) riseZeros++;
+    window.__NUKE_LAYERS__ = () => {
+      const out = [];
+      for (const layer of NUKE_FX.layers) {
+        const mesh = fx.layerMeshes[layer.name];
+        const g = mesh.geometry;
+        const a = g.getAttribute(NUKE_FX.seedAttr.a);
+        const b = g.getAttribute(NUKE_FX.seedAttr.b);
+        let min = Infinity, max = -Infinity;
+        for (let i = 0; i < g.instanceCount; i++) {
+          for (const attr of [a, b]) {
+            for (const k of ['getX', 'getY', 'getZ', 'getW']) {
+              const v = attr[k](i);
+              if (v < min) min = v;
+              if (v > max) max = v;
+            }
+          }
+        }
+        out.push({
+          name: layer.name,
+          instanceCount: g.instanceCount,
+          attrCount: Object.keys(g.attributes).length,
+          seedMin: min, seedMax: max,
+          versionA: a.version, versionB: b.version,
+          renderOrder: mesh.renderOrder,
+          visible: mesh.visible,
+        });
       }
-      return {
-        cursor: n, capCount: NUKE_FX.smoke.cap.count,
-        velYMin, velYMax, spreadMin, spreadMax, radialOnes, riseZeros,
-      };
+      return { layers: out, state: fx.debugState() };
     };
 
     /** 到期后全部 mesh 须回到 visible=false（draw call 回基线的前提断言） */
@@ -185,27 +200,33 @@
      */
     window.__NUKE_MULTISHOT__ = (gapMs, ageMs) => {
       fx.reset();
-      const A = [-18, 0, 0];
-      const B = [18, 0, 0];
-      const step = 1000 / 60;
+      // ☠️ 两发水平分开要足够远：新实现的帽半径终态 24 格、尘裙铺得更宽，
+      // 沿用旧的 ±18 会让两朵云在屏幕上重叠 ⇒ 「旧区已清空」判据恒假。
+      // 取 ±60 格（> 2 × 帽半径），且相机已拉远到 150 格 ⇒ 两者都在画内。
+      const A = [-60, 0, 0];
+      const B = [60, 0, 0];
       // 第一发：推到 gapMs（它的云正在长）
       fx.detonate(A, T0);
-      for (let t = 0; t < gapMs; t += step) fx.update(T0 + Math.min(t, gapMs), step / 1000);
       fx.update(T0 + gapMs, 0);
       renderer.render(scene, camera);
       renderer.render(scene, camera);
-      const firstShot = { point: project(A[0], 14, A[2]), state: fx.debugState() };
+      const firstSec = gapMs / 1000;
+      const firstShot = {
+        point: project(A[0], nukeCapCenterY(firstSec), A[2]),
+        state: fx.debugState(),
+      };
       // 第二发：在另一个位置引爆（不先 reset —— 要测的正是「上一发未结束时新爆」）
       const T1 = T0 + gapMs;
       fx.detonate(B, T1);
-      for (let t = 0; t < ageMs; t += step) fx.update(T1 + Math.min(t, ageMs), step / 1000);
       fx.update(T1 + ageMs, 0);
       renderer.render(scene, camera);
       renderer.render(scene, camera);
+      const newSec = ageMs / 1000;
       return {
         firstShot,
-        oldRegion: project(A[0], 14, A[2]),   // 第一发的云所在屏幕区
-        newRegion: project(B[0], 14, B[2]),   // 第二发的云所在屏幕区
+        // 旧区取**第一发当时的帽高**（旧云若重播就在这里）
+        oldRegion: project(A[0], nukeCapCenterY(firstSec), A[2]),
+        newRegion: project(B[0], nukeCapCenterY(newSec), B[2]),
         state: fx.debugState(),
       };
     };
@@ -254,10 +275,12 @@
       allHidden: fx.meshes.every((m) => !m.visible),
       names: fx.meshes.map((m) => m.name),
       renderOrder: fx.meshes.map((m) => m.renderOrder),
-      // 零新增贴图：材质不得带 map（全部 TSL 程序化）
+      // 零新增美术资源：材质不得带 map（噪声贴图走 TSL texture() 节点）
       mapsNull: fx.meshes.every((m) => (m.material.map ?? null) === null),
-      capacity: NUKE_FX.smoke.capacity,
+      particleCount: NUKE_FX.layers.reduce((s, l) => s + l.count, 0),
       totalMs: NUKE_FX.totalMs,
+      scale: NUKE_FX.scale,
+      timeScale: NUKE_FX.timeScale,
     };
 
     window.__NUKE_READY__ = true;
