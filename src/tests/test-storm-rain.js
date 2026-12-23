@@ -30,12 +30,13 @@ function lcg(seed = 1) {
 
 // ---------- 雨丝：上游原值 ----------
 
-test('storm streak: 盒尺寸/速度/长度/宽度 = 上游原值', () => {
+test('storm streak: 盒尺寸/速度/长度 = 上游原值，宽度 = 上游 ×1.5（用户 2026-12-23 裁定）', () => {
   assertEqual(ST.box.join(','), '24,18,24');
   assertEqual(ST.vel.join(','), '1.6,13,0.7');
   assertClose(ST.length, 0.34, 1e-12);
-  assertClose(ST.widthMin, 0.006, 1e-12);
-  assertClose(ST.widthPerDistance, 0.0011, 1e-12);
+  // 2026-12-23：用户裁定雨滴加粗 1.5 倍（上游 0.006 / 0.0011 在 1080p 远端亮芯 <1px）
+  assertClose(ST.widthMin, 0.009, 1e-12);
+  assertClose(ST.widthPerDistance, 0.00165, 1e-12);
   assertClose(ST.speedMin, 0.75, 1e-12);
   assertClose(ST.speedRange, 0.5, 1e-12);
   assertClose(ST.gain, 0.12, 1e-12);

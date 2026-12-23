@@ -3,6 +3,7 @@
 // 上游：`~/jaylli/bj-shooting-game/night-heron-src/src/fx/rain.js`
 // （`Rain(scene, col, count=5200)`：GPU 雨丝 + CPU 生成的水花冠）。
 // **数值逐项取自上游**，用户要求「下雨的特效就完全复用 bj-shooting-game 里的」。
+// 例外：雨丝半宽两值 2026-12-23 按用户裁定 ×1.5（见 STORM_STREAK.widthMin 注释）。
 //
 // ## 与上游的三处必要改写
 //   ① **遮挡走体素而不是 shelter 贴图**：上游把「每格最低遮盖高度」烘成一张
@@ -35,9 +36,14 @@ export const STORM_STREAK = Object.freeze({
   speedRange: 0.5,
   /** 雨丝长度（上游 `aCorner.y * 0.34 * sp`） */
   length: 0.34,
-  /** 半宽（上游 `max(0.006, dist*0.0011)`） */
-  widthMin: 0.006,
-  widthPerDistance: 0.0011,
+  /**
+   * 半宽（上游 `max(0.006, dist*0.0011)`）。
+   * ⚠️ 2026-12-23 用户裁定「雨滴稍微明显一些」：两值同乘 **1.5**（0.006→0.009、
+   * 0.0011→0.00165）。上游原值在 1080p 下远端屏幕全宽仅 ~1.6px、羽化后亮芯不到 1px，
+   * 观感偏细；加粗同时让 additive 总亮度随覆盖面积上升，故 gain 保持上游 0.12 不动。
+   */
+  widthMin: 0.009,
+  widthPerDistance: 0.00165,
   /** 近处淡入 / 远处淡出（上游 `smoothstep(1.0,3.2,dist)` 与 box.x 的 0.36→0.5） */
   nearFadeFrom: 1.0,
   nearFadeTo: 3.2,
