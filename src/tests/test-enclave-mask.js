@@ -5,6 +5,7 @@
 // bump 版本会让所有旧进度包报 unsupported-version（真实破坏），收益为零。
 // ☠️ 若将来飞地改成非 seed 纯函数（如可配置位置），必须回来 bump —— 本文件的
 // 「飞地是 seed 纯函数」用例就是那道守卫。
+import { readGameSource } from './read-game-source.js';
 import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import { inEnclaveCircle, OCEAN_MASK_NO_ENCLAVE } from '../render/ocean-mask.js';
@@ -132,13 +133,25 @@ test('enclave-mask: 水面遮罩与不规则岸线同源（CPU 侧）', async ()
     '包络外必须不遮罩');
 });
 
+/**
+ * 读单个源码文件：Node 走 `fs`，浏览器走 `fetch`。
+ * ⚠️ **不得写成无条件的 `await import('node:fs')`** —— `node:` 协议在浏览器里必然
+ * `Failed to fetch dynamically imported module`，会让本例在 `unit-fast.spec`（日常门）长期红。
+ * @param {string} rel 相对本文件的路径
+ * @returns {Promise<string>}
+ */
+async function readSourceFile(rel) {
+  const url = new URL(rel, import.meta.url);
+  if (typeof window === 'undefined') return (await import('node:fs')).readFileSync(url, 'utf8');
+  return (await fetch(url)).text();
+}
+
 test('enclave-mask: GPU uniform 必须带岸线谐波系数（否则 GPU 与 CPU 判据不同源）', async () => {
-  const fs = await import('node:fs');
-  const src = fs.readFileSync(new URL('../render/ocean.js', import.meta.url), 'utf8');
+  const src = await readSourceFile('../render/ocean.js');
   // 源码级判据：GPU 侧必须有第二组 uniform 承载 6 个谐波系数，且用 atan2 求方位
   assertTrue(/uEnclaveShore/.test(src), 'ocean.js 必须有 uEnclaveShore（岸线谐波）');
   assertTrue(/atan2/.test(src), 'GPU 侧必须用 atan2 求方位（与 CPU 的 enclaveRadiusAt 同构）');
-  const g = fs.readFileSync(new URL('../core/game.js', import.meta.url), 'utf8');
+  const g = await readGameSource();
   assertTrue(/shore/.test(g.match(/setEnclaveCircle[\s\S]{0,220}/)?.[0] || ''),
     'game.js 必须把 zone.shore 喂给 setEnclaveCircle');
 });

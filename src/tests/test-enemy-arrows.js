@@ -14,6 +14,7 @@
 //      而「箭头出现了」「颜色对了」「在屏幕内」这些判据**全绿**。
 //   ② **count 口径**：必须是**屏外**总数。算全场总数的形态是「已经看得见的敌人也计进
 //      还没找到」，读数偏大而且看不出因果。
+import { readGameSource } from './read-game-source.js';
 import { test } from './runner.js';
 import { assertEqual, assertTrue, assertDeepEqual } from './assert.js';
 import {
@@ -345,18 +346,8 @@ test('敌人箭头: 跨类推开 —— 不同边/已分开的不该被动', () 
 // 龙飞 9 格/秒时肉眼可见地甩在身后，而所有数值判据（元素存在/颜色/计数）全绿。
 // 这是静态事实，Node 侧就能钉住（照 test-carbine-fx.js 的两侧读源码手法）。
 
-/** 读源码文本（Node 走 fs，浏览器走 fetch —— 两侧都能跑，不用 node:fs 硬依赖） */
-async function readSource(relFromThisDir) {
-  const url = new URL(relFromThisDir, import.meta.url);
-  if (typeof window === 'undefined') {
-    const fs = await import('node:fs');
-    return fs.readFileSync(url, 'utf8');
-  }
-  return (await fetch(url)).text();
-}
-
 test('敌人箭头: 装配层注入 cameraSpaceFn 并在 render 之后刷新', async () => {
-  const src = await readSource('../core/game.js');
+  const src = await readGameSource();
   const ctor = src.indexOf('new EnemyArrows(');
   assertTrue(ctor >= 0, 'game.js 必须构造 EnemyArrows');
   assertTrue(src.includes('matrixWorldInverse', ctor),

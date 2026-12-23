@@ -2,7 +2,7 @@
 //
 // 判据走唯一权威（isEnclaveZone / computeEnclaveZone / ENCLAVE_RADIUS），
 // 不在小地图里另写半径或圆心（红线 1）。
-import fs from 'node:fs';
+import { readGameSource } from './read-game-source.js';
 import { test } from './runner.js';
 import { assertEqual, assertTrue } from './assert.js';
 import { minimapRegionContext, kindAt, AREA_KINDS, AREA_COLORS } from '../ui/minimap-regions.js';
@@ -70,12 +70,12 @@ test('enclave-minimap: 圆心判据与 computeEnclaveZone 同源（不另写半�
   assertTrue(Math.abs(flip - rLocal) <= 2,
     `翻转点 ${flip} 必须紧贴局部岸线半径 ${rLocal.toFixed(2)}，否则小地图另写了一份几何`);
 });
-test('enclave-minimap: HUD 的 biomeAt 在飞地内报 ENCLAVE（源码级判据）', () => {
+test('enclave-minimap: HUD 的 biomeAt 在飞地内报 ENCLAVE（源码级判据）', async () => {
   // ☠️ 实测截图抓到的真缺陷：飞地圆心 HUD 显示 "biome DESERT"，而那里根本没有沙漠。
   // biomeAt 需要完整 Game 装配（Node 里造不出），故本例用**源码级判据**：
   // 断言 biomeAt 的实现里真的接了 inEnclaveRadius 且返回 'ENCLAVE'。
   // ⚠️ 这不是恒真判据 —— 去掉那两行接线，本例会真 FAIL（已负向验证）。
-  const src = fs.readFileSync(new URL('../core/game.js', import.meta.url), 'utf8');
+  const src = await readGameSource();
   const m = src.match(/biomeAt\(x, z\) \{[\s\S]*?\n  \}/);
   assertTrue(m !== null, '必须能找到 biomeAt 实现');
   const body = m[0];
