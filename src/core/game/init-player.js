@@ -22,6 +22,7 @@ import { TracerRenderer } from '../../render/tracer-renderer.js';
 import { ViewArm, loadPlayerSkinTexture } from '../../render/view-arm.js';
 import { ViewWeapon } from '../../render/view-weapon.js';
 import { WeaponModelLoader } from '../../render/weapon-model-loader.js';
+import { warmupGameRenderPipelines } from '../../render/warmup.js';
 import { WeatherState } from '../../render/weather.js';
 import { BossHintHUD } from '../../ui/boss-hint.js';
 import { ChargeRing } from '../../ui/charge-ring.js';
@@ -105,20 +106,24 @@ export const initPlayerMethods = {
     this.pickaxeView.setWeapon(WEAPON_IDS.ARM);
     // ⚠️ **异步加载不阻断启动**（与手臂皮肤同口径）—— 但 `load()` 之前 `pickaxeView.mesh`
     // 已建（空几何）⇒ 切到镐子档能看到一个不可见的空网格而不是报错。
-    this.pickaxeView.load()
+    // ⚠️ promise 存到字段：`warmupGameRenderPipelines()` 要 await 它（同一位图加载在飞，
+    // 重调会重复 fetch + 重建几何），让几何/贴图在管线编译前就位。
+    this._pickaxeLoadPromise = this.pickaxeView.load()
       .catch((err) => console.warn('[game] 镐子贴图加载失败，镐子档无视图模型：', err));
     // 战锤视图模型（2026-12-22）：与 viewArm / viewWeapon / pickaxeView / carbineView 五者互斥。
     // 挂 camera 下 = 只增 1 个 draw call（一个 Mesh）。异步加载不阻断启动（同镐子）。
     this.maceView = new MaceView({ camera: this.camera });
     this.maceView.setWeapon(WEAPON_IDS.ARM);
-    this.maceView.load()
+    this._maceLoadPromise = this.maceView.load()
       .catch((err) => console.warn('[game] 战锤贴图加载失败，战锤档无视图模型：', err));
     /**
      * v3.46：手臂皮肤（离线烘焙产物，照 OpusCraft `steveSkin()` 的配色与分段）。
      * ⚠️ **异步加载不阻断启动**：失败时手臂退回中性肤色（构造器里的兜底），
      * 与丧尸皮肤同口径 —— 不因为一张贴图 404 而整页起不来。
+     * ⚠️ promise 存到字段：`warmupGameRenderPipelines()` 要 await 它，让 `setTexture()`
+     * 在 `compileAsync` 之前生效（材质换 map 会改版本 ⇒ 预热编译的必须是新材质的管线）。
      */
-    loadPlayerSkinTexture()
+    this._playerSkinPromise = loadPlayerSkinTexture()
       .then((tex) => this.viewArm?.setTexture(tex))
       .catch((err) => console.warn('[game] 手臂皮肤加载失败，退回中性肤色：', err));
     this.tracerRenderer = new TracerRenderer({ scene: this.scene });
@@ -473,6 +478,13 @@ export const initPlayerMethods = {
     // v3.30：应用持久化的雨天光影档（默认关 ⇒ 这里通常是 no-op）。
     // ⚠️ 必须在 renderWorld / ocean / player 都就绪之后（此处已是 start() 尾部）。
     this.setStormLighting(this.settings.stormLighting);
+    // v3.107（2026-12-24）：启动期渲染预热 —— 在 `worldReady` 之前把空闲隐藏池 / 武器模型 /
+    // 视图模型的 GPU 管线编好（否则首次核爆 / 切枪 / 造矿车炮塔时同步
+    // createRenderPipeline 会卡一下，用户实玩报告）。
+    // ⚠️ **必须在这里、必须在 `setAnimationLoop` 注册之前**（`start()` 里 `await
+    // _initWeatherAndHud()` 之后才注册帧循环）：预热期间帧循环若在跑，rAF 会插进
+    // compileAsync 的 await 点并恢复/渲染；更关键的是 loading 遮罩此时还在。
+    await warmupGameRenderPipelines(this);
     this.worldReady = true;
 
     window.addEventListener('resize', () => this._onResize());

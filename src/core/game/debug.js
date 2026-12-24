@@ -65,6 +65,9 @@ export const debugMethods = {
   /** 只读武器调试状态（含曳光池/视图模型/音频请求计数）。 */
   weaponDebugState() { return this.player.weaponDebugState(); },
 
+  /** 启动期渲染预热统计（v3.107）：`{ms, hidden, culled, extraNodes, templates, loadMs, totalMs, error}`。 */
+  warmupStats() { return this._warmupStats; },
+
   /**
  * 只读音频诊断状态（M7 规格 §2）：暴露 AudioManager 的播放请求计数。
  * Playwright 靠它断言「成功放置后尝试播放 put」—— AudioContext 在无头环境未必可播，

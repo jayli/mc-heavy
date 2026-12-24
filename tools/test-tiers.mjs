@@ -71,6 +71,7 @@ const UI = [
   'light-tuning',       // v3.51 第三个 Tab「光影微调」（15 滑块接线 / 切风格同步 / 复制文本 / 尺寸不变）
   'loading-overlay',
   'progress',
+  'warmup',            // v3.107 启动期渲染预热（管线预热后首次揭示/切枪/核爆零增长 + ?warm=0 对照）
   'teleport',
   'enclave-teleport',   // 2026-12-01 山地飞地瞬移第二行（布局/面板高度/文案不折行）
   'playground',
@@ -232,6 +233,8 @@ export const UNIT_NODE_SAFE = [
   'test-turret-muzzle-fx.js',
   // 手枪/加特林枪口特效（v3.74）：纯函数 + 真实池（无 DOM）⇒ Node 可跑
   'test-gun-muzzle-fx.js',
+  // v3.107 启动期渲染预热（three + 假渲染器，Node 可跑）；GPU 真编译由 tests/warmup.spec 钉
+  'test-warmup.js',
   'test-rain-shelter-map.js',
   'test-water-surface.js', 'test-wet-surface.js', 'test-puddle-reflect.js',
   'test-arena-gen.js', 'test-arena.js', 'test-azalea-trees-gen.js', 'test-azalea-trees.js',

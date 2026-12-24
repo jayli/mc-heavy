@@ -287,6 +287,9 @@ async function boot() {
   // 但构造选项默认 true —— 它是**代码级隔离**（不持久化），供 spec 不改存档
   // 就能强制关掉后处理链。生效值 = 设置项 AND 本选项（Game#setStormLighting）。
   const storm = params.get('storm') !== '0';
+  // ?warm=0 关闭启动期渲染预热（v3.107）—— 同 `?shadows` / `?reflect` 反向口径：
+  // 默认开，只有显式 '0' 关。B 类构造选项（不持久化，不进 resolveSettings）。
+  const warm = params.get('warm') !== '0';
   setLoadingStage('正在生成世界…');
   loadingPhase = 'p2';
   const game = new Game({
@@ -303,6 +306,7 @@ async function boot() {
     reflect,
     ambient,
     storm,
+    warm,
     settings,
     // 启动进展计时器的唯一实例（见文件头注释：全仓只允许一个）
     watchdog,

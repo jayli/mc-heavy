@@ -87,11 +87,14 @@ export class Game {
    *   `?ambient=0` URL 入口，**不持久化**。与 `settings.ambientFx`（玩家意图，持久化）
    *   取 **AND**：既有 4 个 Tier 4 spec 的机位落在 FOREST/PLAINS，新池会引入持续动画
    *   而打破它们的「噪声底必须为 0」断言（spec §3.4 实测）⇒ 必须能不改存档就隔离。
+   * @param {boolean} [opts.storm] 雨天光影档的**代码级隔离开关**（v3.30，默认 true）。`?storm=0` URL 入口。
+   * @param {boolean} [opts.warm] 启动期渲染预热的**代码级隔离开关**（v3.107，默认 true）。
+   *   `?warm=0` URL 入口（B 类构造选项，不落盘）：关掉则不做预热（对照/排查用）。
    * @param {import('./load-watchdog.js').LoadWatchdog} [opts.watchdog] 启动进展计时器（v2.99）。
    *   ⚠️ **全仓唯一实例**：`main.js` 建好后传进来，本类再传给 `Scheduler` → `StructureIndex`。
    *   缺省（fixture 页直建 Game）自建一个 —— 那些页面不启动 loading UI，自建只保证内部不必判空。
    */
-  constructor({ canvas, registry, seed = null, viewDistance = 8, hudRoot, blurMipmap = false, budgetProfile = 'auto', chunkPace = 8, startWeather = null, shadows = true, skybox = true, reflect = true, ambient = true, storm = true, settings = null, watchdog = null }) {
+  constructor({ canvas, registry, seed = null, viewDistance = 8, hudRoot, blurMipmap = false, budgetProfile = 'auto', chunkPace = 8, startWeather = null, shadows = true, skybox = true, reflect = true, ambient = true, storm = true, warm = true, settings = null, watchdog = null }) {
     this._settings = settings;
     /**
      * 启动进展计时器（v2.99）。**全仓唯一实例**，见 `core/load-watchdog.js` 的「单一权威」段。
@@ -128,6 +131,12 @@ export class Game {
     this._stormOption = storm !== false;
     this._stormWanted = false;
     this._stormActive = false;
+    /** 启动期渲染预热（v3.107）：`?warm=0` 关闭（代码级隔离，不落盘） */
+    this._warmOption = warm !== false;
+    /** 预热统计（`warmupGameRenderPipelines` 写入，诊断/测试读） */
+    this._warmupStats = null;
+    /** 预热进行中标志（测试用：世界就绪前为 true 一段） */
+    this.warmupInProgress = false;
     this.registry = registry;
     this.seed = seed; // null → start() 中无存档时 randomSeed()（有存档恒读存档）
     this.viewDistance = viewDistance;

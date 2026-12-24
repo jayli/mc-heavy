@@ -68,16 +68,17 @@ test('game-split: 13 个混入对象的键两两不重叠（defineProperty 重�
   for (const [group, obj] of MIXINS) {
     assertTrue(Object.getOwnPropertyNames(obj).length > 0, `${group} 不得为空对象`);
   }
-  assertEqual(owner.size, 161, '13 个对象合计 161 个方法（153 领域 + 8 init）');
+  assertEqual(owner.size, 162, '13 个对象合计 162 个方法（154 领域 + 8 init）—— v3.107 新增 debugMethods.warmupStats');
 });
 
 test('game-split: Game.prototype 全部成员 enumerable=false（含 10 个 getter）', () => {
   const names = Object.getOwnPropertyNames(Game.prototype).filter((n) => n !== 'constructor');
   // 拆分后 = 173 个存量（163 方法 + 10 getter）+ 8 个 _initXxx（拆 start 新增）。
   // ☠️ 不得写死 173：那是拆分**前**的数，拆分后必红（实测 181）。
+  // v3.107 新增 debugMethods.warmupStats ⇒ 173→174 / 181→182。
   const initNames = names.filter((n) => n.startsWith('_init'));
   assertEqual(initNames.length, 8, '8 个 _initXxx 必须已混入原型');
-  assertEqual(names.length, 173 + 8, '原型成员 = 173 存量 + 8 init（实测 181）');
+  assertEqual(names.length, 174 + 8, '原型成员 = 174 存量 + 8 init（实测 182）');
   const bad = names.filter((n) => Object.getOwnPropertyDescriptor(Game.prototype, n).enumerable !== false);
   assertEqual(bad.length, 0, `enumerable 必须全 false，实测反例：${bad.join(', ')}`);
   // ☠️ 显式钉住 getter 也是 false —— 这条曾被误写成「getter 可枚举」
