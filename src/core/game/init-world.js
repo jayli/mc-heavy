@@ -39,7 +39,7 @@ import { loadGuardianAsset } from '../../render/guardian-model.js';
 import { GuardianRenderer } from '../../render/guardian-renderer.js';
 import { loadIgnisAsset } from '../../render/ignis-model.js';
 import { IgnisRenderer } from '../../render/ignis-renderer.js';
-import { MinecartRenderer } from '../../render/minecart-renderer.js';
+import { MinecartRenderer, loadMinecartTexture } from '../../render/minecart-renderer.js';
 import { loadMobSkinManifest, loadMobSkinTexture } from '../../render/mob-skin-texture.js';
 import { PassiveRenderer } from '../../render/passive-renderer.js';
 import { ProjectileRenderer } from '../../render/projectile-renderer.js';
@@ -483,8 +483,15 @@ export const initWorldMethods = {
     // 恢复已加载 column 的矿车后校准位置索引（column ready 的 restorePersistent 先于
     // service 首帧 syncIndex；此处立即建一次，避免放置预检读到空索引的窗口）
     this.minecarts.syncIndex();
-    // 渲染层：2 个 InstancedMesh（车斗 + 4 轮），零实例时 visible=false
-    this.minecartRenderer = new MinecartRenderer({ scene: this.scene });
+    // 渲染层：原版 5 盒造型（单 InstancedMesh），零实例时 visible=false。
+    // 贴图加载失败不得让整个游戏起不来（与末影守卫同一容错口径），退回纯色金属灰。
+    let minecartTexture = null;
+    try {
+      minecartTexture = await loadMinecartTexture();
+    } catch (err) {
+      console.warn('[minecart] 贴图加载失败，退回纯色材质（不影响游戏）:', err);
+    }
+    this.minecartRenderer = new MinecartRenderer({ scene: this.scene, texture: minecartTexture });
 
     // ---- M7：丧尸巢穴装配 ----
     // **装配位置必须在 `_waitForColumn`（出生点 column 加载）之前** —— 实测踩坑：

@@ -18,11 +18,20 @@ export const MINECART = Object.freeze({
   maxMinecarts: 30,
   /** 连挂列车上限 10 辆（mc-lite `MAX_LINKED_MINECARTS`） */
   maxLinked: 10,
-  /** 碰撞盒 1.0×0.9×1.0（mc-lite `MINECART_CONFIG.BOUNDING_BOX`） */
+  /**
+   * 玩法碰撞盒 1.0×0.9×1.0（mc-lite `MINECART_CONFIG.BOUNDING_BOX`）。
+   * ⚠️ 与视觉尺寸解耦：原版视觉车体为 1.25×0.625×1.0，物理仍按占据整格判碰撞
+   * （`player/physics.js` 矿车格 `_minecartHit` 口径不动），AABB 只用于实体射线命中。
+   */
   width: 1.0,
   height: 0.9,
-  /** 车顶高度 = 玩家乘坐时脚底 y（mc-lite `minecartTopY = position.y + 0.9`） */
-  rideHeight: 0.9,
+  /**
+   * 车顶高度 = 玩家乘坐时脚底 y（相对车格底面）。
+   * 2026-12-25 原版造型对齐：视觉墙顶 = 11/16 = 0.6875，玩家脚底取墙顶上方 1px = 12/16 = 0.75
+   * （不悬空、又不深埋进车壁）。与整格 step-up 落点 `carY+1` 差 0.25 < `rideBindTolerance`(0.3)，
+   * 「走进车自动 step-up 绑定」与「车撞人抬升绑定」两条既有路径均不受影响。
+   */
+  rideHeight: 12 / 16,
   /**
    * 玩家 AABB 半宽 0.3（= `player/physics.js` 的 `PLAYER_WIDTH / 2` = 0.6/2，该常量模块私有）。
    * 同构层（src/entities/**）不得 import `player/`，故在此登记为矿车侧消费的唯一权威
@@ -41,26 +50,29 @@ export const MINECART = Object.freeze({
    * 拾取与激活共用本常量，不得各写字面量（红线 1）。
    */
   interactRange: 15,
-  /** 车斗尺寸 0.9×0.8×0.9（mc-lite `MINECART_SIZES.body`） */
-  bodyWidth: 0.9,
-  bodyHeight: 0.8,
-  bodyDepth: 0.9,
-  /** 车斗底部内缩比例（mc-lite `shrinkRatio = 0.8` → 倒梯形） */
-  bodyShrinkRatio: 0.8,
-  /** 车轮半径 / 高度（mc-lite `wheelRadius` / `wheelHeight`） */
-  wheelRadius: 0.2,
-  wheelHeight: 0.1,
-  /** 轴距（前后轮间距）/ 轮距（左右轮间距），均 0.6 */
-  wheelbase: 0.6,
-  trackWidth: 0.6,
-  /** 车斗 / 车轮颜色（mc-lite `MINECART_COLORS`） */
-  bodyColor: 0xb8bec6,
-  wheelColor: 0x2f3238,
-  /** 车斗材质金属度 / 粗糙度（mc-lite `metalness: 0.22, roughness: 0.72`） */
-  bodyMetalness: 0.22,
-  bodyRoughness: 0.72,
-  /** 车斗纹理边长（mc-lite `createMinecartBodyTexture` 的 size = 128） */
-  textureSize: 128,
+  /** 原版矿车贴图（64×32 UV 图集；仓库相对路径，经 `resourceUrl()` 解析） */
+  texturePath: 'assets/minecart/minecart.png',
+  textureWidth: 64,
+  textureHeight: 32,
+  /**
+   * 原版渲染器模型基座抬升（`AbstractMinecartEntityRenderer`：`translate(0, 0.375, 0)`
+   * 后 `scale(-1, -1, 1)`，模型 1px = 1/16 格、y 向下）。
+   */
+  modelOriginY: 0.375,
+  /**
+   * 原版矿车模型 5 个方盒（`MinecartEntityModel.getTexturedModelData()` 逐行照搬：
+   * 1 底板 + 4 壁，每壁厚 2px = 0.125 格，**无独立车轮** —— 原版 `minecart.png` 本身
+   * 也不含车轮像素）。`box = [x, y, z, sizeX, sizeY, sizeZ]`（模型像素），
+   * `origin` / `rotation` = `ModelTransform` 的 (x,y,z) 与 (pitch,yaw,roll) 弧度。
+   * 局部 X 为车长方向（1.25 格），与 `directionOf` 配合 `rotationAngleOf` 后长轴恒平行行进方向。
+   */
+  modelParts: Object.freeze([
+    Object.freeze({ name: 'bottom', uv: Object.freeze([0, 10]), box: Object.freeze([-10, -8, -1, 20, 16, 2]), origin: Object.freeze([0, 4, 0]), rotation: Object.freeze([Math.PI / 2, 0, 0]) }),
+    Object.freeze({ name: 'front', uv: Object.freeze([0, 0]), box: Object.freeze([-8, -9, -1, 16, 8, 2]), origin: Object.freeze([-9, 4, 0]), rotation: Object.freeze([0, Math.PI * 3 / 2, 0]) }),
+    Object.freeze({ name: 'back', uv: Object.freeze([0, 0]), box: Object.freeze([-8, -9, -1, 16, 8, 2]), origin: Object.freeze([9, 4, 0]), rotation: Object.freeze([0, Math.PI / 2, 0]) }),
+    Object.freeze({ name: 'left', uv: Object.freeze([0, 0]), box: Object.freeze([-8, -9, -1, 16, 8, 2]), origin: Object.freeze([0, 4, -7]), rotation: Object.freeze([0, Math.PI, 0]) }),
+    Object.freeze({ name: 'right', uv: Object.freeze([0, 0]), box: Object.freeze([-8, -9, -1, 16, 8, 2]), origin: Object.freeze([0, 4, 7]), rotation: Object.freeze([0, 0, 0]) }),
+  ]),
   /**
    * 爆炸摧毁的度量偏移与半径（mc-lite `PlayerInteraction.js` 的爆炸段）：
    * 爆炸中心 = 方块格 + 0.5（块中心），车中心 = 车 position + (0.5, 0.3, 0.5)，半径 4。

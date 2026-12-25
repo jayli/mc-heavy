@@ -4750,6 +4750,7 @@ checkTurretTopGeometry();    // 炮塔塔顶几何产物契约与指纹（⚠️
 await checkCarbineAudio();   // v3.30：KV-9 / 雨声烘焙产物契约与指纹（⚠️ 同上）
 await checkFootstepWater();  // v3.37：水中脚步声烘焙产物契约与指纹（⚠️ 同上）
 checkSkyboxAssets();         // v1.58：天空盒立方图完整性（⚠️ 漏了本行则门禁永不执行）
+checkMinecartTexture();        // 原版矿车贴图（拷入素材，sha256 + UV 不透明区契约）
 await checkNightSkyFreshness(); // v1.60：夜空烘焙产物指纹（⚠️ 漏了本行则门禁永不执行）
 await checkNormalSkyFreshness(); // v3.44：「普通」天空烘焙指纹（⚠️ 漏了本行则门禁永不执行）
 await checkNoonSkyFreshness();   // v3.94：「正午」专用天空烘焙指纹（⚠️ 同上）
@@ -6557,6 +6558,52 @@ async function checkXiuxian() {
       + ` / 用户修复叠加层 set ${meta.userFix?.set}（含新增 ${meta.userFix?.added} / remove ${meta.userFix?.removed}）`
       + ` / 44 新方块已注册`);
   }
+}
+
+/**
+ * 原版矿车贴图契约（Tier 2）：`assets/minecart/minecart.png` 是
+ * `minecraft-assets-1/data/1.21.8/entity/minecart.png` 的**逐字节拷入素材**（非烘焙产物），
+ * 与焰魔法阵贴图同口径：钉字节 sha256 + 尺寸；另钉 5 个关键 UV 矩形的不透明像素数
+ * 与墙底 UV 全透明事实（`alphaTest:0.5` 依赖它）。
+ */
+function checkMinecartTexture() {
+  const p = path.join(ROOT, 'assets', 'minecart', 'minecart.png');
+  const EXPECT_SHA = 'eeb180e95bc105628cd20c606123943748653f6da80f008386cae365303a1ede';
+  const EXPECT_BYTES = 438;
+  if (!fs.existsSync(p)) {
+    failures.push('[矿车] 贴图 assets/minecart/minecart.png 不存在（原版矿车车斗会退回纯色）');
+    return;
+  }
+  const buf = fs.readFileSync(p);
+  const sha = createHash('sha256').update(buf).digest('hex');
+  if (buf.length !== EXPECT_BYTES || sha !== EXPECT_SHA) {
+    failures.push(`[矿车] 贴图字节不符（${buf.length}B / ${sha.slice(0, 16)} ≠ ${EXPECT_BYTES}B / ${EXPECT_SHA.slice(0, 16)}）`
+      + '（原版 1.21.8 entity/minecart.png 逐字节拷入，不得转码）');
+  }
+  const png = PNG.sync.read(buf);
+  if (png.width !== 64 || png.height !== 32) {
+    failures.push(`[矿车] 贴图尺寸 ${png.width}×${png.height} ≠ 64×32`);
+    return;
+  }
+  const opaqueIn = (x0, y0, x1, y1) => {
+    let n = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      if (png.data[(y * png.width + x) * 4 + 3] > 0) n++;
+    }
+    return n;
+  };
+  const checks = [
+    ['车底外底 uv(2,10,22,12)', opaqueIn(2, 10, 22, 12), 40],
+    ['车底内底 uv(24,12,44,28)', opaqueIn(24, 12, 44, 28), 320],
+    ['墙顶横条 uv(2,0,18,2)', opaqueIn(2, 0, 18, 2), 32],
+    ['墙内外主面 uv(2,2,18,10)', opaqueIn(2, 2, 18, 10), 128],
+    ['墙内外另主面 uv(20,2,36,10)', opaqueIn(20, 2, 36, 10), 128],
+    ['墙底 UV 区全透明 uv(18,0,34,2)', opaqueIn(18, 0, 34, 2), 0],
+  ];
+  for (const [label, got, want] of checks) {
+    if (got !== want) failures.push(`[矿车] ${label} 不透明像素 ${got} ≠ ${want}`);
+  }
+  infos.push('[矿车] 原版 64×32 贴图在位（438B sha256 匹配，6 处 UV 不透明区契约满足）');
 }
 
 console.log('[check:data] 数据契约检查');

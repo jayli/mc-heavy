@@ -223,7 +223,8 @@ test('乘坐：玩家站到车顶上自动绑定，空格下车', async ({ page 
     const { ok, id } = g.minecarts.place({ cell });
     if (!ok) return { placed: false };
     // 把玩家传送到车顶（mc-lite 绑定判据：|playerY − 车顶| < 0.3）
-    const topY = cell[1] + 0.9;
+    const { MINECART } = await import('/src/entities/minecarts/minecart-config.js');
+    const topY = cell[1] + MINECART.rideHeight;
     g.player.physics.pos.x = cell[0] + 0.5;
     g.player.physics.pos.y = topY;
     g.player.physics.pos.z = cell[2] + 0.5;
@@ -250,7 +251,8 @@ test('乘坐边沿语义：按住空格上车不被弹下；松开再按才下�
     const g = window.__MC_GAME__;
     const { ok, id } = g.minecarts.place({ cell });
     if (!ok) return { placed: false };
-    const topY = cell[1] + 0.9;
+    const { MINECART } = await import('/src/entities/minecarts/minecart-config.js');
+    const topY = cell[1] + MINECART.rideHeight;
     // ① 按住空格上车（模拟跳上车时还按着空格）
     g.player.keys.add('Space');
     g.player.physics.pos.x = cell[0] + 0.5;
@@ -303,6 +305,8 @@ test('乘坐：玩家从轨道上走进静止矿车 → 自动站上并绑定（
   expect(spot).not.toBeNull();
   const r = await page.evaluate(async ({ cell }) => {
     const g = window.__MC_GAME__;
+    const { MINECART } = await import('/src/entities/minecarts/minecart-config.js');
+    const RH = MINECART.rideHeight;
     const { ok, id } = g.minecarts.place({ cell });
     if (!ok) return { skipped: true, reason: `place-failed:${id ?? ''}` };
     // 把玩家放到车前 3 格的**轨面上**（脚底 y = 车顶格 y），朝 +X 走。
@@ -327,7 +331,7 @@ test('乘坐：玩家从轨道上走进静止矿车 → 自动站上并绑定（
       if (car) {
         const [cx, cy, cz] = car.state.position;
         const sameCellXZ = Math.floor(q.x) === Math.floor(cx) && Math.floor(q.z) === Math.floor(cz);
-        if (sameCellXZ && q.y < cy + 0.9 - 0.05) clippedFrames++;
+        if (sameCellXZ && q.y < cy + RH - 0.05) clippedFrames++;
       }
       if (boundAt === null && g.player.ridingMinecartId === id) boundAt = performance.now() - t0;
       if (boundAt !== null) break;
@@ -344,7 +348,7 @@ test('乘坐：玩家从轨道上走进静止矿车 → 自动站上并绑定（
       boundAt,
       clippedFrames,
       playerY: g.player.physics.pos.y,
-      carTopY: car ? car.state.position[1] + 0.9 : null,
+      carTopY: car ? car.state.position[1] + RH : null,
     };
   }, spot);
   if (r.skipped) test.skip(true, `无法建立场景：${r.reason}`);
@@ -363,6 +367,8 @@ test('乘坐：玩家静止站着，矿车开过来撞 → 自动被抬上车并
   expect(spot).not.toBeNull();
   const r = await page.evaluate(async ({ cell }) => {
     const g = window.__MC_GAME__;
+    const { MINECART } = await import('/src/entities/minecarts/minecart-config.js');
+    const RH = MINECART.rideHeight;
     const { ok, id } = g.minecarts.place({ cell });
     if (!ok) return { skipped: true, reason: `place-failed:${id ?? ''}` };
     g.minecarts.activate(id, false);
@@ -386,7 +392,7 @@ test('乘坐：玩家静止站着，矿车开过来撞 → 自动被抬上车并
       const [cx, cy, cz] = car.state.position;
       // 穿模判据：车与玩家同格（XZ）且玩家脚底低于车顶
       if (Math.floor(q.x) === Math.floor(cx) && Math.floor(q.z) === Math.floor(cz)
-          && q.y < cy + 0.9 - 0.05) clippedFrames++;
+          && q.y < cy + RH - 0.05) clippedFrames++;
       if (boundAt === null && g.player.ridingMinecartId === id) boundAt = performance.now() - t0;
       // 车已走过玩家格 → 结束（无论是否绑定）
       if (Math.floor(cx) > playerCellX + 1) break;
@@ -400,7 +406,7 @@ test('乘坐：玩家静止站着，矿车开过来撞 → 自动被抬上车并
       boundAt: boundAt === null ? null : Math.round(boundAt),
       clippedFrames,
       playerY: g.player.physics.pos.y,
-      carTopY: car ? car.state.position[1] + 0.9 : null,
+      carTopY: car ? car.state.position[1] + RH : null,
     };
   }, spot);
   if (r.skipped) test.skip(true, `无法建立场景：${r.reason}`);
@@ -457,6 +463,7 @@ test('乘坐穿低矮隧道：障碍检测阻止玩家被埋进实心块', async
     const { ox, oz, groundY } = spot;
     // ☠️ 2026-12-04：车与轨道同格 ⇒ cartY = groundY+1（旧口径 +2）
     const cartY = groundY + 1;
+    const { MINECART } = await import('/src/entities/minecarts/minecart-config.js');
     // 铺 8 格轨
     for (let i = 0; i < 8; i++) {
       g.editor.setBlock({ x: ox + i, y: groundY + 1, z: oz, id: trackId, meta: 0 });
@@ -470,7 +477,7 @@ test('乘坐穿低矮隧道：障碍检测阻止玩家被埋进实心块', async
     const { ok, id } = g.minecarts.place({ cell: [ox, cartY, oz] });
     if (!ok) return { skipped: true, reason: 'place-failed' };
     g.player.physics.pos.x = ox + 0.5;
-    g.player.physics.pos.y = cartY + 0.9;
+    g.player.physics.pos.y = cartY + MINECART.rideHeight;
     g.player.physics.pos.z = oz + 0.5;
     g.minecarts.activate(id, false);
     // 跑足够帧让车开进隧道（8 格 / 2 格每秒 = 4s，给 6s 余量）
@@ -528,8 +535,9 @@ test('乘坐跨模态暂停：钳制跟随增量，玩家不瞬移且自动下�
     const { ok, id } = g.minecarts.place({ cell });
     if (!ok) return { skipped: true, reason: 'place-failed' };
     // 玩家传送到车顶并绑定
+    const { MINECART } = await import('/src/entities/minecarts/minecart-config.js');
     g.player.physics.pos.x = cell[0] + 0.5;
-    g.player.physics.pos.y = cell[1] + 0.9;
+    g.player.physics.pos.y = cell[1] + MINECART.rideHeight;
     g.player.physics.pos.z = cell[2] + 0.5;
     g.minecarts.activate(id, false);
     for (let i = 0; i < 5; i++) await new Promise((r) => requestAnimationFrame(r));
@@ -610,7 +618,8 @@ test('乘坐中撞上他车：两车各自停住，乘客不被甩下车（2026-
     const b = g.minecarts.place({ cell: [bx, carY, oz] });
     if (!a.ok || !b.ok) return { skipped: `place-failed:${a.reason ?? ''}/${b.reason ?? ''}` };
     g.player.physics.pos.x = ax + 0.5;
-    g.player.physics.pos.y = carY + 0.9;
+    const { MINECART } = await import('/src/entities/minecarts/minecart-config.js');
+    g.player.physics.pos.y = carY + MINECART.rideHeight;
     g.player.physics.pos.z = oz + 0.5;
     let frames = 0;
     while (g.player.ridingMinecartId !== a.id && frames++ < 60) {

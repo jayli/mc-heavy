@@ -5,7 +5,7 @@ import { test } from './runner.js';
 import { assertEqual, assertNotEqual, assertTrue, assertFalse, assertNull, assertNotNull } from './assert.js';
 import * as THREE from 'three';
 import {
-  MinecartRenderer, createMinecartBodyTexture, createBodyGeometry,
+  MinecartRenderer, createBodyGeometry, loadMinecartTexture,
 } from '../render/minecart-renderer.js';
 import { createRegistry } from '../voxel/block-registry.js';
 import { BLOCKS } from '../voxel/blocks-data.js';
@@ -43,11 +43,11 @@ function makeWorld() {
   return { world, registry };
 }
 
-test('config: 冻结数值对齐 mc-lite GameConfig（速度/上限/连挂/AABB）', () => {
-  assertEqual(MINECART.speed, 2.0, '速度 2.0 格/秒（mc-lite MINECART_SPEED，已乘 dt 故不 ×60）');
-  assertEqual(MINECART.maxMinecarts, 50, '全局上限 50（mc-lite MAX_MINECARTS）');
+test('config: 冻结数值（速度/上限为 2026-12-06 用户裁定值；连挂/AABB 对齐 mc-lite）', () => {
+  assertEqual(MINECART.speed, 3.0, '速度 3.0 格/秒（用户 2026-12-06 裁定由 mc-lite 2.0 上调，已乘 dt 故不 ×60）');
+  assertEqual(MINECART.maxMinecarts, 30, '全局上限 30（用户 2026-12-06 裁定由 mc-lite 50 下调）');
   assertEqual(MINECART.maxLinked, 10, '连挂上限 10（mc-lite MAX_LINKED_MINECARTS）');
-  assertEqual(MINECART.rideHeight, 0.9, '乘坐高度 0.9（mc-lite 车顶）');
+  assertEqual(MINECART.rideHeight, 0.75, '乘坐高度 0.75 = 原版墙顶 0.6875 上方 1px（车Y + 0.75）');
   assertEqual(MINECART.interactRange, 15, '交互射程 15（mc-lite hits[0].distance < 15）');
   assertEqual(MINECART_ITEM, 'mine_cart');
   assertEqual(MINECART_TYPE, 'minecart');
@@ -294,7 +294,7 @@ test('planMinecartStep: 玩家在前方且头顶有空间 → 抬起玩家，车
     car(4.99, 11, 4, 0, MOVEMENT.FORWARD, { lastTrack: [4, 11, 4] }),
     'c0', 0.1, world, registry, { position: [6.4, 11, 4.5] });
   assertNotNull(out.liftPlayer, '须给出抬起玩家的意图');
-  assertEqual(out.liftPlayer, 11 + MINECART.rideHeight, '抬到车顶 = 车Y + 0.9');
+  assertEqual(out.liftPlayer, 11 + MINECART.rideHeight, '抬到车顶 = 车Y + rideHeight');
   assertEqual(out.state.movementState, MOVEMENT.FORWARD, '车继续走');
 });
 
@@ -455,12 +455,16 @@ test('service.place: 轨道格放置成功（车与轨道同格），朝向取�
   assertNotNull(f.service.carAt(4, 11, 4), '位置索引已建');
 });
 
-test('service.place: 四种失败原因各自可辨，且零副作用', () => {
+test('service.place: 失败原因各自可辨，且零副作用（车与轨道同格口径）', () => {
   const f = makeServiceFixture();
   layTrack(f.world, f.registry, 3, 10, 4, 1, 0, 4);
-  assertEqual(f.service.place({ cell: [4, 11, 20] }).reason, 'no-track', '下方无铁轨');
-  f.world.setBlock(5, 11, 4, f.registry.idOf('stone'), 0);
-  assertEqual(f.service.place({ cell: [5, 11, 4] }).reason, 'not-air', '目标格非空气');
+  assertEqual(f.service.place({ cell: [4, 11, 20] }).reason, 'no-track', '本格不是轨道');
+  // 空悬轨道：目标格是轨道薄片（no-track 已过），但下方一格无实心支撑 → no-support。
+  // 注意夹具 y=10 是石头地板，y=11 下方有支撑，故放到空中 y=20 测空悬。
+  const trackId = f.registry.idOf('sand_train_track');
+  f.world.setBlock(5, 20, 4, trackId, 0);
+  assertEqual(f.world.getBlockId(5, 19, 4), 0, '前提：(5,19,4) 是空气（确定无支撑）');
+  assertEqual(f.service.place({ cell: [5, 20, 4] }).reason, 'no-support', '空悬轨道无实心支撑');
   const first = f.service.place({ cell: [4, 11, 4] });
   assertTrue(first.ok);
   assertEqual(f.service.place({ cell: [4, 11, 4] }).reason, 'occupied', '该格已有车');
@@ -661,7 +665,7 @@ test('definition.update: 带真实 player context（{position}）不抛错且抬
   } catch (e) { threw = e; }
   assertNull(threw, `definition.update 带 {position} context 不得抛错，实得 ${threw}`);
   assertNotNull(f.service.pendingPlayerLift, '玩家应被抬起（pendingPlayerLift 非 null）');
-  assertEqual(f.service.pendingPlayerLift, 11 + MINECART.rideHeight, '抬到车顶 = 车Y + 0.9');
+  assertEqual(f.service.pendingPlayerLift, 11 + MINECART.rideHeight, '抬到车顶 = 车Y + rideHeight');
   // ⚠️ 本用例钉住的是**消费侧契约**（definition 层读到 `{position}` 就能工作）。
   // 生产侧（game.js 帧循环传的形状）由 E2E `tests/minecarts.spec.mjs` 的「激活与移动」
   // 与「乘坐穿低矮隧道」两条钉住 —— 它们实测过 FAIL（裸数组 → 每帧抛错 → 车不动）。
@@ -689,8 +693,9 @@ test('service.ridingCarFor: 站在车顶才返回（绑定容差 0.3）', () => 
   const f = makeServiceFixture();
   layTrack(f.world, f.registry, 0, 10, 4, 1, 0, 12);
   f.service.place({ cell: [4, 11, 4] });
-  assertNotNull(f.service.ridingCarFor([4.5, 11.9, 4.5]), '站在车顶 → 命中');
-  assertNotNull(f.service.ridingCarFor([4.5, 12.05, 4.5]), '容差 0.3 内 → 命中');
+  const topY = 11 + MINECART.rideHeight;
+  assertNotNull(f.service.ridingCarFor([4.5, topY, 4.5]), '站在车顶 → 命中');
+  assertNotNull(f.service.ridingCarFor([4.5, topY + MINECART.rideBindTolerance - 0.05, 4.5]), '容差内 → 命中');
   assertNull(f.service.ridingCarFor([4.5, 13.0, 4.5]), '太高 → 不命中');
   assertNull(f.service.ridingCarFor([4.5, 10.0, 4.5]), '在车下方 → 不命中');
   assertNull(f.service.ridingCarFor([8.5, 11.9, 8.5]), '水平不在车上 → 不命中');
@@ -743,58 +748,94 @@ test('service: 拾取的车 reload 后不复活', () => {
 
 // ── Task 4：渲染器（几何 / 纹理 / InstancedMesh 池 / sync 差集驱动）─────────────
 
-test('renderer: 车斗几何是倒梯形开口盒（5 面 20 顶点，底部内缩 0.8）', () => {
+test('renderer: 原版车斗几何是 5 个厚 2px 方盒（120 顶点 / 180 索引，外法线 CCW，无车轮）', () => {
   const g = createBodyGeometry();
   const pos = g.getAttribute('position');
-  assertEqual(pos.count, 20, '5 个四边形 = 20 顶点（mc-lite addFace 逐面 4 顶点）');
-  assertEqual(g.getIndex().count, 30, '5 面 × 2 三角 × 3 = 30 索引');
-  let maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  let hasShrunk = false;
-  const bottomHalf = MINECART.bodyWidth * MINECART.bodyShrinkRatio / 2;
+  const uv = g.getAttribute('uv');
+  assertEqual(pos.count, 120, '5 盒 × 6 面 × 4 顶点 = 120');
+  assertEqual(g.getIndex().count, 180, '5 盒 × 6 面 × 2 三角 × 3 = 180 索引');
+  assertEqual(uv.count, 120, 'UV 与顶点同数');
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < pos.count; i++) {
-    maxX = Math.max(maxX, pos.getX(i));
-    minY = Math.min(minY, pos.getY(i));
-    maxY = Math.max(maxY, pos.getY(i));
-    if (Math.abs(Math.abs(pos.getX(i)) - bottomHalf) < 1e-6) hasShrunk = true;
+    minX = Math.min(minX, pos.getX(i)); maxX = Math.max(maxX, pos.getX(i));
+    minY = Math.min(minY, pos.getY(i)); maxY = Math.max(maxY, pos.getY(i));
+    minZ = Math.min(minZ, pos.getZ(i)); maxZ = Math.max(maxZ, pos.getZ(i));
   }
-  // ⚠️ Float32BufferAttribute 会把 0.45/0.8 舍入成 float32（实测 0.44999998807907104 /
-  // 0.800000011920929）—— 舍入到 1e-6 再比，同 test-zombies 的 round6 口径（testing-policy §2.5）
-  assertEqual(Math.round(maxX * 1e6) / 1e6, MINECART.bodyWidth / 2, '顶部半宽 = 0.45');
-  assertEqual(Math.round((maxY - minY) * 1e6) / 1e6, MINECART.bodyHeight, '高度 = 0.8');
-  assertTrue(hasShrunk, '底部须内缩到 0.36（倒梯形）');
-  assertEqual(g.getAttribute('uv').count, 20, 'UV 与顶点同数');
+  const r6 = (v) => Math.round(v * 1e6) / 1e6;
+  assertEqual(r6(minX), -10 / 16, 'X 最小 = −10px = −0.625（车长方向半宽）');
+  assertEqual(r6(maxX), 10 / 16, 'X 最大 = +10px = +0.625');
+  assertEqual(r6(minZ), -8 / 16, 'Z 最小 = −0.5');
+  assertEqual(r6(maxZ), 8 / 16, 'Z 最大 = +0.5');
+  assertEqual(r6(minY), 1 / 16, '车底板底面离地 1/16（正好压在 1/16 厚轨道薄片顶面）');
+  assertEqual(r6(maxY), 11 / 16, '墙顶 = 11/16 = 0.6875');
+  // 内壁与墙厚：在 x ∈ [0.5, 0.625] 处必须有内侧面（法线 −X）与外侧面（法线 +X）
+  const nrm = g.getAttribute('normal');
+  let innerXPos = false, outerXPos = false;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const nx = nrm.getX(i);
+    if (Math.abs(x - 0.5) < 1e-6 && nx < -0.99) innerXPos = true;
+    if (Math.abs(x - 0.625) < 1e-6 && nx > 0.99) outerXPos = true;
+  }
+  assertTrue(innerXPos && outerXPos, '壁厚 0.125：内壁与外壁都是真实面');
+  // 每个三角形几何法线朝外：与点积面中心位置 > 0（方盒外表面性质，负向可抓翻绕序）
+  const idx = g.getIndex();
+  let inwardTris = 0;
+  for (let i = 0; i < idx.count; i += 3) {
+    const a = new THREE.Vector3().fromBufferAttribute(pos, idx.getX(i));
+    const b = new THREE.Vector3().fromBufferAttribute(pos, idx.getX(i + 1));
+    const c = new THREE.Vector3().fromBufferAttribute(pos, idx.getX(i + 2));
+    const cross = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+    const n = new THREE.Vector3().fromBufferAttribute(nrm, idx.getX(i));
+    if (cross.dot(n) < 0.5) inwardTris++;
+  }
+  assertEqual(inwardTris, 0, '所有三角形的绕序必须与几何法线一致（FrontSide 不漏面）');
+  // UV 必须落在 [0,1] 内且至少有一组落在贴图墙主面 uv(2,2,18,10) 像素区
+  let inWallFaceUV = 0;
+  for (let i = 0; i < uv.count; i++) {
+    const u = uv.getX(i), v = uv.getY(i);
+    assertTrue(u >= 0 && u <= 1 && v >= 0 && v <= 1, `UV 越界 (${u}, ${v})`);
+    const px = u * MINECART.textureWidth, py = (1 - v) * MINECART.textureHeight;
+    if (px >= 2 && px <= 18 && py >= 2 && py <= 10) inWallFaceUV++;
+  }
+  assertTrue(inWallFaceUV > 0, '车壁主面 UV 指向 minecart.png 的 uv(2..18, 2..10)');
 });
 
-test('renderer: 车斗纹理是 128² canvas 产物（运行时生成）', () => {
-  const tex = createMinecartBodyTexture();
+test('renderer: 贴图从 minecart.png 加载（64×32、Nearest、无 mipmap、可灌入与更新材质）', async () => {
+  assertTrue(MINECART.texturePath.startsWith('assets/minecart/'), '贴图不得放 assets/textures/（会被 atlas 扫走）');
+  const tex = await loadMinecartTexture();
   assertNotNull(tex);
-  assertEqual(tex.image.width, MINECART.textureSize);
-  assertEqual(tex.image.height, MINECART.textureSize);
-  assertEqual(tex.magFilter, THREE.NearestFilter, 'mc-lite 同口径：mag 用 Nearest');
-  assertTrue(tex.generateMipmaps, 'min 用 mipmap');
+  assertEqual(tex.image.width, 64, '原版贴图宽 64');
+  assertEqual(tex.image.height, 32, '原版贴图高 32');
+  assertEqual(tex.magFilter, THREE.NearestFilter, '像素风 NearestFilter');
+  assertFalse(tex.generateMipmaps, '64×32 小图不生成 mipmap');
+  assertEqual(tex.flipY, true, 'flipY 保持默认 true（UV 按 1 − v_px/32 换算）');
+  const scene = new THREE.Scene();
+  const r = new MinecartRenderer({ scene });
+  assertEqual(r.meshes.body.material.map, null, '未注入贴图时 map 为 null（退回纯色）');
+  r.setTexture(tex);
+  assertEqual(r.meshes.body.material.map, tex, 'setTexture 须把贴图灌进材质');
+  assertEqual(r.meshes.body.material.alphaTest, 0.5, 'alphaTest=0.5 对应原版 cutout（墙底 UV 透明区须被裁）');
+  r.dispose();
   tex.dispose();
 });
 
-test('renderer: 两个 InstancedMesh，容量从 config 派生，初始 visible=false', () => {
+test('renderer: 单个 InstancedMesh，容量从 config 派生，初始 visible=false，材质 unlit', () => {
   const scene = new THREE.Scene();
   const r = new MinecartRenderer({ scene });
   assertNotNull(r.meshes.body);
-  assertNotNull(r.meshes.wheel);
-  assertEqual(r.meshes.body.count, MINECART.maxMinecarts, '车斗容量 = 上限 50');
-  assertEqual(r.meshes.wheel.count, MINECART.maxMinecarts * 4, '车轮容量 = 50×4');
+  assertTrue(r.meshes.wheel === undefined, '原版矿车模型无独立车轮部件，不得再有 wheel 实例池');
+  assertEqual(Object.keys(r.meshes).length, 1, '只挂 1 个 mesh → 有车时仅 1 个 draw call');
+  assertEqual(r.meshes.body.count, MINECART.maxMinecarts, '实例容量 = maxMinecarts');
   assertFalse(r.meshes.body.visible, '零实例时不得提交渲染（M6 活跃约束）');
-  assertFalse(r.meshes.wheel.visible);
   assertEqual(r.slotCount(), 0);
-  // ⚠️ **材质必须是 unlit（MeshBasicMaterial）** —— mc-heavy 全场景 unlit 设计，灯光只为
-  // PBR 武器模型而设（`zombie-renderer.js:32` 同口径）。用 MeshStandardMaterial 会让矿车
-  // 吃到为枪标定的 2.3 环境光 → 偏亮且随日夜漂移。这条断言钉住该决定。
   assertEqual(r.meshes.body.material.type, 'MeshBasicMaterial',
-    '车斗材质须 unlit（不得用 MeshStandardMaterial）');
-  assertEqual(r.meshes.wheel.material.type, 'MeshBasicMaterial', '车轮材质须 unlit');
+    '车斗材质须 unlit（不得用 MeshStandardMaterial 吃 PBR 灯光漂移）');
+  assertEqual(r.meshes.body.material.side, THREE.FrontSide, '闭合 5 盒用 FrontSide 减一半片元开销');
   r.dispose();
 });
 
-test('renderer.sync: 差集驱动 slot，矩阵含 +0.5 换算与朝向旋转（atan2 反解）', () => {
+test('renderer.sync: 差集驱动 slot，矩阵含 +0.5 换算与车头方向对齐（4 个朝向）', () => {
   const scene = new THREE.Scene();
   const r = new MinecartRenderer({ scene });
   const entities = new EntityManager();
@@ -809,44 +850,27 @@ test('renderer.sync: 差集驱动 slot，矩阵含 +0.5 换算与朝向旋转（
   const m = new THREE.Matrix4();
   r.meshes.body.getMatrixAt(0, m);
   const e = m.elements;
-  assertEqual(Math.round(e[12] * 1000) / 1000, 4.5, 'x 须 +0.5（块底角 → 块中心）');
-  assertEqual(Math.round(e[14] * 1000) / 1000, 4.5, 'z 须 +0.5');
-  const expectedY = 11 + MINECART.bodyHeight / 2 + MINECART.wheelRadius;
-  assertEqual(Math.round(e[13] * 1000) / 1000, Math.round(expectedY * 1000) / 1000,
-    'y = 车Y + bodyHeight/2 + wheelRadius');
-  // ⚠️ 反解 yaw 必须用 atan2(e[8], e[0])（M6 活跃约束：Euler 反解会折叠）
-  const yaw = Math.atan2(e[8], e[0]);
-  assertEqual(Math.round(yaw * 1000) / 1000, Math.round(rotationAngleOf(1) * 1000) / 1000,
-    '朝向 1 → yaw = π/2');
-  const wm = new THREE.Matrix4();
-  for (let i = 0; i < 4; i++) {
-    r.meshes.wheel.getMatrixAt(i, wm);
-    assertTrue(wm.elements[0] !== 0, `车轮 ${i} 矩阵须非零`);
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  assertEqual(r3(e[12]), 4.5, 'x 须 +0.5（块底角 → 块中心）');
+  assertEqual(r3(e[14]), 4.5, 'z 须 +0.5');
+  assertEqual(r3(e[13]), 11, 'y 直接 = 车Y（模型 0.375 平移与翻转已烘进几何）');
+  // 几何局部 +X 经实例矩阵变换后必须平行于行进方向 directionOf
+  for (let o = 0; o < 4; o++) {
+    entities.get('minecart-1').state = {
+      ...entities.get('minecart-1').state, orientation: o,
+    };
+    r.sync(entities.entities());
+    r.meshes.body.getMatrixAt(0, m);
+    const localXAxis = new THREE.Vector3(1, 0, 0).transformDirection(m);
+    const dir = directionOf(o, MOVEMENT.FORWARD);
+    const dot = localXAxis.x * dir.x + localXAxis.z * dir.z;
+    assertTrue(dot > 0.999, `朝向 ${o}：车头局部 +X 须与 directionOf 同向（实得 dot=${dot.toFixed(3)}）`);
   }
   // 消失 → slot 归还 + visible=false
   entities.despawn('minecart-1', 'test');
   r.sync(entities.entities());
   assertEqual(r.slotCount(), 0);
   assertFalse(r.meshes.body.visible, '无车时须停止提交');
-  r.dispose();
-});
-
-test('renderer.sync: 朝向 3 的 yaw 反解不折叠（负向验证 atan2 口径）', () => {
-  const scene = new THREE.Scene();
-  const r = new MinecartRenderer({ scene });
-  const entities = new EntityManager();
-  entities.registerType(MINECART_TYPE, minecartDefinition);
-  entities.spawn({
-    id: 'minecart-2', type: MINECART_TYPE, persistent: true,
-    state: { position: [0, 11, 0], orientation: 3, movementState: MOVEMENT.IDLE, lastTrack: null },
-  });
-  r.sync(entities.entities());
-  const m = new THREE.Matrix4();
-  r.meshes.body.getMatrixAt(0, m);
-  const yaw = Math.atan2(m.elements[8], m.elements[0]);
-  // 朝向 3 → 3π/2 ≈ 4.712；atan2 值域内等价表示为 −π/2 ≈ −1.571。不得是折叠值 ±π/2 中的 +π/2
-  const ok = Math.abs(yaw - Math.PI * 1.5) < 1e-6 || Math.abs(yaw + Math.PI / 2) < 1e-6;
-  assertTrue(ok, `朝向 3 的 yaw 反解须为 3π/2 或 −π/2，实得 ${yaw}`);
   r.dispose();
 });
 

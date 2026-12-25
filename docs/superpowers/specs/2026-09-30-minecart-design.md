@@ -280,6 +280,10 @@ mc-lite 是单管理器循环直接改对象；mc-heavy 的 `EntityManager.updat
 
 ## 5. 渲染（M6 InstancedMesh 手法）
 
+> 📝 **历史记录（2026-12-25 v3.108 起作废）**：本节的「倒梯形车斗 + 4 个圆柱轮」、128² canvas 程序化纹理、
+> `rideHeight=0.9` 与 §6 偏离 ⑤ 均已被原版矿车造型替代（现行：1 个 InstancedMesh + 5 个厚 2px 方盒合并几何
+> + 原版 64×32 `assets/minecart/minecart.png` 贴图，`rideHeight = 0.75`，详见 roadmap v3.108）。以下内容仅作初交付时留存。
+
 - `MinecartRenderer`：2 个 InstancedMesh —— 车斗（倒梯形开口盒，mc-lite
   `createTrapezoidGeometry` 顶点逐位移植：顶 0.9×0.9、底缩 0.8 倍、高 0.8、无顶面、
   双面）+ 车轮（`CylinderGeometry(0.2, 0.2, 0.1, 8)` × 4/车，轮距/轴距 0.6）。
