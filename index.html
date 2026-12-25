@@ -9,7 +9,11 @@
     html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
     #app-canvas { display: block; width: 100%; height: 100%; }
     /*
-     * 启动 loading 占位（v2.51，素材同 mc-lite `src/style/Minecraft-Logo.png`）。
+     * 启动 loading 占位（v2.51 引入时素材同 mc-lite `src/style/Minecraft-Logo.png`；
+     * 现已换成自制的 **Nuke Edition** banner —— 文件名沿用不变，故 `check:data` 与
+     * `loading-overlay.spec` 钉的路径无需跟着改）。
+     * 新素材由 `~/ttt/a/Nuke_Edition.svg` 矢量渲染而来，画布 3840×2160、内容宽 3592
+     * 居中（左右留白 124），与旧图同规格 ⇒ CSS 的 `width:min(520px,80vw)` 不必重标定。
      *
      * **必须是静态 HTML + CSS，不能由 JS 创建**：它的存在意义就是「JS 还没解析/尚未跑完时也有画面」
      * —— 由 `src/main.js` 创建的话，页面在模块加载期间仍是一片黑，占位图完全失效。
