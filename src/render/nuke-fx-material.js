@@ -47,7 +47,7 @@ import {
   dot, normalize, length, fract, abs, sqrt, atan, oneMinus,
   mx_noise_float, mx_noise_vec3,
   cameraViewMatrix, cameraProjectionMatrix, positionLocal, normalView,
-  positionViewDirection, uv, texture,
+  positionViewDirection, uv, texture, Discard,
 } from 'three/tsl';
 import { NUKE_FX as FX } from './nuke-fx-config.js';
 
@@ -263,6 +263,12 @@ export function createNukeFxMaterials() {
       const q = uv().sub(0.5).mul(2);
       const r2 = dot(q, q);
       const r = sqrt(r2);
+      // ☠️ 圆角早退：`r >= 1` 时 `fall = 1 − smoothstep(0.1,1,r) = 0` ⇒ 下面的
+      // `aSmoke` / `emA` / `rgb` 全为 0（逐像素等价）。但能省掉后面的**纹理采样**
+      // 与全部着色 —— 正方形 billboard 的四个角就是这么白白浪费的（占 1 − π/4 ≈ 21.5%）。
+      // 2026-12-27 交替 A/B 实测（单核弹起爆期 `lostMs`）：原样 141~149 → 仅这条 126~135
+      // → 再加下面 alpha 丢弃 70~79。
+      Discard(r.greaterThanEqual(1.0));
       const ang = vSeed.x.mul(TAU);
       const cs = cos(ang), sn = sin(ang);
       const rq = vec2(q.x.mul(cs).sub(q.y.mul(sn)), q.x.mul(sn).add(q.y.mul(cs)));
@@ -281,8 +287,14 @@ export function createNukeFxMaterials() {
 
       const tEff = vTemp.mul(float(0.5).add(tex.g));
       const emA = clamp(pow(fall, 1.3).mul(vAlpha).mul(clamp(tEff.mul(1.4), 0, 1)), 0, 1);
+      const aOut = emA.add(aSmoke.mul(oneMinus(emA)));
+      // ☠️ **必须是 1e-4 而不是常见的 0.004**：火球色是 HDR（fireColor 最大 16），
+      // `alpha=0.004 × HDR` 经 sRGB 输出后仍差 **164/765** 个色阶（fixture 实测 100ms 帧
+      // 255 px 可观测差）⇒ 那不是「零代价」。取 1e-4 后：alpha 贡献 × HDR ≤ 0.0016，
+      // 低于 8bit 量化台阶 ⇒ 逐像素等价（实测 100/500/2000/8000ms 四帧最大色阶和 0）。
+      Discard(aOut.lessThanEqual(0.0001));
       const rgb = fireColor(tEff).mul(emA).add(lit.mul(aSmoke).mul(oneMinus(emA)));
-      return vec4(rgb.mul(uniforms.uGain), emA.add(aSmoke.mul(oneMinus(emA))));
+      return vec4(rgb.mul(uniforms.uGain), aOut);
     })();
     return m;
   }

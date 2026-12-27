@@ -284,6 +284,65 @@ test('引信到期不重验方块: 引爆前把 nuke 格删成空气，到期仍
   assertEqual(f.system.debugState().detonated, 1);
 });
 
+// ---------------------------------------------------------------- 同帧多枚迸发（分帧收集）
+
+/**
+ * 多枚核弹**同帧**到期时，收集按 `NUKE.collectBudgetMs` 摊到后续帧。
+ *
+ * 判据选型：
+ *   ① 同帧多枚到期不得在一帧内收集完（否则 32 枚同帧 = 74ms 主线程尖峰）；
+ *   ② 但 `onDetonate`（特效/伤害/音效/链式）**仍全部同帧** —— 时序不得变；
+ *   ③ 队列最终必须收敛（每帧至少收一枚）且不丢格（32 枚必须都炸完）。
+ */
+test('同帧多枚到期：收集按预算摊到多帧、但 onDetonate 全部同帧', () => {
+  const f = makeFixture({ fill: 'stone' });
+  // 4 枚核弹排成一条线，彼此在破坏半径内（都不在对方爆心）
+  const spots = [[8, 20, 8], [12, 20, 8], [16, 20, 8], [20, 20, 8]];
+  for (const [x, y, z] of spots) f.world.setBlock(x, y, z, f.nuke);
+  const T0 = 1000;
+  for (const [x, y, z] of spots) f.system.ignite(x, y, z, T0);
+  // 把四枚的 dueAt 拨到同一时刻
+  for (const fuse of f.system._fuses.values()) fuse.dueAt = T0 + 100;
+
+  f.system.update(T0 + 100);
+  // ① 引爆帧只收集了一部分（预算 2ms ⇒ 不可能 4 枚全部收完），其余进待收集队列
+  assertEqual(f.detonations.length, 4, '☠️ onDetonate 必须全部同帧调（特效/伤害时序不得変）');
+  const pendingAfterDet = f.system.debugState().pendingCollects;
+  assertTrue(pendingAfterDet > 0,
+    `☠️ 同帧多枚到期不得在一帧内把收集做完（否则 32 枚同帧 = 74ms 尖峰；实得剩 ${pendingAfterDet}）`);
+  assertTrue(f.system.activeBlastCount() < 4, '引爆帧不得登记全部 4 个 blast');
+
+  // ② 逐帧收（每帧至少一枚），队列最终必须收敛
+  f.system.update(T0 + 100 + 16);
+  assertTrue(f.system.debugState().pendingCollects < pendingAfterDet,
+    '下一帧必须又收了一批（每帧至少一枚）');
+  assertEqual(f.system.fuseCount(), 0, '☠️ 同帧到期的四枚不得变成 chained 重新进引信表');
+
+  // ③ 收敛：多跑几帧后队列清空、4 个 blast 全部登记
+  for (let i = 0; i < 10; i++) f.system.update(T0 + 200 + i * 16);
+  assertEqual(f.system.debugState().pendingCollects, 0, '队列必须收敛（每帧至少一枚）');
+  assertEqual(f.system.activeBlastCount(), 4, '四个 blast 全部登记');
+
+  // ④ 不丢格：跑到结束全部删完
+  f.system.update(T0 + 100 + NUKE.blastDurationMs + 100);
+  assertEqual(f.system.activeBlastCount(), 0, '全部 blast 完成');
+  for (const [x, y, z] of spots) {
+    assertEqual(f.world.getBlockId(x, y, z), 0, `爆心 (${x},${y},${z}) 必须被删`);
+  }
+  assertEqual(countStone(f, [8, 20, 8]), 0, '第 1 个爆心的椭球内必须全空');
+  assertEqual(countStone(f, [20, 20, 8]), 0, '最后一枚（最晚收集）的椭球内也必须全空');
+});
+
+test('单枚到期: 收集仍在引爆帧同步完成（不分帧）', () => {
+  const f = makeFixture({ fill: 'stone' });
+  f.world.setBlock(8, 20, 8, f.nuke);
+  f.system.ignite(8, 20, 8, 1000);
+  f.system.update(1000 + NUKE.fuseMs);
+  assertEqual(f.system.debugState().pendingCollects, 0,
+    '单枚必须当帧就收完（体验不得因分帧变差）');
+  assertEqual(f.system.activeBlastCount(), 1, '当帧就登记了 blast');
+});
+
 // ---------------------------------------------------------------- reset / dispose
 
 test('reset/dispose: 清空引信与 blast 表', () => {

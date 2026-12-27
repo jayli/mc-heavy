@@ -37,6 +37,15 @@ export const NUKE = Object.freeze({
   damageInner: 6,
   damageRadius: 24,
   shakeRadius: 64,
+  /**
+   * 每帧**破坏清单收集**的时间预算（ms，`NukeSystem.update` 用）。
+   *
+   * 多枚核弹同帧到期时，每枚的 `collectBlastCells` 在满石头 R=24 下实测 ≈ 2.3ms
+   * ⇒ 32 枚同帧实测 **74~83ms** 的主线程尖峰（引爆帧掉帧的直接原因）。
+   * 超过本预算的收集排到后续帧逐枚摊开（**每帧至少一枚**，防极慢机器上不收敛）。
+   * ⇒ 玩家只看到「其余几枚晚半拍开始掉方块」；破坏、特效、伤害的时序不变。
+   */
+  collectBudgetMs: 2,
 });
 
 /**

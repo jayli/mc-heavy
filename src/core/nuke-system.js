@@ -56,6 +56,19 @@ export class NukeSystem {
     this._nukeId = registry.idOf(NUKE_BLOCK_NAME);
     /** @type {Map<string, Fuse>} `"x,y,z"` → 引信 */
     this._fuses = new Map();
+    /**
+     * 已引爆但**破坏清单还没收集**的爆心（2026-12-27）。
+     *
+     * 为什么需要：同帧多枚核弹到期时，每枚的 `collectBlastCells` 要扫一遍椭球体积
+     * （满石头 R=24 实测 ≈ 2.3ms/枚）—— 32 枚同帧实测 **74~83ms** 的主线程尖峰。
+     * 特效 / 伤害 / 音效仍同帧结算（单槽渲染器“最后一朵云胜”不变），只把**收集**
+     * 按 `NUKE.collectBudgetMs` 摊到后续帧 ⇒ 玩家只看到“其余几枚晚半拍开始掉方块”。
+     * ☠️ 纯瞬态（同引信表）：不落盘；`reset()` 清空。
+     * @type {Array<{center:number[]}>}
+     */
+    this._pendingCollects = [];
+    /** `update()` 批量到期期间置 true：`detonateNow` 据此跳过收集（见 `_pendingCollects`） */
+    this._deferCollect = false;
     /** @type {Blast[]} 进行中的爆炸（各自独立游标，可并发） */
     this._blasts = [];
     this._detonated = 0;
@@ -88,6 +101,12 @@ export class NukeSystem {
     // 同一帧就被推进，与「chained 走 5 秒引信不瞬间连环」的设计意图相悖）。
     // 快照后新增的 fuse 留到下一帧才被扫（那时它已有正确的 elapsed 起点）。
     if (this._fuses.size > 0) {
+      // 本帧**已把一枚的收集留在当帧**？后续到期的核弹只登记收集任务（见 `_pendingCollects`）。
+      // ⚠️ **不能先把全部到期引信从表里删完再逐个引爆**（实测）：那样第一枚的
+      // `collectBlastCells` 会看到其余 31 枚**不在引信表里** ⇒ 当成 chained 重新
+      // `ignite` ⇒ `fuses` 残留 31 项（本来它们就是同帧到期的，本应一次清空）。
+      // ⇒ 否则行为必须与改前一致：逐枚「删引信 → 立即引爆」。
+      let collectedThisFrame = false;
       for (const [key, fuse] of [...this._fuses]) {
         if (!this._fuses.has(key)) continue;   // 快照后被别处移除（防御）
         const elapsed = nowMs - (fuse.dueAt - NUKE.fuseMs);
@@ -105,8 +124,32 @@ export class NukeSystem {
           // ⚠️ **不在这里 `_detonated++`**：计数归数据层 `detonateNow()`（装配层经
           //   `onDetonate` → `Game._detonateNuke` → `detonateNow` 走同一条路）。
           //   两处都加会让一次引爆计 2（实测）。
+          // ☠️ 多枚同帧到期时只把**第一枚**的收集留在当帧（引爆帧仍立即开始塌陷），
+          //   其余登记到 `_pendingCollects` 按预算摊到后续帧（每枚椭球扫描 ≈ 2.3ms
+          //   ⇒ 32 枚同帧实测 74~83ms）。`onDetonate` 仍全部同帧调：特效 / 伤害 /
+          //   音效 / 链式点燃的时序一字不变（单槽渲染器「最后一朵云胜」也不变）。
+          this._deferCollect = collectedThisFrame;
           this.onDetonate(fuse.x, fuse.y, fuse.z, nowMs);
+          this._deferCollect = false;
+          collectedThisFrame = true;
         }
+      }
+    }
+
+    // ①b 待收集队列：按 `NUKE.collectBudgetMs` 逐帧摊开（每帧至少收一枚，防不收敛）
+    if (this._pendingCollects.length > 0) {
+      const tStart = this._now();
+      while (this._pendingCollects.length > 0) {
+        const job = this._pendingCollects.shift();
+        const { cells, chained } = collectBlastCells({
+          world: this.world, registry: this.registry, center: job.center,
+        });
+        // startMs = **收集时刻**（不是引爆帧）：破坏前沿从真正开始删的那一刻算，
+        // 否则滞后若干帧后一上来就是「半熟」的前沿。
+        this.registerBlast(job.center, cells, nowMs);
+        for (const c of chained) this.ignite(c.x, c.y, c.z, nowMs);
+        if (this._pendingCollects.length === 0) break;
+        if (this._now() - tStart >= NUKE.collectBudgetMs) break;
       }
     }
 
@@ -169,10 +212,16 @@ export class NukeSystem {
       this.editor.setBlock({ x, y, z, id: 0 });
     }
     const center = [x, y, z];
+    this._detonated++;
+    // 批量到期期间只登记收集任务（见 `_pendingCollects`）——收集由 `update` 按预算摊到
+    // 后续帧；其余（self-removal / 特效 / 伤害 / 音效）已在引爆帧同步做完。
+    if (this._deferCollect) {
+      this._pendingCollects.push({ center });
+      return { center, cells: [], chained: [] };
+    }
     const { cells, chained } = collectBlastCells({ world: this.world, registry: this.registry, center });
     this.registerBlast(center, cells, nowMs);
     for (const c of chained) this.ignite(c.x, c.y, c.z, nowMs);
-    this._detonated++;
     return { center, cells, chained };
   }
 
@@ -212,15 +261,17 @@ export class NukeSystem {
     for (const b of this._blasts) cellsRemaining += b.cells.length - b.cursor;
     return {
       fuses: this._fuses.size,
+      pendingCollects: this._pendingCollects.length,
       activeBlasts: this._blasts.length,
       cellsRemaining,
       detonated: this._detonated,
     };
   }
 
-  /** 清空引信表与进行中的爆炸（关卡切换 / 释放用）。 */
+  /** 清空引信表、待收集队列与进行中的爆炸（关卡切换 / 释放用）。 */
   reset() {
     this._fuses.clear();
+    this._pendingCollects.length = 0;
     this._blasts.length = 0;
     this._detonated = 0;
   }
