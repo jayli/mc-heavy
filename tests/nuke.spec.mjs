@@ -307,7 +307,7 @@ test('tntDamage 关闭时核弹仍破坏地形（不受该开关门控）', asyn
   expect(after, `tntDamage 关闭时核弹仍必须破坏地形（${before} → ${after}）`).toBe(0);
 });
 
-test('引线开关不点燃 nuke（核弹不接电网）', async ({ page }) => {
+test('引线开关点燃 nuke（核弹是 arm 末端）', async ({ page }) => {
   test.setTimeout(180_000);
   await boot(page);
   const setup = await setupField(page);
@@ -321,13 +321,21 @@ test('引线开关不点燃 nuke（核弹不接电网）', async ({ page }) => {
     g.editor.setBlock({ x: s.bx + 2, y: s.by, z: s.bz, id: swId });
     g.power?.resolveDirty?.();
     g.power?.toggleSwitch(s.bx + 2, s.by, s.bz);
-    return {
-      fuses: g.nuke.debugState().fuses,
-      nukeStill: g.world.getBlockId(s.bx, s.by, s.bz) === s.nukeId,
-    };
+    return { pending: g.power?.pendingArmHits?.length ?? 0 };
   }, setup);
-  expect(r.fuses, '引线开关不得点燃核弹（核弹不是受驱动末端）').toBe(0);
-  expect(r.nukeStill, '核弹必须完好').toBe(true);
+  expect(r.pending, '上升沿必须入队 arm 击打').toBe(1);
+
+  // pendingArmHits 由帧循环 `_updatePower()` 消费 ⇒ 下一帧才点燃（5 秒引信）
+  await page.waitForFunction(
+    () => window.__MC_GAME__.nuke.debugState().fuses >= 1,
+    null, { timeout: 8_000, polling: 100 },
+  );
+  const after = await page.evaluate((s) => ({
+    fuses: window.__MC_GAME__.nuke.debugState().fuses,
+    nukeStill: window.__MC_GAME__.world.getBlockId(s.bx, s.by, s.bz) === s.nukeId,
+  }), setup);
+  expect(after.fuses, '引线开关上升沿必须点燃核弹（核弹是 arm 末端）').toBe(1);
+  expect(after.nukeStill, '点燃后核弹方块仍在（引信期不删）').toBe(true);
 });
 
 test('空闲 draw call 同帧 A/B（核爆特效不占基线）', async ({ page }) => {

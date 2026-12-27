@@ -19,6 +19,7 @@ import { PowerSystem } from '../core/power-system.js';
 import { Game } from '../core/game.js';
 import { blockIndex } from '../voxel/constants.js';
 import { findRailCell } from '../player/rail-ray.js';
+import { isDoorOpen } from '../voxel/door-state.js';
 import {
   POWER_WIRE_SHIFT, WIRE_STATE, POWER_WIRE_NAMES, connOfMeta,
   wireStateOfMeta, wireMetaWithState,
@@ -263,4 +264,37 @@ test('Game._fixPowerWireMasksInColumn: column ready 按邻居重算引线掩码�
   game._fixPowerWireMasksInColumn('0,0', colA);
   const mask = colA.meta[idx] & 0xFF;
   assertEqual(mask, sideMask(['east']), '东邻引线 ⇒ 东侧 SIDE');
+});
+
+// ---------------------------------------------------------------- ④ pendingArmHits 消费（2026-12-27）
+
+test('Game._updatePower: 消费 pendingArmHits —— nuke 点燃 / 门切换 / 矿车激活并清空', () => {
+  const f = makeFixture();
+  const doorId = f.registry.idOf('oak_door');
+  f.world.setBlock(4, 4, 5, doorId, 0);
+  const game = Object.create(Game.prototype);
+  game.world = f.world;
+  game.registry = f.registry;
+  game.editor = f.editor;
+  const ignited = [];
+  const activated = [];
+  game.igniteNuke = (x, y, z) => { ignited.push([x, y, z]); return true; };
+  game.minecarts = { activate: (id, backward) => { activated.push([id, backward]); return true; } };
+  game.power = {
+    pendingTntDetonations: [],
+    pendingArmHits: [
+      { kind: 'nuke', x: 6, y: 4, z: 5 },
+      { kind: 'door', x: 4, y: 4, z: 5 },
+      { kind: 'minecart', id: 'minecart-1' },
+    ],
+    resolveDirty() {},
+  };
+  game._updatePower();
+  assertEqual(ignited.length, 1, 'nuke 点燃一次');
+  assertEqual(ignited[0].join(','), '6,4,5');
+  assertEqual(activated.length, 1, '矿车 activate 一次');
+  assertEqual(activated[0][0], 'minecart-1');
+  assertEqual(activated[0][1], false, '前进方向（backward=false）');
+  assertEqual(isDoorOpen(f.world.getBlockMeta(4, 4, 5)), true, '门被切到开');
+  assertEqual(game.power.pendingArmHits.length, 0, '消费后清空');
 });

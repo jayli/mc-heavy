@@ -92,6 +92,8 @@ export const initFxMethods = {
       registry: this.registry,
       editor: this.editor,
       fireworks: this.fireworks,
+      // 矿车是实体不是方块（同构层读不到）：按格位查实体 id（2026-12-27 arm 末端）。
+      getCartIdAt: (x, y, z) => this.minecarts?.carAt(x, y, z)?.id ?? null,
     });
 
     // ---- 核弹（2026-12-22）----

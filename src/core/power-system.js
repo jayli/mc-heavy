@@ -7,7 +7,8 @@
 //     六邻与 14 格爬台阶斜邻内有电力相关方块的变更（如石头放/挖会改引线爬升）记入 `_dirty`。
 //   · `resolveDirty()`：对 `_dirty` 里的引线做 BFS（`computeNetwork`），按 `poweredWires`
 //     逐格写回引线 off/on id（仅当不同，**保留 meta 掩码位**），处理末端：level 型（烟花方块）
-//     随电平 turnOn / turnOff；edge 型（TNT）只在**上升沿**入队 `pendingTntDetonations`。
+//     随电平 turnOn / turnOff；edge 型（TNT）只在**上升沿**入队 `pendingTntDetonations`；
+//     arm 型（nuke / 门 / 矿车）只在**上升沿**入队 `pendingArmHits`（模拟一次手臂击打）。
 //   · `toggleSwitch()`：换开关方块名（off↔on），把相关格入 dirty 后同步结算。
 //   · `scanColumnInputs()`：column ready 时扫 edits 里的引线 / 开关入 dirty 并结算。
 //
@@ -28,6 +29,7 @@ import {
   computeNetwork, isPowerWireBlock, isPowerSwitchBlock, isDrivenTarget,
   POWER_WIRE_NAMES, POWER_SWITCH_NAMES, POWER_WIRE_SHAPE_OFFSETS,
 } from '../voxel/power-network.js';
+import { isDoorBlock, doorTogglePlan } from '../voxel/door-state.js';
 import { decodeBlockIndex } from '../voxel/constants.js';
 
 /**
@@ -53,19 +55,25 @@ export class PowerSystem {
    * @param {{world: import('../voxel/world-data.js').WorldData,
    *          registry: ReturnType<import('../voxel/block-registry.js').createRegistry>,
    *          editor: import('./world-editor.js').WorldEditor,
-   *          fireworks: import('./firework-system.js').FireworkSystem}} deps
+   *          fireworks: import('./firework-system.js').FireworkSystem,
+   *          getCartIdAt?: (x:number, y:number, z:number) => string | null}} deps
    */
-  constructor({ world, registry, editor, fireworks }) {
+  constructor({ world, registry, editor, fireworks, getCartIdAt = null }) {
     this.world = world;
     this.registry = registry;
     this.editor = editor;
     this.fireworks = fireworks;
+    /** 格位 → 矿车实体 id（注入；缺省 null，测试可不传） */
+    this.getCartIdAt = getCartIdAt;
     /** @type {Set<string>} 待结算的格键 */
     this._dirty = new Set();
     /** @type {Map<string, boolean>} 末端键 → 上一次 powered 电平（瞬态，不落盘） */
     this._lastPowered = new Map();
     /** @type {Array<[number, number, number]>} 上升沿触发的 TNT，由 Game 帧循环消费 */
     this.pendingTntDetonations = [];
+    /** @type {Array<{kind:'nuke'|'door'|'minecart', x?:number, y?:number, z?:number, id?:string}>}
+     *  上升沿触发的 arm 末端（nuke / 门 / 矿车），由 Game 帧循环消费 */
+    this.pendingArmHits = [];
     /** 结算写世界期间置 true，自订阅的 block-changed 被忽略 */
     this._applying = false;
     this._unsub = editor.subscribe((event) => this._onChanged(event));
@@ -82,7 +90,7 @@ export class PowerSystem {
   _isRelevant(id) {
     if (!id) return false;
     if (isPowerWireBlock(id, this.registry) || isPowerSwitchBlock(id, this.registry)) return true;
-    return isDrivenTarget(this.registry.nameOf(id)) !== null;
+    return isDrivenTarget(id, this.registry) !== null;
   }
 
   /**
@@ -153,7 +161,7 @@ export class PowerSystem {
     for (const [index, entry] of column.edits) {
       const id = entry.id;
       const relevant = isPowerWireBlock(id, reg) || isPowerSwitchBlock(id, reg)
-        || isDrivenTarget(reg.nameOf(id)) !== null;
+        || isDrivenTarget(id, reg) !== null;
       if (!relevant) continue;
       const { lx, y, lz } = decodeBlockIndex(index);
       const wx = column.cx * 16 + lx, wz = column.cz * 16 + lz;
@@ -253,6 +261,60 @@ export class PowerSystem {
         this._lastPowered.set(tk, tp);
       }
     }
+    this._applyArmHits(net, reg, poweredSet);
+  }
+
+  /**
+   * arm 型末端（nuke / 门 / 矿车）：上升沿触发一次「模拟手臂击打」。
+   * 同一记忆键聚合（门两截 → 最底格；矿车多邻格 → 车 id），避免同次结算重复入队。
+   * @param {ReturnType<typeof computeNetwork>} net
+   * @param {*} reg
+   * @param {Set<string>} poweredSet
+   */
+  _applyArmHits(net, reg, poweredSet) {
+    const armTargets = new Map();   // 记忆键 → { hit, powered }
+    const addArm = (key, hit, powered) => {
+      const cur = armTargets.get(key);
+      if (!cur) armTargets.set(key, { hit, powered });
+      else if (powered) cur.powered = true;
+    };
+    for (const t of net.targets) {
+      if (t.kind !== 'arm') continue;
+      const id = this.world.getBlockId(t.x, t.y, t.z);
+      const tp = t.powered ?? net.powered;
+      if (isDoorBlock(id, reg)) {
+        const plan = doorTogglePlan(this.world, reg, t.x, t.y, t.z);
+        const cells = plan ? plan.cells : [{ x: t.x, y: t.y, z: t.z }];
+        let base = cells[0];
+        for (const c of cells) if (c.y < base.y) base = c;
+        addArm(`door:${base.x},${base.y},${base.z}`,
+          { kind: 'door', x: base.x, y: base.y, z: base.z }, tp);
+      } else {
+        addArm(`nuke:${t.x},${t.y},${t.z}`, { kind: 'nuke', x: t.x, y: t.y, z: t.z }, tp);
+      }
+    }
+    // 矿车：实体不是方块 ⇒ 扫**全部 wires**（含未通电）的六邻，断电时也要写回记忆 false
+    // （只扫 poweredWires 会让记忆卡 true，开关第二次再也发不动车）。
+    if (typeof this.getCartIdAt === 'function') {
+      const cartPowered = new Map();
+      for (const [wx, wy, wz] of net.wires) {
+        const p = poweredSet.has(keyOf(wx, wy, wz));
+        for (const [dx, dy, dz] of SIX_DIRS) {
+          const cid = this.getCartIdAt(wx + dx, wy + dy, wz + dz);
+          if (!cid) continue;
+          if (p) cartPowered.set(cid, true);
+          else if (!cartPowered.has(cid)) cartPowered.set(cid, false);
+        }
+      }
+      for (const [cid, p] of cartPowered) addArm(`cart:${cid}`, { kind: 'minecart', id: cid }, p);
+    }
+    for (const [key, { hit, powered }] of armTargets) {
+      if (this._lastPowered.has(key)) {
+        const was = this._lastPowered.get(key);
+        if (powered && !was) this.pendingArmHits.push(hit);
+      }
+      this._lastPowered.set(key, powered);
+    }
   }
 
   /** 反向释放：退订并清瞬态状态。 */
@@ -261,5 +323,6 @@ export class PowerSystem {
     this._dirty.clear();
     this._lastPowered.clear();
     this.pendingTntDetonations.length = 0;
+    this.pendingArmHits.length = 0;
   }
 }

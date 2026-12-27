@@ -39,6 +39,9 @@
 //       `tnt`            → 'edge'（上升沿驱动：断电→通电那一瞬间触发一次）
 //   · 其余方块不是末端。
 
+import { isDoorBlock } from './door-state.js';
+import { NUKE_BLOCK_NAME } from './nuke.js';
+
 /** 每水平方向的 2 位状态值：对齐原版 RedstoneSide 三态 + 贴墙态 WALL（2026-12-17）。 */
 export const WIRE_STATE = Object.freeze({ NONE: 0, SIDE: 1, UP: 2, WALL: 3 });
 
@@ -189,12 +192,19 @@ export function wireNeighborMask(world, x, y, z, prevMeta = 0) {
 }
 
 /**
- * 末端类型判据（按方块**名**；调用方传 `registry.nameOf(id)`）。
- * @returns {'level'|'edge'|null}
+ * 末端类型判据（按方块 id + registry；门族按 geometry 判，不按名字白名单）。
+ *   'level' 电平驱动（firework_block）
+ *   'edge'  上升沿入队 TNT
+ *   'arm'   上升沿「模拟一次手臂击打」（nuke / 门·活板门）
+ * @returns {'level'|'edge'|'arm'|null}
  */
-export function isDrivenTarget(name) {
+export function isDrivenTarget(id, registry) {
+  if (!id || !registry) return null;
+  const name = registry.nameOf(id);
   if (name === 'firework_block') return 'level';
   if (name === 'tnt') return 'edge';
+  if (name === NUKE_BLOCK_NAME) return 'arm';
+  if (isDoorBlock(id, registry)) return 'arm';
   return null;
 }
 
@@ -222,7 +232,7 @@ function columnReady(world, x, z) {
  *            poweredWires: Array<[number,number,number]>,
  *            powered: boolean,
  *            switches: Array<{x:number,y:number,z:number,on:boolean}>,
- *            targets: Array<{x:number,y:number,z:number,kind:'level'|'edge',powered:boolean}>,
+ *            targets: Array<{x:number,y:number,z:number,kind:'level'|'edge'|'arm',powered:boolean}>,
  *            incomplete: boolean}}
  */
 export function computeNetwork(world, registry, seedX, seedY, seedZ) {
@@ -324,7 +334,7 @@ export function computeNetwork(world, registry, seedX, seedY, seedZ) {
         }
         continue;
       }
-      const kind = isDrivenTarget(registry.nameOf(id));
+      const kind = isDrivenTarget(id, registry);
       if (kind) {
         if (!targetMap.has(k)) {
           sixSeen.add(k);

@@ -4,6 +4,7 @@
 import { WEAPON_HITTABLE_TYPES } from '../../entities/entity-types.js';
 import { FIREWORK_BURST_SOUND, FIREWORK_LAUNCH_SOUND, SOUND_VOLUMES } from '../../render/audio-config.js';
 import { NUKE, NUKE_AUDIO, NUKE_BLOCK_NAME, damageAt } from '../../voxel/nuke.js';
+import { toggleDoor } from '../../voxel/door-state.js';
 
 export const nukeFxMethods = {
   // ---------------------------------------------------------------- 核弹（2026-12-22）
@@ -158,11 +159,12 @@ export const nukeFxMethods = {
   },
 
   /**
- * 开关引线通电网络（2026-12-16）：每帧结算 dirty + 消费上升沿 TNT。
+ * 开关引线通电网络（2026-12-16）：每帧结算 dirty + 消费上升沿 TNT / arm 末端。
  *
  * 顺序：先 `resolveDirty()`（写引线 off/on、烟花 turnOn/turnOff、把上升沿 TNT
- * 入队 `pendingTntDetonations`），再逐项调 `explodeTnt`（自带去重，与矿车
- * `pendingTntDetonations` 消费点同一段）。
+ * 入队 `pendingTntDetonations`、arm 末端入队 `pendingArmHits`），再逐项消费：
+ * TNT 走 `explodeTnt`（自带去重），arm 走 `igniteNuke` / `toggleDoor` /
+ * `minecarts.activate`（与徒手单击同一批入口）。
  */
   _updatePower() {
   if (!this.power) return;
@@ -171,6 +173,17 @@ export const nukeFxMethods = {
     this.explodeTnt(tx, ty, tz);
   }
   this.power.pendingTntDetonations.length = 0;
+  // arm 型末端（2026-12-27）：上升沿模拟一次手臂击打（不播挥臂动画）。
+  // 与徒手单击落到同一批服务入口：nuke→igniteNuke / 门→toggleDoor / 矿车→activate。
+  const armHits = this.power.pendingArmHits;
+  if (armHits) {
+    for (const hit of armHits) {
+      if (hit.kind === 'nuke') this.igniteNuke(hit.x, hit.y, hit.z);
+      else if (hit.kind === 'door') toggleDoor(this.world, this.registry, this.editor, hit.x, hit.y, hit.z);
+      else if (hit.kind === 'minecart') this.minecarts?.activate(hit.id, false);
+    }
+    armHits.length = 0;
+  }
   },
 
   /**

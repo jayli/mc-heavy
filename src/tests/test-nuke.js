@@ -239,8 +239,9 @@ test('collectBlastCells: 跨列边界（center 在列角）不漏格', () => {
 
 // ---------------------------------------------------------------- 电网
 
-test('power-network: nuke 不是受驱动末端（isDrivenTarget("nuke") === null）', () => {
-  assertEqual(isDrivenTarget(NUKE_BLOCK_NAME), null, '核弹不接电网（引线开关不点燃它）');
+test('power-network: 核弹接入电网为 arm 末端（isDrivenTarget → "arm"）', () => {
+  const f = makeFixture();
+  assertEqual(isDrivenTarget(f.registry.idOf(NUKE_BLOCK_NAME), f.registry), 'arm', '核弹接电网（通电上升沿点燃）');
 });
 
 // ---------------------------------------------------------------- 引爆音素材契约

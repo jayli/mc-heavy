@@ -21,7 +21,7 @@ import { PowerSystem } from '../core/power-system.js';
 import { isFireworkOn, FIREWORK_BLOCK_NAME } from '../voxel/firework-state.js';
 import { POWER_WIRE_NAMES, POWER_SWITCH_NAMES } from '../voxel/power-network.js';
 
-function makeFixture() {
+function makeFixture(opts = {}) {
   const registry = createRegistry();
   for (const def of BLOCKS) registry.register(def.name, def);
   registry.freeze();
@@ -37,7 +37,7 @@ function makeFixture() {
     world, registry, editor,
     onTrail() {}, onBurst() {}, rand: () => 0,
   });
-  const power = new PowerSystem({ world, registry, editor, fireworks });
+  const power = new PowerSystem({ world, registry, editor, fireworks, ...opts });
   const W = (x, y, z, name, meta = 0) => world.setBlock(x, y, z, registry.idOf(name), meta);
   // 引线 / 开关都要放在实心支撑上（支撑规则 rail 判下方 isSolid，否则 toggle 触发支撑传播把它删掉）
   const floor = (x, y, z) => world.setBlock(x, y - 1, z, registry.idOf('stone'));
@@ -327,4 +327,150 @@ test('垂直爬台阶：非导电阶上引线只被下层供电，上层开关�
   f.power.toggleSwitch(7, 5, 5);
   assertEqual(f.world.getBlockId(6, 5, 5), onId, '上层线 on（开关在上层）');
   assertEqual(f.world.getBlockId(5, 4, 5), offId, '非导电阶不向下传：下层线保持 off');
+});
+
+// ---------------------------------------------------------------- arm 末端（2026-12-27）
+
+test('核弹 arm 末端：上升沿入队一次；断电不触发；断电再通电第二次入队', () => {
+  const f = makeFixture();
+  f.floor(5, 4, 5); f.world.setBlock(5, 4, 5, f.registry.idOf(POWER_WIRE_NAMES.off));
+  f.world.setBlock(6, 4, 5, f.registry.idOf('nuke'));   // 东邻
+  f.floor(4, 4, 5); f.world.setBlock(4, 4, 5, f.registry.idOf(POWER_SWITCH_NAMES.off));
+  f.power.scanColumnInputs(f.column);
+  assertEqual(f.power.pendingArmHits.length, 0, '首次结算（未通电）不入队');
+  f.power.toggleSwitch(4, 4, 5);
+  assertEqual(f.power.pendingArmHits.length, 1, '上升沿入队一次');
+  assertEqual(f.power.pendingArmHits[0].kind, 'nuke');
+  assertEqual([f.power.pendingArmHits[0].x, f.power.pendingArmHits[0].y, f.power.pendingArmHits[0].z].join(','), '6,4,5');
+  f.power.pendingArmHits.length = 0;
+  f.power.resolveDirty();
+  assertEqual(f.power.pendingArmHits.length, 0, '再 resolve 不入队');
+  f.power.toggleSwitch(4, 4, 5);   // 关
+  assertEqual(f.power.pendingArmHits.length, 0, '断电不触发');
+  f.power.toggleSwitch(4, 4, 5);   // 再开
+  assertEqual(f.power.pendingArmHits.length, 1, '第二次上升沿再入队');
+});
+
+test('nuke 首次结算已通电：无记忆项只记状态、不点燃', () => {
+  const f = makeFixture();
+  f.floor(5, 4, 5); f.world.setBlock(5, 4, 5, f.registry.idOf(POWER_WIRE_NAMES.on));
+  f.world.setBlock(6, 4, 5, f.registry.idOf('nuke'));
+  f.floor(4, 4, 5); f.world.setBlock(4, 4, 5, f.registry.idOf(POWER_SWITCH_NAMES.on));
+  f.power.scanColumnInputs(f.column);
+  assertEqual(f.power.pendingArmHits.length, 0, '首次结算不得触发核弹');
+  f.power.toggleSwitch(4, 4, 5);   // 关
+  f.power.pendingArmHits.length = 0;
+  f.power.toggleSwitch(4, 4, 5);   // 开
+  assertEqual(f.power.pendingArmHits.length, 1, '之后真变化才入队');
+});
+
+test('门 arm 末端：两格高平开门上下半共享同一记忆，整扇门只入队一次', () => {
+  const f = makeFixture();
+  const wire = f.registry.idOf(POWER_WIRE_NAMES.off);
+  const sw = f.registry.idOf(POWER_SWITCH_NAMES.off);
+  const doorId = f.registry.idOf('oak_door');
+  f.world.setBlock(4, 4, 5, doorId, 0);   // 门底
+  f.world.setBlock(4, 5, 5, doorId, 0);   // 门顶
+  // 网络 A：wire (5,4,5) 邻门底 + 开关 (5,4,4)
+  f.floor(5, 4, 5); f.world.setBlock(5, 4, 5, wire);
+  f.floor(5, 4, 4); f.world.setBlock(5, 4, 4, sw);
+  // 网络 B：wire (4,5,6) 邻门顶 + 开关 (5,5,6)
+  f.floor(4, 5, 6); f.world.setBlock(4, 5, 6, wire);
+  f.floor(5, 5, 6); f.world.setBlock(5, 5, 6, sw);
+  f.power.scanColumnInputs(f.column);
+  assertEqual(f.power.pendingArmHits.length, 0, '首次结算不触发');
+  f.power.toggleSwitch(5, 4, 4);          // 开网络 A
+  assertEqual(f.power.pendingArmHits.length, 1, '上升沿入队一次');
+  assertEqual(f.power.pendingArmHits[0].kind, 'door');
+  assertEqual([f.power.pendingArmHits[0].x, f.power.pendingArmHits[0].y, f.power.pendingArmHits[0].z].join(','), '4,4,5', '规范化到门最底格');
+  f.power.pendingArmHits.length = 0;
+  f.power.toggleSwitch(5, 5, 6);          // 开网络 B：同一扇门，不得重复入队
+  assertEqual(f.power.pendingArmHits.length, 0, '同一扇门的另一半不得重复入队');
+  f.power.toggleSwitch(5, 4, 4);          // 关 A → 记忆 false
+  f.power.toggleSwitch(5, 4, 4);          // 再开
+  assertEqual(f.power.pendingArmHits.length, 1, '断电再通电第二次触发');
+});
+
+test('矿车 arm 末端：通电上升沿入队一次；首次不触发；断电不触发；断电再通电第二次入队', () => {
+  const carts = new Map([['6,4,5', 'minecart-1']]);
+  const f = makeFixture({ getCartIdAt: (x, y, z) => carts.get(`${x},${y},${z}`) ?? null });
+  f.floor(5, 4, 5); f.world.setBlock(5, 4, 5, f.registry.idOf(POWER_WIRE_NAMES.off));
+  f.floor(4, 4, 5); f.world.setBlock(4, 4, 5, f.registry.idOf(POWER_SWITCH_NAMES.off));
+  f.power.scanColumnInputs(f.column);
+  assertEqual(f.power.pendingArmHits.length, 0, '首次结算不触发');
+  f.power.toggleSwitch(4, 4, 5);
+  assertEqual(f.power.pendingArmHits.length, 1, '上升沿入队一次');
+  assertEqual(f.power.pendingArmHits[0].kind, 'minecart');
+  assertEqual(f.power.pendingArmHits[0].id, 'minecart-1');
+  f.power.pendingArmHits.length = 0;
+  f.power.resolveDirty();
+  assertEqual(f.power.pendingArmHits.length, 0, '再 resolve 不入队');
+  f.power.toggleSwitch(4, 4, 5);
+  assertEqual(f.power.pendingArmHits.length, 0, '断电不触发');
+  f.power.toggleSwitch(4, 4, 5);
+  assertEqual(f.power.pendingArmHits.length, 1, '断电再通电第二次入队');
+});
+
+test('矿车：同一辆车邻两条通电引线只入队一次', () => {
+  const carts = new Map([['5,4,5', 'minecart-1']]);
+  const f = makeFixture({ getCartIdAt: (x, y, z) => carts.get(`${x},${y},${z}`) ?? null });
+  const wire = f.registry.idOf(POWER_WIRE_NAMES.off);
+  // L 形三格引线，车在 (5,4,5) 同时邻 (4,4,5) 与 (5,4,6)
+  for (const [x, z] of [[4, 5], [4, 6], [5, 6]]) {
+    f.floor(x, 4, z); f.world.setBlock(x, 4, z, wire);
+  }
+  f.floor(3, 4, 5); f.world.setBlock(3, 4, 5, f.registry.idOf(POWER_SWITCH_NAMES.off));
+  f.power.scanColumnInputs(f.column);
+  f.power.toggleSwitch(3, 4, 5);
+  assertEqual(f.power.pendingArmHits.length, 1, '同车邻多通电引线只排一次');
+  assertEqual(f.power.pendingArmHits[0].id, 'minecart-1');
+});
+
+test('隔离：车仅贴开关不触发 / 隔两格的 nuke 不触发', () => {
+  // ① 车贴开关但无引线
+  const carts = new Map([['6,4,5', 'minecart-1']]);
+  const f = makeFixture({ getCartIdAt: (x, y, z) => carts.get(`${x},${y},${z}`) ?? null });
+  f.floor(5, 4, 5); f.world.setBlock(5, 4, 5, f.registry.idOf(POWER_SWITCH_NAMES.off));
+  f.power.scanColumnInputs(f.column);
+  f.power.toggleSwitch(5, 4, 5);
+  assertEqual(f.power.pendingArmHits.length, 0, '开关不直接驱车（只认六邻引线）');
+
+  // ② 引线 (5,4,5) + 开关 (4,4,5)，nuke 在 (7,4,5)（隔两格）；另在 (5,4,6) 放一扇门作正对照
+  const f2 = makeFixture();
+  f2.floor(5, 4, 5); f2.world.setBlock(5, 4, 5, f2.registry.idOf(POWER_WIRE_NAMES.off));
+  f2.floor(4, 4, 5); f2.world.setBlock(4, 4, 5, f2.registry.idOf(POWER_SWITCH_NAMES.off));
+  f2.world.setBlock(7, 4, 5, f2.registry.idOf('nuke'));
+  f2.world.setBlock(5, 4, 6, f2.registry.idOf('oak_door'), 0);   // 南邻 = 六邻，门作为正对照
+  f2.power.scanColumnInputs(f2.column);
+  f2.power.toggleSwitch(4, 4, 5);
+  assertEqual(f2.power.pendingArmHits.length, 1, '只入队六邻的门，隔两格的 nuke 不入队');
+  assertEqual(f2.power.pendingArmHits[0].kind, 'door');
+
+  // ③ 无引线的 nuke 也不触发（且它与引线 (5,4,5) 隔两格）
+  assertEqual(f2.power.pendingArmHits.some((h) => h.kind === 'nuke'), false, '隔两格的 nuke 不触发');
+});
+
+test('门 arm 末端：同一网络内上下两截都通电时只入队一次（同网合并）', () => {
+  const f = makeFixture();
+  const doorId = f.registry.idOf('oak_door');
+  f.world.setBlock(4, 4, 5, doorId, 0);
+  f.world.setBlock(4, 5, 5, doorId, 0);
+  const net = {
+    wires: [], poweredWires: [], powered: true, switches: [],
+    targets: [
+      { x: 4, y: 4, z: 5, kind: 'arm', powered: true },
+      { x: 4, y: 5, z: 5, kind: 'arm', powered: true },
+    ],
+    incomplete: false,
+  };
+  // 首次：只记记忆不触发
+  f.power._applyArmHits(net, f.registry, new Set());
+  assertEqual(f.power.pendingArmHits.length, 0, '首次不触发');
+  // 断电写回 false
+  f.power._applyArmHits({ ...net, powered: false, targets: net.targets.map((t) => ({ ...t, powered: false })) }, f.registry, new Set());
+  // 再通电：同网两截只入队一次
+  f.power._applyArmHits(net, f.registry, new Set());
+  assertEqual(f.power.pendingArmHits.length, 1, '同一扇门只入队一次');
+  assertEqual(f.power.pendingArmHits[0].kind, 'door');
+  assertEqual([f.power.pendingArmHits[0].x, f.power.pendingArmHits[0].y, f.power.pendingArmHits[0].z].join(','), '4,4,5', '归一到最底格');
 });

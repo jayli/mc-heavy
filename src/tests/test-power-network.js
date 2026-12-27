@@ -263,11 +263,30 @@ test('isPowerWireBlock / isPowerSwitchBlock: 认 off/on 两名，其余 false', 
   assertTrue(!isPowerWireBlock(0, R));
 });
 
-test('isDrivenTarget: firework_block → level / tnt → edge / stone → null', () => {
-  assertEqual(isDrivenTarget('firework_block'), 'level');
-  assertEqual(isDrivenTarget('tnt'), 'edge');
-  assertEqual(isDrivenTarget('stone'), null);
-  assertEqual(isDrivenTarget('power_switch_on'), null);
+test('isDrivenTarget: level / edge / arm（nuke 与门族）', () => {
+  const { registry: R } = makeFixture();
+  assertEqual(isDrivenTarget(R.idOf('firework_block'), R), 'level');
+  assertEqual(isDrivenTarget(R.idOf('tnt'), R), 'edge');
+  assertEqual(isDrivenTarget(R.idOf('nuke'), R), 'arm', '核弹 = arm 末端');
+  assertEqual(isDrivenTarget(R.idOf('oak_door'), R), 'arm', '平开门 = arm 末端');
+  assertEqual(isDrivenTarget(R.idOf('iron_trapdoor'), R), 'arm', '活板门 = arm 末端');
+  assertEqual(isDrivenTarget(R.idOf('stone'), R), null);
+  assertEqual(isDrivenTarget(R.idOf('power_switch_on'), R), null);
+  assertEqual(isDrivenTarget(0, R), null, 'air → null');
+});
+
+test('computeNetwork: 六邻 nuke / 门收集为 arm 末端', () => {
+  const f = makeFixture();
+  const wire = f.registry.idOf(POWER_WIRE_NAMES.off);
+  f.world.setBlock(5, 4, 5, wire);
+  f.world.setBlock(6, 4, 5, f.registry.idOf('nuke'));          // 东邻
+  f.world.setBlock(4, 4, 5, f.registry.idOf('oak_door'), 0);   // 西邻（门底）
+  f.world.setBlock(4, 5, 5, f.registry.idOf('oak_door'), 0);   // 与 wire 斜对，不算六邻
+  const net = computeNetwork(f.world, f.registry, 5, 4, 5);
+  const byKey = new Map(net.targets.map((t) => [cellKey([t.x, t.y, t.z]), t.kind]));
+  assertEqual(byKey.get('6,4,5'), 'arm', 'nuke = arm');
+  assertEqual(byKey.get('4,4,5'), 'arm', '门底 = arm');
+  assertEqual(byKey.has('4,5,5'), false, '斜对的另一截门不收（只认六邻）');
 });
 
 test('computeNetwork: 触及未加载 column ⇒ incomplete=true（跨列加载判据）', () => {
