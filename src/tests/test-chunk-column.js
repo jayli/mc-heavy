@@ -226,3 +226,24 @@ test('WorldData: getSectionView 缺邻居 → missing=true', () => {
   const view = world.getSectionView(0, 0, 0);
   assertEqual(view.missing, true);
 });
+
+test('saveDirty: set/setBlockEntity/WorldData.setBlocks 标脏，restoreEdits/applyEdits 不标脏', () => {
+  const col = new ChunkColumn(0, 0);
+  assertEqual(col.saveDirty, false);
+  assertEqual(col.lastEditAt, -1);
+  col.set(1, WORLD_MIN_Y + 5, 1, 5);
+  assertEqual(col.saveDirty, true);
+  assertTrue(col.lastEditAt > 0, 'lastEditAt 取 performance.now()');
+  col.saveDirty = false;
+  col.restoreEdits([{ index: blockIndex(2, WORLD_MIN_Y + 5, 2), id: 7, meta: 0 }]);
+  assertEqual(col.saveDirty, false, '重放存档不标脏');
+  col.applyEdits([{ index: blockIndex(3, WORLD_MIN_Y + 5, 3), id: 8, meta: 0 }]);
+  assertEqual(col.saveDirty, false, 'Worker 叠 edits 不标脏');
+  col.setBlockEntity(1, WORLD_MIN_Y + 5, 1, { kind: 'zombie-nest', id: 'n1' });
+  assertEqual(col.saveDirty, true, '纯 entity 写（原地改 entry）也标脏');
+  col.saveDirty = false;
+  const world = new WorldData(makeRegistry());
+  const col2 = new ChunkColumn(0, 0); col2.state = 'ready'; world.add(col2);
+  world.setBlocks([{ x: 2, y: WORLD_MIN_Y + 5, z: 2, id: 9 }]);
+  assertEqual(col2.saveDirty, true, 'WorldData.setBlocks 直写路径标脏');
+});

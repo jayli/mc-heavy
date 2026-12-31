@@ -277,7 +277,8 @@ export class WorldEditor {
       return { changes: [], affected: [], changedColumns: [], skipped: [{ x, y, z, value, reason: 'column-missing' }] };
     }
     col.setBlockEntity(x - cx * 16, y, z - cz * 16, value);
-    if (this.persistence) this.persistence.scheduleFlush(this.world);
+    // 落盘由帧循环 tickIdleFlush 统一驱动（col.setBlockEntity 已标脏 saveDirty）——
+    // 不再在此调 scheduleFlush（2026-12-31-idle-save-flush-design）。
     return { changes: [], affected: [], changedColumns: [columnKey(cx, cz)], skipped: [] };
   }
 

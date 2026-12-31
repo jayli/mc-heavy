@@ -286,6 +286,8 @@ export const UNIT_NODE_SAFE = [
   // v3.56：回城回血（纯函数 + 纯常量，three-free / 无 DOM ⇒ Node 可跑）
   'test-castle-heal.js',
   'test-ignis-collision.js', 'test-ignis-render.js', 'test-ignis-system.js', 'test-inventory.js',
+  // 2026-12-31 静默分帧刷写（fake db + 真 WorldData/ChunkColumn，无 DOM ⇒ Node 可跑）
+  'test-idle-save-flush.js',
   'test-jungle-fortress-gen.js', 'test-knockback-ease.js', 'test-landmarks.js', 'test-light-writeback.js',
   'test-lighting.js', 'test-load-progress.js', 'test-load-watchdog.js', 'test-medieval-ship.js',
   'test-mesher.js', 'test-minimap.js', 'test-molang.js', 'test-moonlight.js', 'test-storm-lance.js',

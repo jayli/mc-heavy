@@ -208,6 +208,8 @@ export class WorldData {
           column.blockEntities.delete(entry.index); // 不带 entity → 清除（失效语义）
         }
         column.edits.set(entry.index, editEntry);
+        column.saveDirty = true;
+        column.lastEditAt = performance.now();
         column.markDirty(entry.sy);
         // ⚠️ 非空位图必须在这里维护（issue #5 漏掉的写入口）：本路径直接写
         // `column.blocks[]`、**不经 `ChunkColumn.set()`**。漏了则位图仍为 0 的 section

@@ -39,7 +39,7 @@ export const MARK_KEY = 'mc_heavy_mark_v1';
  *
  * 用户 2026-10-31 要求「记录玩家位置的方法不要影响性能」—— 故**不每帧写**：
  * 常态每帧成本只是 `_maybeSavePlayerPos()` 里的三次减法比较，静止时零写入。
- * 5s 与 `Persistence.scheduleFlush` 的 edits 防抖同量级（两个独立的节流，不共用计时器 ——
+ * 5s 与 `Persistence.tickIdleFlush` 的静默 3s 分帧刷写同量级（两个独立的节流，不共用计时器 ——
  * edits 写的是 column 行、位置写的是 meta 行）。
  */
 export const PLAYER_POS_SAVE_INTERVAL_MS = 5000;

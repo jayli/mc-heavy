@@ -40,6 +40,14 @@ export class ChunkColumn {
      *    `set()` / `applyEdits()` / `restoreEdits()` / `WorldData.setBlocks()`。
      */
     this.nonEmptySections = new Uint8Array(SECTIONS_PER_COLUMN);
+    /**
+     * 存档脏标记（派生调度标记，同 dirtySections 性质，不是第二份权威，红线 1）。
+     * 凡记入 edits 的写入（set / setBlockEntity / WorldData.setBlocks 直写）置 true；
+     * restoreEdits / applyEdits 是重放存档，不置。Persistence.tickIdleFlush 消费后清零。
+     */
+    this.saveDirty = false;
+    /** 最后一次记入 edits 的时刻（performance.now() 毫秒；-1 = 从未编辑）。静默判据用。 */
+    this.lastEditAt = -1;
   }
 
   /** @returns {number} 方块 ID；y 越界返回 0（air） */
@@ -74,6 +82,8 @@ export class ChunkColumn {
     this.edits.set(idx, entry);
     this.dirtySections[sectionOf(y)] = 1;
     this.nonEmptySections[sectionOf(y)] = 1;
+    this.saveDirty = true;
+    this.lastEditAt = performance.now();
   }
 
   /**
@@ -95,10 +105,14 @@ export class ChunkColumn {
       // 原地改同一 entry 对象：edits 的 index→entry 映射是唯一权威，不得复制第二份（红线 1）
       if (value !== undefined && value !== null) entry.blockEntity = value;
       else delete entry.blockEntity;
+      this.saveDirty = true;
+      this.lastEditAt = performance.now();
     } else if (value !== undefined && value !== null) {
       // 该格从未被编辑过、却要写 entity（纯 entity 写在一个未修改的方块上）：需建 entry 才能落盘。
       // id/meta 取当前 typed 数组值 —— 它们就是权威，不是副本。
       this.edits.set(idx, { id: this.blocks[idx], meta: this.meta[idx], blockEntity: value });
+      this.saveDirty = true;
+      this.lastEditAt = performance.now();
     }
     // value=null 且无 entry：无需建 edit 行（该格本就未被修改，无东西要删）
   }

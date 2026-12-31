@@ -133,7 +133,7 @@ test('WorldEditor.setBlockEntity 只写 entity：不 bump version、不 remesh/l
       remeshSections: (affected, opts) => calls.push({ remesh: affected.length, opts }),
       enqueueLight: (cx, cz) => calls.push({ light: [cx, cz] }),
     },
-    persistence: { scheduleFlush: () => calls.push({ flush: true }) },
+    persistence: {},
   });
   const goldId = registry.idOf('gold_block');
   world.setBlock(2, WORLD_MIN_Y + 5, 2, goldId);
@@ -148,7 +148,7 @@ test('WorldEditor.setBlockEntity 只写 entity：不 bump version、不 remesh/l
   assertEqual(col.version, versionBefore, '纯 entity 写不 bump version');
   assertEqual(calls.filter((c) => c.remesh !== undefined).length, 0, '不 remesh');
   assertEqual(calls.filter((c) => c.light !== undefined).length, 0, '不入 light 队列');
-  assertEqual(calls.filter((c) => c.flush).length, 1, '仍记入 edits 并调度 flush');
+  assertTrue(col.saveDirty === true, '仍记入 edits 并标脏（落盘由帧循环 tickIdleFlush 驱动）');
   assertEqual(report.changes.length, 0, 'entity 写不产生方块 change');
   assertEqual(col.edits.get(blockIndex(2, WORLD_MIN_Y + 5, 2)).blockEntity.lastSpawnAt, 8000);
 });
@@ -162,7 +162,7 @@ test('WorldEditor.setBlockEntity value=null 删除锚点', () => {
   const editor = new WorldEditor({
     world,
     scheduler: { remeshSections: () => {}, enqueueLight: () => {} },
-    persistence: { scheduleFlush: () => {} },
+    persistence: {},
   });
   const goldId = registry.idOf('gold_block');
   world.setBlock(2, WORLD_MIN_Y + 5, 2, goldId, 0, { kind: 'zombie-nest', id: 'nest-a' });
@@ -182,7 +182,7 @@ test('WorldEditor.setBlocks 事件携带 old/newBlockEntity，破坏关键方块
   const editor = new WorldEditor({
     world,
     scheduler: { remeshSections: () => {}, enqueueLight: () => {} },
-    persistence: { scheduleFlush: () => {} },
+    persistence: {},
   });
   const goldId = registry.idOf('gold_block');
   world.setBlock(2, WORLD_MIN_Y + 5, 2, goldId, 0, { kind: 'zombie-nest', id: 'nest-a' });
@@ -207,7 +207,7 @@ test('WorldEditor.setBlock 事件携带 oldBlockEntity（徒手破坏路径）',
   const editor = new WorldEditor({
     world,
     scheduler: { remeshSections: () => {}, enqueueLight: () => {} },
-    persistence: { scheduleFlush: () => {} },
+    persistence: {},
   });
   const goldId = registry.idOf('gold_block');
   world.setBlock(2, WORLD_MIN_Y + 5, 2, goldId, 0, { kind: 'zombie-nest', id: 'nest-a' });

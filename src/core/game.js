@@ -419,7 +419,7 @@ export class Game {
       // ⚠️ v1.89：高台地带的中央水池已整体删除（用户 2026-10-27 裁定），
       // 池面 uniform 刷新与 `setTarnPool` 接线一并移除 —— 地带不再向 transparent 通道
       // 贡献任何东西，也不再需要每帧/每 5 格算一次 `tarnPoolAt()`。
-      this.persistence.scheduleFlush(this.world); // 5s 防抖写盘（有 edits 才真正写）
+      this.persistence.tickIdleFlush(this.world, nowMs); // 静默 3s 分帧刷写：施工期间零写盘（2026-12-31-idle-save-flush-design）
       this.ocean.update(this.camera, dt);
       this.dayNight.update(dt);
       // 天气状态机推进 + 雨强度接线 + 雨幕跟随玩家（30Hz 内部检查）
@@ -823,7 +823,7 @@ export class Game {
    * 丢弃全部玩家改动（内存 edits + IndexedDB edits store）。
    *
    * 三步顺序不可省略：
-   * ① `cancelPendingFlush()` 取消在途 5s 防抖写盘；
+   * ① `cancelPendingFlush()` 作废在途静默分帧刷写；
    * ② 清 `world.columns` 各 column 的**内存** edits；
    * ③ `clearAllEdits()` 清 IndexedDB store 与 `editsCache`（预热源不得残留）。
    *
@@ -832,7 +832,7 @@ export class Game {
    * 是否 await flushNow」一个变量）：给卸载事务一点时间（多一次 evaluate 往返）则确实写回
    * （savedColumns 0→1）；紧跟 `location.reload()` 立即卸载则事务来不及提交就被中止、
    * 读回 0。故「不清这步」在生产路径上**不一定**当场暴露，却会在任何来得及提交的时机
-   * （标签页关闭较慢、5s 防抖 flush 未被取消、后续任何写盘机会）把旧改动写回刚清空的
+   * （标签页关闭较慢、静默刷写未被取消、后续任何写盘机会）把旧改动写回刚清空的
    * store → 用户「点了没生效」。这类时序不定的缺陷只能靠内存侧断言钉住
    * （`tests/clear-save.spec.mjs`：E2E 断言抓不住，内存断言能抓住 —— 已做负向验证）。
    *
@@ -844,7 +844,7 @@ export class Game {
     // （不含 playerPos）并导航重载，而 `beforeunload` 会再调一次 `_savePlayerPos` ——
     // 不清基线就会把旧世界的坐标写回新世界。
     this._lastSavedPos = null;
-    for (const [, col] of this.world.columns) col.edits.clear(); // 防卸载 flush 写回
+    for (const [, col] of this.world.columns) { col.edits.clear(); col.saveDirty = false; } // 防卸载 flush 写回（脏标记同清）
     // M5：持久实体同属「玩家改动」，必须一并回收 —— 否则 beforeunload → flushEntities
     // 会把仍活着的实体写回刚清空的 entities store（与 edits 的写回竞态同构），
     // 且换 seed 时旧世界的装置会泄漏进新世界（违反红线 2 确定性）。
@@ -857,7 +857,7 @@ export class Game {
   /**
    * 导出进度：把当前世界的完整存档（seed + 全部玩家改动 + 持久实体）编码成 JSON 文本。
    *
-   * ⚠️ **必须先 `flushNow(world)`** —— 内存 edits 才是真相（5s 防抖写盘到期前，刚放下的
+   * ⚠️ **必须先 `flushNow(world)`** —— 内存 edits 才是真相（静默刷写到期前，刚放下的
    * 方块还没进 `edits` store）。不先落库就会导出一份「5 秒前的旧进度」，而导出侧看不出任何异常
    * （文件照样生成、格式照样合法），只有导入后才发现在丢方块。
    *
@@ -898,7 +898,7 @@ export class Game {
    * 导入进度：**覆盖式**恢复一份进度包（清空当前全部改动 → 写入包里的 seed/改动 → 重载）。
    *
    * 三步顺序与 `newWorld` / `clearSave` 完全一致，中间那步复用 `_discardEdits()`（**唯一丢弃
-   * 入口**：取消在途防抖 flush + 清内存 edits + 清两个 store）—— 不另写一份「清旧世界」的逻辑，
+   * 入口**：作废在途刷写 + 清内存 edits + 清两个 store）—— 不另写一份「清旧世界」的逻辑，
    * 否则内存 edits 的写回竞态会在两条路径里各修一次（红线 1 精神，v1.29 已记录该教训）。
    *
    * ⚠️ **解码失败时零世界写入**（`decodeProgress` 的失败分支不带 edits/entities）—— 坏文件

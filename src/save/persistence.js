@@ -10,6 +10,11 @@ const DB_NAME = 'mc_heavy_saves';
 // 老存档不会因升级丢失（M5 规格 §3）。
 const DB_VERSION = 2;
 
+/** 静默刷写阈值：距最后一次编辑 ≥3s 才开写（用户 2026-12-31 拍板）。 */
+export const IDLE_FLUSH_DELAY_MS = 3000;
+/** 分帧预算：每次 tick 最多写 2 列（用户 2026-12-31 拍板）。 */
+export const IDLE_FLUSH_COLUMNS_PER_TICK = 2;
+
 export class Persistence {
   constructor() {
     this.db = null;
@@ -28,7 +33,10 @@ export class Persistence {
      * 之后按 `state.position` 所属 column 过滤即可（M5 规格 §3「不得扫描整世界」）。
      */
     this.entitiesCache = new Map();
-    this._flushTimer = null;
+    /** 静默分片刷写游标：本轮已扫描到的 columns 快照位置（flushNow/cancel 复位）。 */
+    this._idleCursor = 0;
+    /** 存档代数：cancelPendingFlush 递增；在途事务 settle 时代数不符则不写预热缓存。 */
+    this._saveGeneration = 0;
   }
 
   /**
@@ -131,10 +139,13 @@ export class Persistence {
     return this._put('meta', merged);
   }
 
-  /** @param {string} columnKey @param {Array<{index:number,id:number,meta:number}>} editsArray */
-  saveColumnEdits(columnKey, editsArray) {
-    this.editsCache.set(columnKey, editsArray);
-    return this._put('edits', { columnKey, edits: editsArray });
+  /** @param {string} columnKey @param {Array<{index:number,id:number,meta:number}>} editsArray
+   *  @param {number} [generation] 发起时的存档代数；settle 时代数已变（cancelPendingFlush）
+   *  则不写 editsCache —— 清档后旧世界的在途事务不得污染新世界的预热源。 */
+  saveColumnEdits(columnKey, editsArray, generation = this._saveGeneration) {
+    return this._put('edits', { columnKey, edits: editsArray }).then(() => {
+      if (generation === this._saveGeneration) this.editsCache.set(columnKey, editsArray);
+    });
   }
 
   /** @returns {Promise<Array>} 缺失返回 [] */
@@ -156,35 +167,70 @@ export class Persistence {
     return this.editsCache.get(columnKey) || [];
   }
 
-  /** 防抖 flush：5s 后把 world 内所有有 edits 的 column 写盘（§4.8） */
-  scheduleFlush(world) {
-    if (this._flushTimer) return;
-    this._flushTimer = setTimeout(() => {
-      this._flushTimer = null;
-      this.flushNow(world);
-    }, 5000);
-  }
-
-  /** 取消在途防抖 flush（M3-4 新世界：clearAllEdits 后不得再写回旧 edits） */
+  /** 作废在途刷写（M3-4 新世界：clearAllEdits 后不得再写回旧 edits）：复位游标 + 递增代数。
+   *  代数递增使已在飞的旧事务 settle 时不再写 editsCache（_discardEdits 后预热源不得残留旧行）。 */
   cancelPendingFlush() {
-    if (this._flushTimer) { clearTimeout(this._flushTimer); this._flushTimer = null; }
+    this._idleCursor = 0;
+    this._saveGeneration++;
   }
 
-  /** 立即 flush（页面隐藏/退出/测试用） */
+  /**
+   * 静默分帧刷写（2026-12-31-idle-save-flush-design）：帧循环每帧调，同步返回。
+   *
+   * 语义：全部脏列的最大 lastEditAt 距今 ≥3s 才开写；每次最多 2 列；玩家恢复编辑
+   * （任一脏列 lastEditAt 刷新）当帧即停，剩余脏列等下一轮静默。写成功清 saveDirty，
+   * 失败（同步 throw / 异步 reject）保留待下轮重试，异常不得冒到帧循环。
+   * 退出/导出仍走 flushNow 全量（契约不变）。
+   * @param {import('../voxel/world-data.js').WorldData} world
+   * @param {number} nowMs performance.now()
+   */
+  tickIdleFlush(world, nowMs) {
+    if (!world || !this.db) return;
+    const entries = [...world.columns.entries()];
+    const dirty = entries.filter(([, c]) => c.saveDirty && c.edits.size > 0);
+    if (dirty.length === 0) { this._idleCursor = 0; return; }
+    let maxEditAt = -1;
+    for (const [, c] of dirty) if (c.lastEditAt > maxEditAt) maxEditAt = c.lastEditAt;
+    if (nowMs - maxEditAt < IDLE_FLUSH_DELAY_MS) { this._idleCursor = 0; return; }
+    // 游标基于 columns 快照位置；列数变化（加载/卸载）时夹回有效范围
+    if (this._idleCursor >= entries.length) this._idleCursor = 0;
+    let written = 0;
+    while (this._idleCursor < entries.length && written < IDLE_FLUSH_COLUMNS_PER_TICK) {
+      const [key, col] = entries[this._idleCursor++];
+      if (!col.saveDirty || col.edits.size === 0) continue;
+      written++;
+      const gen = this._saveGeneration;
+      try {
+        const arr = this._serializeColumnEdits(col);
+        this.saveColumnEdits(key, arr, gen)
+          .then(() => { col.saveDirty = false; })
+          .catch(() => { /* 保留脏标记，下轮重试 */ });
+      } catch { /* transaction 创建失败：保留脏标记，不中断其余列 */ }
+    }
+    if (this._idleCursor >= entries.length) this._idleCursor = 0;
+  }
+
+  /** edits Map → 存档行数组（flushNow 与 tickIdleFlush 共用，DRY）。blockEntity 必须随行（M7）。 */
+  _serializeColumnEdits(col) {
+    return [...col.edits.entries()].map(([index, e]) => {
+      const row = { index, id: e.id, meta: e.meta };
+      if (e.blockEntity !== undefined && e.blockEntity !== null) row.blockEntity = e.blockEntity;
+      return row;
+    });
+  }
+
+  /** 立即 flush（页面隐藏/退出/测试/导出用）：同步收集全量 + Promise.all，返回时全部已落库 */
   async flushNow(world) {
     if (!world) return;
+    this._idleCursor = 0; // 全量覆盖语义天然幂等，分片游标复位防双写竞态
     const jobs = [];
     for (const [key, col] of world.columns) {
       if (col.edits.size === 0) continue;
       // `blockEntity` 必须一起序列化（M7）：它是巢穴锚点的持久载体。
       // 此处曾硬编码 `{index,id,meta}` → 锚点富状态被静默丢弃（重启后巢穴失效）。
       // 无 entity 的 edit 不写该字段（保持存档紧凑，且 undefined 在 structuredClone 下会丢）。
-      const arr = [...col.edits.entries()].map(([index, e]) => {
-        const row = { index, id: e.id, meta: e.meta };
-        if (e.blockEntity !== undefined && e.blockEntity !== null) row.blockEntity = e.blockEntity;
-        return row;
-      });
-      jobs.push(this.saveColumnEdits(key, arr));
+      const arr = this._serializeColumnEdits(col);
+      jobs.push(this.saveColumnEdits(key, arr).then(() => { col.saveDirty = false; }));
     }
     await Promise.all(jobs);
   }
